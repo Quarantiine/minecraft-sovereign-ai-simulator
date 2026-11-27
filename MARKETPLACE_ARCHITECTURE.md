@@ -423,7 +423,7 @@ When an admin clicks **Run Rule Triage** in `/admin`, `evaluateRuleTriage` colla
 ### Production & Local Testing
 
 1. **Deploy Web Backend (`sovereign-sim-web`)**: Deploy to Vercel with the 6 environment secrets configured in Project Settings and `DATABASE_URL` pointing to Neon Postgres (`drizzle`/SQL schema migrated + `51` seeded categories).
-2. **Switch Live URL in Mod (`sovereign-sim`)**: Replace `MarketplaceConfig.DEFAULT_API_BASE_URL` (currently `"https://YOUR_VERCEL_APP.vercel.app"`) with the production `https://...vercel.app` URL prior to building release JARs.
+2. **Live Production URL in Mod (`sovereign-sim`)**: `MarketplaceConfig.DEFAULT_API_BASE_URL` is configured to `"https://sovereign-simulator.vercel.app"` (trailing slashes normalized automatically by `getApiBaseUrl()`).
 3. **Local Staging Override**: Developers can test against a local Next.js dev server without editing Java source by launching Minecraft with:
    ```bash
    ./gradlew runClient -Dsbm.apiUrl=http://localhost:3000

@@ -106,10 +106,27 @@ public class SovereignMarketplaceTest {
 	}
 
 	@Test
-	@DisplayName("1. Config placeholder URL, compat tier normalization, and compact counters")
+	@DisplayName("1. Config production URL, placeholder override, compat tier normalization, and compact counters")
 	void testConfigAndModels() {
-		assertTrue(MarketplaceConfig.isPlaceholderUrl());
-		assertEquals(MarketplaceConfig.DEFAULT_API_BASE_URL + "/feedback", MarketplaceConfig.getFeedbackUrl());
+		assertEquals("https://sovereign-simulator.vercel.app", MarketplaceConfig.getApiBaseUrl());
+		assertFalse(MarketplaceConfig.isPlaceholderUrl());
+		assertEquals("https://sovereign-simulator.vercel.app/feedback", MarketplaceConfig.getFeedbackUrl());
+
+		String prevOverride = System.getProperty("sbm.apiUrl");
+		try {
+			System.setProperty("sbm.apiUrl", "https://sovereign-simulator.vercel.app/");
+			assertEquals("https://sovereign-simulator.vercel.app", MarketplaceConfig.getApiBaseUrl());
+			assertFalse(MarketplaceConfig.isPlaceholderUrl());
+
+			System.setProperty("sbm.apiUrl", "https://YOUR_VERCEL_APP.vercel.app");
+			assertTrue(MarketplaceConfig.isPlaceholderUrl());
+		} finally {
+			if (prevOverride == null) {
+				System.clearProperty("sbm.apiUrl");
+			} else {
+				System.setProperty("sbm.apiUrl", prevOverride);
+			}
+		}
 		assertEquals(12100, MarketplaceConfig.resolveCompatTier("1.21"));
 		assertEquals(12100, MarketplaceConfig.resolveCompatTier("1.21.1"));
 		assertEquals(12102, MarketplaceConfig.resolveCompatTier("1.21.2"));

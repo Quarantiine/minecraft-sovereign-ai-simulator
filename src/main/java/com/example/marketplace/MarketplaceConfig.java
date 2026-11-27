@@ -5,16 +5,16 @@ import java.util.Locale;
 /**
  * Centralized configuration and validation constants for the Sovereign Blueprint Marketplace (SBM).
  *
- * <p>Live Vercel Base URL uses a single placeholder constant ({@link #DEFAULT_API_BASE_URL}) that can be
- * swapped in one place or overridden via {@code -Dsbm.apiUrl=...} without touching database keys or client secrets.
+ * <p>Live Vercel Base URL defaults to {@link #DEFAULT_API_BASE_URL} and can be overridden via
+ * {@code -Dsbm.apiUrl=...} for local or staging runs without touching database keys or client secrets.
  */
 public final class MarketplaceConfig {
 
 	/**
-	 * Placeholder Live Vercel Web App & API base URL.
-	 * Replace this single constant when deploying the separate Vercel Pro backend + Neon web app.
+	 * Production Vercel Web App & API base URL for Sovereign Blueprint Marketplace.
+	 * Overridable at launch via {@code -Dsbm.apiUrl=http://localhost:3000} for local development.
 	 */
-	public static final String DEFAULT_API_BASE_URL = "https://YOUR_VERCEL_APP.vercel.app";
+	public static final String DEFAULT_API_BASE_URL = "https://sovereign-simulator.vercel.app";
 
 	public static final String CLIENT_VERSION = "1.2.2";
 	public static final String MC_VERSION = "1.21";
