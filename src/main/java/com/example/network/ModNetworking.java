@@ -53,6 +53,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(ModifyPatrolRoutePayload.ID, ModifyPatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ConfigurePatrolRoutePayload.ID, ConfigurePatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(CreateCustomBlueprintPayload.ID, CreateCustomBlueprintPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(ChunkedBlueprintUploadPayload.ID, ChunkedBlueprintUploadPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(CaptureSpatialBlueprintPayload.ID, CaptureSpatialBlueprintPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(DeleteCustomBlueprintPayload.ID, DeleteCustomBlueprintPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(StartMiningAreaPayload.ID, StartMiningAreaPayload.PACKET_CODEC);
@@ -67,6 +68,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(EndConstructionSessionPayload.ID, EndConstructionSessionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncPatrolRoutesPayload.ID, SyncPatrolRoutesPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncCustomBlueprintsPayload.ID, SyncCustomBlueprintsPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncCustomBlueprintsChunkPayload.ID, SyncCustomBlueprintsChunkPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncResourceEstimationPayload.ID, SyncResourceEstimationPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncTargetFilterPayload.ID, SyncTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncBarrierZonesPayload.ID, SyncBarrierZonesPayload.PACKET_CODEC);
@@ -124,6 +126,10 @@ public class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(CreateCustomBlueprintPayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleCreateCustomBlueprint(player, payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ChunkedBlueprintUploadPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> handleChunkedBlueprintUpload(player, payload));
 		});
 		ServerPlayNetworking.registerGlobalReceiver(CaptureSpatialBlueprintPayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
@@ -815,6 +821,40 @@ public class ModNetworking {
 	 * @param player  The commanding server player.
 	 * @param payload The blueprint creation payload.
 	 */
+	private static final BlueprintChunkReassembler CHUNK_REASSEMBLER = new BlueprintChunkReassembler();
+	private static final java.util.Map<java.util.UUID, Long> LAST_MARKETPLACE_IMPORT_MS = new java.util.concurrent.ConcurrentHashMap<>();
+
+	public static void onPlayerDisconnect(java.util.UUID playerUuid) {
+		if (playerUuid != null) {
+			CHUNK_REASSEMBLER.clearPlayer(playerUuid);
+			LAST_MARKETPLACE_IMPORT_MS.remove(playerUuid);
+		}
+	}
+
+	public static void onServerStopping() {
+		CHUNK_REASSEMBLER.clearAll();
+		LAST_MARKETPLACE_IMPORT_MS.clear();
+	}
+
+	private static void rejectCustomBlueprint(ServerPlayerEntity player, String message) {
+		player.sendMessage(Text.literal(message), true);
+		// Reconcile client catalog with authoritative server state so no ghost blueprint lingers on rejection
+		com.example.blueprint.CustomBlueprintManager.getInstance().syncToPlayer(player);
+	}
+
+	private static void handleChunkedBlueprintUpload(ServerPlayerEntity player, ChunkedBlueprintUploadPayload payload) {
+		if (player == null || payload == null) return;
+		BlueprintChunkReassembler.AcceptResult res = CHUNK_REASSEMBLER.acceptChunk(player.getUuid(), payload);
+		if (res.status() == BlueprintChunkReassembler.Status.REJECTED) {
+			String err = res.errorMessage() != null ? res.errorMessage() : "Invalid blueprint upload.";
+			rejectCustomBlueprint(player, "§c⚠ Blueprint upload failed: " + err);
+			return;
+		}
+		if (res.status() == BlueprintChunkReassembler.Status.COMPLETED && res.completed() != null) {
+			handleVerifiedCustomBlueprint(player, res.completed().blueprint(), res.completed().marketplaceImport());
+		}
+	}
+
 	private static void handleCreateCustomBlueprint(ServerPlayerEntity player, CreateCustomBlueprintPayload payload) {
 		if (player == null || payload == null) return;
 		if (payload.id() == null || payload.id().isBlank() || payload.name() == null || payload.name().isBlank()) {
@@ -842,11 +882,65 @@ public class ModNetworking {
 			safeBlocks
 		);
 		com.example.blueprint.StructureBlueprint blueprint = sanitizedPayload.toStructureBlueprint();
+		boolean isMarketplaceImport = payload.id().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
+		handleVerifiedCustomBlueprint(player, blueprint, isMarketplaceImport);
+	}
+
+	private static void handleVerifiedCustomBlueprint(
+		ServerPlayerEntity player,
+		com.example.blueprint.StructureBlueprint blueprint,
+		boolean marketplaceImport
+	) {
+		if (player == null || blueprint == null) return;
+		if (blueprint.getId() == null || blueprint.getId().isBlank() || blueprint.getName() == null || blueprint.getName().isBlank()) {
+			rejectCustomBlueprint(player, "§c⚠ Invalid blueprint metadata: ID and Name are required.");
+			return;
+		}
+		if (blueprint.getBlockCount() > com.example.marketplace.MarketplaceConfig.MAX_BLOCKS) {
+			rejectCustomBlueprint(player, "§c⚠ Blueprint rejected: exceeds maximum " + com.example.marketplace.MarketplaceConfig.MAX_BLOCKS + " block safety limit.");
+			return;
+		}
+
+		boolean effectiveMarketplaceImport = marketplaceImport
+			|| blueprint.getId().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
+		if (effectiveMarketplaceImport) {
+			com.example.marketplace.MarketplaceServerConfig serverCfg = com.example.marketplace.MarketplaceServerConfig.getInstance();
+			if (!serverCfg.isAllowCloudMarketplaceImports()) {
+				rejectCustomBlueprint(player, "§c⚠ Marketplace blueprint imports are disabled by this server's configuration.");
+				return;
+			}
+			if (blueprint.getBlockCount() > serverCfg.getMaxServerImportBlocks()) {
+				rejectCustomBlueprint(
+					player,
+					"§c⚠ Blueprint rejected: exceeds server import limit (" + serverCfg.getMaxServerImportBlocks() + " blocks)."
+				);
+				return;
+			}
+			int cooldownSec = serverCfg.getImportCooldownSeconds();
+			if (cooldownSec > 0) {
+				long now = System.currentTimeMillis();
+				Long prev = LAST_MARKETPLACE_IMPORT_MS.get(player.getUuid());
+				if (prev != null) {
+					long elapsedMs = now - prev;
+					long requiredMs = cooldownSec * 1000L;
+					if (elapsedMs < requiredMs) {
+						long remainingSec = Math.max(1L, (requiredMs - elapsedMs + 999L) / 1000L);
+						rejectCustomBlueprint(
+							player,
+							"§c⚠ Please wait " + remainingSec + "s before importing another Marketplace blueprint."
+						);
+						return;
+					}
+				}
+				LAST_MARKETPLACE_IMPORT_MS.put(player.getUuid(), now);
+			}
+		}
+
 		net.minecraft.util.math.BlockBox box = blueprint.getBoundingBox();
 		if (box != null && (box.getBlockCountX() > com.example.marketplace.MarketplaceConfig.MAX_DIM
 			|| box.getBlockCountY() > com.example.marketplace.MarketplaceConfig.MAX_DIM
 			|| box.getBlockCountZ() > com.example.marketplace.MarketplaceConfig.MAX_DIM)) {
-			player.sendMessage(Text.literal("§c⚠ Blueprint rejected: dimensions exceed 64×64×64 safety limit."), true);
+			rejectCustomBlueprint(player, "§c⚠ Blueprint rejected: dimensions exceed 64×64×64 safety limit.");
 			return;
 		}
 

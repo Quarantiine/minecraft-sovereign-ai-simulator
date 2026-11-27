@@ -470,12 +470,9 @@ public class MarketplaceScreen extends Screen {
 			}
 		}
 		StructureBlueprint imported = builder.build();
-		ModClientNetworking.sendCreateCustomBlueprint(imported);
-		BlueprintRegistry.registerCustomBlueprintFirst(imported);
-
-		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
-			CommandScepterItem.setBlueprintId(this.scepterStack, imported.getId());
-		}
+		// Let the server authoritatively validate, persist, arm the held scepter, and broadcast the updated catalog
+		// so SMP kill switches / cooldown rejections never leave ghost blueprints in client RAM.
+		ModClientNetworking.sendCreateCustomBlueprint(imported, true);
 
 		if (!this.selectedSummary.isLocalFile()) {
 			MarketplaceApiClient.getInstance().recordInstall(this.selectedSummary.id()).thenRun(() -> {
@@ -495,10 +492,9 @@ public class MarketplaceScreen extends Screen {
 			});
 		}
 
-		this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.2F));
 		if (this.client.player != null) {
 			this.client.player.sendMessage(Text.literal(
-					"§a✔ Imported §b" + imported.getName() + " §a(" + imported.getBlockCount() + " blocks) to your world!"), true);
+					"§7Importing §b" + imported.getName() + " §7(" + imported.getBlockCount() + " blocks) to server..."), true);
 		}
 	}
 

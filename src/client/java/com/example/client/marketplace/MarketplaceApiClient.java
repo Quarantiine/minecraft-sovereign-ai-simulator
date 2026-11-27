@@ -502,7 +502,8 @@ public final class MarketplaceApiClient {
 
 	private String getWithRetry(String url, String bearerToken) throws IOException, InterruptedException {
 		IOException lastErr = null;
-		for (int attempt = 0; attempt < 2; attempt++) {
+		final int maxAttempts = 3;
+		for (int attempt = 0; attempt < maxAttempts; attempt++) {
 			try {
 				HttpRequest.Builder b = HttpRequest.newBuilder()
 					.uri(URI.create(url))
@@ -520,18 +521,30 @@ public final class MarketplaceApiClient {
 				}
 				if (res.statusCode() == 502 || res.statusCode() == 503 || res.statusCode() == 504) {
 					lastErr = new IOException("Server waking up (HTTP " + res.statusCode() + ")");
-					Thread.sleep(300L);
-					continue;
+					if (attempt + 1 < maxAttempts) {
+						sleepWithJitter(attempt);
+						continue;
+					}
+					break;
 				}
 				throw new IOException(extractServerError(res));
 			} catch (IOException e) {
 				lastErr = e;
-				if (attempt == 0) {
-					Thread.sleep(300L);
+				if (attempt + 1 < maxAttempts) {
+					sleepWithJitter(attempt);
 				}
 			}
 		}
 		throw lastErr != null ? lastErr : new IOException("Request failed");
+	}
+
+	/**
+	 * Jittered backoff (850–1,200ms then 1,200–1,600ms) giving Neon scale-to-zero cold starts room to wake up.
+	 */
+	private static void sleepWithJitter(int attempt) throws InterruptedException {
+		long baseMs = (attempt == 0) ? 850L : 1200L;
+		long jitterMs = java.util.concurrent.ThreadLocalRandom.current().nextLong(0L, (attempt == 0) ? 351L : 401L);
+		Thread.sleep(baseMs + jitterMs);
 	}
 
 	private String postPublicJson(String url, String jsonBody) throws IOException, InterruptedException {

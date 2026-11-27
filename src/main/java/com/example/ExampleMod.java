@@ -54,6 +54,7 @@ public class ExampleMod implements ModInitializer {
 
 		// Register server started event as a guaranteed overworld init point
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+			com.example.marketplace.MarketplaceServerConfig.getInstance().loadOrCreate();
 			net.minecraft.server.world.ServerWorld overworld = server.getOverworld();
 			if (overworld != null) {
 				LOGGER.info("Ensuring PatrolRouteManager, CustomBlueprintManager, and BarrierManager initialized on SERVER_STARTED for overworld");
@@ -71,6 +72,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.targeting.MinionTargetFilterManager.getInstance().onServerStopping();
 			com.example.barrier.BarrierManager.getInstance().onServerStopping();
 			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
+			ModNetworking.onServerStopping();
 		});
 
 		// Invalidate cached RecipeManager index whenever datapacks/recipes are reloaded (/reload)
@@ -85,6 +87,11 @@ public class ExampleMod implements ModInitializer {
 			com.example.targeting.MinionTargetFilterManager.getInstance().syncToPlayer(handler.getPlayer());
 			com.example.barrier.BarrierManager.getInstance().syncToPlayer(handler.getPlayer());
 			com.example.construction.ConstructionManager.getInstance().syncToPlayer(handler.getPlayer());
+		});
+
+		// Release per-player chunked blueprint buffers & cooldown state on disconnect
+		net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
+			ModNetworking.onPlayerDisconnect(handler.getPlayer().getUuid());
 		});
 
 		// Register server tick event to update construction sessions and holograms

@@ -9,6 +9,10 @@ import com.example.client.gui.MarketplacePublishModalScreen;
 import com.example.client.gui.MarketplaceReportModalScreen;
 import com.example.client.gui.MarketplaceScreen;
 import com.example.client.marketplace.MarketplaceSessionCache;
+import com.example.network.BlueprintChunkReassembler;
+import com.example.network.ChunkedBlueprintUploadPayload;
+import com.example.network.CustomBlueprintSyncReassembler;
+import com.example.network.SyncCustomBlueprintsChunkPayload;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import java.io.IOException;
@@ -52,6 +56,7 @@ public class SovereignMarketplaceTest {
 		MarketplaceSessionCache.getInstance().clearAll();
 		MarketplaceSessionCache.getInstance().setDiskCacheDir(null);
 		MarketplaceCategoryRegistry.getInstance().loadBundledDefaults();
+		MarketplaceServerConfig.getInstance().resetToDefaults();
 	}
 
 	private static BlockState allocateDummyBlockState() {
@@ -386,5 +391,181 @@ public class SovereignMarketplaceTest {
 		assertTrue(modNet.contains("BlueprintBlock.isSurvivalPlaceableBlock"), "Server packet handler must sanitize blocks");
 		assertTrue(modNet.contains("MarketplaceConfig.MAX_BLOCKS"), "Server packet handler must enforce MAX_BLOCKS");
 		assertTrue(modNet.contains("MarketplaceConfig.MAX_DIM"), "Server packet handler must enforce MAX_DIM");
+		assertTrue(modNet.contains("ChunkedBlueprintUploadPayload.ID"), "ModNetworking must register chunked upload C2S payload");
+		assertTrue(modNet.contains("MarketplaceServerConfig"), "ModNetworking must enforce server admin kill switches");
+	}
+
+	@Test
+	@DisplayName("8. Chunked GZIP C2S upload stays beneath 32 KB Netty cap, reassembles out-of-order, and blocks zip-bombs")
+	void testChunkedBlueprintUploadAndReassembler() throws IOException {
+		BlockState stoneState = allocateDummyBlockState();
+		BlockState oakState = allocateDummyBlockState();
+		Function<BlockState, String> encoder = s -> s == stoneState
+			? "minecraft:stone_bricks"
+			: (s == oakState ? "minecraft:oak_planks" : "minecraft:air");
+		Function<String, BlockState> decoder = spec -> {
+			if ("minecraft:stone_bricks".equals(spec)) return stoneState;
+			if ("minecraft:oak_planks".equals(spec)) return oakState;
+			return null;
+		};
+
+		// Build a 10,000-block structure (25x16x25) — far larger than raw 32 KB C2S single-packet limit
+		StructureBlueprint.Builder bigBuilder = StructureBlueprint.builder("sbm_grand_fortress", "Grand Fortress")
+			.description("10k block stress structure");
+		for (int x = 0; x < 25; x++) {
+			for (int y = 0; y < 16; y++) {
+				for (int z = 0; z < 25; z++) {
+					bigBuilder.addBlock(new BlockPos(x, y, z), ((x + y + z) % 2 == 0) ? stoneState : oakState);
+				}
+			}
+		}
+		StructureBlueprint bigBp = bigBuilder.build();
+		assertEquals(10_000, bigBp.getBlockCount());
+
+		List<ChunkedBlueprintUploadPayload> chunks = ChunkedBlueprintUploadPayload.encodeToChunks(bigBp, true, encoder);
+		assertFalse(chunks.isEmpty());
+		for (ChunkedBlueprintUploadPayload chunk : chunks) {
+			assertTrue(chunk.data().length <= ChunkedBlueprintUploadPayload.MAX_CHUNK_BYTES,
+				"Every chunk must stay well beneath Minecraft 1.21's 32,767-byte C2S Netty limit");
+			assertTrue(chunk.marketplaceImport());
+		}
+
+		// Reassemble in reverse order to verify out-of-order safety
+		BlueprintChunkReassembler reassembler = new BlueprintChunkReassembler();
+		java.util.UUID playerUuid = java.util.UUID.randomUUID();
+		BlueprintChunkReassembler.AcceptResult finalResult = null;
+		for (int i = chunks.size() - 1; i >= 0; i--) {
+			finalResult = reassembler.acceptChunk(playerUuid, chunks.get(i), decoder, s -> s != null);
+			if (i > 0) {
+				assertEquals(BlueprintChunkReassembler.Status.IN_PROGRESS, finalResult.status());
+			}
+		}
+		assertNotNull(finalResult);
+		assertEquals(BlueprintChunkReassembler.Status.COMPLETED, finalResult.status());
+		assertEquals(10_000, finalResult.completed().blueprint().getBlockCount());
+		assertEquals("sbm_grand_fortress", finalResult.completed().blueprint().getId());
+		assertTrue(finalResult.completed().marketplaceImport());
+		assertEquals(0, reassembler.getActiveTransferCount(), "Completed transfer must release player buffer");
+
+		// Zip-bomb protection: >1 MB decompressed payload must be rejected cleanly
+		byte[] hugeZeros = new byte[ChunkedBlueprintUploadPayload.MAX_UNCOMPRESSED_BYTES + 4096];
+		byte[] zipBomb = ChunkedBlueprintUploadPayload.compressGzip(hugeZeros);
+		assertTrue(zipBomb.length < ChunkedBlueprintUploadPayload.MAX_CHUNK_BYTES, "Sanity: bomb fits in 1 chunk compressed");
+		assertThrows(IOException.class, () ->
+			ChunkedBlueprintUploadPayload.decompressGzipBounded(zipBomb, ChunkedBlueprintUploadPayload.MAX_UNCOMPRESSED_BYTES));
+
+		BlueprintChunkReassembler.AcceptResult bombRes = reassembler.acceptChunk(
+			playerUuid,
+			new ChunkedBlueprintUploadPayload(java.util.UUID.randomUUID(), 0, 1, true, zipBomb),
+			decoder,
+			s -> s != null
+		);
+		assertEquals(BlueprintChunkReassembler.Status.REJECTED, bombRes.status());
+
+		// Disconnect cleanup frees partial buffers
+		if (chunks.size() == 1) {
+			ChunkedBlueprintUploadPayload half = new ChunkedBlueprintUploadPayload(java.util.UUID.randomUUID(), 0, 2, true, new byte[]{1, 2, 3});
+			assertEquals(BlueprintChunkReassembler.Status.IN_PROGRESS, reassembler.acceptChunk(playerUuid, half, decoder, s -> s != null).status());
+		} else {
+			assertEquals(BlueprintChunkReassembler.Status.IN_PROGRESS, reassembler.acceptChunk(playerUuid, chunks.get(0), decoder, s -> s != null).status());
+		}
+		assertEquals(1, reassembler.getActiveTransferCount());
+		reassembler.clearPlayer(playerUuid);
+		assertEquals(0, reassembler.getActiveTransferCount());
+	}
+
+	@Test
+	@DisplayName("9. MarketplaceServerConfig persists admin kill switches and clamps out-of-range values")
+	void testMarketplaceServerConfig(@TempDir Path tempDir) throws IOException {
+		Path cfgFile = tempDir.resolve("marketplace_server.json");
+		MarketplaceServerConfig cfg = MarketplaceServerConfig.getInstance();
+
+		// Auto-creates defaults if missing
+		cfg.loadOrCreate(cfgFile);
+		assertTrue(Files.isRegularFile(cfgFile));
+		assertTrue(cfg.isAllowCloudMarketplaceImports());
+		assertEquals(MarketplaceConfig.MAX_BLOCKS, cfg.getMaxServerImportBlocks());
+		assertEquals(0, cfg.getImportCooldownSeconds());
+
+		// Custom SMP admin limits & clamping
+		Files.writeString(cfgFile, """
+			{
+			  "allowCloudMarketplaceImports": false,
+			  "maxServerImportBlocks": 5000,
+			  "importCooldownSeconds": 120
+			}
+			""", StandardCharsets.UTF_8);
+		cfg.loadOrCreate(cfgFile);
+		assertFalse(cfg.isAllowCloudMarketplaceImports());
+		assertEquals(5000, cfg.getMaxServerImportBlocks());
+		assertEquals(120, cfg.getImportCooldownSeconds());
+
+		// Clamping extreme values
+		cfg.updateValues(true, 999_999, -50);
+		assertEquals(MarketplaceConfig.MAX_BLOCKS, cfg.getMaxServerImportBlocks());
+		assertEquals(0, cfg.getImportCooldownSeconds());
+	}
+
+	@Test
+	@DisplayName("10. Chunked GZIP S2C sync handles 100,000+ block catalogs beneath 1 MB limit with order & disconnect safety")
+	void testChunkedS2CCustomBlueprintSync() throws IOException {
+		BlockState stoneState = allocateDummyBlockState();
+		BlockState oakState = allocateDummyBlockState();
+		Function<BlockState, String> encoder = s -> s == stoneState
+			? "minecraft:stone_bricks"
+			: (s == oakState ? "minecraft:oak_planks" : "minecraft:air");
+		Function<String, BlockState> decoder = spec -> {
+			if ("minecraft:stone_bricks".equals(spec)) return stoneState;
+			if ("minecraft:oak_planks".equals(spec)) return oakState;
+			return null;
+		};
+
+		// Five 20,000-block builds = 100,000 total blocks (would exceed Minecraft 1.21's 1 MB raw S2C cap)
+		java.util.List<StructureBlueprint> catalog = new java.util.ArrayList<>();
+		for (int b = 0; b < 5; b++) {
+			StructureBlueprint.Builder builder = StructureBlueprint.builder("sbm_mega_" + b, "Mega Build " + b)
+				.description("Catalog stress item " + b);
+			for (int x = 0; x < 25; x++) {
+				for (int y = 0; y < 32; y++) {
+					for (int z = 0; z < 25; z++) {
+						builder.addBlock(new BlockPos(x, y, z), ((x + y + z + b) % 2 == 0) ? stoneState : oakState);
+					}
+				}
+			}
+			catalog.add(builder.build());
+		}
+		assertEquals(100_000, SyncCustomBlueprintsChunkPayload.countTotalBlocks(catalog));
+		assertTrue(SyncCustomBlueprintsChunkPayload.countTotalBlocks(catalog) > SyncCustomBlueprintsChunkPayload.CHUNKED_SYNC_BLOCK_THRESHOLD);
+
+		List<SyncCustomBlueprintsChunkPayload> chunks = SyncCustomBlueprintsChunkPayload.encodeToChunks(catalog, encoder);
+		assertFalse(chunks.isEmpty());
+		for (SyncCustomBlueprintsChunkPayload chunk : chunks) {
+			assertTrue(chunk.data().length <= SyncCustomBlueprintsChunkPayload.MAX_CHUNK_BYTES,
+				"Every S2C chunk must stay far beneath Minecraft 1.21's 1,048,576-byte S2C limit");
+		}
+
+		// Reassemble in reverse order to verify ordering & completeness
+		CustomBlueprintSyncReassembler reassembler = new CustomBlueprintSyncReassembler();
+		java.util.Optional<List<StructureBlueprint>> completed = java.util.Optional.empty();
+		for (int i = chunks.size() - 1; i >= 0; i--) {
+			completed = reassembler.acceptChunk(chunks.get(i), decoder, s -> s != null);
+			if (i > 0) {
+				assertTrue(completed.isEmpty());
+				assertTrue(reassembler.hasPendingSync());
+			}
+		}
+		assertTrue(completed.isPresent());
+		assertFalse(reassembler.hasPendingSync());
+		assertEquals(5, completed.get().size());
+		assertEquals("sbm_mega_0", completed.get().get(0).getId());
+		assertEquals("sbm_mega_4", completed.get().get(4).getId());
+		assertEquals(20_000, completed.get().get(0).getBlockCount());
+
+		// Verify ModNetworking & ModClientNetworking wire S2C chunking + rejection reconciliation
+		String modNet = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
+		String clientNet = Files.readString(Path.of("src/client/java/com/example/client/network/ModClientNetworking.java"), StandardCharsets.UTF_8);
+		assertTrue(modNet.contains("SyncCustomBlueprintsChunkPayload.ID"));
+		assertTrue(modNet.contains("rejectCustomBlueprint"));
+		assertTrue(clientNet.contains("SyncCustomBlueprintsChunkPayload.ID"));
 	}
 }

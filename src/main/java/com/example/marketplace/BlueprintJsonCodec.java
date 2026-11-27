@@ -157,7 +157,7 @@ public final class BlueprintJsonCodec {
 		);
 	}
 
-	static JsonObject encodePayloadObject(StructureBlueprint blueprint, Function<BlockState, String> stateEncoder) {
+	public static JsonObject encodePayloadObject(StructureBlueprint blueprint, Function<BlockState, String> stateEncoder) {
 		JsonObject obj = new JsonObject();
 		obj.addProperty("formatVersion", FORMAT_VERSION);
 
@@ -246,7 +246,7 @@ public final class BlueprintJsonCodec {
 		);
 	}
 
-	static StructureBlueprint decodeBlueprint(
+	public static StructureBlueprint decodeBlueprint(
 		JsonObject obj,
 		String overrideId,
 		String overrideName,

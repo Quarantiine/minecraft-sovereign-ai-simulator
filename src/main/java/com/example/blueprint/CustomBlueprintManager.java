@@ -1,5 +1,6 @@
 package com.example.blueprint;
 
+import com.example.network.SyncCustomBlueprintsChunkPayload;
 import com.example.network.SyncCustomBlueprintsPayload;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -327,7 +328,9 @@ public class CustomBlueprintManager {
 	}
 
 	/**
-	 * Synchronizes all custom blueprints to a specific player client.
+	 * Synchronizes all custom blueprints to a specific player client, automatically switching to chunked GZIP
+	 * S2C packets when total blocks exceed {@link SyncCustomBlueprintsChunkPayload#CHUNKED_SYNC_BLOCK_THRESHOLD}
+	 * so Minecraft 1.21's 1 MB S2C packet ceiling is never exceeded.
 	 *
 	 * @param player The server player entity to synchronize.
 	 */
@@ -340,7 +343,7 @@ public class CustomBlueprintManager {
 			}
 		}
 		List<StructureBlueprint> blueprints = new ArrayList<>(this.customBlueprints.values());
-		ServerPlayNetworking.send(player, new SyncCustomBlueprintsPayload(blueprints));
+		sendCatalogToPlayers(List.of(player), blueprints);
 	}
 
 	/**
@@ -351,8 +354,28 @@ public class CustomBlueprintManager {
 	public void syncToAll(MinecraftServer server) {
 		if (server == null) return;
 		List<StructureBlueprint> blueprints = new ArrayList<>(this.customBlueprints.values());
+		List<ServerPlayerEntity> players = server.getPlayerManager().getPlayerList();
+		if (players.isEmpty()) return;
+		sendCatalogToPlayers(players, blueprints);
+	}
+
+	private static void sendCatalogToPlayers(List<ServerPlayerEntity> players, List<StructureBlueprint> blueprints) {
+		if (SyncCustomBlueprintsChunkPayload.countTotalBlocks(blueprints) > SyncCustomBlueprintsChunkPayload.CHUNKED_SYNC_BLOCK_THRESHOLD) {
+			try {
+				List<SyncCustomBlueprintsChunkPayload> chunks = SyncCustomBlueprintsChunkPayload.encodeToChunks(blueprints);
+				for (ServerPlayerEntity player : players) {
+					for (SyncCustomBlueprintsChunkPayload chunk : chunks) {
+						ServerPlayNetworking.send(player, chunk);
+					}
+				}
+				return;
+			} catch (java.io.IOException e) {
+				System.err.println("[CustomBlueprintManager] Failed to GZIP-chunk S2C custom blueprint sync: " + e.getMessage());
+				return;
+			}
+		}
 		SyncCustomBlueprintsPayload payload = new SyncCustomBlueprintsPayload(blueprints);
-		for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+		for (ServerPlayerEntity player : players) {
 			ServerPlayNetworking.send(player, payload);
 		}
 	}

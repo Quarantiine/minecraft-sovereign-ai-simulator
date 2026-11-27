@@ -20,6 +20,24 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
  */
 public class ModClientNetworking {
 
+	private static final com.example.network.CustomBlueprintSyncReassembler S2C_BLUEPRINT_REASSEMBLER =
+		new com.example.network.CustomBlueprintSyncReassembler();
+
+	private static void applySyncedCustomBlueprints(
+		net.minecraft.client.MinecraftClient client,
+		List<com.example.blueprint.StructureBlueprint> blueprints
+	) {
+		com.example.blueprint.BlueprintRegistry.clearCustomBlueprints();
+		if (blueprints != null) {
+			for (com.example.blueprint.StructureBlueprint bp : blueprints) {
+				com.example.blueprint.BlueprintRegistry.registerCustomBlueprint(bp, false);
+			}
+		}
+		if (client.currentScreen instanceof com.example.client.gui.CommandScepterScreen screen) {
+			screen.refreshButtonLabels();
+		}
+	}
+
 	/**
 	 * Initializes and verifies client networking registration.
 	 * Invoked during client mod initialization.
@@ -46,16 +64,15 @@ public class ModClientNetworking {
 		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncCustomBlueprintsPayload.ID,
 			(payload, context) -> context.client().execute(() -> {
-				com.example.blueprint.BlueprintRegistry.clearCustomBlueprints();
-				if (payload.blueprints() != null) {
-					for (com.example.blueprint.StructureBlueprint bp : payload.blueprints()) {
-						com.example.blueprint.BlueprintRegistry.registerCustomBlueprint(bp, false);
-					}
-				}
-				if (context.client().currentScreen instanceof com.example.client.gui.CommandScepterScreen screen) {
-					screen.refreshButtonLabels();
-				}
+				S2C_BLUEPRINT_REASSEMBLER.clear();
+				applySyncedCustomBlueprints(context.client(), payload.blueprints());
 			})
+		);
+		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncCustomBlueprintsChunkPayload.ID,
+			(payload, context) -> context.client().execute(() ->
+				S2C_BLUEPRINT_REASSEMBLER.acceptChunk(payload).ifPresent(list -> applySyncedCustomBlueprints(context.client(), list))
+			)
 		);
 		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncResourceEstimationPayload.ID,
@@ -85,6 +102,7 @@ public class ModClientNetworking {
 		);
 
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+			S2C_BLUEPRINT_REASSEMBLER.clear();
 			com.example.client.renderer.ClientPatrolRouteTracker.clear();
 			com.example.blueprint.BlueprintRegistry.clearCustomBlueprints();
 			com.example.client.resource.ClientResourceEstimatorTracker.clear();
@@ -365,7 +383,14 @@ public class ModClientNetworking {
 	}
 
 	/**
-	 * Dispatches a {@link com.example.network.CreateCustomBlueprintPayload} to compile and persist a custom blueprint.
+	 * Block threshold above which C2S blueprint uploads automatically switch to chunked GZIP packets
+	 * so Minecraft 1.21's 32,767-byte serverbound CustomPayload Netty ceiling is never exceeded.
+	 */
+	private static final int CHUNKED_UPLOAD_BLOCK_THRESHOLD = 1200;
+
+	/**
+	 * Dispatches a custom blueprint C2S to compile and persist on the server, automatically chunking &
+	 * GZIP-compressing large structures to stay safely below Minecraft 1.21's 32 KB C2S packet limit.
 	 *
 	 * @param id          Unique blueprint identifier.
 	 * @param name        Display name.
@@ -373,16 +398,50 @@ public class ModClientNetworking {
 	 * @param blocks      Blueprint blocks.
 	 */
 	public static void sendCreateCustomBlueprint(String id, String name, String description, java.util.List<com.example.blueprint.BlueprintBlock> blocks) {
+		boolean isMarketplaceImport = id != null && id.trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
+		if (isMarketplaceImport || (blocks != null && blocks.size() > CHUNKED_UPLOAD_BLOCK_THRESHOLD)) {
+			com.example.network.CreateCustomBlueprintPayload temp = new com.example.network.CreateCustomBlueprintPayload(id, name, description, blocks);
+			sendCreateCustomBlueprint(temp.toStructureBlueprint(), isMarketplaceImport);
+			return;
+		}
 		com.example.network.CreateCustomBlueprintPayload payload = new com.example.network.CreateCustomBlueprintPayload(id, name, description, blocks);
 		ClientPlayNetworking.send(payload);
 	}
 
 	/**
-	 * Dispatches a {@link com.example.network.CreateCustomBlueprintPayload} to save a compiled StructureBlueprint.
+	 * Dispatches a compiled {@link com.example.blueprint.StructureBlueprint} C2S to save on the server.
 	 *
 	 * @param blueprint The StructureBlueprint to serialize and send.
 	 */
 	public static void sendCreateCustomBlueprint(com.example.blueprint.StructureBlueprint blueprint) {
+		boolean isMarketplaceImport = blueprint != null
+			&& blueprint.getId() != null
+			&& blueprint.getId().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
+		sendCreateCustomBlueprint(blueprint, isMarketplaceImport);
+	}
+
+	/**
+	 * Dispatches a compiled {@link com.example.blueprint.StructureBlueprint} C2S, using chunked GZIP transfer
+	 * for Marketplace imports and any large blueprint exceeding {@link #CHUNKED_UPLOAD_BLOCK_THRESHOLD} blocks.
+	 *
+	 * @param blueprint         The StructureBlueprint to serialize and send.
+	 * @param marketplaceImport Whether this blueprint originated from the Sovereign Blueprint Marketplace.
+	 */
+	public static void sendCreateCustomBlueprint(com.example.blueprint.StructureBlueprint blueprint, boolean marketplaceImport) {
+		if (blueprint == null) return;
+		if (marketplaceImport || blueprint.getBlockCount() > CHUNKED_UPLOAD_BLOCK_THRESHOLD) {
+			try {
+				java.util.List<com.example.network.ChunkedBlueprintUploadPayload> chunks =
+					com.example.network.ChunkedBlueprintUploadPayload.encodeToChunks(blueprint, marketplaceImport);
+				for (com.example.network.ChunkedBlueprintUploadPayload chunk : chunks) {
+					ClientPlayNetworking.send(chunk);
+				}
+				return;
+			} catch (java.io.IOException e) {
+				com.example.ExampleMod.LOGGER.error("Failed to chunk-compress blueprint {}: {}", blueprint.getId(), e.getMessage());
+				return;
+			}
+		}
 		com.example.network.CreateCustomBlueprintPayload payload = new com.example.network.CreateCustomBlueprintPayload(blueprint);
 		ClientPlayNetworking.send(payload);
 	}
