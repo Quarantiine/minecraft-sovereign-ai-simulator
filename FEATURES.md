@@ -105,6 +105,11 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [33.1 Complete Vanilla Pass-Through Execution](#331-complete-vanilla-pass-through-execution)
     - [33.2 Dual-Hand Off-Hand & Main-Hand Invariance](#332-dual-hand-off-hand--main-hand-invariance)
     - [33.3 Standby Hub GUI Integration & Symmetrical 8-Mode Grid](#333-standby-hub-gui-integration--symmetrical-8-mode-grid)
+36. [Modpack Compatibility Pack (Cross-Mod Support)](#36-modpack-compatibility-pack-cross-mod-support)
+    - [36.1 Mod-Safe Registry-ID Blueprint Persistence](#361-mod-safe-registry-id-blueprint-persistence)
+    - [36.2 Fabric Transfer API Modded Storage Integration](#362-fabric-transfer-api-modded-storage-integration)
+    - [36.3 Dynamic RecipeManager Modded Auto-Crafting](#363-dynamic-recipemanager-modded-auto-crafting)
+    - [36.4 Tag- & Component-Based Modded Gear, Weapons & Tools](#364-tag---component-based-modded-gear-weapons--tools)
 
 ---
 
@@ -2796,6 +2801,48 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 - **Lava Refusal Guard**:
   - If the space below is lava (such as flying across the Nether lava sea), minions search up to 16 blocks horizontally for safe land.
   - If the entire area is pure lava with no safe land or water, minions **refuse to teleport** into lava, remaining patiently stationed on the shore where they were last safe. Minions never jump into lava or commit suicide.
+
+---
+
+## 36. Modpack Compatibility Pack (Cross-Mod Support)
+
+Sovereign Simulator includes a four-pillar **Modpack Compatibility Pack** so worlds containing third-party Fabric 1.21 mods work seamlessly across blueprint persistence, storage logistics, survival crafting, and minion equipment.
+
+### 36.1 Mod-Safe Registry-ID Blueprint Persistence
+
+- **Class**: `com.example.blueprint.CustomBlueprintPersistentState`
+- **Registry-Safe Serialization**: `writeNbt` encodes every blueprint block using `NbtHelper.fromBlockState(BlockState)` into a `"blockState"` compound (`Name` registry identifier + `Properties` map) rather than fragile runtime numeric blockstate IDs.
+- **Backwards-Compatible Legacy Migration**: `deserializeBlockState` reads `"blockState"` first and falls back to legacy integer `"state"` IDs (`Block.getStateFromRawId`) so pre-existing worlds migrate automatically on save.
+- **Uninstalled-Mod Resilience**: Before invoking `NbtHelper.toBlockState`, `deserializeBlockState` verifies the block's `Identifier` exists in the active block registry lookup (`RegistryKeys.BLOCK`). Blocks from removed mods are cleanly skipped rather than scrambling into unrelated blocks or crashing world load.
+- **Modded Indestructibles & Fluids (`BlueprintBlock`)**: `isSurvivalPlaceableBlock` rejects any block with negative hardness (`block.getHardness() < 0.0F`) to exclude modded unbreakable dungeon/progression blocks, while restricting `structure_*` and `light` path exclusions to the `"minecraft"` namespace so legitimate modded blocks remain selectable. `getRequiredItem` resolves modded liquid blocks (`state.isLiquid()`) via `FluidState.getFluid().getBucketItem()` without affecting waterlogged solid blocks.
+
+### 36.2 Fabric Transfer API Modded Storage Integration
+
+- **Class**: `com.example.entity.ai.logistics.ModStorageCompat`
+- **Discovery & Probing**: Queries Fabric Transfer API `ItemStorage.SIDED.find(world, pos, null)` (unsided) with directional fallback across all 6 faces, allowing minions to interact with modded storage blocks (Storage Drawers, Sophisticated Storage, AE2/Tom's Simple Storage interfaces, etc.) that do not implement vanilla `Inventory`.
+- **Locked-Drawer Simulation & Stack Clamping**: `canAcceptStack` / `canAcceptAnyStack` run an aborted simulation `Transaction` before choosing a storage target in `findNearbyChestWithSpace`, preventing locked or filtered drawers from being selected for incompatible items. `extractItemFromStorage` clamps extraction counts to `targetItem.getMaxCount()` so unstackable or 16-stack items are never overstacked.
+- **Full Logistics Coverage**:
+  - **Resource Estimator Counting**: `MinionHarvestingHelper.countItemsInNearbyContainers` aggregates quantities from both vanilla containers and modded `Storage<ItemVariant>` blocks.
+  - **Scavenging & Withdrawal**: `MinionBuildGoal.scavengeFromNearbyContainers`, `withdrawBucketFromNearbyContainer`, `findChestInNearbyContainers`, and `withdrawChestItemFromContainer` extract items safely inside committed `Transaction` blocks (supporting both plain `ItemVariant` and component-bearing modded stacks).
+  - **Deposition & Mining Offload**: `findNearbyStorageBlocks`, `findNearbyChestWithSpace`, `checkAndDepositExcessMaterials`, `depositStackIntoNearbyContainer`, `offloadMinedItemsToStorages`, and `maintainInventoryHygiene` deposit surplus/mined items into modded storages while respecting Sovereign Barrier ownership rules.
+
+### 36.3 Dynamic `RecipeManager` Modded Auto-Crafting
+
+- **Class**: `com.example.entity.ai.logistics.ModRecipeCraftHelper`
+- **O(1) Cached Recipe Index**: Builds a per-`RecipeManager` output-item `RecipeIndex` stored in a synchronized `WeakHashMap`, automatically invalidated via `ServerLifecycleEvents.END_DATA_PACK_RELOAD` (`/reload`) and `SERVER_STOPPING` to avoid linear scans across thousands of recipes in large modpacks.
+- **Supported Recipe Types**: Falls back to `ServerWorld.getRecipeManager()` across `RecipeType.STONECUTTING`, `RecipeType.CRAFTING` (shaped and shapeless), and `RecipeType.SMELTING` (consuming coal, charcoal, planks, or logs as fuel).
+- **2-Step Recipe Chaining & Cycle Safety**: Supports recursive crafting up to `MAX_CRAFT_DEPTH = 2` (e.g., modded logs $\to$ modded planks $\to$ modded stairs) with a visited-item set preventing infinite loops on reversible recipes (such as block $\leftrightarrow$ ingot).
+- **Atomic Simulation & Gear Protection**: Simulates multi-slot ingredient availability before mutating inventory, preserves crafting remainders (`Item.getRecipeRemainder()`, such as empty buckets), and blocks damaged tools, enchanted gear, or command scepters from ever being consumed as recipe inputs.
+- **World-Aware Ingredient Scavenging & Namespace Preservation**: `MinionHarvestingHelper.getCraftingIngredients(ServerWorld, Item)` merges dynamic `RecipeManager` ingredients (capped at `MAX_SCAVENGE_INGREDIENTS = 16`) for container scavenging and peer logistics. Concrete powder and waxed-block resolvers preserve the target item's mod namespace instead of assuming `"minecraft"`.
+
+### 36.4 Tag- & Component-Based Modded Gear, Weapons & Tools
+
+- **Class**: `com.example.entity.custom.ModEquipmentCompat`
+- **Modded Melee Weapons**: Recognized via `ItemTags.SWORDS`, `ItemTags.AXES`, `ItemTags.WEAPON_ENCHANTABLE`, `ItemTags.SHARP_WEAPON_ENCHANTABLE`, Fabric conventional tags (`c:tools/melee_weapon`, `c:tools/melee_weapons`, `c:weapons/melee`, `c:swords`, `c:axes`), and positive `EntityAttributes.GENERIC_ATTACK_DAMAGE` entries in `DataComponentTypes.ATTRIBUTE_MODIFIERS` (excluding pure pickaxes/shovels/hoes/drills so Sentinels never equip pure mining tools as swords).
+- **Modded Ranged Weapons**: Recognized via `ItemTags.BOW_ENCHANTABLE`, `ItemTags.CROSSBOW_ENCHANTABLE`, `ItemTags.TRIDENT_ENCHANTABLE`, and `c:tools/ranged_weapon*`, `c:tools/bow`, `c:tools/crossbow`.
+- **Modded Shields & Wearable Armor**: Shields detected via `UseAction.BLOCK` and `c:tools/shield` / `c:shields`; wearable equipment detected via `Equipment.fromStack(stack)`.
+- **Modded Mining & Work Tools**: Drills, paxels, hammers, and custom tools detected via `DataComponentTypes.TOOL` block-speed/drop checks (explicitly excluding vanilla swords' cobweb `ToolComponent`), `ItemTags.PICKAXES`/`AXES`/`SHOVELS`/`HOES`/`MINING_ENCHANTABLE`, and `c:tools/*` tags. Wired into `MinionEntity` auto-equip & attack audio, `MinionScreenHandler` equipment slots, `MinionHarvestingHelper.ensureTool`/`findToolSlot`/durability wear, and inventory protection (`isDiscardableCreativeItem`, `isExcessItem`, `isMinedMaterial`, `maintainInventoryHygiene`).
+- **Boss Recruitment Protection (`CommandScepterItem`)**: `RECRUIT` mode and `transfigureEntityToMinion` block enthralling vanilla bosses (`EnderDragonEntity`, `WitherEntity`, `WardenEntity`, `ElderGuardianEntity`) as well as modded bosses tagged in Fabric's conventional `#c:bosses` entity tag.
 
 
 

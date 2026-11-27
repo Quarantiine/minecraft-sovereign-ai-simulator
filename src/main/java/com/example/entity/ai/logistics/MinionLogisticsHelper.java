@@ -144,7 +144,7 @@ public final class MinionLogisticsHelper {
 			}
 
 			// Fourth check: check if ally has base crafting ingredients and can transfer them to requester
-			List<Item> ingredients = MinionHarvestingHelper.getCraftingIngredients(requiredItem);
+			List<Item> ingredients = MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
 			for (Item ing : ingredients) {
 				for (int slot = 0; slot < allyInv.size(); slot++) {
 					ItemStack stack = allyInv.getStack(slot);

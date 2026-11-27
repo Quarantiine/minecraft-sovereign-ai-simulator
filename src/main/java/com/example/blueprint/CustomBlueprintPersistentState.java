@@ -12,8 +12,14 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
+import net.minecraft.nbt.NbtHelper;
 import net.minecraft.nbt.NbtList;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.RegistryEntryLookup;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.RegistryWrapper;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.PersistentState;
 
@@ -36,6 +42,72 @@ public class CustomBlueprintPersistentState extends PersistentState {
 	);
 
 	/**
+	 * Resolves a block registry lookup suitable for {@link NbtHelper#toBlockState}.
+	 * Falls back to {@link Registries#BLOCK}'s read-only wrapper when {@code registries} is null (e.g. headless tests).
+	 */
+	public static RegistryEntryLookup<Block> resolveBlockLookup(RegistryWrapper.WrapperLookup registries) {
+		if (registries != null) {
+			try {
+				return registries.getWrapperOrThrow(RegistryKeys.BLOCK);
+			} catch (Throwable ignored) {}
+		}
+		try {
+			return Registries.BLOCK.getReadOnlyWrapper();
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	/**
+	 * Serializes a {@link BlockState} into a mod-safe NBT compound containing its registry
+	 * identifier ({@code Name}) and state properties ({@code Properties}).
+	 */
+	public static NbtCompound serializeBlockState(BlockState state) {
+		return NbtHelper.fromBlockState(state);
+	}
+
+	/**
+	 * Deserializes a blueprint block entry from NBT.
+	 * Prefers the mod-safe registry-name {@code blockState} compound, and falls back to the
+	 * legacy numeric {@code state} ID so existing worlds migrate seamlessly.
+	 * Missing modded blocks resolve to {@code null} instead of crashing or scrambling.
+	 */
+	public static BlockState deserializeBlockState(NbtCompound blockTag, RegistryEntryLookup<Block> blockLookup) {
+		if (blockTag == null) {
+			return null;
+		}
+		if (blockTag.contains("blockState", NbtElement.COMPOUND_TYPE)) {
+			if (blockLookup == null) {
+				return null;
+			}
+			try {
+				NbtCompound bsTag = blockTag.getCompound("blockState");
+				if (!bsTag.contains("Name", NbtElement.STRING_TYPE)) {
+					return null;
+				}
+				Identifier blockId = Identifier.tryParse(bsTag.getString("Name"));
+				if (blockId == null || blockLookup.getOptional(RegistryKey.of(RegistryKeys.BLOCK, blockId)).isEmpty()) {
+					return null;
+				}
+				BlockState blockState = NbtHelper.toBlockState(blockLookup, bsTag);
+				if (blockState != null && !blockState.isAir()) {
+					return blockState;
+				}
+			} catch (Throwable ignored) {}
+			return null;
+		}
+		if (blockTag.contains("state", NbtElement.INT_TYPE)) {
+			try {
+				BlockState blockState = Block.getStateFromRawId(blockTag.getInt("state"));
+				if (blockState != null && !blockState.isAir()) {
+					return blockState;
+				}
+			} catch (Throwable ignored) {}
+		}
+		return null;
+	}
+
+	/**
 	 * Deserializes custom blueprints from disk NBT.
 	 *
 	 * @param nbt        Root NBT compound.
@@ -53,6 +125,7 @@ public class CustomBlueprintPersistentState extends PersistentState {
 			return state;
 		}
 
+		RegistryEntryLookup<Block> blockLookup = resolveBlockLookup(registries);
 		NbtList blueprintListNbt = dataCompound.getList("CustomBlueprints", NbtElement.COMPOUND_TYPE);
 		for (int i = 0; i < blueprintListNbt.size(); i++) {
 			NbtCompound bpNbt = blueprintListNbt.getCompound(i);
@@ -75,14 +148,11 @@ public class CustomBlueprintPersistentState extends PersistentState {
 						int x = bNbt.getInt("x");
 						int y = bNbt.getInt("y");
 						int z = bNbt.getInt("z");
-						int rawStateId = bNbt.getInt("state");
 
-						try {
-							BlockState blockState = Block.getStateFromRawId(rawStateId);
-							if (blockState != null && !blockState.isAir()) {
-								builder.addBlock(x, y, z, blockState);
-							}
-						} catch (Throwable ignored) {}
+						BlockState blockState = deserializeBlockState(bNbt, blockLookup);
+						if (blockState != null && !blockState.isAir()) {
+							builder.addBlock(x, y, z, blockState);
+						}
 					}
 				}
 
@@ -98,6 +168,8 @@ public class CustomBlueprintPersistentState extends PersistentState {
 
 	/**
 	 * Serializes all active custom blueprints into NBT for world saving.
+	 * Uses mod-safe registry-name {@link NbtHelper#fromBlockState(BlockState)} encoding
+	 * so adding or removing mods never shifts or corrupts saved blueprints.
 	 *
 	 * @param nbt        The target compound to populate.
 	 * @param registries Dynamic registry wrapper lookup.
@@ -115,11 +187,14 @@ public class CustomBlueprintPersistentState extends PersistentState {
 
 			NbtList blockListNbt = new NbtList();
 			for (BlueprintBlock block : blueprint.getBlocks()) {
+				if (block.state() == null || block.state().isAir()) {
+					continue;
+				}
 				NbtCompound bNbt = new NbtCompound();
 				bNbt.putInt("x", block.offset().getX());
 				bNbt.putInt("y", block.offset().getY());
 				bNbt.putInt("z", block.offset().getZ());
-				bNbt.putInt("state", Block.getRawIdFromState(block.state()));
+				bNbt.put("blockState", serializeBlockState(block.state()));
 				blockListNbt.add(bNbt);
 			}
 

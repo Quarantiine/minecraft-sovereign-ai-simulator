@@ -275,20 +275,25 @@ public class MinionScreenHandler extends ScreenHandler {
 			|| stack.getItem() instanceof MiningToolItem
 			|| stack.getItem() instanceof RangedWeaponItem
 			|| stack.getItem() instanceof TridentItem
-			|| stack.getItem() instanceof MaceItem;
+			|| stack.getItem() instanceof MaceItem
+			|| com.example.entity.custom.ModEquipmentCompat.isMiningTool(stack)
+			|| com.example.entity.custom.ModEquipmentCompat.isModdedMeleeWeapon(stack)
+			|| com.example.entity.custom.ModEquipmentCompat.isModdedRangedWeapon(stack);
 	}
 
 	/**
 	 * Determines if the given stack is a defensive offhand item eligible for the offhand slot.
 	 *
 	 * @param stack The item stack to check.
-	 * @return True if the item is a shield or totem of undying.
+	 * @return True if the item is a shield (vanilla or modded) or totem of undying.
 	 */
 	public static boolean isShieldOrTotem(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) {
 			return false;
 		}
-		return stack.getItem() instanceof ShieldItem || stack.isOf(Items.TOTEM_OF_UNDYING);
+		return stack.getItem() instanceof ShieldItem
+			|| stack.isOf(Items.TOTEM_OF_UNDYING)
+			|| com.example.entity.custom.ModEquipmentCompat.isModdedShield(stack);
 	}
 
 	/**

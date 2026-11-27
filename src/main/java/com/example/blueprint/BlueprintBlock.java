@@ -79,6 +79,16 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 			if (this.state.isOf(net.minecraft.block.Blocks.LAVA)) {
 				return net.minecraft.item.Items.LAVA_BUCKET;
 			}
+			// Modded liquid fluid blocks (excluding waterlogged solid blocks): resolve via Fluid.getBucketItem()
+			if (this.state.isLiquid()) {
+				net.minecraft.fluid.FluidState fluidState = this.state.getFluidState();
+				if (fluidState != null && !fluidState.isEmpty()) {
+					Item fluidBucket = fluidState.getFluid().getBucketItem();
+					if (fluidBucket != null && fluidBucket != net.minecraft.item.Items.AIR) {
+						return fluidBucket;
+					}
+				}
+			}
 			if (this.state.isOf(net.minecraft.block.Blocks.SKELETON_WALL_SKULL)) {
 				return net.minecraft.item.Items.SKELETON_SKULL;
 			}
@@ -426,11 +436,21 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 			return false;
 		}
 
+		// Exclude indestructible modded and vanilla blocks (negative hardness, e.g. dungeon/progression barriers)
+		try {
+			if (block.getHardness() < 0.0F) {
+				return false;
+			}
+		} catch (Throwable ignored) {}
+
 		try {
 			net.minecraft.util.Identifier id = net.minecraft.registry.Registries.BLOCK.getId(block);
 			if (id != null) {
 				String path = id.getPath();
-				if (path.contains("command_block") || path.contains("structure_") || path.contains("jigsaw") || path.equals("light")) {
+				boolean isVanilla = "minecraft".equals(id.getNamespace());
+				if (path.contains("command_block")
+						|| path.contains("jigsaw")
+						|| (isVanilla && (path.contains("structure_") || path.equals("light")))) {
 					return false;
 				}
 			}

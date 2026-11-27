@@ -70,6 +70,12 @@ public class ExampleMod implements ModInitializer {
 			com.example.blueprint.CustomBlueprintManager.getInstance().onServerStopping();
 			com.example.targeting.MinionTargetFilterManager.getInstance().onServerStopping();
 			com.example.barrier.BarrierManager.getInstance().onServerStopping();
+			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
+		});
+
+		// Invalidate cached RecipeManager index whenever datapacks/recipes are reloaded (/reload)
+		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) -> {
+			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
 		});
 
 		// Register player connect event to sync saved patrol routes and custom blueprints immediately on world join

@@ -4,6 +4,32 @@ All notable changes to **Sovereign Simulator: Arcane Strategy & Engineering** wi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### 🧩 Modpack Compatibility Pack (Cross-Mod Support)
+
+#### Added
+- **Mod-Safe Registry-ID Blueprint Persistence & Modded Blocks/Fluids (`CustomBlueprintPersistentState`, `BlueprintBlock`)**:
+  - Replaced fragile raw numeric blockstate IDs (`Block.getRawIdFromState`) in world-saved custom blueprints with standard registry-name `NbtHelper.fromBlockState` / `NbtHelper.toBlockState` serialization (`"blockState"` compound with `Name` + `Properties`).
+  - Added automatic backwards-compatible fallback for legacy `"state"` int saves so existing worlds migrate seamlessly.
+  - Added registry membership checks so uninstalled modded blocks are cleanly skipped instead of scrambling into unrelated blocks or crashing.
+  - Filtered out modded indestructible blocks (`block.getHardness() < 0.0F`), scoped vanilla `structure_*`/`light` path exclusions to `"minecraft"`, and added modded liquid fluid resolution via `Fluid.getBucketItem()`.
+- **Fabric Transfer API Modded Storage Support (`ModStorageCompat`, `MinionHarvestingHelper`, `MinionBuildGoal`)**:
+  - Added `ItemStorage.SIDED` integration (unsided + 6-face fallback) so minions can count, withdraw from, and deposit into modded storage blocks (Storage Drawers, Sophisticated Storage, AE2/Tom's Simple Storage, etc.) that do not implement vanilla `Inventory`.
+  - Added aborted-transaction insertion simulation (`canAcceptStack` / `canAcceptAnyStack`) so locked/filtered drawers are never selected for incompatible items, and clamped extraction counts to `targetItem.getMaxCount()` so unstackable/16-stack items are never overstacked.
+  - Wired into Blueprint Resource Estimator item counting, builder block/ingredient/bucket/chest scavenging, excess deposit, mining offload, and inventory hygiene.
+- **Dynamic `RecipeManager` Modded Auto-Crafting (`ModRecipeCraftHelper`, `MinionHarvestingHelper`, `MinionLogisticsHelper`, `MinionBuildGoal`, `ExampleMod`)**:
+  - Added an $O(1)$ output-indexed `RecipeIndex` cache per `RecipeManager` (auto-invalidated on `END_DATA_PACK_RELOAD` and `SERVER_STOPPING`) to eliminate linear recipe scans in large modpacks.
+  - Added a dynamic crafting fallback querying `ServerWorld.getRecipeManager()` across `CRAFTING`, `STONECUTTING`, and `SMELTING` recipes, supporting up to 2-step recipe chaining with cycle detection, atomic ingredient simulation, recipe remainder preservation, and protection against consuming damaged/enchanted gear.
+  - Added world-aware `MinionHarvestingHelper.getCraftingIngredients(ServerWorld, Item)` so builders and peer-to-peer logistics can scavenge modded crafting ingredients from nearby containers.
+  - Preserved target item mod namespaces (instead of hardcoding `"minecraft"`) in concrete powder and waxed-block crafting pipelines.
+- **Tag- & Component-Based Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `MinionEntity`, `MinionScreenHandler`, `MinionHarvestingHelper`, `CommandScepterItem`)**:
+  - Added Minecraft 1.21 component and tag classification (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS` / `GENERIC_ATTACK_DAMAGE`, `UseAction.BLOCK`, `Equipment.fromStack`, vanilla `ItemTags`, and Fabric conventional `c:` tags) for modded melee weapons, ranged weapons, shields, armor, drills, paxels, and hammers.
+  - Wired into minion role auto-equip, combat audio, Minion GUI equipment slots, builder tool selection/durability, and inventory protection against creative discard and mining/hygiene offload.
+  - Blocked `RECRUIT` mode from enthralling vanilla bosses (`EnderDragonEntity`, `WitherEntity`, `WardenEntity`, `ElderGuardianEntity`) and modded bosses tagged `#c:bosses`.
+- **Automated Tests (`ModpackCompatibilityTest`)**:
+  - Added unit and contract tests covering all four modpack compatibility pillars and all 6 edge-case safeguards (815 total passing tests).
+
 ## [1.2.3] - 2026-10-23
 
 ### 🛠️ Builder Minion Survival Never-Stall Upgrade, Standby Default Mode, Quarry Flight & Supply Chains

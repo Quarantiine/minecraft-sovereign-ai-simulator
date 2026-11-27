@@ -2727,7 +2727,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			boolean isWarrior = this.matchesRole(MinionRole.WARRIOR);
 
 			if (!weapon.isEmpty()) {
-				if (weapon.getItem() instanceof SwordItem || weapon.getItem() instanceof AxeItem || weapon.getItem() instanceof MaceItem) {
+				if (weapon.getItem() instanceof SwordItem || weapon.getItem() instanceof AxeItem || weapon.getItem() instanceof MaceItem || isMeleeWeapon(weapon)) {
 					this.playSound(SoundEvents.ENTITY_PLAYER_ATTACK_STRONG, 1.0F, 1.0F);
 				} else {
 					this.playSound(SoundEvents.ENTITY_PLAYER_ATTACK_WEAK, 1.0F, 1.0F);
@@ -3048,11 +3048,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			|| stack.getItem() instanceof BowItem
 			|| stack.getItem() instanceof CrossbowItem
 			|| stack.getItem() instanceof RangedWeaponItem
-			|| isThrownWeapon(stack);
+			|| isThrownWeapon(stack)
+			|| ModEquipmentCompat.isModdedRangedWeapon(stack);
 	}
 
 	/**
-	 * Determines whether the given item is a frontline melee weapon (sword, axe, mace, or trident).
+	 * Determines whether the given item is a frontline melee weapon (sword, axe, mace, trident, or modded melee weapon).
 	 */
 	public static boolean isMeleeWeapon(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) return false;
@@ -3060,15 +3061,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			|| stack.getItem() instanceof AxeItem
 			|| stack.getItem() instanceof MaceItem
 			|| stack.getItem() instanceof TridentItem
-			|| stack.isOf(Items.TRIDENT);
+			|| stack.isOf(Items.TRIDENT)
+			|| ModEquipmentCompat.isModdedMeleeWeapon(stack);
 	}
 
 	/**
-	 * Determines whether the given item is a shield.
+	 * Determines whether the given item is a shield (vanilla or modded).
 	 */
 	public static boolean isShield(ItemStack stack) {
 		if (stack == null || stack.isEmpty()) return false;
-		return stack.getItem() instanceof ShieldItem;
+		return stack.getItem() instanceof ShieldItem || ModEquipmentCompat.isModdedShield(stack);
 	}
 
 	/**
@@ -3084,8 +3086,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		return switch (role) {
 			case WARRIOR -> isMeleeWeapon(stack) || isRangedWeapon(stack) || isThrownWeapon(stack);
 			case SENTINEL -> isMeleeWeapon(stack);
-			case BUILDER -> stack.getItem() instanceof MiningToolItem || isMeleeWeapon(stack);
-			case AUTO -> isMeleeWeapon(stack) || isRangedWeapon(stack) || stack.getItem() instanceof MiningToolItem;
+			case BUILDER -> stack.getItem() instanceof MiningToolItem || ModEquipmentCompat.isMiningTool(stack) || isMeleeWeapon(stack);
+			case AUTO -> isMeleeWeapon(stack) || isRangedWeapon(stack) || stack.getItem() instanceof MiningToolItem || ModEquipmentCompat.isMiningTool(stack);
 		};
 	}
 

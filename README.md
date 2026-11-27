@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-801%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-815%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -178,6 +178,11 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - Resolves multi-tier non-block to block crafting pipelines (Sugar Cane $\to$ Paper $\to$ Books $\to$ Bookshelves $\to$ Lecterns; Sand/Gravel $\to$ Concrete; Mud $\to$ Mud Bricks; Redstone mechanisms; Waxing & Candles) and autonomous wild flora foraging.
   - Non-blocking task queueing with deficiency cooldowns ensures builders continue working on available blocks when materials are missing, while proactive backpack hygiene prevents inventory clogging.
   - Automatic creative-only block purges and harmonious palette substitutions keep construction moving forward in any survival biome.
+- **Modpack Compatibility Pack (Cross-Mod Support)**:
+  - **Mod-Safe Blueprint Persistence**: Saved custom blueprints encode blocks by registry identifier and state properties (`NbtHelper.fromBlockState` / `toBlockState`) with automatic legacy numeric-ID migration and graceful skipping of uninstalled modded blocks, preventing modpack updates from scrambling saved structures. Also rejects modded indestructible blocks (`hardness < 0`), scopes vanilla technical block name filters (`structure_*`/`light`) to `"minecraft"`, and resolves modded liquid fluids via `Fluid.getBucketItem()`.
+  - **Fabric Transfer API Storage (`ModStorageCompat`)**: Minions count, withdraw, and deposit items across modded storage blocks implementing `ItemStorage.SIDED` (e.g., Storage Drawers, Sophisticated Storage, AE2/Tom's Simple Storage) alongside vanilla chests and barrels, using simulated-insert transactions to respect locked/filtered drawers and clamping extractions to each item's max stack size.
+  - **Dynamic `RecipeManager` Auto-Crafting (`ModRecipeCraftHelper`)**: Builders fall back to an $O(1)$ output-indexed `RecipeManager` cache (auto-invalidated on `/reload` and server stop) across `CRAFTING`, `STONECUTTING`, and `SMELTING` with 2-step chaining, cycle protection, recipe remainder preservation, and enchanted/damaged gear protection to craft modded blocks and scavenge modded ingredients from containers.
+  - **Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `CommandScepterItem`)**: Recognizes custom modded weapons, drills, paxels, shields, and wearable armor via Minecraft 1.21 data components (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS`), `UseAction.BLOCK`, `Equipment`, vanilla `ItemTags`, and Fabric conventional `c:` tags while protecting modded gear from creative discard or mining offload, and blocking recruitment of vanilla bosses and `#c:bosses` modded bosses in `RECRUIT` mode.
 
 ---
 
@@ -314,7 +319,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 # Launch a standalone dedicated server for network/multiplayer debugging
 ./gradlew runServer
 
-# Run the complete automated test suite (738 tests)
+# Run the complete automated test suite (815 tests)
 ./gradlew test
 
 # Compile and package the production mod JAR (outputs to build/libs/)
@@ -366,6 +371,7 @@ We maintain an extensive automated unit and invariant test suite located in `src
 - **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `GuiBlurRemovalTest`
 - **Ordnance & Physics**: `FrostGrenadeTest`
 - **Recipes & Multi-Version Compatibility**: `ModRecipeJsonValidationTest`, `CommandScepterTooltipAndComponentsTest`, `FabricVersionPredicateTest`
+- **Modpack & Cross-Mod Compatibility**: `ModpackCompatibilityTest` (registry-safe blueprints, Fabric Transfer API storage, `RecipeManager` auto-crafting, modded gear/tools)
 
 Always verify that the entire suite passes cleanly before submitting contributions:
 

@@ -29,12 +29,20 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.DoorBlock;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.registry.tag.FluidTags;
+import net.minecraft.registry.tag.TagKey;
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.EntityType;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.InventoryOwner;
 import net.minecraft.entity.LivingEntity;
+import net.minecraft.entity.boss.WitherEntity;
+import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.mob.ElderGuardianEntity;
 import net.minecraft.entity.mob.MobEntity;
+import net.minecraft.entity.mob.WardenEntity;
+import net.minecraft.util.Identifier;
 import net.minecraft.entity.passive.IronGolemEntity;
 import net.minecraft.entity.passive.MerchantEntity;
 import net.minecraft.entity.player.PlayerEntity;
@@ -2111,12 +2119,16 @@ public class CommandScepterItem extends Item {
 				}
 
 				if (mode == CommandMode.RECRUIT) {
-					if (targetEntity instanceof MobEntity mob && !(targetEntity instanceof MinionEntity) && !(targetEntity instanceof PlayerEntity) && targetEntity.isAlive()) {
+					if (isRecruitableMob(targetEntity)) {
 						if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-							transfigureEntityToMinion(serverWorld, player, mob);
+							transfigureEntityToMinion(serverWorld, player, (MobEntity) targetEntity);
 						}
 					} else if (!world.isClient()) {
-						player.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+						if (isBossEntity(targetEntity)) {
+							player.sendMessage(Text.literal("§c✦ Boss entities are too powerful to enthrall!§r"), true);
+						} else {
+							player.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+						}
 					}
 				} else if (targetEntity.isAlive() && !(targetEntity instanceof MinionEntity minion && minion.isOwner(player)) && !(targetEntity instanceof PlayerEntity)) {
 					executeHostileEntityPing(player, world, targetEntity, targetSquad);
@@ -2669,14 +2681,18 @@ public class CommandScepterItem extends Item {
 			}
 
 			if (mode == CommandMode.RECRUIT) {
-				if (targetEntity instanceof MobEntity mob && !(targetEntity instanceof MinionEntity) && !(targetEntity instanceof PlayerEntity) && targetEntity.isAlive()) {
+				if (isRecruitableMob(targetEntity)) {
 					if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-						transfigureEntityToMinion(serverWorld, player, mob);
+						transfigureEntityToMinion(serverWorld, player, (MobEntity) targetEntity);
 					}
 					return ActionResult.success(world.isClient());
 				} else {
 					if (!world.isClient()) {
-						player.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+						if (isBossEntity(targetEntity)) {
+							player.sendMessage(Text.literal("§c✦ Boss entities are too powerful to enthrall!§r"), true);
+						} else {
+							player.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+						}
 					}
 					return ActionResult.FAIL;
 				}
@@ -3041,18 +3057,21 @@ public class CommandScepterItem extends Item {
 			return ActionResult.success(world.isClient());
 		}
 
-		// RECRUIT Mode: Enthrall living mob into MinionEntity
+		// RECRUIT Mode: Enthrall living non-boss mob into MinionEntity
 		if (mode == CommandMode.RECRUIT) {
-			// Validate target: must be a living vanilla mob, not a minion, not a player
-			if (!(entity instanceof MobEntity mob) || (entity instanceof MinionEntity) || (entity instanceof PlayerEntity) || !entity.isAlive()) {
+			if (!isRecruitableMob(entity)) {
 				if (!world.isClient()) {
-					user.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+					if (isBossEntity(entity)) {
+						user.sendMessage(Text.literal("§c✦ Boss entities are too powerful to enthrall!§r"), true);
+					} else {
+						user.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
+					}
 				}
 				return ActionResult.FAIL;
 			}
 
 			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-				transfigureEntityToMinion(serverWorld, user, mob);
+				transfigureEntityToMinion(serverWorld, user, (MobEntity) entity);
 			}
 
 			return ActionResult.success(world.isClient());
@@ -3072,17 +3091,59 @@ public class CommandScepterItem extends Item {
 	// ENTHRALLMENT TRANSFIGURATION LIFECYCLE
 	// -----------------------------------------------------------------------------------------
 
+	/** Conventional Fabric entity type tag identifying vanilla and modded bosses ({@code #c:bosses}). */
+	public static final TagKey<EntityType<?>> C_BOSSES = TagKey.of(RegistryKeys.ENTITY_TYPE, Identifier.of("c", "bosses"));
+
 	/**
-	 * Transfigures an arbitrary living mob into an obedient {@link MinionEntity} thrall.
+	 * Returns true if the entity is a vanilla boss or a modded boss tagged in {@code #c:bosses}.
+	 */
+	public static boolean isBossEntity(Entity entity) {
+		if (entity == null) {
+			return false;
+		}
+		if (entity instanceof EnderDragonEntity
+			|| entity instanceof WitherEntity
+			|| entity instanceof WardenEntity
+			|| entity instanceof ElderGuardianEntity) {
+			return true;
+		}
+		try {
+			EntityType<?> type = entity.getType();
+			return type != null && type.isIn(C_BOSSES);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	/**
+	 * Validates whether an entity can be recruited into a minion thrall in {@link CommandMode#RECRUIT}.
+	 * Excludes players, existing minions, dead entities, vanilla bosses, and modded bosses ({@code #c:bosses}).
+	 */
+	public static boolean isRecruitableMob(Entity entity) {
+		return entity instanceof MobEntity
+			&& !(entity instanceof MinionEntity)
+			&& !(entity instanceof PlayerEntity)
+			&& entity.isAlive()
+			&& !isBossEntity(entity);
+	}
+
+	/**
+	 * Transfigures an arbitrary living non-boss mob into an obedient {@link MinionEntity} thrall.
 	 * Copies spatial coordinates, orientation, custom name, and equipment across all 6 slots.
 	 * Discards original entity, binds owner, and emits conversion VFX/SFX.
 	 *
 	 * @param world  The server world.
 	 * @param owner  The player claiming the thrall.
 	 * @param target The original mob being transfigured.
-	 * @return The newly spawned MinionEntity, or null if instantiation failed.
+	 * @return The newly spawned MinionEntity, or null if instantiation failed or target is a boss.
 	 */
 	public static MinionEntity transfigureEntityToMinion(ServerWorld world, PlayerEntity owner, MobEntity target) {
+		if (target == null || isBossEntity(target)) {
+			if (owner != null && target != null) {
+				owner.sendMessage(Text.literal("§c✦ Boss entities are too powerful to enthrall!§r"), true);
+			}
+			return null;
+		}
 		MinionEntity minion = ModEntities.MINION.create(world);
 		if (minion == null) {
 			return null;

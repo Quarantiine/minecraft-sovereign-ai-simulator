@@ -25,3 +25,4 @@ bin/
 notes.md
 *.log
 .DS_Store
+.playwright-mcp/

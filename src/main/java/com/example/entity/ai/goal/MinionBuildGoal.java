@@ -1198,68 +1198,101 @@ public class MinionBuildGoal extends Goal {
 			net.minecraft.world.chunk.WorldChunk chunk = world.getWorldChunk(new BlockPos(cx << 4, minionPos.getY(), cz << 4));
 			if (chunk == null) continue;
 			for (BlockEntity be : chunk.getBlockEntities().values()) {
+				BlockPos pos = be.getPos();
+				if (!isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
+					continue;
+				}
 				if (be instanceof Inventory containerInv) {
-					BlockPos pos = be.getPos();
-					if (isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
-						int slot = findItemSlot(containerInv, requiredItem);
-						if (slot != -1) {
-							ItemStack stackInSlot = containerInv.getStack(slot);
-							int totalCount = stackInSlot.getCount();
-							// 1 block used directly for this placement
-							containerInv.removeStack(slot, 1);
-							be.markDirty();
+					int slot = findItemSlot(containerInv, requiredItem);
+					if (slot != -1) {
+						ItemStack stackInSlot = containerInv.getStack(slot);
+						int totalCount = stackInSlot.getCount();
+						// 1 block used directly for this placement
+						containerInv.removeStack(slot, 1);
+						be.markDirty();
 
-							// Batch restock up to 15 additional blocks into minion backpack if space permits
-							if (totalCount > 1) {
-								SimpleInventory minionInv = this.minion.getInventory();
-								int room = getAvailableInventoryRoom(minionInv, requiredItem);
-								int toRestock = Math.min(room, Math.min(15, totalCount - 1));
-								if (toRestock > 0) {
-									ItemStack restockStack = containerInv.removeStack(slot, toRestock);
-									be.markDirty();
-									minionInv.addStack(restockStack);
-									minionInv.markDirty();
-								}
+						// Batch restock up to 15 additional blocks into minion backpack if space permits
+						if (totalCount > 1) {
+							SimpleInventory minionInv = this.minion.getInventory();
+							int room = getAvailableInventoryRoom(minionInv, requiredItem);
+							int toRestock = Math.min(room, Math.min(15, totalCount - 1));
+							if (toRestock > 0) {
+								ItemStack restockStack = containerInv.removeStack(slot, toRestock);
+								be.markDirty();
+								minionInv.addStack(restockStack);
+								minionInv.markDirty();
 							}
-
-							// Arcane scavenging particle trail and chest creak sound
-							world.spawnParticles(
-								ParticleTypes.CLOUD,
-								pos.getX() + 0.5,
-								pos.getY() + 0.8,
-								pos.getZ() + 0.5,
-								4,
-								0.1,
-								0.1,
-								0.1,
-								0.02
-							);
-							world.playSound(
-								null,
-								pos,
-								SoundEvents.BLOCK_CHEST_OPEN,
-								SoundCategory.BLOCKS,
-								0.4F,
-								1.3F
-							);
-							return true;
 						}
 
-						// If requiredItem is WATER_BUCKET and minion has no empty bucket, check for empty BUCKET in container
-						if (requiredItem == Items.WATER_BUCKET && !com.example.entity.ai.logistics.MinionHarvestingHelper.hasItemInInventory(this.minion, Items.BUCKET)) {
-							int bucketSlot = findItemSlot(containerInv, Items.BUCKET);
-							if (bucketSlot != -1) {
-								ItemStack bStack = containerInv.removeStack(bucketSlot, 1);
-								be.markDirty();
-								this.minion.getInventory().addStack(bStack);
-								this.minion.getInventory().markDirty();
-								// Immediately scoop water from outside barrier waypoints or springs
-								if (com.example.entity.ai.logistics.MinionHarvestingHelper.gatherWaterBucket(this.minion, world, this.currentSession)) {
-									int waterSlot = findItemSlot(this.minion.getInventory(), Items.WATER_BUCKET);
-									if (waterSlot != -1) {
-										consumeResourceFromInventory(this.minion.getInventory(), waterSlot, Items.WATER_BUCKET);
-										return true;
-									}
+						// Arcane scavenging particle trail and chest creak sound
+						world.spawnParticles(
+							ParticleTypes.CLOUD,
+							pos.getX() + 0.5,
+							pos.getY() + 0.8,
+							pos.getZ() + 0.5,
+							4,
+							0.1,
+							0.1,
+							0.1,
+							0.02
+						);
+						world.playSound(
+							null,
+							pos,
+							SoundEvents.BLOCK_CHEST_OPEN,
+							SoundCategory.BLOCKS,
+							0.4F,
+							1.3F
+						);
+						return true;
+					}
+
+					// If requiredItem is WATER_BUCKET and minion has no empty bucket, check for empty BUCKET in container
+					if (requiredItem == Items.WATER_BUCKET && !com.example.entity.ai.logistics.MinionHarvestingHelper.hasItemInInventory(this.minion, Items.BUCKET)) {
+						int bucketSlot = findItemSlot(containerInv, Items.BUCKET);
+						if (bucketSlot != -1) {
+							ItemStack bStack = containerInv.removeStack(bucketSlot, 1);
+							be.markDirty();
+							this.minion.getInventory().addStack(bStack);
+							this.minion.getInventory().markDirty();
+							// Immediately scoop water from outside barrier waypoints or springs
+							if (com.example.entity.ai.logistics.MinionHarvestingHelper.gatherWaterBucket(this.minion, world, this.currentSession)) {
+								int waterSlot = findItemSlot(this.minion.getInventory(), Items.WATER_BUCKET);
+								if (waterSlot != -1) {
+									consumeResourceFromInventory(this.minion.getInventory(), waterSlot, Items.WATER_BUCKET);
+									return true;
+								}
+							}
+						}
+					}
+				} else if (com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+					// Modded Fabric Transfer API storage (Storage Drawers, Sophisticated Storage, AE2, etc.)
+					SimpleInventory minionInv = this.minion.getInventory();
+					int room = getAvailableInventoryRoom(minionInv, requiredItem);
+					int requestAmount = 1 + Math.min(room, 15);
+					ItemStack extracted = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, requiredItem, requestAmount);
+					if (!extracted.isEmpty()) {
+						// 1 block used directly for this placement; remainder restocks backpack
+						extracted.decrement(1);
+						if (!extracted.isEmpty()) {
+							minionInv.addStack(extracted);
+							minionInv.markDirty();
+						}
+						world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5, pos.getY() + 0.8, pos.getZ() + 0.5, 4, 0.1, 0.1, 0.1, 0.02);
+						world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.4F, 1.3F);
+						return true;
+					}
+
+					if (requiredItem == Items.WATER_BUCKET && !com.example.entity.ai.logistics.MinionHarvestingHelper.hasItemInInventory(this.minion, Items.BUCKET)) {
+						ItemStack bStack = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
+						if (!bStack.isEmpty()) {
+							minionInv.addStack(bStack);
+							minionInv.markDirty();
+							if (com.example.entity.ai.logistics.MinionHarvestingHelper.gatherWaterBucket(this.minion, world, this.currentSession)) {
+								int waterSlot = findItemSlot(this.minion.getInventory(), Items.WATER_BUCKET);
+								if (waterSlot != -1) {
+									consumeResourceFromInventory(this.minion.getInventory(), waterSlot, Items.WATER_BUCKET);
+									return true;
 								}
 							}
 						}
@@ -1268,8 +1301,8 @@ public class MinionBuildGoal extends Goal {
 			}
 		}
 
-		// Fallback: Scavenge base crafting ingredients from nearby containers and craft into requiredItem
-		List<Item> ingredients = com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(requiredItem);
+		// Fallback: Scavenge base crafting ingredients from nearby containers (vanilla + modded) and craft into requiredItem
+		List<Item> ingredients = com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
 		if (!ingredients.isEmpty()) {
 			for (Item ing : ingredients) {
 				for (long coord : chunkCoords) {
@@ -1279,48 +1312,54 @@ public class MinionBuildGoal extends Goal {
 					net.minecraft.world.chunk.WorldChunk chunk = world.getWorldChunk(new BlockPos(cx << 4, minionPos.getY(), cz << 4));
 					if (chunk == null) continue;
 					for (BlockEntity be : chunk.getBlockEntities().values()) {
+						BlockPos pos = be.getPos();
+						if (!isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
+							continue;
+						}
+						ItemStack withdrawn = ItemStack.EMPTY;
 						if (be instanceof Inventory containerInv) {
-							BlockPos pos = be.getPos();
-							if (isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
-								int ingSlot = findItemSlot(containerInv, ing);
-								if (ingSlot != -1) {
-									ItemStack stack = containerInv.getStack(ingSlot);
-									int withdrawCount = Math.min(6, stack.getCount());
-									ItemStack withdrawn = containerInv.removeStack(ingSlot, withdrawCount);
-									be.markDirty();
+							int ingSlot = findItemSlot(containerInv, ing);
+							if (ingSlot != -1) {
+								ItemStack stack = containerInv.getStack(ingSlot);
+								int withdrawCount = Math.min(6, stack.getCount());
+								withdrawn = containerInv.removeStack(ingSlot, withdrawCount);
+								be.markDirty();
+							}
+						} else if (com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+							withdrawn = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, ing, 6);
+						}
 
-									this.minion.getInventory().addStack(withdrawn);
+						if (!withdrawn.isEmpty()) {
+							this.minion.getInventory().addStack(withdrawn);
+							this.minion.getInventory().markDirty();
+
+							// Attempt craft with acquired ingredients
+							if (com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, world, requiredItem, this.currentSession)) {
+								int slot = findItemSlot(this.minion.getInventory(), requiredItem);
+								if (slot != -1) {
+									this.minion.getInventory().removeStack(slot, 1);
 									this.minion.getInventory().markDirty();
 
-									// Attempt craft with acquired ingredients
-									if (com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, world, requiredItem, this.currentSession)) {
-										int slot = findItemSlot(this.minion.getInventory(), requiredItem);
-										if (slot != -1) {
-											this.minion.getInventory().removeStack(slot, 1);
-											this.minion.getInventory().markDirty();
-
-											world.spawnParticles(
-												ParticleTypes.CLOUD,
-												pos.getX() + 0.5,
-												pos.getY() + 0.8,
-												pos.getZ() + 0.5,
-												4,
-												0.1,
-												0.1,
-												0.1,
-												0.02
-											);
-											world.playSound(
-												null,
-												pos,
-												SoundEvents.BLOCK_CHEST_OPEN,
-												SoundCategory.BLOCKS,
-												0.4F,
-												1.3F
-											);
-											return true;
-										}
-									}
+									world.spawnParticles(
+										ParticleTypes.CLOUD,
+										pos.getX() + 0.5,
+										pos.getY() + 0.8,
+										pos.getZ() + 0.5,
+										4,
+										0.1,
+										0.1,
+										0.1,
+										0.02
+									);
+									world.playSound(
+										null,
+										pos,
+										SoundEvents.BLOCK_CHEST_OPEN,
+										SoundCategory.BLOCKS,
+										0.4F,
+										1.3F
+									);
+									return true;
 								}
 							}
 						}
@@ -2397,21 +2436,26 @@ public class MinionBuildGoal extends Goal {
 		BlockPos center = this.minion.getBlockPos();
 		int verticalRadius = 8;
 		for (BlockPos pos : BlockPos.iterateOutwards(center, radius, verticalRadius, radius)) {
-			BlockState state = world.getBlockState(pos);
-			if (state.isOf(Blocks.CHEST) || state.isOf(Blocks.BARREL) || state.isOf(Blocks.TRAPPED_CHEST)) {
-				BlockEntity be = world.getBlockEntity(pos);
-				if (be instanceof Inventory containerInv) {
-					for (int i = 0; i < containerInv.size(); i++) {
-						ItemStack stack = containerInv.getStack(i);
-						if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {
-							containerInv.removeStack(i, 1);
-							containerInv.markDirty();
-							com.example.entity.ai.logistics.MinionHarvestingHelper.giveOrDropItem(this.minion, new ItemStack(Items.BUCKET, 1));
-							world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
-							world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
-							return true;
-						}
+			BlockEntity be = world.getBlockEntity(pos);
+			if (be instanceof Inventory containerInv) {
+				for (int i = 0; i < containerInv.size(); i++) {
+					ItemStack stack = containerInv.getStack(i);
+					if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {
+						containerInv.removeStack(i, 1);
+						containerInv.markDirty();
+						com.example.entity.ai.logistics.MinionHarvestingHelper.giveOrDropItem(this.minion, new ItemStack(Items.BUCKET, 1));
+						world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
+						world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
+						return true;
 					}
+				}
+			} else if (be != null && com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+				ItemStack bucket = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
+				if (!bucket.isEmpty()) {
+					com.example.entity.ai.logistics.MinionHarvestingHelper.giveOrDropItem(this.minion, bucket);
+					world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
+					world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
+					return true;
 				}
 			}
 		}
