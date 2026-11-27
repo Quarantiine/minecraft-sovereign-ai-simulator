@@ -1,0 +1,494 @@
+package com.example.client.gui;
+
+import com.example.blueprint.BlueprintBlock;
+import com.example.blueprint.StructureBlueprint;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.render.RenderLayer;
+import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.registry.Registries;
+import net.minecraft.text.OrderedText;
+import net.minecraft.text.Text;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.MathHelper;
+import org.joml.Matrix4f;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Standalone reusable 3D isometric voxel preview viewport for Sovereign GUIs (used by MarketplaceScreen).
+ * Supports 6-directional interior culling, floor cutaway slicing, left-drag rotation, right-drag pan,
+ * scroll zoom, cardinal compass overlay, and explicit {@link #clearMesh()} cleanup on screen close.
+ */
+public class Blueprint3DPreviewWidget {
+
+	private static final int[][] NORMALS = {
+		{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}
+	};
+
+	private StructureBlueprint blueprint;
+	private MeshCache meshCache;
+	private long[] sortBuffer = new long[2048];
+	private float[] projQuadX = new float[2048 * 4];
+	private float[] projQuadY = new float[2048 * 4];
+	private int[] projColor = new int[2048];
+
+	private float yaw = 0.785F;
+	private float pitch = 0.45F;
+	private float zoom = 1.0F;
+	private float panX = 0.0F;
+	private float panY = 0.0F;
+	private boolean autoSpin = true;
+	private boolean dragging = false;
+	private boolean panning = false;
+	private int sliceY = Integer.MAX_VALUE;
+	private String emptyMessage = "§8[ Select a blueprint to preview ]";
+
+	public void setBlueprint(StructureBlueprint bp, String emptyPlaceholder) {
+		this.blueprint = bp;
+		this.emptyMessage = emptyPlaceholder != null ? emptyPlaceholder : "§8[ No 3D Structure Data ]";
+		if (bp == null) {
+			this.meshCache = null;
+		} else if (this.meshCache == null || this.meshCache.blueprint != bp) {
+			this.meshCache = MeshCache.build(bp);
+			resetCamera();
+		}
+	}
+
+	public void setEmptyMessage(String msg) {
+		this.emptyMessage = msg != null ? msg : "§8[ Loading 3D Preview... ]";
+	}
+
+	public StructureBlueprint getBlueprint() {
+		return this.blueprint;
+	}
+
+	public void clearMesh() {
+		this.blueprint = null;
+		this.meshCache = null;
+	}
+
+	public void resetCamera() {
+		this.yaw = 0.785F;
+		this.pitch = 0.45F;
+		this.zoom = 1.0F;
+		this.panX = 0.0F;
+		this.panY = 0.0F;
+		this.sliceY = Integer.MAX_VALUE;
+	}
+
+	public boolean isAutoSpin() {
+		return this.autoSpin;
+	}
+
+	public void toggleAutoSpin() {
+		this.autoSpin = !this.autoSpin;
+	}
+
+	public void stepLayer(int delta) {
+		if (this.meshCache == null) return;
+		int minY = this.meshCache.minY;
+		int maxY = this.meshCache.maxY;
+		if (this.sliceY == Integer.MAX_VALUE || this.sliceY > maxY) {
+			this.sliceY = maxY;
+		}
+		this.sliceY = MathHelper.clamp(this.sliceY + delta, minY, maxY);
+		if (this.sliceY == maxY && delta > 0) {
+			this.sliceY = Integer.MAX_VALUE;
+		}
+	}
+
+	public void resetLayerSlice() {
+		this.sliceY = Integer.MAX_VALUE;
+	}
+
+	public String getSliceLabel() {
+		if (this.meshCache == null || this.sliceY == Integer.MAX_VALUE || this.sliceY >= this.meshCache.maxY) {
+			return "All";
+		}
+		int cur = Math.max(1, this.sliceY - this.meshCache.minY + 1);
+		int total = Math.max(1, this.meshCache.maxY - this.meshCache.minY + 1);
+		return "L" + cur + "/" + total;
+	}
+
+	public void tick() {
+		if (this.autoSpin && !this.dragging && !this.panning) {
+			this.yaw += 0.012F;
+			float twoPi = (float) (Math.PI * 2);
+			if (this.yaw > twoPi) {
+				this.yaw -= twoPi;
+			}
+		}
+	}
+
+	public boolean mouseClicked(double mouseX, double mouseY, int button, int vpX, int vpY, int vpW, int vpH) {
+		if (mouseX < vpX || mouseX > vpX + vpW || mouseY < vpY || mouseY > vpY + vpH) {
+			return false;
+		}
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
+			this.dragging = true;
+			this.autoSpin = false;
+			return true;
+		}
+		if (button == GLFW.GLFW_MOUSE_BUTTON_2) {
+			this.panning = true;
+			this.autoSpin = false;
+			return true;
+		}
+		if (button == GLFW.GLFW_MOUSE_BUTTON_3) {
+			resetCamera();
+			return true;
+		}
+		return false;
+	}
+
+	public boolean mouseDragged(double deltaX, double deltaY) {
+		if (this.dragging) {
+			this.yaw += (float) (deltaX * 0.02F);
+			float twoPi = (float) (Math.PI * 2);
+			if (this.yaw > twoPi) this.yaw -= twoPi;
+			else if (this.yaw < 0.0F) this.yaw += twoPi;
+			this.pitch = MathHelper.clamp(this.pitch + (float) (deltaY * 0.02F), -1.35F, 1.35F);
+			return true;
+		}
+		if (this.panning) {
+			this.panX += (float) deltaX;
+			this.panY += (float) deltaY;
+			return true;
+		}
+		return false;
+	}
+
+	public boolean mouseReleased(int button) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && this.dragging) {
+			this.dragging = false;
+			return true;
+		}
+		if (button == GLFW.GLFW_MOUSE_BUTTON_2 && this.panning) {
+			this.panning = false;
+			return true;
+		}
+		return false;
+	}
+
+	public boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount, int vpX, int vpY, int vpW, int vpH) {
+		if (mouseX >= vpX && mouseX <= vpX + vpW && mouseY >= vpY && mouseY <= vpY + vpH) {
+			this.zoom = MathHelper.clamp(this.zoom + (float) (verticalAmount * 0.18F), 0.25F, 8.0F);
+			return true;
+		}
+		return false;
+	}
+
+	public void render(DrawContext context, TextRenderer textRenderer, int vpX, int vpY, int vpW, int vpH) {
+		context.fill(vpX, vpY, vpX + vpW, vpY + vpH, 0xFF0A0F16);
+		context.drawBorder(vpX, vpY, vpW, vpH, 0xFF2A3D54);
+		context.drawTextWithShadow(textRenderer, Text.literal("§b3D Preview"), vpX + 6, vpY + 5, 0x55FFFF);
+
+		if (this.blueprint == null || this.blueprint.getBlocks().isEmpty() || this.meshCache == null || this.meshCache.faces.length == 0) {
+			int textBoxY = vpY + 22;
+			int textBoxH = Math.max(16, vpH - 26);
+			int maxTextW = Math.max(24, vpW - 16);
+			List<OrderedText> lines = textRenderer.wrapLines(Text.literal(this.emptyMessage), maxTextW);
+			int lineStep = textRenderer.fontHeight + 2;
+			int maxLines = Math.max(1, textBoxH / lineStep);
+			int drawCount = Math.min(lines.size(), maxLines);
+			int startTextY = textBoxY + Math.max(0, (textBoxH - drawCount * lineStep) / 2);
+
+			context.enableScissor(vpX + 2, vpY + 20, vpX + vpW - 2, vpY + vpH - 2);
+			for (int i = 0; i < drawCount; i++) {
+				OrderedText line = lines.get(i);
+				int lineX = vpX + (vpW - textRenderer.getWidth(line)) / 2;
+				context.drawTextWithShadow(textRenderer, line, lineX, startTextY + i * lineStep, 0x888888);
+			}
+			context.disableScissor();
+			return;
+		}
+
+		MeshCache mesh = this.meshCache;
+		int currentSlice = (this.sliceY == Integer.MAX_VALUE || this.sliceY > mesh.maxY)
+			? mesh.maxY : Math.max(mesh.minY, Math.min(mesh.maxY, this.sliceY));
+
+		double baseScale = Math.min((vpW - 28) / (mesh.maxDim * 1.5), (vpH - 28) / (mesh.maxDim * 1.4)) * this.zoom;
+		baseScale = Math.max(1.5, Math.min(64.0, baseScale));
+
+		double cosYaw = Math.cos(this.yaw);
+		double sinYaw = Math.sin(this.yaw);
+		double cosPitch = Math.cos(this.pitch);
+		double sinPitch = Math.sin(this.pitch);
+		double centerX = vpX + vpW / 2.0 + this.panX;
+		double centerY = vpY + vpH / 2.0 + this.panY;
+
+		final double sunX = 0.355;
+		final double sunY = 0.862;
+		final double sunZ = -0.355;
+
+		ensureBufferCapacity(mesh.faces.length);
+		int survivorCount = 0;
+
+		for (CachedFace face : mesh.faces) {
+			if (face.blockY > currentSlice) continue;
+			if (face.occludedUnlessSliced && face.blockY + 1 <= currentSlice) continue;
+
+			int[] norm = NORMALS[face.faceIndex];
+			int nx = norm[0], ny = norm[1], nz = norm[2];
+			double rnz1 = nx * sinYaw + nz * cosYaw;
+			double rnz2 = ny * sinPitch + rnz1 * cosPitch;
+			if (rnz2 <= 0.001) continue;
+
+			double dot = nx * sunX + ny * sunY + nz * sunZ;
+			float brightness = (float) MathHelper.clamp(0.55 + 0.45 * Math.max(0.0, dot), 0.42, 1.25);
+			int shadedColor = shadeColor(face.baseColor, brightness);
+
+			int bv = survivorCount * 4;
+			projectVertex(bv, face.c0x, face.c0y, face.c0z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+			projectVertex(bv + 1, face.c1x, face.c1y, face.c1z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+			projectVertex(bv + 2, face.c2x, face.c2y, face.c2z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+			projectVertex(bv + 3, face.c3x, face.c3y, face.c3z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+			projColor[survivorCount] = shadedColor;
+
+			double cz1 = face.fcX * sinYaw + face.fcZ * cosYaw;
+			float depth = (float) (face.fcY * sinPitch + cz1 * cosPitch);
+			sortBuffer[survivorCount] = (((long) Float.floatToIntBits(depth + 100000.0F)) << 32) | (survivorCount & 0xFFFFFFFFL);
+			survivorCount++;
+		}
+
+		Arrays.sort(this.sortBuffer, 0, survivorCount);
+		context.enableScissor(vpX + 1, vpY + 1, vpX + vpW - 1, vpY + vpH - 1);
+
+		renderGroundPedestal(context, mesh, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+
+		VertexConsumer buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
+		Matrix4f matrix = context.getMatrices().peek().getPositionMatrix();
+		for (int i = 0; i < survivorCount; i++) {
+			int sIdx = (int) (sortBuffer[i] & 0xFFFFFFFFL);
+			int bv = sIdx * 4;
+			int col = projColor[sIdx];
+			buffer.vertex(matrix, projQuadX[bv], projQuadY[bv], 0.0F).color(col);
+			buffer.vertex(matrix, projQuadX[bv + 1], projQuadY[bv + 1], 0.0F).color(col);
+			buffer.vertex(matrix, projQuadX[bv + 2], projQuadY[bv + 2], 0.0F).color(col);
+			buffer.vertex(matrix, projQuadX[bv + 3], projQuadY[bv + 3], 0.0F).color(col);
+		}
+		context.draw();
+
+		renderHud(context, textRenderer, vpX, vpY, vpW, vpH, currentSlice, mesh.minY, mesh.maxY);
+		context.disableScissor();
+	}
+
+	private void projectVertex(
+		int slot, float vx, float vy, float vz,
+		double cosYaw, double sinYaw, double cosPitch, double sinPitch,
+		double centerX, double centerY, double baseScale
+	) {
+		double x1 = vx * cosYaw - vz * sinYaw;
+		double z1 = vx * sinYaw + vz * cosYaw;
+		double y1 = vy * cosPitch - z1 * sinPitch;
+		projQuadX[slot] = (float) (centerX + x1 * baseScale);
+		projQuadY[slot] = (float) (centerY - y1 * baseScale);
+	}
+
+	private void renderGroundPedestal(
+		DrawContext context, MeshCache mesh,
+		double cosYaw, double sinYaw, double cosPitch, double sinPitch,
+		double centerX, double centerY, double baseScale
+	) {
+		double gY = (mesh.minY - 0.5D) - mesh.cy;
+		double gMinX = (mesh.minX - 0.5D) - mesh.cx;
+		double gMaxX = (mesh.maxX + 0.5D) - mesh.cx;
+		double gMinZ = (mesh.minZ - 0.5D) - mesh.cz;
+		double gMaxZ = (mesh.maxZ + 0.5D) - mesh.cz;
+
+		double[][] corners = {
+			{gMinX, gY, gMinZ}, {gMinX, gY, gMaxZ}, {gMaxX, gY, gMaxZ}, {gMaxX, gY, gMinZ}
+		};
+		float[] sx = new float[4];
+		float[] sy = new float[4];
+		for (int i = 0; i < 4; i++) {
+			double x1 = corners[i][0] * cosYaw - corners[i][2] * sinYaw;
+			double z1 = corners[i][0] * sinYaw + corners[i][2] * cosYaw;
+			double y1 = corners[i][1] * cosPitch - z1 * sinPitch;
+			sx[i] = (float) (centerX + x1 * baseScale);
+			sy[i] = (float) (centerY - y1 * baseScale);
+		}
+		VertexConsumer buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
+		Matrix4f matrix = context.getMatrices().peek().getPositionMatrix();
+		int groundCol = 0x2A101C28;
+		buffer.vertex(matrix, sx[0], sy[0], 0.0F).color(groundCol);
+		buffer.vertex(matrix, sx[1], sy[1], 0.0F).color(groundCol);
+		buffer.vertex(matrix, sx[2], sy[2], 0.0F).color(groundCol);
+		buffer.vertex(matrix, sx[3], sy[3], 0.0F).color(groundCol);
+		context.draw();
+	}
+
+	private void renderHud(DrawContext context, TextRenderer textRenderer, int vpX, int vpY, int vpW, int vpH, int currentSlice, int minY, int maxY) {
+		float deg = (float) Math.toDegrees(this.yaw) % 360.0F;
+		if (deg < 0) deg += 360.0F;
+		String facing = (deg >= 315.0F || deg < 45.0F) ? "§bN" : (deg < 135.0F ? "§eE" : (deg < 225.0F ? "§cS" : "§aW"));
+		context.drawTextWithShadow(textRenderer, Text.literal("§6Dir: " + facing), vpX + 6, vpY + 18, 0xFFFFFF);
+		if (currentSlice < maxY) {
+			int cur = currentSlice - minY + 1;
+			int tot = maxY - minY + 1;
+			context.drawTextWithShadow(textRenderer, Text.literal("§eL" + cur + "/" + tot), vpX + 6, vpY + 29, 0xFFFF55);
+		}
+		String guide = "§8Drag: Rotate • Scroll: Zoom";
+		context.drawTextWithShadow(textRenderer, Text.literal(guide), vpX + vpW - textRenderer.getWidth(guide) - 6, vpY + vpH - 12, 0x667788);
+	}
+
+	private void ensureBufferCapacity(int count) {
+		if (this.sortBuffer.length < count) {
+			int newCap = Math.max(this.sortBuffer.length * 2, count);
+			this.sortBuffer = new long[newCap];
+			this.projQuadX = new float[newCap * 4];
+			this.projQuadY = new float[newCap * 4];
+			this.projColor = new int[newCap];
+		}
+	}
+
+	private static class CachedFace {
+		final byte faceIndex;
+		final int blockY;
+		final boolean occludedUnlessSliced;
+		final int baseColor;
+		final float fcX, fcY, fcZ;
+		final float c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z, c3x, c3y, c3z;
+
+		CachedFace(
+			byte faceIndex, int blockY, boolean occludedUnlessSliced, int baseColor,
+			float fcX, float fcY, float fcZ,
+			float c0x, float c0y, float c0z, float c1x, float c1y, float c1z,
+			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z
+		) {
+			this.faceIndex = faceIndex;
+			this.blockY = blockY;
+			this.occludedUnlessSliced = occludedUnlessSliced;
+			this.baseColor = baseColor;
+			this.fcX = fcX; this.fcY = fcY; this.fcZ = fcZ;
+			this.c0x = c0x; this.c0y = c0y; this.c0z = c0z;
+			this.c1x = c1x; this.c1y = c1y; this.c1z = c1z;
+			this.c2x = c2x; this.c2y = c2y; this.c2z = c2z;
+			this.c3x = c3x; this.c3y = c3y; this.c3z = c3z;
+		}
+	}
+
+	private static class MeshCache {
+		final StructureBlueprint blueprint;
+		final int minX, maxX, minY, maxY, minZ, maxZ;
+		final double cx, cy, cz, maxDim;
+		final CachedFace[] faces;
+
+		MeshCache(StructureBlueprint bp, int minX, int maxX, int minY, int maxY, int minZ, int maxZ, double cx, double cy, double cz, double maxDim, CachedFace[] faces) {
+			this.blueprint = bp;
+			this.minX = minX; this.maxX = maxX; this.minY = minY; this.maxY = maxY; this.minZ = minZ; this.maxZ = maxZ;
+			this.cx = cx; this.cy = cy; this.cz = cz; this.maxDim = maxDim; this.faces = faces;
+		}
+
+		static MeshCache build(StructureBlueprint bp) {
+			List<BlueprintBlock> blocks = bp.getBlocks();
+			int minX = Integer.MAX_VALUE, maxX = Integer.MIN_VALUE;
+			int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
+			int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
+			Set<BlockPos> occupied = new HashSet<>(blocks.size());
+			for (BlueprintBlock b : blocks) {
+				BlockPos p = b.offset();
+				if (p.getX() < minX) minX = p.getX(); if (p.getX() > maxX) maxX = p.getX();
+				if (p.getY() < minY) minY = p.getY(); if (p.getY() > maxY) maxY = p.getY();
+				if (p.getZ() < minZ) minZ = p.getZ(); if (p.getZ() > maxZ) maxZ = p.getZ();
+				if (isOpaque(b.state())) occupied.add(p);
+			}
+			double cx = (minX + maxX) / 2.0, cy = (minY + maxY) / 2.0, cz = (minZ + maxZ) / 2.0;
+			double maxDim = Math.max(Math.max(1, maxX - minX + 1), Math.max(Math.max(1, maxY - minY + 1), Math.max(1, maxZ - minZ + 1)));
+
+			List<CachedFace> faceList = new ArrayList<>(blocks.size() * 3);
+			for (BlueprintBlock b : blocks) {
+				BlockPos p = b.offset();
+				double relX = p.getX() - cx, relY = p.getY() - cy, relZ = p.getZ() - cz;
+				for (int f = 0; f < 6; f++) {
+					int[] norm = NORMALS[f];
+					boolean occludedUnlessSliced = false;
+					if (occupied.contains(p.add(norm[0], norm[1], norm[2]))) {
+						if (f == 0) occludedUnlessSliced = true;
+						else continue;
+					}
+					int color = getBlockColor(b.state(), f);
+					double[][] c = getFaceCorners(f);
+					faceList.add(new CachedFace(
+						(byte) f, p.getY(), occludedUnlessSliced, color,
+						(float) (relX + norm[0] * 0.02), (float) (relY + norm[1] * 0.02), (float) (relZ + norm[2] * 0.02),
+						(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
+						(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
+						(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
+						(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2])
+					));
+				}
+			}
+			return new MeshCache(bp, minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxDim, faceList.toArray(new CachedFace[0]));
+		}
+	}
+
+	private static boolean isOpaque(BlockState state) {
+		if (state == null || state.isAir()) return false;
+		String id = Registries.BLOCK.getId(state.getBlock()).getPath().toLowerCase(Locale.ROOT);
+		if (id.contains("glass") || id.contains("pane") || id.contains("door") || id.contains("stair")
+			|| id.contains("slab") || id.contains("fence") || id.contains("wall") || id.contains("water")
+			|| id.contains("leaves") || id.contains("torch") || id.contains("lantern") || id.contains("flower")) {
+			return false;
+		}
+		return state.isOpaque();
+	}
+
+	private static double[][] getFaceCorners(int f) {
+		return switch (f) {
+			case 0 -> new double[][]{{-0.5, 0.5, -0.5}, {-0.5, 0.5, 0.5}, {0.5, 0.5, 0.5}, {0.5, 0.5, -0.5}};
+			case 1 -> new double[][]{{-0.5, -0.5, 0.5}, {-0.5, -0.5, -0.5}, {0.5, -0.5, -0.5}, {0.5, -0.5, 0.5}};
+			case 2 -> new double[][]{{0.5, -0.5, -0.5}, {0.5, 0.5, -0.5}, {0.5, 0.5, 0.5}, {0.5, -0.5, 0.5}};
+			case 3 -> new double[][]{{-0.5, -0.5, 0.5}, {-0.5, 0.5, 0.5}, {-0.5, 0.5, -0.5}, {-0.5, -0.5, -0.5}};
+			case 4 -> new double[][]{{-0.5, -0.5, 0.5}, {0.5, -0.5, 0.5}, {0.5, 0.5, 0.5}, {-0.5, 0.5, 0.5}};
+			default -> new double[][]{{0.5, -0.5, -0.5}, {-0.5, -0.5, -0.5}, {-0.5, 0.5, -0.5}, {0.5, 0.5, -0.5}};
+		};
+	}
+
+	private static int getBlockColor(BlockState state, int face) {
+		if (state == null) return 0xFF888888;
+		Block block = state.getBlock();
+		String id = Registries.BLOCK.getId(block).getPath().toLowerCase(Locale.ROOT);
+		if (id.equals("grass_block") || id.equals("grass")) return face == 0 ? 0xFF5B8C32 : (face == 1 ? 0xFF866043 : 0xFF6A7B38);
+		if (id.contains("dirt") || id.contains("mud") || id.contains("farmland")) return 0xFF866043;
+		if (id.contains("leaves") || id.contains("moss")) return id.contains("cherry") ? 0xFFF48FB1 : 0xE63E7525;
+		if (id.contains("spruce")) return 0xFF6B5030;
+		if (id.contains("birch")) return 0xFFD7C58D;
+		if (id.contains("dark_oak")) return 0xFF422A15;
+		if (id.contains("oak") || id.contains("plank") || id.contains("log") || id.contains("fence")) return 0xFFB8945F;
+		if (id.contains("glass")) return 0xAA80D8FF;
+		if (id.contains("water")) return 0x991E88E5;
+		if (id.contains("lava")) return 0xFFFF5722;
+		if (id.contains("deepslate") || id.contains("blackstone") || id.contains("basalt")) return 0xFF3E3E42;
+		if (id.contains("sandstone") || id.contains("sand")) return 0xFFD8CB9B;
+		if (id.contains("cobble") || id.contains("stone")) return 0xFF888888;
+		if (id.contains("brick")) return 0xFF964C3B;
+		if (id.contains("gold")) return 0xFFFFD700;
+		if (id.contains("iron")) return 0xFFD8D8D8;
+		if (id.contains("copper")) return 0xFFC06C4C;
+		if (id.contains("quartz")) return 0xFFECE6DC;
+		if (id.contains("lantern") || id.contains("torch") || id.contains("glowstone")) return 0xFFFFD54F;
+		if (id.contains("red")) return 0xFFB02E26;
+		if (id.contains("blue")) return 0xFF3C44AA;
+		if (id.contains("green")) return 0xFF5E7C16;
+		if (id.contains("white")) return 0xFFF9F9F9;
+		return 0xFF7F8C8D;
+	}
+
+	private static int shadeColor(int argb, float factor) {
+		int a = (argb >> 24) & 0xFF;
+		if (a == 0) a = 0xFF;
+		int r = MathHelper.clamp((int) (((argb >> 16) & 0xFF) * factor), 0, 255);
+		int g = MathHelper.clamp((int) (((argb >> 8) & 0xFF) * factor), 0, 255);
+		int b = MathHelper.clamp((int) ((argb & 0xFF) * factor), 0, 255);
+		return (a << 24) | (r << 16) | (g << 8) | b;
+	}
+}

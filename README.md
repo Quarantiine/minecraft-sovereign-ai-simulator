@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-815%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-822%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -183,6 +183,9 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - **Fabric Transfer API Storage (`ModStorageCompat`)**: Minions count, withdraw, and deposit items across modded storage blocks implementing `ItemStorage.SIDED` (e.g., Storage Drawers, Sophisticated Storage, AE2/Tom's Simple Storage) alongside vanilla chests and barrels, using simulated-insert transactions to respect locked/filtered drawers and clamping extractions to each item's max stack size.
   - **Dynamic `RecipeManager` Auto-Crafting (`ModRecipeCraftHelper`)**: Builders fall back to an $O(1)$ output-indexed `RecipeManager` cache (auto-invalidated on `/reload` and server stop) across `CRAFTING`, `STONECUTTING`, and `SMELTING` with 2-step chaining, cycle protection, recipe remainder preservation, and enchanted/damaged gear protection to craft modded blocks and scavenge modded ingredients from containers.
   - **Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `CommandScepterItem`)**: Recognizes custom modded weapons, drills, paxels, shields, and wearable armor via Minecraft 1.21 data components (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS`), `UseAction.BLOCK`, `Equipment`, vanilla `ItemTags`, and Fabric conventional `c:` tags while protecting modded gear from creative discard or mining offload, and blocking recruitment of vanilla bosses and `#c:bosses` modded bosses in `RECRUIT` mode.
+- **Sovereign Blueprint Marketplace (SBM) & `.blueprint.json` Sharing**:
+  - **In-Game Browser & Local File Exchange (`[ 🛒 Market ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`) with 51 curated categories, real-time 3D isometric previews, BOM resource readiness checks, text-only creator profiles (Bio, 7 allowlisted social handles, Top 3 Pinned builds), and 1-click collision-safe `sbm_` world imports.
+  - **Network Privacy & CurseForge/Modrinth Compliance**: Makes **zero** background HTTP or Mojang `SessionService` calls on game launch or world join. Network requests and on-demand `joinServer` session verification trigger strictly when opening/using Marketplace screens, mojangles `accessToken` secrets are never transmitted, and unset placeholder URLs (`MarketplaceConfig.DEFAULT_API_BASE_URL`, overridable via `-Dsbm.apiUrl=...`) operate cleanly in offline/local mode.
 
 ---
 
@@ -200,12 +203,12 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 
 #### 🧭 Core Navigation & Interface
 
-| Key / Action           | Context            | Tactical Function                                                                                   |
-| :--------------------- | :----------------- | :-------------------------------------------------------------------------------------------------- |
-| **`V` Key**            | Scepter in Hand    | Opens the **Command Hub GUI** (squad channels, modes, patrol dashboard, blueprints, target filter). |
-| **`H` Key**            | Scepter in `BUILD` | Toggles the elevated **Tactical RTS Build Camera**.                                                 |
-| **Arcane Flight**      | Scepter in `BUILD` or `MINE` | **Survival 3D Flight**: Space/Shift/WASD flight; aerial surveying and quarry inspection. |
-| **Sneak (Hold Shift)** | Leading Minions    | **Tactical Squad Sneak**: Minions crouch in sync; hides nametags and all overhead HUD badges.       |
+| Key / Action           | Context                      | Tactical Function                                                                                   |
+| :--------------------- | :--------------------------- | :-------------------------------------------------------------------------------------------------- |
+| **`V` Key**            | Scepter in Hand              | Opens the **Command Hub GUI** (squad channels, modes, patrol dashboard, blueprints, target filter). |
+| **`H` Key**            | Scepter in `BUILD`           | Toggles the elevated **Tactical RTS Build Camera**.                                                 |
+| **Arcane Flight**      | Scepter in `BUILD` or `MINE` | **Survival 3D Flight**: Space/Shift/WASD flight; aerial surveying and quarry inspection.            |
+| **Sneak (Hold Shift)** | Leading Minions              | **Tactical Squad Sneak**: Minions crouch in sync; hides nametags and all overhead HUD badges.       |
 
 #### ⚔️ Squad & Tactical Combat Directives
 
@@ -229,11 +232,13 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 
 #### 📐 3D Architectural Blueprint Explorer
 
-| Key / Action         | Context        | Tactical Function                                                                      |
-| :------------------- | :------------- | :------------------------------------------------------------------------------------- |
-| **`Tab` / `F` Key**  | In 3D Explorer | **Maximize Viewport**: Toggles full-width $404 \times 194$ px 3D inspection view.      |
-| **Right-Click Drag** | In 3D Explorer | **Camera Pan**: Translates 3D model horizontally and vertically.                       |
-| **`▲` / `▼` Slicer** | In 3D Explorer | **Architectural Floor Slicer**: Steps through floors to inspect interior room layouts. |
+| Key / Action                         | Context        | Tactical Function                                                                                                                        |
+| :----------------------------------- | :------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
+| **`[ 🛒 Market ]`**                  | In Command Hub | Opens the **Sovereign Blueprint Marketplace** (`MarketplaceScreen`) to browse, 3D preview, check BOMs, and import local or cloud builds. |
+| **`Tab` / `F` Key**                  | In 3D Explorer | **Maximize Viewport**: Toggles full-width $404 \times 194$ px 3D inspection view.                                                        |
+| **Right-Click Drag**                 | In 3D Explorer | **Camera Pan**: Translates 3D model horizontally and vertically.                                                                         |
+| **`▲` / `▼` Slicer**                 | In 3D Explorer | **Architectural Floor Slicer**: Steps through floors to inspect interior room layouts.                                                   |
+| **`[ 📤 Export ]` / `[ 🚀 Share ]`** | In 3D Explorer | Exports standalone `.blueprint.json` to `<gameDir>/blueprints/` or publishes vanilla-safe builds to SBM cloud.                           |
 
 > 📖 For the exhaustive controls manual, see [**COMMANDS.md**](COMMANDS.md).
 
@@ -280,12 +285,14 @@ src/main/java/com/example/
 │       └── logistics/                # Autonomous harvesting, peer sharing & chest deposition
 ├── item/custom/
 │   └── CommandScepterItem.java       # Handheld tactical relic, raycasts, UI triggers & packet dispatches
+├── marketplace/                      # SBM lossless JSON codec, local .blueprint.json I/O, curated categories & models
 ├── network/                          # Fabric Networking API (Custom payloads, client-server sync)
 └── sound/                            # Custom SFX (amethyst chimes, war horns, bells, arcane resonance)
 
 src/client/java/com/example/client/
 ├── ExampleModClient.java             # Client entrypoint, keybinding registration & render tick events
-├── gui/                              # Screens (Command Hub, Minion GUI, Route Editor, Barrier Modals)
+├── gui/                              # Screens (Command Hub, Minion GUI, Marketplace, Creator Profiles, Modals)
+├── marketplace/                      # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
 └── renderer/                         # 3D world renderers (holographic ghost grids, barrier forcefield, lasers, badges)
 ```
 
@@ -319,7 +326,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 # Launch a standalone dedicated server for network/multiplayer debugging
 ./gradlew runServer
 
-# Run the complete automated test suite (815 tests)
+# Run the complete automated test suite (822 tests)
 ./gradlew test
 
 # Compile and package the production mod JAR (outputs to build/libs/)
@@ -372,6 +379,7 @@ We maintain an extensive automated unit and invariant test suite located in `src
 - **Ordnance & Physics**: `FrostGrenadeTest`
 - **Recipes & Multi-Version Compatibility**: `ModRecipeJsonValidationTest`, `CommandScepterTooltipAndComponentsTest`, `FabricVersionPredicateTest`
 - **Modpack & Cross-Mod Compatibility**: `ModpackCompatibilityTest` (registry-safe blueprints, Fabric Transfer API storage, `RecipeManager` auto-crafting, modded gear/tools)
+- **Blueprint Marketplace & Sharing**: `SovereignMarketplaceTest` (curated categories, allowlisted social regexes, lossless JSON codec & `sbm_` IDs, local file I/O, bounded LRU & real-time writes, screen blur & startup privacy compliance)
 
 Always verify that the entire suite passes cleanly before submitting contributions:
 

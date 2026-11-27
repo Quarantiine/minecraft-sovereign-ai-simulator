@@ -1,0 +1,393 @@
+package com.example.client.gui;
+
+import com.example.blueprint.StructureBlueprint;
+import com.example.client.marketplace.MarketplaceApiClient;
+import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.marketplace.BlueprintJsonCodec;
+import com.example.marketplace.MarketplaceCategoryRegistry;
+import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModels;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ConfirmLinkScreen;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.text.OrderedText;
+import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Modal screen for publishing a captured blueprint to SBM ({@code POST}) or editing an existing
+ * published blueprint's metadata in real time ({@code PATCH}, preserving all downloads).
+ */
+public class MarketplacePublishModalScreen extends Screen {
+
+	private static final int WINDOW_WIDTH = 340;
+	private static final int WINDOW_HEIGHT = 276;
+
+	private final Screen parentScreen;
+	private final boolean editMode;
+	private StructureBlueprint blueprint;
+	private final MarketplaceModels.BlueprintSummary existingSummary;
+	private final Consumer<MarketplaceModels.BlueprintSummary> onSuccessCallback;
+
+	private TextFieldWidget titleField;
+	private TextFieldWidget descField;
+	private CategoryDropdownWidget primaryCategoryDropdown;
+	private CategoryDropdownWidget addTagDropdown;
+	private final List<String> extraTags = new ArrayList<>();
+	private final List<ButtonWidget> tagPillButtons = new ArrayList<>();
+	private ButtonWidget stripModdedBtn;
+	private ButtonWidget confirmSafeBtn;
+	private ButtonWidget submitBtn;
+
+	private boolean safeConfirmed = false;
+	private BlueprintJsonCodec.PublishValidationResult validationResult;
+	private String statusText = "";
+	private boolean submitting = false;
+
+	/**
+	 * Publish New constructor.
+	 */
+	public MarketplacePublishModalScreen(Screen parentScreen, StructureBlueprint blueprint) {
+		super(Text.literal("Publish Blueprint to SBM"));
+		this.parentScreen = parentScreen;
+		this.editMode = false;
+		this.blueprint = blueprint;
+		this.existingSummary = null;
+		this.onSuccessCallback = null;
+	}
+
+	/**
+	 * Edit Metadata (PATCH) constructor — preserves download counts.
+	 */
+	public MarketplacePublishModalScreen(
+		Screen parentScreen,
+		MarketplaceModels.BlueprintSummary existingSummary,
+		Consumer<MarketplaceModels.BlueprintSummary> onSuccessCallback
+	) {
+		super(Text.literal("Edit Published Blueprint"));
+		this.parentScreen = parentScreen;
+		this.editMode = true;
+		this.blueprint = null;
+		this.existingSummary = existingSummary;
+		this.onSuccessCallback = onSuccessCallback;
+		if (existingSummary != null && existingSummary.tagSlugs() != null) {
+			for (String slug : existingSummary.tagSlugs()) {
+				if (this.extraTags.size() < MarketplaceConfig.MAX_SECONDARY_TAGS && !slug.equals(existingSummary.categorySlug())) {
+					this.extraTags.add(slug);
+				}
+			}
+		}
+	}
+
+	@Override
+	protected void init() {
+		super.init();
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+
+		String initTitle = this.editMode && this.existingSummary != null
+			? this.existingSummary.title()
+			: (this.blueprint != null ? this.blueprint.getName() : "");
+		String initDesc = this.editMode && this.existingSummary != null
+			? this.existingSummary.description()
+			: (this.blueprint != null ? this.blueprint.getDescription() : "");
+		String initCat = this.editMode && this.existingSummary != null ? this.existingSummary.categorySlug() : "castle";
+
+		this.titleField = new TextFieldWidget(this.textRenderer, winX + 76, winY + 52, WINDOW_WIDTH - 88, 16, Text.literal("Title"));
+		this.titleField.setMaxLength(MarketplaceConfig.MAX_TITLE_LEN);
+		this.titleField.setText(initTitle);
+		this.addDrawableChild(this.titleField);
+
+		this.primaryCategoryDropdown = new CategoryDropdownWidget(
+			winX + 76, winY + 74, 152, 17, false, "", initCat,
+			slug -> this.extraTags.removeIf(t -> t.equals(slug))
+		);
+		this.primaryCategoryDropdown.initSearchField(this.textRenderer);
+
+		this.addDrawableChild(ButtonWidget.builder(Text.literal("§b💬 Suggest"), b -> {
+			ConfirmLinkScreen.open(this, MarketplaceConfig.getFeedbackUrl(), true);
+		}).dimensions(winX + 232, winY + 74, 96, 17).build());
+
+		this.addTagDropdown = new CategoryDropdownWidget(
+			winX + 76, winY + 96, 152, 17, false, "+ Tag: ", "",
+			slug -> addExtraTag(slug)
+		);
+		this.addTagDropdown.initSearchField(this.textRenderer);
+
+		rebuildTagPills(winX, winY);
+
+		this.descField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 148, WINDOW_WIDTH - 24, 20, Text.literal("Description"));
+		this.descField.setMaxLength(MarketplaceConfig.MAX_DESC_LEN);
+		this.descField.setPlaceholder(Text.literal("§8Short description (max 500 chars)..."));
+		this.descField.setText(initDesc);
+		this.addDrawableChild(this.descField);
+
+		if (!this.editMode) {
+			this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
+			this.stripModdedBtn = ButtonWidget.builder(Text.literal("§e🧹 Strip Modded Blocks"), b -> {
+				this.blueprint = BlueprintJsonCodec.stripNonVanillaBlocks(this.blueprint);
+				this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
+				b.visible = this.validationResult.hasModdedBlocks();
+				this.statusText = this.validationResult.valid() ? "§a✔ Ready to publish vanilla-safe!" : "§c" + this.validationResult.errorMessage();
+			}).dimensions(winX + 12, winY + 174, 150, 16).build();
+			this.stripModdedBtn.visible = this.validationResult != null && this.validationResult.hasModdedBlocks();
+			this.addDrawableChild(this.stripModdedBtn);
+		}
+
+		this.confirmSafeBtn = ButtonWidget.builder(
+			Text.literal(this.safeConfirmed ? "§a[✔] Safe & Appropriate" : "§7[ ] Confirm Safe Content"),
+			b -> {
+				this.safeConfirmed = !this.safeConfirmed;
+				b.setMessage(Text.literal(this.safeConfirmed ? "§a[✔] Safe & Appropriate" : "§7[ ] Confirm Safe Content"));
+			}
+		).dimensions(winX + 12, winY + 196, 178, 17).build();
+		if (this.editMode) {
+			this.safeConfirmed = true;
+			this.confirmSafeBtn.visible = false;
+		}
+		this.addDrawableChild(this.confirmSafeBtn);
+
+		this.submitBtn = ButtonWidget.builder(Text.literal(this.editMode ? "§a✔ Save Changes" : "§a🚀 Publish Now"), b -> submit())
+			.dimensions(winX + WINDOW_WIDTH - 122, winY + WINDOW_HEIGHT - 28, 110, 18)
+			.build();
+		this.addDrawableChild(this.submitBtn);
+
+		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7Cancel"), b -> closeScreen())
+			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 28, 70, 18)
+			.build());
+	}
+
+	private void addExtraTag(String slug) {
+		if (slug == null || slug.isBlank()) return;
+		if (slug.equals(this.primaryCategoryDropdown.getSelectedSlug())) {
+			this.statusText = "§eExtra tag cannot duplicate primary category.";
+			return;
+		}
+		if (this.extraTags.contains(slug)) return;
+		if (this.extraTags.size() >= MarketplaceConfig.MAX_SECONDARY_TAGS) {
+			this.statusText = "§eMax 4 extra curated tags allowed.";
+			return;
+		}
+		this.extraTags.add(slug);
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+		rebuildTagPills(winX, winY);
+	}
+
+	private void rebuildTagPills(int winX, int winY) {
+		for (ButtonWidget pill : this.tagPillButtons) {
+			this.remove(pill);
+		}
+		this.tagPillButtons.clear();
+		int px = winX + 12;
+		int py = winY + 118;
+		int maxRight = winX + WINDOW_WIDTH - 12;
+		int maxPillW = (WINDOW_WIDTH - 24 - (MarketplaceConfig.MAX_SECONDARY_TAGS - 1) * 4) / MarketplaceConfig.MAX_SECONDARY_TAGS;
+		for (String slug : List.copyOf(this.extraTags)) {
+			String label = "§c✕ §f" + MarketplaceCategoryRegistry.getInstance().getDisplayName(slug);
+			if (this.textRenderer.getWidth(label) > maxPillW - 10) {
+				label = this.textRenderer.trimToWidth(label, Math.max(12, maxPillW - 16)) + "…";
+			}
+			int w = Math.min(maxPillW, this.textRenderer.getWidth(label) + 10);
+			if (px + w > maxRight) break;
+			ButtonWidget pill = ButtonWidget.builder(Text.literal(label), b -> {
+				this.extraTags.remove(slug);
+				rebuildTagPills(winX, winY);
+			}).dimensions(px, py, w, 15).build();
+			this.tagPillButtons.add(pill);
+			this.addDrawableChild(pill);
+			px += w + 4;
+		}
+	}
+
+	private void submit() {
+		if (this.submitting) return;
+		String title = this.titleField != null ? this.titleField.getText().trim() : "";
+		String desc = this.descField != null ? this.descField.getText().trim() : "";
+		String cat = this.primaryCategoryDropdown.getSelectedSlug();
+
+		if (title.isBlank()) {
+			this.statusText = "§cTitle cannot be empty.";
+			return;
+		}
+		if (cat == null || cat.isBlank()) {
+			this.statusText = "§cPlease pick a curated primary category.";
+			return;
+		}
+		if (!this.editMode) {
+			this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
+			if (!this.validationResult.valid()) {
+				this.statusText = "§c" + this.validationResult.errorMessage();
+				return;
+			}
+			if (!this.safeConfirmed) {
+				this.statusText = "§ePlease confirm the safe content checkbox.";
+				return;
+			}
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
+			return;
+		}
+
+		this.submitting = true;
+		this.submitBtn.active = false;
+		this.statusText = "§7Verifying Mojang session & uploading...";
+
+		var future = this.editMode
+			? MarketplaceApiClient.getInstance().updateBlueprintMetadata(this.existingSummary.id(), title, desc, cat, List.copyOf(this.extraTags))
+			: MarketplaceApiClient.getInstance().publishBlueprint(this.blueprint, title, desc, cat, List.copyOf(this.extraTags));
+
+		future.whenComplete((result, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.submitting = false;
+				this.submitBtn.active = true;
+				if (err != null) {
+					Throwable root = err.getCause() != null ? err.getCause() : err;
+					this.statusText = "§c" + root.getMessage();
+				} else {
+					if (this.onSuccessCallback != null) {
+						this.onSuccessCallback.accept(result);
+					}
+					if (this.client.player != null) {
+						this.client.player.sendMessage(Text.literal(this.editMode ? "§a✔ Updated blueprint metadata in real time!" : "§a🚀 Published §b" + result.title() + " §ato SBM!"), true);
+					}
+					closeScreen();
+				}
+			});
+		});
+	}
+
+	private void closeScreen() {
+		if (this.client != null) {
+			this.client.setScreen(this.parentScreen);
+		}
+	}
+
+	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isExpanded()) {
+			if (this.addTagDropdown != null && this.addTagDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.primaryCategoryDropdown.close();
+				this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
+			}
+			if (this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
+				return true;
+			}
+		}
+		if (this.addTagDropdown != null && this.addTagDropdown.isExpanded()) {
+			if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.addTagDropdown.close();
+				this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
+			}
+			if (this.addTagDropdown.mouseClicked(mouseX, mouseY, button)) {
+				return true;
+			}
+		}
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
+			if (this.addTagDropdown != null) {
+				this.addTagDropdown.close();
+			}
+			return true;
+		}
+		if (this.addTagDropdown != null && this.addTagDropdown.mouseClicked(mouseX, mouseY, button)) {
+			if (this.primaryCategoryDropdown != null) {
+				this.primaryCategoryDropdown.close();
+			}
+			return true;
+		}
+		return super.mouseClicked(mouseX, mouseY, button);
+	}
+
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
+		if (this.addTagDropdown != null && this.addTagDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
+		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+	}
+
+	@Override
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.keyPressed(keyCode, scanCode, modifiers)) return true;
+		if (this.addTagDropdown != null && this.addTagDropdown.keyPressed(keyCode, scanCode, modifiers)) return true;
+		if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+			closeScreen();
+			return true;
+		}
+		return super.keyPressed(keyCode, scanCode, modifiers);
+	}
+
+	@Override
+	public boolean charTyped(char chr, int modifiers) {
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.charTyped(chr, modifiers)) return true;
+		if (this.addTagDropdown != null && this.addTagDropdown.charTyped(chr, modifiers)) return true;
+		return super.charTyped(chr, modifiers);
+	}
+
+	@Override
+	protected void applyBlur(float delta) {}
+
+	@Override
+	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+
+		context.fill(winX, winY, winX + WINDOW_WIDTH, winY + WINDOW_HEIGHT, 0xF5111822);
+		context.drawBorder(winX, winY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFF00E5FF);
+		context.fill(winX + 1, winY + 1, winX + WINDOW_WIDTH - 1, winY + 24, 0xDD1B2A3A);
+
+		context.drawCenteredTextWithShadow(
+			this.textRenderer,
+			Text.literal(this.editMode ? "§b✏ EDIT PUBLISHED BLUEPRINT" : "§a🚀 PUBLISH BLUEPRINT TO SBM"),
+			this.width / 2, winY + 8, 0xFFFFFF
+		);
+
+		String stats;
+		if (this.editMode && this.existingSummary != null) {
+			stats = "§7Creator: §f" + MarketplaceAuthManager.getInstance().getCurrentUsername()
+				+ " §8| §b📥 " + this.existingSummary.downloads() + " Installs preserved";
+		} else if (this.blueprint != null) {
+			var box = this.blueprint.getBoundingBox();
+			stats = "§7Creator: §f" + MarketplaceAuthManager.getInstance().getCurrentUsername()
+				+ " §8| §e" + box.getBlockCountX() + "×" + box.getBlockCountY() + "×" + box.getBlockCountZ()
+				+ " §8| §b" + this.blueprint.getBlockCount() + "b";
+		} else {
+			stats = "";
+		}
+		if (this.textRenderer.getWidth(stats) > WINDOW_WIDTH - 24) {
+			stats = this.textRenderer.trimToWidth(stats, WINDOW_WIDTH - 30) + "…";
+		}
+		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + 12, winY + 32, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Title:"), winX + 12, winY + 56, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Category:"), winX + 12, winY + 78, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Extra Tags:"), winX + 12, winY + 100, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Description:"), winX + 12, winY + 137, 0xCCCCCC);
+
+		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
+		if (this.addTagDropdown != null) this.addTagDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
+
+		if (!this.statusText.isEmpty()) {
+			int statusX = winX + 12;
+			int statusY = winY + 216;
+			int statusW = WINDOW_WIDTH - 24;
+			List<OrderedText> statusLines = this.textRenderer.wrapLines(Text.literal(this.statusText), statusW);
+			context.enableScissor(statusX, winY + 215, winX + WINDOW_WIDTH - 12, winY + 242);
+			for (int i = 0; i < Math.min(2, statusLines.size()); i++) {
+				context.drawTextWithShadow(this.textRenderer, statusLines.get(i), statusX, statusY + i * (this.textRenderer.fontHeight + 2), 0xFFFFFF);
+			}
+			context.disableScissor();
+		}
+		super.render(context, mouseX, mouseY, delta);
+
+		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
+		if (this.addTagDropdown != null) this.addTagDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
+	}
+}

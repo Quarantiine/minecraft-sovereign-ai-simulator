@@ -1,0 +1,754 @@
+package com.example.client.marketplace;
+
+import com.example.blueprint.StructureBlueprint;
+import com.example.marketplace.BlueprintJsonCodec;
+import com.example.marketplace.MarketplaceCategory;
+import com.example.marketplace.MarketplaceCategoryRegistry;
+import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModels;
+import com.example.marketplace.MarketplaceSocialPlatform;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Strictly on-demand asynchronous HTTP client for Sovereign Blueprint Marketplace (SBM).
+ *
+ * <p>CurseForge / Modrinth Compliance Guarantees:
+ * <ul>
+ *   <li>Lazy-initialized strictly when the player opens Marketplace UI; ZERO network traffic on game startup.</li>
+ *   <li>Runs exclusively on daemon background threads to guarantee zero render-thread stuttering.</li>
+ *   <li>Gracefully operates in Offline/Local mode while {@link MarketplaceConfig#isPlaceholderUrl()} is true
+ *       or when internet connectivity is unavailable.</li>
+ * </ul>
+ */
+public final class MarketplaceApiClient {
+
+	private static volatile MarketplaceApiClient instance = null;
+
+	private final HttpClient http;
+	private final ExecutorService executor;
+	private final MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+	private final MarketplaceAuthManager auth = MarketplaceAuthManager.getInstance();
+
+	private MarketplaceApiClient() {
+		this.executor = Executors.newFixedThreadPool(2, r -> {
+			Thread t = new Thread(r, "SBM-Marketplace-Worker");
+			t.setDaemon(true);
+			return t;
+		});
+		this.http = HttpClient.newBuilder()
+			.connectTimeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+			.executor(this.executor)
+			.build();
+	}
+
+	/**
+	 * Lazy singleton accessor—must NEVER be called during mod initialization.
+	 */
+	public static MarketplaceApiClient getInstance() {
+		MarketplaceApiClient ref = instance;
+		if (ref == null) {
+			synchronized (MarketplaceApiClient.class) {
+				ref = instance;
+				if (ref == null) {
+					ref = new MarketplaceApiClient();
+					instance = ref;
+				}
+			}
+		}
+		return ref;
+	}
+
+	public record FeedFetchResult(
+		MarketplaceModels.PagedBlueprints data,
+		boolean offlineFallback,
+		String statusMessage
+	) {}
+
+	public record CreatorsFetchResult(
+		MarketplaceModels.PagedCreators data,
+		boolean offlineFallback,
+		String statusMessage
+	) {}
+
+	public CompletableFuture<Void> syncCategoriesOnceIfNeeded() {
+		if (this.cache.isCategoriesFetchedThisSession() || MarketplaceConfig.isPlaceholderUrl()) {
+			this.cache.markCategoriesFetched();
+			return CompletableFuture.completedFuture(null);
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				String body = getWithRetry(MarketplaceConfig.getApiBaseUrl() + "/api/v1/categories", null);
+				JsonObject root = JsonParser.parseString(body).getAsJsonObject();
+				JsonArray arr = root.has("categories") ? root.getAsJsonArray("categories") : null;
+				if (arr != null) {
+					List<MarketplaceCategory> list = new ArrayList<>();
+					for (JsonElement elem : arr) {
+						if (!elem.isJsonObject()) continue;
+						JsonObject o = elem.getAsJsonObject();
+						list.add(new MarketplaceCategory(
+							str(o, "slug", ""),
+							str(o, "displayName", str(o, "display_name", "")),
+							str(o, "groupName", str(o, "group_name", "General")),
+							o.has("sortOrder") ? o.get("sortOrder").getAsInt() : (o.has("sort_order") ? o.get("sort_order").getAsInt() : 100),
+							!o.has("is_active") || o.get("is_active").getAsBoolean()
+						));
+					}
+					MarketplaceCategoryRegistry.getInstance().setRemoteCategories(list);
+				}
+				this.cache.markCategoriesFetched();
+			} catch (Exception ignored) {
+				// Keep bundled offline taxonomy gracefully on error
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<FeedFetchResult> fetchBlueprints(
+		MarketplaceModels.FeedTab tab,
+		String categorySlug,
+		String searchQuery,
+		String authorUuid,
+		int page,
+		int limit
+	) {
+		MarketplaceSessionCache.FeedQueryKey key = new MarketplaceSessionCache.FeedQueryKey(
+			tab, categorySlug, searchQuery, authorUuid, page, limit
+		);
+		MarketplaceModels.PagedBlueprints cached = this.cache.getFeedPage(key);
+		if (cached != null) {
+			return CompletableFuture.completedFuture(new FeedFetchResult(cached, false, ""));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(new FeedFetchResult(
+				MarketplaceModels.PagedBlueprints.empty(page, limit),
+				true,
+				"Vercel Base URL not configured yet (Offline / Local Mode)"
+			));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
+					.append("/api/v1/blueprints?tab=").append(enc(tab.getApiParam()))
+					.append("&mcVersion=").append(enc(MarketplaceConfig.MC_VERSION))
+					.append("&page=").append(page)
+					.append("&limit=").append(limit);
+				if (categorySlug != null && !categorySlug.isBlank()) {
+					url.append("&category=").append(enc(categorySlug));
+				}
+				if (searchQuery != null && !searchQuery.isBlank()) {
+					url.append("&search=").append(enc(searchQuery));
+				}
+				if (authorUuid != null && !authorUuid.isBlank()) {
+					url.append("&authorUuid=").append(enc(authorUuid));
+				}
+
+				String bearer = null;
+				if (tab == MarketplaceModels.FeedTab.FOLLOWING) {
+					try {
+						bearer = this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+					} catch (MarketplaceAuthManager.OfflineAccountException ex) {
+						return new FeedFetchResult(MarketplaceModels.PagedBlueprints.empty(page, limit), false, ex.getMessage());
+					}
+				}
+
+				String raw = getWithRetry(url.toString(), bearer);
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.PagedBlueprints paged = parsePagedBlueprints(root, page, limit);
+				this.cache.putFeedPage(key, paged);
+				return new FeedFetchResult(paged, false, "");
+			} catch (Exception e) {
+				return new FeedFetchResult(
+					MarketplaceModels.PagedBlueprints.empty(page, limit),
+					true,
+					"Offline Mode (" + compactError(e) + ")"
+				);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<StructureBlueprint> fetchBlueprintPayload(MarketplaceModels.BlueprintSummary summary) {
+		if (summary == null) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Summary cannot be null"));
+		}
+		StructureBlueprint cached = this.cache.getCachedPayload(summary.id(), summary);
+		if (cached != null) {
+			return CompletableFuture.completedFuture(cached);
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Vercel Base URL placeholder not configured"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(summary.id());
+				String raw = getWithRetry(url, null);
+				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject payloadObj = obj.has("payload") && obj.get("payload").isJsonObject()
+					? obj.getAsJsonObject("payload")
+					: obj;
+				StructureBlueprint decoded = BlueprintJsonCodec.decodeBlueprint(payloadObj, summary.id(), summary.title(), summary.description());
+				this.cache.putCachedPayload(summary.id(), payloadObj, decoded);
+				return decoded;
+			} catch (Exception e) {
+				throw new RuntimeException(e.getMessage(), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> recordInstall(String blueprintId) {
+		if (blueprintId == null || blueprintId.isBlank()) {
+			return CompletableFuture.completedFuture(null);
+		}
+		if (this.cache.hasInstalledThisSession(blueprintId)) {
+			return CompletableFuture.completedFuture(null);
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.cache.onBlueprintInstalled(blueprintId, -1);
+			return CompletableFuture.completedFuture(null);
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				UUID viewer = this.auth.getCurrentSessionUuidOrNull();
+				JsonObject body = new JsonObject();
+				if (viewer != null) {
+					body.addProperty("downloaderUuid", viewer.toString());
+				}
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId) + "/install";
+				String raw = postPublicJson(url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				int count = -1;
+				if (raw != null && !raw.isBlank()) {
+					JsonObject res = JsonParser.parseString(raw).getAsJsonObject();
+					if (res.has("downloads")) count = res.get("downloads").getAsInt();
+				}
+				this.cache.onBlueprintInstalled(blueprintId, count);
+			} catch (Exception ignored) {
+				this.cache.onBlueprintInstalled(blueprintId, -1);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<CreatorsFetchResult> fetchTopCreators(int page, int limit) {
+		MarketplaceModels.PagedCreators cached = this.cache.getTopCreatorsPage(page, limit);
+		if (cached != null) {
+			return CompletableFuture.completedFuture(new CreatorsFetchResult(cached, false, ""));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(new CreatorsFetchResult(
+				MarketplaceModels.PagedCreators.empty(page, limit),
+				true,
+				"Vercel Base URL not configured yet (Offline Mode)"
+			));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/top?page=" + page + "&limit=" + limit;
+				String raw = getWithRetry(url, null);
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.PagedCreators paged = parsePagedCreators(root, page, limit);
+				this.cache.putTopCreatorsPage(page, limit, paged);
+				return new CreatorsFetchResult(paged, false, "");
+			} catch (Exception e) {
+				return new CreatorsFetchResult(
+					MarketplaceModels.PagedCreators.empty(page, limit),
+					true,
+					"Offline Mode (" + compactError(e) + ")"
+				);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.CreatorProfile> fetchCreatorProfile(String uuid) {
+		if (uuid == null || uuid.isBlank()) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Creator UUID required"));
+		}
+		MarketplaceModels.CreatorProfile cached = this.cache.getCreatorProfile(uuid);
+		if (cached != null) {
+			return CompletableFuture.completedFuture(cached);
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(buildEmptyLocalProfile(uuid, this.auth.getCurrentUsername()));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				UUID viewer = this.auth.getCurrentSessionUuidOrNull();
+				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
+					.append("/api/v1/creators/").append(enc(uuid));
+				if (viewer != null) {
+					url.append("?viewerUuid=").append(enc(viewer.toString()));
+				}
+				String raw = getWithRetry(url.toString(), null);
+				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.CreatorProfile profile = parseCreatorProfile(obj);
+				this.cache.putCreatorProfile(profile);
+				return profile;
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> publishBlueprint(
+		StructureBlueprint blueprint,
+		String title,
+		String description,
+		String categorySlug,
+		List<String> tagSlugs
+	) {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IllegalStateException(
+				"Cannot publish yet: set MarketplaceConfig.DEFAULT_API_BASE_URL (or -Dsbm.apiUrl) to your live Vercel URL."
+			));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("title", title.trim());
+				body.addProperty("description", description != null ? description.trim() : "");
+				body.addProperty("categorySlug", categorySlug);
+				JsonArray tagsArr = new JsonArray();
+				if (tagSlugs != null) {
+					for (String t : tagSlugs) {
+						tagsArr.add(t);
+					}
+				}
+				body.add("tagSlugs", tagsArr);
+				var box = blueprint.getBoundingBox();
+				body.addProperty("width", Math.max(1, box.getBlockCountX()));
+				body.addProperty("height", Math.max(1, box.getBlockCountY()));
+				body.addProperty("length", Math.max(1, box.getBlockCountZ()));
+				body.addProperty("totalBlocks", blueprint.getBlockCount());
+				body.addProperty("mcVersion", MarketplaceConfig.MC_VERSION);
+				body.addProperty("mcCompatTier", MarketplaceConfig.MC_COMPAT_TIER);
+				body.addProperty("contentHash", BlueprintJsonCodec.computeContentHash(blueprint));
+
+				JsonArray palSumArr = new JsonArray();
+				for (MarketplaceModels.PaletteEntry entry : BlueprintJsonCodec.computePaletteSummary(blueprint, 5)) {
+					JsonObject po = new JsonObject();
+					po.addProperty("id", entry.blockId());
+					po.addProperty("count", entry.count());
+					palSumArr.add(po);
+				}
+				body.add("paletteSummary", palSumArr);
+				JsonObject payloadObj = BlueprintJsonCodec.encodePayloadObject(blueprint);
+				body.add("payload", payloadObj);
+
+				String raw = sendAuthorized("POST", MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/publish", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject itemObj = resObj.has("blueprint") && resObj.get("blueprint").isJsonObject()
+					? resObj.getAsJsonObject("blueprint") : resObj;
+				MarketplaceModels.BlueprintSummary created = parseBlueprintSummary(itemObj);
+				this.cache.putCachedPayload(created.id(), payloadObj, blueprint);
+				this.cache.onOwnBlueprintPublished(created);
+				return created;
+			} catch (MarketplaceAuthManager.OfflineAccountException e) {
+				throw new RuntimeException(e.getMessage(), e);
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> updateBlueprintMetadata(
+		String blueprintId,
+		String title,
+		String description,
+		String categorySlug,
+		List<String> tagSlugs
+	) {
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("title", title.trim());
+				body.addProperty("description", description != null ? description.trim() : "");
+				body.addProperty("categorySlug", categorySlug);
+				JsonArray tagsArr = new JsonArray();
+				if (tagSlugs != null) {
+					for (String t : tagSlugs) {
+						tagsArr.add(t);
+					}
+				}
+				body.add("tagSlugs", tagsArr);
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId);
+				String raw = sendAuthorized("PATCH", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject itemObj = resObj.has("blueprint") && resObj.get("blueprint").isJsonObject()
+					? resObj.getAsJsonObject("blueprint") : resObj;
+				MarketplaceModels.BlueprintSummary updated = parseBlueprintSummary(itemObj);
+				this.cache.onOwnBlueprintUpdated(updated);
+				return updated;
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> deleteBlueprint(String blueprintId, String authorUuid) {
+		return CompletableFuture.runAsync(() -> {
+			try {
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId);
+				sendAuthorized("DELETE", url, null);
+				this.cache.onOwnBlueprintDeleted(blueprintId, authorUuid);
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.CreatorProfile> updateOwnProfile(
+		String bio,
+		Map<MarketplaceSocialPlatform, String> socialHandles,
+		List<String> pinnedBlueprintIds
+	) {
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("bio", bio != null ? bio.trim() : "");
+				JsonObject handlesObj = new JsonObject();
+				if (socialHandles != null) {
+					for (Map.Entry<MarketplaceSocialPlatform, String> e : socialHandles.entrySet()) {
+						if (e.getValue() != null && !e.getValue().isBlank()) {
+							handlesObj.addProperty(e.getKey().getKey(), MarketplaceSocialPlatform.normalizeHandleInput(e.getValue()));
+						}
+					}
+				}
+				body.add("socialHandles", handlesObj);
+				JsonArray pinsArr = new JsonArray();
+				if (pinnedBlueprintIds != null) {
+					for (String id : pinnedBlueprintIds) {
+						pinsArr.add(id);
+					}
+				}
+				body.add("pinnedBlueprintIds", pinsArr);
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/me";
+				String raw = sendAuthorized("PUT", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject profObj = resObj.has("creator") && resObj.get("creator").isJsonObject()
+					? resObj.getAsJsonObject("creator") : resObj;
+				MarketplaceModels.CreatorProfile updated = parseCreatorProfile(profObj);
+				this.cache.onOwnProfileUpdated(updated);
+				return updated;
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> setFollowing(String targetCreatorUuid, boolean follow) {
+		return CompletableFuture.runAsync(() -> {
+			try {
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/" + enc(targetCreatorUuid) + "/follow";
+				String raw = sendAuthorized(follow ? "POST" : "DELETE", url, follow ? "{}" : null);
+				int followerCount = -1;
+				if (raw != null && !raw.isBlank()) {
+					JsonObject res = JsonParser.parseString(raw).getAsJsonObject();
+					if (res.has("followerCount")) followerCount = res.get("followerCount").getAsInt();
+					else if (res.has("follower_count")) followerCount = res.get("follower_count").getAsInt();
+				}
+				this.cache.onFollowToggled(targetCreatorUuid, follow, followerCount);
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> reportBlueprint(String blueprintId, String reason) {
+		return CompletableFuture.runAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("reason", reason.trim());
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId) + "/report";
+				sendAuthorized("POST", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> reportCreator(String creatorUuid, String reason) {
+		return CompletableFuture.runAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("reason", reason.trim());
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/" + enc(creatorUuid) + "/report";
+				sendAuthorized("POST", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+			} catch (Exception e) {
+				throw new RuntimeException(compactError(e), e);
+			}
+		}, this.executor);
+	}
+
+	// -----------------------------------------------------------------------------------------
+	// LOW-LEVEL HTTP HELPERS & JSON PARSERS
+	// -----------------------------------------------------------------------------------------
+
+	private String getWithRetry(String url, String bearerToken) throws IOException, InterruptedException {
+		IOException lastErr = null;
+		for (int attempt = 0; attempt < 2; attempt++) {
+			try {
+				HttpRequest.Builder b = HttpRequest.newBuilder()
+					.uri(URI.create(url))
+					.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+					.header("User-Agent", "SovereignSimulator-SBM/" + MarketplaceConfig.CLIENT_VERSION)
+					.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
+					.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
+					.GET();
+				if (bearerToken != null && !bearerToken.isBlank()) {
+					b.header("Authorization", "Bearer " + bearerToken);
+				}
+				HttpResponse<String> res = this.http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+				if (res.statusCode() >= 200 && res.statusCode() < 300) {
+					return res.body();
+				}
+				if (res.statusCode() == 502 || res.statusCode() == 503 || res.statusCode() == 504) {
+					lastErr = new IOException("Server waking up (HTTP " + res.statusCode() + ")");
+					Thread.sleep(300L);
+					continue;
+				}
+				throw new IOException(extractServerError(res));
+			} catch (IOException e) {
+				lastErr = e;
+				if (attempt == 0) {
+					Thread.sleep(300L);
+				}
+			}
+		}
+		throw lastErr != null ? lastErr : new IOException("Request failed");
+	}
+
+	private String postPublicJson(String url, String jsonBody) throws IOException, InterruptedException {
+		HttpRequest req = HttpRequest.newBuilder()
+			.uri(URI.create(url))
+			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+			.header("Content-Type", "application/json")
+			.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
+			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
+			.POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+			.build();
+		HttpResponse<String> res = this.http.send(req, HttpResponse.BodyHandlers.ofString());
+		if (res.statusCode() >= 200 && res.statusCode() < 300) {
+			return res.body();
+		}
+		throw new IOException(extractServerError(res));
+	}
+
+	private String sendAuthorized(String method, String url, String jsonBody) throws MarketplaceAuthManager.OfflineAccountException, IOException, InterruptedException {
+		for (int attempt = 0; attempt < 2; attempt++) {
+			String token = this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+			HttpRequest.Builder b = HttpRequest.newBuilder()
+				.uri(URI.create(url))
+				.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+				.header("Authorization", "Bearer " + token)
+				.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
+				.header("X-MC-Version", MarketplaceConfig.MC_VERSION);
+			if (jsonBody != null) {
+				b.header("Content-Type", "application/json");
+				b.method(method, HttpRequest.BodyPublishers.ofString(jsonBody));
+			} else {
+				b.method(method, HttpRequest.BodyPublishers.noBody());
+			}
+			HttpResponse<String> res = this.http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+			if (res.statusCode() == 401 && attempt == 0) {
+				this.auth.invalidateToken();
+				continue;
+			}
+			if (res.statusCode() >= 200 && res.statusCode() < 300) {
+				return res.body();
+			}
+			throw new IOException(extractServerError(res));
+		}
+		throw new IOException("Authorization failed");
+	}
+
+	private static String extractServerError(HttpResponse<String> res) {
+		try {
+			JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+			if (obj.has("error") && !obj.get("error").isJsonNull()) {
+				return obj.get("error").getAsString();
+			}
+			if (obj.has("message") && !obj.get("message").isJsonNull()) {
+				return obj.get("message").getAsString();
+			}
+		} catch (Exception ignored) {}
+		return "HTTP " + res.statusCode();
+	}
+
+	private static MarketplaceModels.PagedBlueprints parsePagedBlueprints(JsonObject root, int page, int limit) {
+		List<MarketplaceModels.BlueprintSummary> list = new ArrayList<>();
+		JsonArray arr = root.has("items") ? root.getAsJsonArray("items") : (root.has("blueprints") ? root.getAsJsonArray("blueprints") : null);
+		if (arr != null) {
+			for (JsonElement e : arr) {
+				if (e.isJsonObject()) {
+					list.add(parseBlueprintSummary(e.getAsJsonObject()));
+				}
+			}
+		}
+		int total = root.has("totalCount") ? root.get("totalCount").getAsInt()
+			: (root.has("total_count") ? root.get("total_count").getAsInt() : list.size());
+		boolean hasMore = root.has("hasMore") ? root.get("hasMore").getAsBoolean()
+			: (root.has("has_more") ? root.get("has_more").getAsBoolean() : ((page + 1) * limit < total));
+		return new MarketplaceModels.PagedBlueprints(List.copyOf(list), page, limit, total, hasMore);
+	}
+
+	private static MarketplaceModels.BlueprintSummary parseBlueprintSummary(JsonObject o) {
+		List<String> tags = new ArrayList<>();
+		JsonElement tagEl = o.has("tagSlugs") ? o.get("tagSlugs") : o.get("tag_slugs");
+		if (tagEl != null && tagEl.isJsonArray()) {
+			for (JsonElement t : tagEl.getAsJsonArray()) {
+				tags.add(t.getAsString());
+			}
+		}
+		List<MarketplaceModels.PaletteEntry> pal = new ArrayList<>();
+		JsonElement palEl = o.has("paletteSummary") ? o.get("paletteSummary") : o.get("palette_summary");
+		if (palEl != null && palEl.isJsonArray()) {
+			for (JsonElement pe : palEl.getAsJsonArray()) {
+				if (!pe.isJsonObject()) continue;
+				JsonObject po = pe.getAsJsonObject();
+				pal.add(new MarketplaceModels.PaletteEntry(str(po, "id", str(po, "blockId", "")), num(po, "count", 0)));
+			}
+		}
+		return new MarketplaceModels.BlueprintSummary(
+			str(o, "id", ""),
+			str(o, "title", "Untitled"),
+			str(o, "description", ""),
+			str(o, "categorySlug", str(o, "category_slug", "castle")),
+			List.copyOf(tags),
+			num(o, "width", 1),
+			num(o, "height", 1),
+			num(o, "length", 1),
+			num(o, "totalBlocks", num(o, "total_blocks", 0)),
+			List.copyOf(pal),
+			num(o, "downloads", 0),
+			str(o, "mcVersion", str(o, "mc_version", MarketplaceConfig.MC_VERSION)),
+			bool(o, "featured", bool(o, "is_featured", false)),
+			str(o, "authorUuid", str(o, "author_uuid", "")),
+			str(o, "authorName", str(o, "author_name", "Unknown")),
+			bool(o, "authorOfficial", bool(o, "is_official", false)),
+			str(o, "createdAt", str(o, "created_at", "")),
+			null
+		);
+	}
+
+	private static MarketplaceModels.PagedCreators parsePagedCreators(JsonObject root, int page, int limit) {
+		List<MarketplaceModels.CreatorSummary> list = new ArrayList<>();
+		JsonArray arr = root.has("items") ? root.getAsJsonArray("items") : (root.has("creators") ? root.getAsJsonArray("creators") : null);
+		if (arr != null) {
+			for (JsonElement e : arr) {
+				if (!e.isJsonObject()) continue;
+				JsonObject o = e.getAsJsonObject();
+				list.add(new MarketplaceModels.CreatorSummary(
+					str(o, "uuid", ""),
+					str(o, "username", "Player"),
+					num(o, "followerCount", num(o, "follower_count", 0)),
+					bool(o, "official", bool(o, "is_official", false)),
+					num(o, "blueprintCount", num(o, "blueprint_count", 0)),
+					num(o, "totalDownloads", num(o, "total_downloads", 0))
+				));
+			}
+		}
+		int total = root.has("totalCount") ? root.get("totalCount").getAsInt() : list.size();
+		boolean hasMore = root.has("hasMore") ? root.get("hasMore").getAsBoolean() : ((page + 1) * limit < total);
+		return new MarketplaceModels.PagedCreators(List.copyOf(list), page, limit, total, hasMore);
+	}
+
+	private static MarketplaceModels.CreatorProfile parseCreatorProfile(JsonObject o) {
+		Map<MarketplaceSocialPlatform, String> socials = new EnumMap<>(MarketplaceSocialPlatform.class);
+		JsonElement socEl = o.has("socialHandles") ? o.get("socialHandles") : o.get("social_handles");
+		if (socEl != null && socEl.isJsonObject()) {
+			for (Map.Entry<String, JsonElement> e : socEl.getAsJsonObject().entrySet()) {
+				MarketplaceSocialPlatform platform = MarketplaceSocialPlatform.fromKey(e.getKey());
+				if (platform != null && !e.getValue().isJsonNull()) {
+					String handle = e.getValue().getAsString();
+					if (platform.isValidHandle(handle)) {
+						socials.put(platform, MarketplaceSocialPlatform.normalizeHandleInput(handle));
+					}
+				}
+			}
+		}
+		List<String> pins = new ArrayList<>();
+		JsonElement pinEl = o.has("pinnedBlueprintIds") ? o.get("pinnedBlueprintIds") : o.get("pinned_blueprint_ids");
+		if (pinEl != null && pinEl.isJsonArray()) {
+			for (JsonElement pe : pinEl.getAsJsonArray()) {
+				if (pins.size() < MarketplaceConfig.MAX_PINNED_BUILDS) {
+					pins.add(pe.getAsString());
+				}
+			}
+		}
+		List<MarketplaceModels.BlueprintSummary> builds = new ArrayList<>();
+		if (o.has("builds") && o.get("builds").isJsonArray()) {
+			for (JsonElement be : o.getAsJsonArray("builds")) {
+				if (be.isJsonObject()) {
+					builds.add(parseBlueprintSummary(be.getAsJsonObject()));
+				}
+			}
+		}
+		return new MarketplaceModels.CreatorProfile(
+			str(o, "uuid", ""),
+			str(o, "username", "Player"),
+			str(o, "bio", ""),
+			bool(o, "bioHiddenPendingReview", bool(o, "bio_hidden_pending_review", false)),
+			Collections.unmodifiableMap(socials),
+			List.copyOf(pins),
+			num(o, "followerCount", num(o, "follower_count", 0)),
+			num(o, "totalDownloads", num(o, "total_downloads", 0)),
+			num(o, "blueprintCount", num(o, "blueprint_count", builds.size())),
+			bool(o, "official", bool(o, "is_official", false)),
+			bool(o, "viewerFollowing", bool(o, "viewer_following", false)),
+			List.copyOf(builds)
+		);
+	}
+
+	private static MarketplaceModels.CreatorProfile buildEmptyLocalProfile(String uuid, String username) {
+		return new MarketplaceModels.CreatorProfile(
+			uuid,
+			username,
+			"Offline / Placeholder API mode — configure Live Vercel URL to sync cloud profiles.",
+			false,
+			Map.of(),
+			List.of(),
+			0, 0, 0,
+			false, false,
+			List.of()
+		);
+	}
+
+	private static String str(JsonObject o, String key, String def) {
+		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsString() : def;
+	}
+
+	private static int num(JsonObject o, String key, int def) {
+		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsInt() : def;
+	}
+
+	private static boolean bool(JsonObject o, String key, boolean def) {
+		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsBoolean() : def;
+	}
+
+	private static String enc(String val) {
+		return URLEncoder.encode(val != null ? val : "", StandardCharsets.UTF_8);
+	}
+
+	private static String compactError(Throwable t) {
+		String msg = t.getMessage();
+		if (msg == null || msg.isBlank()) return t.getClass().getSimpleName();
+		return msg.length() > 70 ? msg.substring(0, 67) + "..." : msg;
+	}
+}

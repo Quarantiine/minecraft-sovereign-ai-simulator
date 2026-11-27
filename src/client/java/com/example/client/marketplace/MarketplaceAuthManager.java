@@ -1,0 +1,164 @@
+package com.example.client.marketplace;
+
+import com.example.marketplace.BlueprintJsonCodec;
+import com.example.marketplace.MarketplaceConfig;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.authlib.exceptions.AuthenticationException;
+import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.UUID;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.session.Session;
+
+/**
+ * Performs Zero-Login Silent Mojang Session Verification on behalf of SBM write actions
+ * ({@code publish}, {@code patch}, {@code delete}, {@code follow}, {@code edit profile}, {@code report}).
+ *
+ * <p>Security guarantees:
+ * <ul>
+ *   <li>Players never register or enter credentials for Neon.</li>
+ *   <li>The Mojang {@code accessToken} is passed strictly to Mojang's official {@code MinecraftSessionService.joinServer()}
+ *       and is NEVER transmitted to Vercel or Neon.</li>
+ *   <li>Caches the exchanged 30-minute SBM Session JWT strictly in RAM (never persisted to disk).</li>
+ * </ul>
+ */
+public final class MarketplaceAuthManager {
+
+	public static final class OfflineAccountException extends Exception {
+		public OfflineAccountException(String message) {
+			super(message);
+		}
+	}
+
+	private static final MarketplaceAuthManager INSTANCE = new MarketplaceAuthManager();
+
+	private volatile String sessionJwt = null;
+	private volatile long expiresAtMillis = 0L;
+	private volatile UUID verifiedUuid = null;
+	private volatile String verifiedUsername = "";
+
+	private MarketplaceAuthManager() {}
+
+	public static MarketplaceAuthManager getInstance() {
+		return INSTANCE;
+	}
+
+	public synchronized void invalidateToken() {
+		this.sessionJwt = null;
+		this.expiresAtMillis = 0L;
+	}
+
+	public UUID getCurrentSessionUuidOrNull() {
+		if (this.verifiedUuid != null) {
+			return this.verifiedUuid;
+		}
+		try {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client != null && client.getSession() != null) {
+				return client.getSession().getUuidOrNull();
+			}
+		} catch (Throwable ignored) {}
+		return null;
+	}
+
+	public String getCurrentUsername() {
+		if (this.verifiedUsername != null && !this.verifiedUsername.isBlank()) {
+			return this.verifiedUsername;
+		}
+		try {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client != null && client.getSession() != null && client.getSession().getUsername() != null) {
+				return client.getSession().getUsername();
+			}
+		} catch (Throwable ignored) {}
+		return "Player";
+	}
+
+	/**
+	 * Returns a valid SBM Session JWT from RAM or silently obtains one via Mojang {@code joinServer} +
+	 * backend {@code hasJoined} verification. Never runs on mod startup.
+	 */
+	public synchronized String ensureSessionToken(HttpClient http, String baseUrl) throws OfflineAccountException, IOException, InterruptedException {
+		long now = System.currentTimeMillis();
+		if (this.sessionJwt != null && now < (this.expiresAtMillis - 30_000L)) {
+			return this.sessionJwt;
+		}
+
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.getSession() == null || client.getSessionService() == null) {
+			throw new OfflineAccountException("Minecraft client session unavailable.");
+		}
+		Session session = client.getSession();
+		UUID uuid = session.getUuidOrNull();
+		String username = session.getUsername();
+		String accessToken = session.getAccessToken();
+		if (uuid == null
+			|| username == null || username.isBlank()
+			|| accessToken == null || accessToken.isBlank()
+			|| "0".equals(accessToken)
+			|| session.getAccountType() == Session.AccountType.LEGACY) {
+			throw new OfflineAccountException("An online Minecraft account session is required to publish, follow, or edit profiles in SBM.");
+		}
+
+		// 1. Request short-lived stateless challenge nonce from Vercel API
+		String challengeUrl = baseUrl + "/api/v1/auth/challenge?username=" + URLEncoder.encode(username, StandardCharsets.UTF_8);
+		HttpRequest challengeReq = HttpRequest.newBuilder()
+			.uri(URI.create(challengeUrl))
+			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+			.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
+			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
+			.GET()
+			.build();
+		HttpResponse<String> challengeRes = http.send(challengeReq, HttpResponse.BodyHandlers.ofString());
+		if (challengeRes.statusCode() < 200 || challengeRes.statusCode() >= 300) {
+			throw new IOException("Auth challenge failed (HTTP " + challengeRes.statusCode() + ")");
+		}
+		JsonObject challengeJson = JsonParser.parseString(challengeRes.body()).getAsJsonObject();
+		String serverId = challengeJson.get("serverId").getAsString();
+		String challengeToken = challengeJson.get("challengeToken").getAsString();
+
+		// 2. Silently prove session ownership directly to official sessionserver.mojang.com
+		try {
+			client.getSessionService().joinServer(uuid, accessToken, serverId);
+		} catch (AuthenticationException e) {
+			throw new OfflineAccountException("Could not verify Mojang session (" + e.getMessage() + "). Make sure you are logged into an online Microsoft/Minecraft account.");
+		}
+
+		// 3. Exchange serverId proof for a 30-minute SBM Session JWT
+		JsonObject verifyBody = new JsonObject();
+		verifyBody.addProperty("username", username);
+		verifyBody.addProperty("serverId", serverId);
+		verifyBody.addProperty("challengeToken", challengeToken);
+
+		HttpRequest verifyReq = HttpRequest.newBuilder()
+			.uri(URI.create(baseUrl + "/api/v1/auth/verify"))
+			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
+			.header("Content-Type", "application/json")
+			.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
+			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
+			.POST(HttpRequest.BodyPublishers.ofString(BlueprintJsonCodec.COMPACT_GSON.toJson(verifyBody)))
+			.build();
+		HttpResponse<String> verifyRes = http.send(verifyReq, HttpResponse.BodyHandlers.ofString());
+		if (verifyRes.statusCode() == 403) {
+			throw new OfflineAccountException("Your SBM account is suspended from community uploads.");
+		}
+		if (verifyRes.statusCode() < 200 || verifyRes.statusCode() >= 300) {
+			throw new IOException("Mojang session verification failed (HTTP " + verifyRes.statusCode() + ")");
+		}
+
+		JsonObject resJson = JsonParser.parseString(verifyRes.body()).getAsJsonObject();
+		this.sessionJwt = resJson.get("token").getAsString();
+		long ttlSeconds = resJson.has("expiresInSeconds") ? resJson.get("expiresInSeconds").getAsLong() : 1800L;
+		this.expiresAtMillis = System.currentTimeMillis() + (ttlSeconds * 1000L);
+		this.verifiedUuid = uuid;
+		this.verifiedUsername = resJson.has("username") ? resJson.get("username").getAsString() : username;
+		return this.sessionJwt;
+	}
+}

@@ -1,0 +1,366 @@
+{
+	"categories": [
+		{
+			"slug": "castle",
+			"displayName": "Castle",
+			"groupName": "Defense & Military",
+			"sortOrder": 10,
+			"active": true
+		},
+		{
+			"slug": "fortress",
+			"displayName": "Fortress",
+			"groupName": "Defense & Military",
+			"sortOrder": 20,
+			"active": true
+		},
+		{
+			"slug": "watchtower",
+			"displayName": "Watchtower",
+			"groupName": "Defense & Military",
+			"sortOrder": 30,
+			"active": true
+		},
+		{
+			"slug": "gatehouse",
+			"displayName": "Gatehouse",
+			"groupName": "Defense & Military",
+			"sortOrder": 40,
+			"active": true
+		},
+		{
+			"slug": "wall_rampart",
+			"displayName": "Wall & Rampart",
+			"groupName": "Defense & Military",
+			"sortOrder": 50,
+			"active": true
+		},
+		{
+			"slug": "barracks",
+			"displayName": "Barracks",
+			"groupName": "Defense & Military",
+			"sortOrder": 60,
+			"active": true
+		},
+		{
+			"slug": "outpost",
+			"displayName": "Outpost",
+			"groupName": "Defense & Military",
+			"sortOrder": 70,
+			"active": true
+		},
+		{
+			"slug": "bunker",
+			"displayName": "Bunker",
+			"groupName": "Defense & Military",
+			"sortOrder": 80,
+			"active": true
+		},
+
+		{
+			"slug": "starter_house",
+			"displayName": "Starter House",
+			"groupName": "Towns & Housing",
+			"sortOrder": 110,
+			"active": true
+		},
+		{
+			"slug": "cottage",
+			"displayName": "Cottage",
+			"groupName": "Towns & Housing",
+			"sortOrder": 120,
+			"active": true
+		},
+		{
+			"slug": "mansion",
+			"displayName": "Mansion",
+			"groupName": "Towns & Housing",
+			"sortOrder": 130,
+			"active": true
+		},
+		{
+			"slug": "tavern_inn",
+			"displayName": "Tavern & Inn",
+			"groupName": "Towns & Housing",
+			"sortOrder": 140,
+			"active": true
+		},
+		{
+			"slug": "blacksmith",
+			"displayName": "Blacksmith",
+			"groupName": "Towns & Housing",
+			"sortOrder": 150,
+			"active": true
+		},
+		{
+			"slug": "town_hall",
+			"displayName": "Town Hall",
+			"groupName": "Towns & Housing",
+			"sortOrder": 160,
+			"active": true
+		},
+		{
+			"slug": "market_stall",
+			"displayName": "Market Stall",
+			"groupName": "Towns & Housing",
+			"sortOrder": 170,
+			"active": true
+		},
+		{
+			"slug": "library",
+			"displayName": "Library",
+			"groupName": "Towns & Housing",
+			"sortOrder": 180,
+			"active": true
+		},
+		{
+			"slug": "village",
+			"displayName": "Village",
+			"groupName": "Towns & Housing",
+			"sortOrder": 190,
+			"active": true
+		},
+
+		{
+			"slug": "bridge",
+			"displayName": "Bridge",
+			"groupName": "Marine & Travel",
+			"sortOrder": 210,
+			"active": true
+		},
+		{
+			"slug": "dock_harbor",
+			"displayName": "Dock & Harbor",
+			"groupName": "Marine & Travel",
+			"sortOrder": 220,
+			"active": true
+		},
+		{
+			"slug": "lighthouse",
+			"displayName": "Lighthouse",
+			"groupName": "Marine & Travel",
+			"sortOrder": 230,
+			"active": true
+		},
+		{
+			"slug": "ship_boat",
+			"displayName": "Ship & Boat",
+			"groupName": "Marine & Travel",
+			"sortOrder": 240,
+			"active": true
+		},
+		{
+			"slug": "underwater_base",
+			"displayName": "Underwater Base",
+			"groupName": "Marine & Travel",
+			"sortOrder": 250,
+			"active": true
+		},
+		{
+			"slug": "airship",
+			"displayName": "Airship",
+			"groupName": "Marine & Travel",
+			"sortOrder": 260,
+			"active": true
+		},
+
+		{
+			"slug": "crop_farm",
+			"displayName": "Crop Farm",
+			"groupName": "Survival & Farming",
+			"sortOrder": 310,
+			"active": true
+		},
+		{
+			"slug": "barn_stable",
+			"displayName": "Barn & Stable",
+			"groupName": "Survival & Farming",
+			"sortOrder": 320,
+			"active": true
+		},
+		{
+			"slug": "windmill",
+			"displayName": "Windmill",
+			"groupName": "Survival & Farming",
+			"sortOrder": 330,
+			"active": true
+		},
+		{
+			"slug": "storage_hall",
+			"displayName": "Storage Hall",
+			"groupName": "Survival & Farming",
+			"sortOrder": 340,
+			"active": true
+		},
+		{
+			"slug": "trading_hall",
+			"displayName": "Trading Hall",
+			"groupName": "Survival & Farming",
+			"sortOrder": 350,
+			"active": true
+		},
+		{
+			"slug": "enchanting_room",
+			"displayName": "Enchanting Room",
+			"groupName": "Survival & Farming",
+			"sortOrder": 360,
+			"active": true
+		},
+		{
+			"slug": "smelter",
+			"displayName": "Smelter",
+			"groupName": "Survival & Farming",
+			"sortOrder": 370,
+			"active": true
+		},
+		{
+			"slug": "mining_hub",
+			"displayName": "Mining Hub",
+			"groupName": "Survival & Farming",
+			"sortOrder": 380,
+			"active": true
+		},
+
+		{
+			"slug": "redstone",
+			"displayName": "Redstone",
+			"groupName": "Redstone",
+			"sortOrder": 410,
+			"active": true
+		},
+		{
+			"slug": "auto_farm",
+			"displayName": "Auto Farm",
+			"groupName": "Redstone",
+			"sortOrder": 420,
+			"active": true
+		},
+		{
+			"slug": "item_sorter",
+			"displayName": "Item Sorter",
+			"groupName": "Redstone",
+			"sortOrder": 430,
+			"active": true
+		},
+		{
+			"slug": "secret_door",
+			"displayName": "Secret Door",
+			"groupName": "Redstone",
+			"sortOrder": 440,
+			"active": true
+		},
+		{
+			"slug": "trap",
+			"displayName": "Trap",
+			"groupName": "Redstone",
+			"sortOrder": 450,
+			"active": true
+		},
+
+		{
+			"slug": "medieval",
+			"displayName": "Medieval",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 510,
+			"active": true
+		},
+		{
+			"slug": "fantasy",
+			"displayName": "Fantasy",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 520,
+			"active": true
+		},
+		{
+			"slug": "modern",
+			"displayName": "Modern",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 530,
+			"active": true
+		},
+		{
+			"slug": "japanese",
+			"displayName": "Japanese",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 540,
+			"active": true
+		},
+		{
+			"slug": "nordic_viking",
+			"displayName": "Nordic / Viking",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 550,
+			"active": true
+		},
+		{
+			"slug": "desert",
+			"displayName": "Desert",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 560,
+			"active": true
+		},
+		{
+			"slug": "steampunk",
+			"displayName": "Steampunk",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 570,
+			"active": true
+		},
+		{
+			"slug": "elven",
+			"displayName": "Elven",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 580,
+			"active": true
+		},
+		{
+			"slug": "nether",
+			"displayName": "Nether",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 590,
+			"active": true
+		},
+		{
+			"slug": "end",
+			"displayName": "End",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 600,
+			"active": true
+		},
+		{
+			"slug": "temple_shrine",
+			"displayName": "Temple & Shrine",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 610,
+			"active": true
+		},
+		{
+			"slug": "arena",
+			"displayName": "Arena",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 620,
+			"active": true
+		},
+		{
+			"slug": "statue_monument",
+			"displayName": "Statue & Monument",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 630,
+			"active": true
+		},
+		{
+			"slug": "ruins",
+			"displayName": "Ruins",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 640,
+			"active": true
+		},
+		{
+			"slug": "garden_park",
+			"displayName": "Garden & Park",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 650,
+			"active": true
+		}
+	]
+}

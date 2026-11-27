@@ -1,0 +1,210 @@
+package com.example.client.gui;
+
+import com.example.marketplace.MarketplaceModels;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Unit and layout contract tests for {@link FeedTabDropdownWidget}, {@link MarketplaceScreen},
+ * and {@link Blueprint3DPreviewWidget} responsiveness and placeholder containment.
+ */
+public class MarketplaceScreenLayoutTest {
+
+	private static final Path MARKETPLACE_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/MarketplaceScreen.java"
+	);
+	private static final Path PREVIEW_WIDGET_PATH = Path.of(
+		"src/client/java/com/example/client/gui/Blueprint3DPreviewWidget.java"
+	);
+	private static final Path CREATOR_PROFILE_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/CreatorProfileScreen.java"
+	);
+	private static final Path CREATOR_PROFILE_EDIT_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/CreatorProfileEditScreen.java"
+	);
+	private static final Path PUBLISH_MODAL_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"
+	);
+	private static final Path REPORT_MODAL_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/MarketplaceReportModalScreen.java"
+	);
+
+	@Test
+	@DisplayName("FeedTabDropdownWidget handles toggle, outside click, ESC, hover bounds, and row selection")
+	void testFeedTabDropdownStateTransitions() {
+		List<MarketplaceModels.FeedTab> callbacks = new ArrayList<>();
+		FeedTabDropdownWidget dropdown = new FeedTabDropdownWidget(
+			10, 29, 156, 17,
+			MarketplaceModels.FeedTab.TRENDING,
+			callbacks::add
+		);
+
+		Assertions.assertEquals(MarketplaceModels.FeedTab.TRENDING, dropdown.getSelectedTab());
+		Assertions.assertFalse(dropdown.isExpanded());
+		Assertions.assertTrue(dropdown.isButtonHovered(20, 35));
+		Assertions.assertFalse(dropdown.isButtonHovered(200, 35));
+		Assertions.assertFalse(dropdown.mouseScrolled(20, 35, 1.0));
+
+		// Left-click button opens dropdown
+		Assertions.assertTrue(dropdown.mouseClicked(20, 35, GLFW.GLFW_MOUSE_BUTTON_1));
+		Assertions.assertTrue(dropdown.isExpanded());
+		Assertions.assertTrue(dropdown.mouseScrolled(20, 35, 1.0));
+
+		// ESC closes dropdown
+		Assertions.assertTrue(dropdown.keyPressed(GLFW.GLFW_KEY_ESCAPE, 0, 0));
+		Assertions.assertFalse(dropdown.isExpanded());
+
+		// Re-open and click outside closes without firing callback
+		Assertions.assertTrue(dropdown.mouseClicked(20, 35, GLFW.GLFW_MOUSE_BUTTON_1));
+		Assertions.assertTrue(dropdown.isExpanded());
+		Assertions.assertTrue(dropdown.mouseClicked(300, 200, GLFW.GLFW_MOUSE_BUTTON_1));
+		Assertions.assertFalse(dropdown.isExpanded());
+		Assertions.assertTrue(callbacks.isEmpty());
+
+		// Select every FeedTab row and verify callback + state update
+		MarketplaceModels.FeedTab[] tabs = MarketplaceModels.FeedTab.values();
+		int listY = 29 + 17 + 2 + 3; // y + height + 2 + PADDING_Y
+		for (int i = 0; i < tabs.length; i++) {
+			Assertions.assertTrue(dropdown.mouseClicked(20, 35, GLFW.GLFW_MOUSE_BUTTON_1));
+			Assertions.assertTrue(dropdown.isExpanded());
+			Assertions.assertTrue(dropdown.mouseClicked(20, listY + i * 16 + 4, GLFW.GLFW_MOUSE_BUTTON_1));
+			Assertions.assertFalse(dropdown.isExpanded());
+			Assertions.assertEquals(tabs[i], dropdown.getSelectedTab());
+		}
+		Assertions.assertEquals(List.of(tabs), callbacks);
+	}
+
+	@Test
+	@DisplayName("MarketplaceScreen uses FeedTabDropdownWidget and wraps/scissors placeholder text inside panes")
+	void testMarketplaceScreenUsesDropdownAndClampsPlaceholders() throws IOException {
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			screenSrc.contains("private FeedTabDropdownWidget feedDropdown;"),
+			"MarketplaceScreen must use FeedTabDropdownWidget for feed selection"
+		);
+		Assertions.assertFalse(
+			screenSrc.contains("tabButtons"),
+			"MarketplaceScreen must not use side-by-side tabButtons row"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("this.feedDropdown = new FeedTabDropdownWidget("),
+			"MarketplaceScreen must instantiate FeedTabDropdownWidget"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("this.feedDropdown.renderOverlay("),
+			"MarketplaceScreen must render feedDropdown overlay on top Z-layer"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("drawWrappedCenteredText(")
+				&& screenSrc.contains("textRenderer.wrapLines(")
+				&& screenSrc.contains("context.enableScissor(")
+				&& screenSrc.contains("context.disableScissor()"),
+			"MarketplaceScreen must wrap and scissor placeholder text within modal bounds"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("int bannerW = WINDOW_WIDTH - 20;")
+				&& screenSrc.contains("int bannerMaxW = bannerW - 12;"),
+			"MarketplaceScreen must clamp the status/heads-up banner inside WINDOW_WIDTH"
+		);
+	}
+
+	@Test
+	@DisplayName("Blueprint3DPreviewWidget wraps and scissors placeholder text inside viewport bounds")
+	void testPreviewWidgetWrapsAndScissorsEmptyMessage() throws IOException {
+		String previewSrc = Files.readString(PREVIEW_WIDGET_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			previewSrc.contains("textRenderer.wrapLines(Text.literal(this.emptyMessage), maxTextW)"),
+			"Blueprint3DPreviewWidget must wrap emptyMessage within viewport width"
+		);
+		Assertions.assertTrue(
+			previewSrc.contains("context.enableScissor(vpX + 2, vpY + 20, vpX + vpW - 2, vpY + vpH - 2)")
+				&& previewSrc.contains("context.disableScissor()"),
+			"Blueprint3DPreviewWidget must scissor emptyMessage inside the 3D viewport below the toolbar"
+		);
+	}
+
+	@Test
+	@DisplayName("CreatorProfileScreen uses All Builds by Builder heading, empty placeholder, and overlap guards")
+	void testCreatorProfileScreenLayoutAndEmptyPlaceholder() throws IOException {
+		String profileSrc = Files.readString(CREATOR_PROFILE_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			profileSrc.contains("\"§bAll Builds by Builder:\""),
+			"CreatorProfileScreen must display 'All Builds by Builder:' heading"
+		);
+		Assertions.assertFalse(
+			profileSrc.contains("\"§bAll Builds by \" + this.profile.username()"),
+			"Old per-username 'All Builds by <user>' heading must be replaced"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("if (all.isEmpty())")
+				&& profileSrc.contains("No published builds yet")
+				&& profileSrc.contains("drawWrappedCenteredText("),
+			"CreatorProfileScreen must render a wrapped/scissored placeholder when All Builds by Builder is empty"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("int maxHeaderW = Math.max(40, (WINDOW_WIDTH - 32) - statsW);")
+				&& profileSrc.contains("int maxTitleW = Math.max(40, rowW - rightStatW - 18);"),
+			"CreatorProfileScreen must trim username and build titles so they never overlap stats"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(\"§7Page \" + (this.buildPage + 1) + \"/\" + totalPages), winX + 69"),
+			"CreatorProfileScreen must center Page readout between prev/next pagination buttons"
+		);
+	}
+
+	@Test
+	@DisplayName("CreatorProfileEditScreen prevents 2-column label overlap, handles empty pins, and isolates statusText")
+	void testCreatorProfileEditScreenLayoutContracts() throws IOException {
+		String editSrc = Files.readString(CREATOR_PROFILE_EDIT_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			editSrc.contains("WINDOW_WIDTH = 408") && editSrc.contains("WINDOW_HEIGHT = 282"),
+			"CreatorProfileEditScreen must size modal cleanly for 2-column labels and status row"
+		);
+		Assertions.assertTrue(
+			editSrc.contains("winX + 94 + col * 194") && editSrc.contains("if (this.textRenderer.getWidth(pLabel) > 78)"),
+			"CreatorProfileEditScreen must trim social platform labels before column input fields"
+		);
+		Assertions.assertTrue(
+			editSrc.contains("if (ownBuilds.isEmpty())") && editSrc.contains("No published builds available to pin yet"),
+			"CreatorProfileEditScreen must show a placeholder when the builder has no builds to pin"
+		);
+		Assertions.assertTrue(
+			editSrc.contains("int statusY = winY + 228;") && editSrc.contains("context.enableScissor(statusX, winY + 226"),
+			"CreatorProfileEditScreen must render wrapped/scissored statusText above Cancel/Save buttons"
+		);
+	}
+
+	@Test
+	@DisplayName("Publish and Report modals clamp pills, stats, and status messages inside modal bounds")
+	void testPublishAndReportModalLayoutContracts() throws IOException {
+		String publishSrc = Files.readString(PUBLISH_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+		String reportSrc = Files.readString(REPORT_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			publishSrc.contains("maxPillW") && publishSrc.contains("if (px + w > maxRight) break;"),
+			"MarketplacePublishModalScreen must bound extra tag pills within modal width"
+		);
+		Assertions.assertTrue(
+			publishSrc.contains("this.textRenderer.wrapLines(Text.literal(this.statusText), statusW)")
+				&& publishSrc.contains("context.enableScissor(statusX, winY + 215"),
+			"MarketplacePublishModalScreen must wrap and scissor statusText"
+		);
+		Assertions.assertTrue(
+			reportSrc.contains("this.textRenderer.wrapLines(Text.literal(this.statusText), statusW)")
+				&& reportSrc.contains("context.enableScissor(statusX, winY + 121"),
+			"MarketplaceReportModalScreen must wrap and scissor statusText"
+		);
+	}
+}

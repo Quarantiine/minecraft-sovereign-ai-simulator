@@ -105,11 +105,17 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [33.1 Complete Vanilla Pass-Through Execution](#331-complete-vanilla-pass-through-execution)
     - [33.2 Dual-Hand Off-Hand & Main-Hand Invariance](#332-dual-hand-off-hand--main-hand-invariance)
     - [33.3 Standby Hub GUI Integration & Symmetrical 8-Mode Grid](#333-standby-hub-gui-integration--symmetrical-8-mode-grid)
-36. [Modpack Compatibility Pack (Cross-Mod Support)](#36-modpack-compatibility-pack-cross-mod-support)
+34. [Modpack Compatibility Pack (Cross-Mod Support)](#36-modpack-compatibility-pack-cross-mod-support)
     - [36.1 Mod-Safe Registry-ID Blueprint Persistence](#361-mod-safe-registry-id-blueprint-persistence)
     - [36.2 Fabric Transfer API Modded Storage Integration](#362-fabric-transfer-api-modded-storage-integration)
     - [36.3 Dynamic RecipeManager Modded Auto-Crafting](#363-dynamic-recipemanager-modded-auto-crafting)
     - [36.4 Tag- & Component-Based Modded Gear, Weapons & Tools](#364-tag---component-based-modded-gear-weapons--tools)
+35. [Sovereign Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-sovereign-blueprint-marketplace-sbm--local-blueprint-sharing)
+    - [37.1 Marketplace Entry Points & 3D Preview Browser](#371-marketplace-entry-points--3d-preview-browser)
+    - [37.2 Curated Category Taxonomy & Searchable Dropdown](#372-curated-category-taxonomy--searchable-dropdown)
+    - [37.3 Lossless Blueprint JSON Codec & Local .blueprint.json Exchange](#373-lossless-blueprint-json-codec--local-blueprintjson-exchange)
+    - [37.4 Text-Only Creator Profiles, Allowlisted Handles & Top 3 Pins](#374-text-only-creator-profiles-allowlisted-handles--top-3-pins)
+    - [37.5 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance](#375-bounded-hybrid-caching-real-time-writes--privacy-compliance)
 
 ---
 
@@ -2614,8 +2620,8 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 - **Autonomous Water Bucket Fetching (`MinionHarvestingHelper.gatherWaterBucket`)**:
   - When a blueprint placement task or survival crafting recipe (such as mud synthesis) requires a `WATER_BUCKET` and the worker possesses an empty `BUCKET`, the minion automatically navigates to water sources and scoops them into buckets.
   - **Two-Pass Geometric Search**:
-    - *Pass 1 (Immediate Vicinity)*: Scans a 16-block cuboid around the worker.
-    - *Pass 2 (Extended Exploration)*: Expands to a **64-block horizontal and 32-block vertical** radius to reach natural water bodies beyond the immediate build site.
+    - _Pass 1 (Immediate Vicinity)_: Scans a 16-block cuboid around the worker.
+    - _Pass 2 (Extended Exploration)_: Expands to a **64-block horizontal and 32-block vertical** radius to reach natural water bodies beyond the immediate build site.
 - **Barrier Perimeter Bypass (`!isPositionProtected`)**:
   - Standard barrier defenses protect player bases from griefing and unwanted minion harvesting (`isPositionProtected(pos)`).
   - Water harvesting specifically targets water sources **outside** the barrier perimeter, allowing builder minions stationed inside a fortified citadel to journey outside the perimeter, fill buckets from surrounding rivers or oceans, and return safely.
@@ -2662,8 +2668,8 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 - **8-Mode 2x4 Layout**:
   - The Command Hub GUI seamlessly incorporates `DEFAULT` as the 8th operational mode.
   - Grid Layout:
-    - *Row 1*: `FOLLOW` (`#00FF66`), `STAY` (`#FFD700`), `MINE` (`#FF8800`), `BUILD` (`#00E5FF`).
-    - *Row 2*: `DESIGN` (`#FF77FF`), `RECRUIT` (`#B300FF`), `PATHWAY` (`#00AACC`), `DEFAULT` (`#AAAAAA`).
+    - _Row 1_: `FOLLOW` (`#00FF66`), `STAY` (`#FFD700`), `MINE` (`#FF8800`), `BUILD` (`#00E5FF`).
+    - _Row 2_: `DESIGN` (`#FF77FF`), `RECRUIT` (`#B300FF`), `PATHWAY` (`#00AACC`), `DEFAULT` (`#AAAAAA`).
 - **Symmetrical Header Action Buttons**:
   - The `targetFilterBtn` (`§c⚔ Targets`) has been moved symmetrically to the left header (`startX + 87, startY + 100`, width 65, height 15), perfectly mirroring the `explorerBtn` (`§3🔍 3D View`) on the right.
 - **Dedicated Standby Dashboard**:
@@ -2734,12 +2740,12 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 - **Runtime Property Tolerance**:
   - Strictly comparing block states with `.equals()` fails on blocks with dynamic properties.
   - `ConstructionSession.isSatisfiedBlockState()` accepts:
-    1. *Organic Precursors*: `Blocks.DIRT` satisfies `Blocks.GRASS_BLOCK` and `Blocks.MYCELIUM`; `Blocks.NETHERRACK` satisfies `Blocks.CRIMSON_NYLIUM` and `Blocks.WARPED_NYLIUM`.
-    2. *Leaf Distance*: Ignores fluctuating `DISTANCE=1..7` so placed leaves are not falsely tagged as defective.
-    3. *Composter Fill*: Ignores dynamic organic compost fill levels (`LEVEL=0..8`).
-    4. *Chest Linkage*: Matches orientation while tolerating `TYPE=LEFT/RIGHT` double-chest connections.
-    5. *Redstone Wire*: Ignores dynamic power levels (`POWER=0..15`) and connection wire shapes.
-    6. *Cauldrons*: Ignores fluid levels.
+    1. _Organic Precursors_: `Blocks.DIRT` satisfies `Blocks.GRASS_BLOCK` and `Blocks.MYCELIUM`; `Blocks.NETHERRACK` satisfies `Blocks.CRIMSON_NYLIUM` and `Blocks.WARPED_NYLIUM`.
+    2. _Leaf Distance_: Ignores fluctuating `DISTANCE=1..7` so placed leaves are not falsely tagged as defective.
+    3. _Composter Fill_: Ignores dynamic organic compost fill levels (`LEVEL=0..8`).
+    4. _Chest Linkage_: Matches orientation while tolerating `TYPE=LEFT/RIGHT` double-chest connections.
+    5. _Redstone Wire_: Ignores dynamic power levels (`POWER=0..15`) and connection wire shapes.
+    6. _Cauldrons_: Ignores fluid levels.
 
 ### 34.5 Survival Unobtainable Fallbacks
 
@@ -2844,6 +2850,39 @@ Sovereign Simulator includes a four-pillar **Modpack Compatibility Pack** so wor
 - **Modded Mining & Work Tools**: Drills, paxels, hammers, and custom tools detected via `DataComponentTypes.TOOL` block-speed/drop checks (explicitly excluding vanilla swords' cobweb `ToolComponent`), `ItemTags.PICKAXES`/`AXES`/`SHOVELS`/`HOES`/`MINING_ENCHANTABLE`, and `c:tools/*` tags. Wired into `MinionEntity` auto-equip & attack audio, `MinionScreenHandler` equipment slots, `MinionHarvestingHelper.ensureTool`/`findToolSlot`/durability wear, and inventory protection (`isDiscardableCreativeItem`, `isExcessItem`, `isMinedMaterial`, `maintainInventoryHygiene`).
 - **Boss Recruitment Protection (`CommandScepterItem`)**: `RECRUIT` mode and `transfigureEntityToMinion` block enthralling vanilla bosses (`EnderDragonEntity`, `WitherEntity`, `WardenEntity`, `ElderGuardianEntity`) as well as modded bosses tagged in Fabric's conventional `#c:bosses` entity tag.
 
+---
 
+## 37. Sovereign Blueprint Marketplace (SBM) & Local Blueprint Sharing
 
+Sovereign Simulator includes an integrated **Sovereign Blueprint Marketplace (`MarketplaceScreen`)** paired with offline-first **`.blueprint.json` File Exchange (`BlueprintFileIO`)** so players can export, import, preview, verify BOM readiness, and share community builds directly inside Minecraft 1.21.x.
 
+### 37.1 Marketplace Entry Points & 3D Preview Browser
+
+- **Command Hub Integration (`CommandScepterScreen`)**: Click `[ 🛒 Market ]` in the Custom Blueprint catalog header to launch `MarketplaceScreen` at any time (in both Singleplayer and Multiplayer).
+- **3D Explorer Integration (`BlueprintExplorerScreen`)**: Dedicated footer buttons `[ 📤 Export ]` (writes a standalone `.blueprint.json` file to `<gameDir>/blueprints/`) and `[ 🚀 Share ]` (opens `MarketplacePublishModalScreen` with publish validation and optional vanilla-safe modded block stripping).
+- **Interactive 3D Preview (`Blueprint3DPreviewWidget`)**: Reusable isometric voxel viewport supporting drag orbit, zoom, layer slicing (`▲` / `▼`), auto-spin toggle, sequence-guarded async loading (`previewRequestSeqId`) to prevent stale overlap races, and live `[ 📋 BOM ]` estimation before importing.
+- **Collision-Safe World Import (`[ 📥 Add to My World ]`)**: Imports downloaded or local `.blueprint.json` builds directly into the active world catalog via `ModClientNetworking.sendCreateCustomBlueprint` using unique `sbm_`-prefixed IDs (`resolveUniqueImportId`) and automatically increments the download badge (`📥`) in real time.
+
+### 37.2 Curated Category Taxonomy & Searchable Dropdown
+
+- **51 Bundled Curated Categories (`categories.json`, `MarketplaceCategoryRegistry`)**: Organized into 6 semantic groups (`Defense & Military`, `Towns & Housing`, `Marine & Travel`, `Survival & Farming`, `Redstone`, `Styles & Landmarks`), searchable live via `CategoryDropdownWidget` alongside the `FeedTabDropdownWidget` discovery selector (both rendered at Z+320 overlay with isolated scroll/click handling and mutual exclusion).
+- **Live Cloud Sync & Forward Compatibility**: Syncs active categories once per game launch when an API URL is configured while gracefully formatting any unseen future slugs via `MarketplaceCategory.formatFallbackDisplayName`.
+- **Single Primary Category + Secondary Tags**: Publishing (`MarketplacePublishModalScreen`) requires 1 primary curated category and supports up to `4` secondary tags (`MarketplaceConfig.MAX_SECONDARY_TAGS`). Players can also request new categories via `[💬 Suggest]` opening the external feedback URL inside Minecraft's `ConfirmLinkScreen`.
+
+### 37.3 Lossless Blueprint JSON Codec & Local `.blueprint.json` Exchange
+
+- **Compact Palette-Indexed Encoding (`BlueprintJsonCodec`)**: Stores unique blockstates once in a `"palette"` array and positions as compact `[x, y, z, stateIndex]` integer tuples, preserving stair/slab/log/door orientation properties while resetting `BedBlock.OCCUPIED` to `false`.
+- **Resilient Decoding & Safety Bounds**: Skips unknown or uninstalled block IDs cleanly instead of crashing, computes deterministic SHA-256 `contentHash` digests for clone detection, enforces `15..25,000` block publish rules and `64×64×64` spatial bounds, and pairs with hardened server validation in `ModNetworking.handleCreateCustomBlueprint`.
+- **Vanilla-Safe Modded Block Stripping**: `validateForPublish` flags non-`minecraft` namespace blocks and offers 1-click `[ 🧹 Strip Modded Blocks ]` cleanup so shared builds remain buildable across all vanilla/Fabric clients.
+
+### 37.4 Text-Only Creator Profiles, Allowlisted Handles & Top 3 Pins
+
+- **Clean Text-Only Identity (`CreatorProfileScreen`, `CreatorProfileEditScreen`)**: Displays read-only Mojang account usernames without skin/head texture fetching, editable custom **Bio** (`bioHiddenPendingReview` moderation support), **📌 Top 3 Pinned Blueprints**, **Follow** toggle, and paginated builds with real-time `[ ✏ Edit ]` (`PATCH`) and `[ 🗑 Delete ]` (`DELETE`) actions for the signed-in creator.
+- **7 Strictly Allowlisted Social Platforms (`MarketplaceSocialPlatform`)**: Stores verified handles only (never raw URLs, link shorteners, or Discord invites) validated by per-platform regexes (`YouTube`, `Twitch`, `Modrinth`, `CurseForge`, `X`, `TikTok`, `Instagram`), reconstructing canonical HTTPS URLs before handing off to Minecraft's native `ConfirmLinkScreen`.
+- **Downloads-Only Discovery & Moderation**: Community feeds (`🔥 Trending`, `✨ Newest`, `🏆 Most DL`, `👥 Following`, `✦ Featured`) and `🏆 Creators` leaderboard rank strictly by downloads and followers (`📥` / `👥` counters, zero like buttons), paired with `MarketplaceReportModalScreen` for in-game blueprint/profile reporting.
+
+### 37.5 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance
+
+- **Bounded Session RAM LRU & Disk Cache (`MarketplaceSessionCache`)**: Caches up to `100` feed pages, `20` creator leaderboard pages, `40` creator profiles, and `5` decoded 3D payloads in RAM per launch (with a persistent 200-file / 50 MB disk cache in `cache/marketplace/`), alongside real-time optimistic patchers so user writes (`publish`, `patch`, `delete`, `profile edit`, `follow`, `install`) appear immediately without restarting. A heads-up banner informs players that global feeds refresh on game restart.
+- **Zero-Login On-Demand Session Auth (`MarketplaceAuthManager`)**: Uses Minecraft's native `MinecraftSessionService.joinServer` challenge flow strictly on-demand when authenticated cloud actions are triggered, obtaining an in-RAM 30-minute JWT (`expiresAt`) without ever transmitting the player's Mojang `accessToken`.
+- **Placeholder API URL & CurseForge / Modrinth Compliance**: `MarketplaceConfig.DEFAULT_API_BASE_URL` defaults to `"https://YOUR_VERCEL_APP.vercel.app"` (overridable via `-Dsbm.apiUrl=...`). When unset, SBM operates gracefully in Local/Offline mode. Zero network or `SessionService` calls ever run during mod startup (`ExampleMod`, `ExampleModClient`) or world load.

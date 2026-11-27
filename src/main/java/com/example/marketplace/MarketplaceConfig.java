@@ -1,0 +1,110 @@
+package com.example.marketplace;
+
+import java.util.Locale;
+
+/**
+ * Centralized configuration and validation constants for the Sovereign Blueprint Marketplace (SBM).
+ *
+ * <p>Live Vercel Base URL uses a single placeholder constant ({@link #DEFAULT_API_BASE_URL}) that can be
+ * swapped in one place or overridden via {@code -Dsbm.apiUrl=...} without touching database keys or client secrets.
+ */
+public final class MarketplaceConfig {
+
+	/**
+	 * Placeholder Live Vercel Web App & API base URL.
+	 * Replace this single constant when deploying the separate Vercel Pro backend + Neon web app.
+	 */
+	public static final String DEFAULT_API_BASE_URL = "https://YOUR_VERCEL_APP.vercel.app";
+
+	public static final String CLIENT_VERSION = "1.2.2";
+	public static final String MC_VERSION = "1.21";
+	public static final int MC_COMPAT_TIER = 12100;
+
+	public static final int MAX_DIM = 64;
+	public static final int MIN_PUBLISH_BLOCKS = 15;
+	public static final int MAX_BLOCKS = 25000;
+	public static final int MAX_SECONDARY_TAGS = 4;
+	public static final int MAX_PINNED_BUILDS = 3;
+	public static final int MAX_TITLE_LEN = 100;
+	public static final int MAX_DESC_LEN = 500;
+	public static final int MAX_BIO_LEN = 240;
+	public static final int MAX_REPORT_REASON_LEN = 200;
+	public static final int MAX_PAYLOAD_BYTES = 512 * 1024;
+
+	public static final int PAGE_SIZE = 15;
+	public static final int CREATORS_PAGE_SIZE = 15;
+	public static final int MAX_RAM_FEED_PAGES = 100;
+	public static final int MAX_RAM_CREATOR_PAGES = 20;
+	public static final int MAX_RAM_PROFILES = 40;
+	public static final int MAX_RAM_PAYLOADS = 5;
+	public static final int MAX_DISK_CACHE_FILES = 200;
+	public static final long MAX_DISK_CACHE_BYTES = 50L * 1024L * 1024L;
+	public static final long HTTP_TIMEOUT_SECONDS = 8L;
+
+	private MarketplaceConfig() {}
+
+	/**
+	 * Resolves the active SBM Web App base URL, honoring {@code -Dsbm.apiUrl=...} for local/staging runs.
+	 */
+	public static String getApiBaseUrl() {
+		String override = System.getProperty("sbm.apiUrl");
+		String raw = (override != null && !override.isBlank()) ? override.trim() : DEFAULT_API_BASE_URL;
+		while (raw.endsWith("/")) {
+			raw = raw.substring(0, raw.length() - 1);
+		}
+		return raw;
+	}
+
+	/**
+	 * Returns true if the active URL is still set to the unconfigured placeholder domain.
+	 * When true, network features gracefully operate in Offline/Local mode without DNS errors.
+	 */
+	public static boolean isPlaceholderUrl() {
+		String url = getApiBaseUrl().toLowerCase(Locale.ROOT);
+		return url.isBlank() || url.contains("your_vercel_app");
+	}
+
+	/**
+	 * Returns the public feedback & category request web form URL hosted by the Vercel web app.
+	 */
+	public static String getFeedbackUrl() {
+		return getApiBaseUrl() + "/feedback";
+	}
+
+	/**
+	 * Maps a Minecraft version string (e.g. {@code "1.21"}, {@code "1.21.1"}, {@code "1.21.4"})
+	 * into a normalized block-registry compatibility tier so block-compatible minor releases share builds safely.
+	 */
+	public static int resolveCompatTier(String mcVersion) {
+		if (mcVersion == null || mcVersion.isBlank()) {
+			return MC_COMPAT_TIER;
+		}
+		String clean = mcVersion.trim().toLowerCase(Locale.ROOT);
+		// Strip pre-release/snapshot suffixes like "-pre1"
+		int dash = clean.indexOf('-');
+		if (dash > 0) {
+			clean = clean.substring(0, dash);
+		}
+		String[] parts = clean.split("\\.");
+		int major = parseSafeInt(parts, 0, 1);
+		int minor = parseSafeInt(parts, 1, 21);
+		int patch = parseSafeInt(parts, 2, 0);
+
+		// 1.21 and 1.21.1 share the exact same block registry -> normalized tier 12100
+		if (major == 1 && minor == 21 && (patch == 0 || patch == 1)) {
+			return 12100;
+		}
+		return (major * 10000) + (minor * 100) + Math.min(99, Math.max(0, patch));
+	}
+
+	private static int parseSafeInt(String[] parts, int idx, int fallback) {
+		if (parts == null || idx >= parts.length) {
+			return fallback;
+		}
+		try {
+			return Integer.parseInt(parts[idx].replaceAll("[^0-9]", ""));
+		} catch (Exception ignored) {
+			return fallback;
+		}
+	}
+}

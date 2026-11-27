@@ -1,0 +1,453 @@
+package com.example.client.gui;
+
+import com.example.client.marketplace.MarketplaceApiClient;
+import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModels;
+import com.example.marketplace.MarketplaceSocialPlatform;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.gui.screen.ConfirmLinkScreen;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.tooltip.Tooltip;
+import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.item.ItemStack;
+import net.minecraft.text.OrderedText;
+import net.minecraft.text.Text;
+import org.lwjgl.glfw.GLFW;
+
+/**
+ * Displays a creator's SBM profile: read-only Mojang username (no head avatars), editable bio,
+ * allowlisted safe social links, Followers count, 📌 Top 3 Pinned Builds, and full build catalog.
+ */
+public class CreatorProfileScreen extends Screen {
+
+	private static final int WINDOW_WIDTH = 420;
+	private static final int WINDOW_HEIGHT = 266;
+	private static final int LIST_PAGE_SIZE = 4;
+
+	private final Screen parentScreen;
+	private final ItemStack scepterStack;
+	private final String creatorUuid;
+
+	private MarketplaceModels.CreatorProfile profile;
+	private boolean loading = true;
+	private boolean followInFlight = false;
+	private int buildPage = 0;
+	private String statusText = "";
+
+	private ButtonWidget followBtn;
+	private ButtonWidget editProfileBtn;
+	private ButtonWidget reportProfileBtn;
+	private final List<ButtonWidget> socialButtons = new ArrayList<>();
+	private final List<ButtonWidget> pinCardButtons = new ArrayList<>();
+	private final List<ButtonWidget> buildCardButtons = new ArrayList<>();
+	private final List<ButtonWidget> buildEditButtons = new ArrayList<>();
+	private final List<ButtonWidget> buildDeleteButtons = new ArrayList<>();
+	private ButtonWidget prevPageBtn;
+	private ButtonWidget nextPageBtn;
+
+	public CreatorProfileScreen(Screen parentScreen, ItemStack scepterStack, String creatorUuid) {
+		super(Text.literal("Creator Profile"));
+		this.parentScreen = parentScreen;
+		this.scepterStack = scepterStack;
+		this.creatorUuid = creatorUuid != null ? creatorUuid : "";
+	}
+
+	@Override
+	protected void init() {
+		super.init();
+		refreshProfileData();
+		rebuildWidgets();
+	}
+
+	private void refreshProfileData() {
+		this.loading = true;
+		MarketplaceApiClient.getInstance().fetchCreatorProfile(this.creatorUuid).whenComplete((loaded, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.loading = false;
+				if (err != null) {
+					Throwable root = err.getCause() != null ? err.getCause() : err;
+					this.statusText = "§c" + root.getMessage();
+				} else {
+					this.profile = loaded;
+					this.statusText = "";
+				}
+				rebuildWidgets();
+			});
+		});
+	}
+
+	private boolean isOwnProfile() {
+		UUID viewer = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		if (viewer != null && viewer.toString().equalsIgnoreCase(this.creatorUuid)) {
+			return true;
+		}
+		return "offline".equalsIgnoreCase(this.creatorUuid);
+	}
+
+	private boolean canManageOwnBuilds() {
+		return isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl();
+	}
+
+	public void onProfileUpdatedFromChild(MarketplaceModels.CreatorProfile updated) {
+		this.profile = updated;
+		rebuildWidgets();
+	}
+
+	private void rebuildWidgets() {
+		this.clearChildren();
+		this.socialButtons.clear();
+		this.pinCardButtons.clear();
+		this.buildCardButtons.clear();
+		this.buildEditButtons.clear();
+		this.buildDeleteButtons.clear();
+
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+
+		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7◀ Back"), b -> closeScreen())
+			.dimensions(winX + 10, winY + 5, 58, 17).build());
+
+		boolean isSelf = isOwnProfile();
+		if (isSelf) {
+			this.editProfileBtn = ButtonWidget.builder(Text.literal("§b✏ Edit Profile"), b -> {
+				if (this.client != null && this.profile != null) {
+					this.client.setScreen(new CreatorProfileEditScreen(this, this.profile));
+				}
+			}).dimensions(winX + WINDOW_WIDTH - 96, winY + 5, 86, 17).build();
+			this.editProfileBtn.active = this.profile != null;
+			this.addDrawableChild(this.editProfileBtn);
+		} else {
+			this.reportProfileBtn = ButtonWidget.builder(Text.literal("§c⚑ Report"), b -> {
+				if (this.client != null && this.profile != null) {
+					this.client.setScreen(new MarketplaceReportModalScreen(this, true, this.profile.uuid(), this.profile.username()));
+				}
+			}).dimensions(winX + WINDOW_WIDTH - 156, winY + 5, 62, 17).build();
+			this.addDrawableChild(this.reportProfileBtn);
+
+			boolean following = this.profile != null && this.profile.viewerFollowing();
+			this.followBtn = ButtonWidget.builder(Text.literal(following ? "§a✔ Following" : "§e+ Follow"), b -> toggleFollow())
+				.dimensions(winX + WINDOW_WIDTH - 90, winY + 5, 80, 17).build();
+			this.followBtn.active = this.profile != null && !this.followInFlight && !MarketplaceConfig.isPlaceholderUrl();
+			this.addDrawableChild(this.followBtn);
+		}
+
+		// Allowlisted Social Buttons (only for handles the creator set)
+		if (this.profile != null && this.profile.socialHandles() != null) {
+			int sx = winX + 12;
+			int sy = winY + 74;
+			for (Map.Entry<MarketplaceSocialPlatform, String> e : this.profile.socialHandles().entrySet()) {
+				MarketplaceSocialPlatform p = e.getKey();
+				String url = p.buildCanonicalUrl(e.getValue());
+				if (url == null) continue;
+				int w = Math.max(48, this.textRenderer.getWidth(p.getBadge() + " " + p.getDisplayName()) + 10);
+				if (sx + w > winX + WINDOW_WIDTH - 10) break;
+				ButtonWidget sb = ButtonWidget.builder(Text.literal("§f" + p.getBadge() + " " + p.getDisplayName()), b -> {
+					ConfirmLinkScreen.open(this, url, true);
+				}).dimensions(sx, sy, w, 15).tooltip(Tooltip.of(Text.literal("§7Open " + url))).build();
+				this.socialButtons.add(sb);
+				this.addDrawableChild(sb);
+				sx += w + 4;
+			}
+		}
+
+		// Pinned Top 3 Cards
+		List<MarketplaceModels.BlueprintSummary> pinnedBuilds = resolvePinnedBuilds();
+		int pinW = 128;
+		for (int i = 0; i < Math.min(3, pinnedBuilds.size()); i++) {
+			final MarketplaceModels.BlueprintSummary pb = pinnedBuilds.get(i);
+			ButtonWidget pBtn = new InvisibleSlotBtn(winX + 12 + i * (pinW + 6), winY + 108, pinW, 28, b -> openBlueprintInMarketplace(pb));
+			this.pinCardButtons.add(pBtn);
+			this.addDrawableChild(pBtn);
+		}
+
+		// Paginated All Builds List
+		List<MarketplaceModels.BlueprintSummary> all = this.profile != null ? this.profile.builds() : List.of();
+		boolean showManage = canManageOwnBuilds();
+		int start = this.buildPage * LIST_PAGE_SIZE;
+		for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
+			final MarketplaceModels.BlueprintSummary build = all.get(start + i);
+			int rowY = winY + 154 + i * 21;
+			int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
+			ButtonWidget cardBtn = new InvisibleSlotBtn(winX + 12, rowY, rowW, 19, b -> openBlueprintInMarketplace(build));
+			this.buildCardButtons.add(cardBtn);
+			this.addDrawableChild(cardBtn);
+
+			if (showManage) {
+				ButtonWidget eb = ButtonWidget.builder(Text.literal("§b✏"), b -> {
+					if (this.client != null) {
+						this.client.setScreen(new MarketplacePublishModalScreen(this, build, updated -> refreshProfileData()));
+					}
+				}).dimensions(winX + WINDOW_WIDTH - 78, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Edit Metadata"))).build();
+				ButtonWidget db = ButtonWidget.builder(Text.literal("§c🗑"), b -> deleteOwnBuild(build))
+					.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Delete Blueprint"))).build();
+				this.buildEditButtons.add(eb);
+				this.buildDeleteButtons.add(db);
+				this.addDrawableChild(eb);
+				this.addDrawableChild(db);
+			}
+		}
+
+		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
+			if (this.buildPage > 0) {
+				this.buildPage--;
+				rebuildWidgets();
+			}
+		}).dimensions(winX + 12, winY + WINDOW_HEIGHT - 22, 22, 16).build();
+		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
+			int totalPages = Math.max(1, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
+			if (this.buildPage + 1 < totalPages) {
+				this.buildPage++;
+				rebuildWidgets();
+			}
+		}).dimensions(winX + 104, winY + WINDOW_HEIGHT - 22, 22, 16).build();
+		this.prevPageBtn.active = this.buildPage > 0;
+		this.nextPageBtn.active = (this.buildPage + 1) * LIST_PAGE_SIZE < all.size();
+		this.addDrawableChild(this.prevPageBtn);
+		this.addDrawableChild(this.nextPageBtn);
+	}
+
+	private void toggleFollow() {
+		if (this.profile == null || this.followInFlight || isOwnProfile()) return;
+		this.followInFlight = true;
+		boolean nextState = !this.profile.viewerFollowing();
+		if (this.followBtn != null) this.followBtn.active = false;
+		MarketplaceApiClient.getInstance().setFollowing(this.profile.uuid(), nextState).whenComplete((ignored, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.followInFlight = false;
+				if (err != null) {
+					Throwable root = err.getCause() != null ? err.getCause() : err;
+					this.statusText = "§c" + root.getMessage();
+					rebuildWidgets();
+				} else {
+					refreshProfileData();
+				}
+			});
+		});
+	}
+
+	private void deleteOwnBuild(MarketplaceModels.BlueprintSummary build) {
+		if (build == null || this.profile == null) return;
+		MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				if (err != null) {
+					Throwable root = err.getCause() != null ? err.getCause() : err;
+					this.statusText = "§c" + root.getMessage();
+				} else {
+					refreshProfileData();
+				}
+			});
+		});
+	}
+
+	private void openBlueprintInMarketplace(MarketplaceModels.BlueprintSummary summary) {
+		if (this.client != null && summary != null) {
+			this.client.setScreen(new MarketplaceScreen(this.scepterStack, this.parentScreen, summary));
+		}
+	}
+
+	private List<MarketplaceModels.BlueprintSummary> resolvePinnedBuilds() {
+		if (this.profile == null || this.profile.pinnedBlueprintIds().isEmpty()) {
+			return List.of();
+		}
+		List<MarketplaceModels.BlueprintSummary> out = new ArrayList<>();
+		for (String id : this.profile.pinnedBlueprintIds()) {
+			for (MarketplaceModels.BlueprintSummary b : this.profile.builds()) {
+				if (b.id().equals(id)) {
+					out.add(b);
+					break;
+				}
+			}
+		}
+		return out;
+	}
+
+	private void closeScreen() {
+		if (this.client != null) {
+			this.client.setScreen(this.parentScreen);
+		}
+	}
+
+	@Override
+	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+			closeScreen();
+			return true;
+		}
+		return super.keyPressed(keyCode, scanCode, modifiers);
+	}
+
+	@Override
+	protected void applyBlur(float delta) {}
+
+	@Override
+	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+		context.fill(winX, winY, winX + WINDOW_WIDTH, winY + WINDOW_HEIGHT, 0xEE111822);
+		context.drawBorder(winX, winY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFFE2B007);
+		context.fill(winX + 1, winY + 1, winX + WINDOW_WIDTH - 1, winY + 25, 0xDD1B2A3A);
+
+		if (this.profile == null) {
+			String msg = this.loading ? "§7⏳ Loading Creator Profile..." : (this.statusText.isEmpty() ? "§8Profile unavailable" : this.statusText);
+			drawWrappedCenteredText(context, this.textRenderer, msg, winX + 12, winY + 30, WINDOW_WIDTH - 24, WINDOW_HEIGHT - 42, 0xFFFFFF);
+			super.render(context, mouseX, mouseY, delta);
+			return;
+		}
+
+		String stats = "§b📥 " + MarketplaceModels.formatCompactCount(this.profile.totalDownloads()) + " Installs"
+			+ "  §8•  §e🏛 " + this.profile.blueprintCount() + " Builds"
+			+ "  §8•  §a👥 " + MarketplaceModels.formatCompactCount(this.profile.followerCount()) + " Followers";
+		int statsW = this.textRenderer.getWidth(stats);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + WINDOW_WIDTH - statsW - 12, winY + 31, 0xCCCCCC);
+
+		String badge = this.profile.official() ? " §a[✔ Official]" : "";
+		String leftHeader = "§6" + this.profile.username() + badge;
+		int maxHeaderW = Math.max(40, (WINDOW_WIDTH - 32) - statsW);
+		if (this.textRenderer.getWidth(leftHeader) > maxHeaderW) {
+			leftHeader = this.textRenderer.trimToWidth(leftHeader, Math.max(16, maxHeaderW - 6)) + "…";
+		}
+		context.drawTextWithShadow(this.textRenderer, Text.literal(leftHeader), winX + 12, winY + 31, 0xFFFFFF);
+
+		String bio = this.profile.bioHiddenPendingReview()
+			? "§8[Bio hidden pending moderation review]"
+			: (this.profile.bio().isBlank() ? "§8No creator bio yet." : "§7" + this.profile.bio());
+		List<OrderedText> bioLines = this.textRenderer.wrapLines(Text.literal(bio), WINDOW_WIDTH - 24);
+		context.enableScissor(winX + 12, winY + 44, winX + WINDOW_WIDTH - 12, winY + 70);
+		for (int i = 0; i < Math.min(2, bioLines.size()); i++) {
+			context.drawTextWithShadow(this.textRenderer, bioLines.get(i), winX + 12, winY + 45 + i * 11, 0xAAAAAA);
+		}
+		context.disableScissor();
+
+		// Pinned Top 3 Section
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📌 Pinned Top Builds:"), winX + 12, winY + 96, 0xFFCC00);
+		List<MarketplaceModels.BlueprintSummary> pins = resolvePinnedBuilds();
+		if (pins.isEmpty()) {
+			context.fill(winX + 12, winY + 108, winX + WINDOW_WIDTH - 12, winY + 136, 0x440D141F);
+			context.drawBorder(winX + 12, winY + 108, WINDOW_WIDTH - 24, 28, 0xFF1E2D3E);
+			drawWrappedCenteredText(context, this.textRenderer, "§8[ No pinned builds ]", winX + 12, winY + 108, WINDOW_WIDTH - 24, 28, 0x777777);
+		} else {
+			int pinW = 128;
+			for (int i = 0; i < Math.min(3, pins.size()); i++) {
+				MarketplaceModels.BlueprintSummary pb = pins.get(i);
+				int px = winX + 12 + i * (pinW + 6);
+				int py = winY + 108;
+				context.fill(px, py, px + pinW, py + 28, 0x551B2D44);
+				context.drawBorder(px, py, pinW, 28, 0xFF00A3CC);
+				String t = "§f" + pb.title();
+				if (this.textRenderer.getWidth(t) > pinW - 10) {
+					t = this.textRenderer.trimToWidth(t, Math.max(12, pinW - 16)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal(t), px + 5, py + 4, 0xFFFFFF);
+				String pinStat = "§b📥 " + MarketplaceModels.formatCompactCount(pb.downloads()) + " §8• §7" + pb.totalBlocks() + "b";
+				if (this.textRenderer.getWidth(pinStat) > pinW - 10) {
+					pinStat = this.textRenderer.trimToWidth(pinStat, Math.max(12, pinW - 16)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal(pinStat), px + 5, py + 16, 0xCCCCCC);
+			}
+		}
+
+		// All Builds
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§bAll Builds by Builder:"), winX + 12, winY + 142, 0x55FFFF);
+		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
+		if (all.isEmpty()) {
+			int emptyX = winX + 12;
+			int emptyY = winY + 154;
+			int emptyW = WINDOW_WIDTH - 24;
+			int emptyH = 82;
+			context.fill(emptyX, emptyY, emptyX + emptyW, emptyY + emptyH, 0x550D141F);
+			context.drawBorder(emptyX, emptyY, emptyW, emptyH, 0xFF1E2D3E);
+			String emptyMsg = isOwnProfile()
+				? "§8[ No published builds yet — Share a build from 3D Explorer ]"
+				: "§8[ No published builds yet ]";
+			drawWrappedCenteredText(context, this.textRenderer, emptyMsg, emptyX, emptyY, emptyW, emptyH, 0x888888);
+		} else {
+			boolean showManage = canManageOwnBuilds();
+			int start = this.buildPage * LIST_PAGE_SIZE;
+			for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
+				MarketplaceModels.BlueprintSummary b = all.get(start + i);
+				int rowY = winY + 154 + i * 21;
+				int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
+				context.fill(winX + 12, rowY, winX + 12 + rowW, rowY + 19, 0x44141E28);
+				context.drawBorder(winX + 12, rowY, rowW, 19, 0xFF253548);
+				String rightStat = "§b📥 " + MarketplaceModels.formatCompactCount(b.downloads()) + " §8• §7" + b.totalBlocks() + "b";
+				int rightStatW = this.textRenderer.getWidth(rightStat);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), winX + 12 + rowW - rightStatW - 6, rowY + 5, 0xCCCCCC);
+
+				String rowTitle = "§f" + b.title();
+				int maxTitleW = Math.max(40, rowW - rightStatW - 18);
+				if (this.textRenderer.getWidth(rowTitle) > maxTitleW) {
+					rowTitle = this.textRenderer.trimToWidth(rowTitle, Math.max(16, maxTitleW - 6)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal(rowTitle), winX + 18, rowY + 5, 0xFFFFFF);
+			}
+		}
+
+		int totalPages = Math.max(1, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Page " + (this.buildPage + 1) + "/" + totalPages), winX + 69, winY + WINDOW_HEIGHT - 18, 0xAAAAAA);
+
+		boolean truncatedStatus = false;
+		int statusX = winX + 134;
+		int statusY = winY + WINDOW_HEIGHT - 18;
+		int maxStatusW = WINDOW_WIDTH - 146;
+		if (!this.statusText.isEmpty()) {
+			String displayStatus = this.statusText;
+			if (this.textRenderer.getWidth(displayStatus) > maxStatusW) {
+				displayStatus = this.textRenderer.trimToWidth(displayStatus, Math.max(16, maxStatusW - 6)) + "…";
+				truncatedStatus = true;
+			}
+			context.enableScissor(statusX, winY + WINDOW_HEIGHT - 22, winX + WINDOW_WIDTH - 10, winY + WINDOW_HEIGHT - 4);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(displayStatus), statusX, statusY, 0xFF7777);
+			context.disableScissor();
+		}
+		super.render(context, mouseX, mouseY, delta);
+		if (truncatedStatus
+			&& mouseX >= statusX && mouseX < winX + WINDOW_WIDTH - 10
+			&& mouseY >= winY + WINDOW_HEIGHT - 22 && mouseY < winY + WINDOW_HEIGHT - 4) {
+			context.drawTooltip(this.textRenderer, Text.literal(this.statusText), mouseX, mouseY);
+		}
+	}
+
+	private static void drawWrappedCenteredText(
+		DrawContext context,
+		TextRenderer textRenderer,
+		String text,
+		int boxX,
+		int boxY,
+		int boxW,
+		int boxH,
+		int color
+	) {
+		int maxW = Math.max(16, boxW - 12);
+		List<OrderedText> lines = textRenderer.wrapLines(Text.literal(text), maxW);
+		int lineStep = textRenderer.fontHeight + 2;
+		int maxLines = Math.max(1, (boxH - 8) / lineStep);
+		int drawCount = Math.min(lines.size(), maxLines);
+		int startY = boxY + Math.max(4, (boxH - drawCount * lineStep) / 2);
+
+		context.enableScissor(boxX + 1, boxY + 1, boxX + boxW - 1, boxY + boxH - 1);
+		for (int i = 0; i < drawCount; i++) {
+			OrderedText line = lines.get(i);
+			int lineX = boxX + (boxW - textRenderer.getWidth(line)) / 2;
+			context.drawTextWithShadow(textRenderer, line, lineX, startY + i * lineStep, color);
+		}
+		context.disableScissor();
+	}
+
+	private static class InvisibleSlotBtn extends ButtonWidget {
+		InvisibleSlotBtn(int x, int y, int width, int height, PressAction onPress) {
+			super(x, y, width, height, Text.empty(), onPress, DEFAULT_NARRATION_SUPPLIER);
+		}
+
+		@Override
+		protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {}
+	}
+}

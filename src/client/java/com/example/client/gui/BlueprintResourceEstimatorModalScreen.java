@@ -334,8 +334,8 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 		context.drawCenteredTextWithShadow(
 			this.textRenderer,
 			Text.literal("§7Page §f" + (this.page + 1) + "§7/§f" + totalPages),
-			startX + 160,
-			startY + 190,
+			startX + WINDOW_WIDTH / 2,
+			startY + 193,
 			0xAAAAAA
 		);
 

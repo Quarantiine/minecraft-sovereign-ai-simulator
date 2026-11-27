@@ -821,8 +821,35 @@ public class ModNetworking {
 			player.sendMessage(Text.literal("§c⚠ Invalid blueprint metadata: ID and Name are required."), true);
 			return;
 		}
+		if (payload.blocks() != null && payload.blocks().size() > com.example.marketplace.MarketplaceConfig.MAX_BLOCKS) {
+			player.sendMessage(Text.literal("§c⚠ Blueprint rejected: exceeds maximum " + com.example.marketplace.MarketplaceConfig.MAX_BLOCKS + " block safety limit."), true);
+			return;
+		}
 
-		com.example.blueprint.StructureBlueprint blueprint = payload.toStructureBlueprint();
+		List<com.example.blueprint.BlueprintBlock> safeBlocks = new ArrayList<>();
+		if (payload.blocks() != null) {
+			for (com.example.blueprint.BlueprintBlock block : payload.blocks()) {
+				if (block == null || block.state() == null || block.state().isAir()) continue;
+				if (!com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block.state().getBlock())) continue;
+				safeBlocks.add(block);
+			}
+		}
+
+		com.example.network.CreateCustomBlueprintPayload sanitizedPayload = new com.example.network.CreateCustomBlueprintPayload(
+			payload.id(),
+			payload.name(),
+			payload.description(),
+			safeBlocks
+		);
+		com.example.blueprint.StructureBlueprint blueprint = sanitizedPayload.toStructureBlueprint();
+		net.minecraft.util.math.BlockBox box = blueprint.getBoundingBox();
+		if (box != null && (box.getBlockCountX() > com.example.marketplace.MarketplaceConfig.MAX_DIM
+			|| box.getBlockCountY() > com.example.marketplace.MarketplaceConfig.MAX_DIM
+			|| box.getBlockCountZ() > com.example.marketplace.MarketplaceConfig.MAX_DIM)) {
+			player.sendMessage(Text.literal("§c⚠ Blueprint rejected: dimensions exceed 64×64×64 safety limit."), true);
+			return;
+		}
+
 		com.example.blueprint.CustomBlueprintManager.getInstance().saveBlueprint(player.getServer(), blueprint);
 
 		net.minecraft.item.ItemStack mainHand = player.getMainHandStack();

@@ -6,9 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+#### Fixed
+
+- **BOM Modal Pagination Label Alignment (`BlueprintResourceEstimatorModalScreen`)**: Centered the `Page X/Y` indicator at `startX + WINDOW_WIDTH / 2` and `startY + 193` between the `◀` and `▶` buttons instead of `startX + 160, startY + 190`, eliminating overlap with the `◀` button.
+- **Marketplace Responsive Layout & Placeholder Containment (`MarketplaceScreen`, `FeedTabDropdownWidget`, `CategoryDropdownWidget`, `Blueprint3DPreviewWidget`)**:
+  - Replaced the 7 side-by-side top feed tab buttons with a compact `FeedTabDropdownWidget` paired side-by-side with `CategoryDropdownWidget` (with mutual-exclusion click/ESC/Z-order handling).
+  - Wrapped and scissored empty/offline/loading placeholder messages inside the left blueprint list panel, details card, Creators leaderboard, and `Blueprint3DPreviewWidget` viewport so long messages never overflow or overlap adjacent panes.
+  - Added a full-width, width-clamped status/heads-up banner (with hover tooltip when truncated) plus creator row and BOM overlay text trimming.
+- **Marketplace Profile & Modal Overlap / Placeholder Fixes (`CreatorProfileScreen`, `CreatorProfileEditScreen`, `MarketplacePublishModalScreen`, `MarketplaceReportModalScreen`)**:
+  - Updated `CreatorProfileScreen`'s build list heading to `All Builds by Builder:` and added a wrapped/scissored empty-state placeholder when no builds are published yet (`[ No published builds yet ]`), plus recessed box styling for empty pinned builds.
+  - Added width trimming and scissor clipping across `CreatorProfileScreen` (username vs. stats, bio lines, pinned build cards, build row titles vs. download counts, centered `Page X/Y` indicator, and clamped `statusText` with hover tooltip), `CreatorProfileEditScreen` (wider 2-column social label spacing, empty pin placeholder, and dedicated wrapped `statusText` row above Cancel/Save), `MarketplacePublishModalScreen` (bounded tag pills, dropdown mutual exclusion, trimmed stats, wrapped `statusText`), `MarketplaceReportModalScreen` (wrapped `statusText`), and `MarketplaceScreen` (`dlStat` trimming).
+
 ### 🧩 Modpack Compatibility Pack (Cross-Mod Support)
 
 #### Added
+
 - **Mod-Safe Registry-ID Blueprint Persistence & Modded Blocks/Fluids (`CustomBlueprintPersistentState`, `BlueprintBlock`)**:
   - Replaced fragile raw numeric blockstate IDs (`Block.getRawIdFromState`) in world-saved custom blueprints with standard registry-name `NbtHelper.fromBlockState` / `NbtHelper.toBlockState` serialization (`"blockState"` compound with `Name` + `Properties`).
   - Added automatic backwards-compatible fallback for legacy `"state"` int saves so existing worlds migrate seamlessly.
@@ -30,11 +42,33 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Automated Tests (`ModpackCompatibilityTest`)**:
   - Added unit and contract tests covering all four modpack compatibility pillars and all 6 edge-case safeguards (815 total passing tests).
 
+### 🌐 Sovereign Blueprint Marketplace (SBM) — Local Sharing & Cloud-Ready Client
+
+#### Added
+
+- **Lossless Blueprint JSON Exchange & Local `.blueprint.json` Folder (`BlueprintJsonCodec`, `BlueprintFileIO`, `categories.json`)**:
+  - Added palette-indexed compact JSON codec (`[x, y, z, stateIndex]`) preserving full directional blockstate properties, resetting `BedBlock.OCCUPIED` to `false`, gracefully skipping unknown/uninstalled block IDs, computing deterministic SHA-256 `contentHash` deduplication keys, and assigning collision-safe `sbm_` local import IDs.
+  - Added `BlueprintFileIO` for exporting blueprints to `<gameDir>/blueprints/*.blueprint.json` and scanning/importing standalone `.blueprint.json` files offline inside the Marketplace's `📂 Local` tab.
+  - Added publish safety validation (`15..25,000` blocks, max `64×64×64` bounds, survival-placeable block enforcement, vanilla-safe modded block detection + 1-click `[ 🧹 Strip Modded Blocks ]` helper).
+  - Bundled 51 curated categories across 6 groups (`Defense & Military`, `Towns & Housing`, `Marine & Travel`, `Survival & Farming`, `Redstone`, `Styles & Landmarks`) in `categories.json` with live optional cloud taxonomy sync and fallback slug formatting.
+  - Hardened server-side `ModNetworking.handleCreateCustomBlueprint` to enforce `MAX_BLOCKS`, `MAX_DIM`, and `BlueprintBlock.isSurvivalPlaceableBlock`.
+- **Cloud-Ready API Client, Zero-Login Auth & Bounded Hybrid Cache (`MarketplaceConfig`, `MarketplaceApiClient`, `MarketplaceAuthManager`, `MarketplaceSessionCache`)**:
+  - Configured centralized placeholder `DEFAULT_API_BASE_URL` (`https://YOUR_VERCEL_APP.vercel.app`, overridable via `-Dsbm.apiUrl=...`) with automatic offline/local fallback when unset.
+  - Built strict **CurseForge & Modrinth Network Compliance**: zero HTTP requests or Mojang `SessionService` calls execute on mod launch or world load; all calls run strictly on-demand inside the Marketplace UI, and Mojang `accessToken` secrets are never transmitted.
+  - Built `MarketplaceSessionCache` with bounded per-launch RAM LRU caches (100 feed pages, 20 creator leaderboard pages, 40 profiles, 5 3D payloads), a 200-file / 50 MB disk cache (`cache/marketplace/`), and real-time optimistic updates for publishing, editing metadata, deleting, updating profiles, following creators, and installing blueprints.
+- **In-Game Marketplace, Creator Profiles & Modals (`MarketplaceScreen`, `CreatorProfileScreen`, `CreatorProfileEditScreen`, `MarketplacePublishModalScreen`, `MarketplaceReportModalScreen`)**:
+  - Added `[ 🛒 Market ]` entry button in `CommandScepterScreen` and `[ 📤 Export ]` + `[ 🚀 Share ]` buttons in `BlueprintExplorerScreen`.
+  - Built 7-tab marketplace browser (`🔥 Trending`, `✨ Newest`, `🏆 Most DL`, `👥 Following`, `✦ Featured`, `🏆 Creators`, `📂 Local`), searchable curated category dropdown (`CategoryDropdownWidget`), 3D interactive preview (`Blueprint3DPreviewWidget`), live `[ 📋 BOM ]` check, downloads-only `📥` counters (zero likes), and `[ 💬 Give Feedback ]` link dialog (`ConfirmLinkScreen`).
+  - Built text-only `CreatorProfileScreen` & `CreatorProfileEditScreen` (editable Bio, 7 regex-validated allowlisted social handles for `YouTube`/`Twitch`/`Modrinth`/`CurseForge`/`X`/`TikTok`/`Instagram`, and Top 3 Pinned Blueprints; read-only Mojang username, no player head section) plus in-game `CreatorProfile` Build Edit/Delete and blueprint/creator reporting modals. All new screens override `applyBlur(float)` cleanly.
+- **Automated Tests (`SovereignMarketplaceTest`)**:
+  - Added unit and contract tests covering config tiers, 51 bundled categories, 7 social handle validators, lossless JSON codec + unknown-block skipping + hash determinism, local `.blueprint.json` scanning, bounded LRU & real-time optimistic cache updates, screen blur suppression, startup network compliance, and server packet guards (`822` total passing tests).
+
 ## [1.2.3] - 2026-10-23
 
 ### 🛠️ Builder Minion Survival Never-Stall Upgrade, Standby Default Mode, Quarry Flight & Supply Chains
 
 > **Release Overview**:
+>
 > - 🕊️ **Neutral Standby Mode (`DEFAULT`)**: Keep your Sovereign Command Scepter equipped 24/7 in either your main hand or off-hand without interrupting normal gameplay! In Default mode, the scepter steps aside so you can open chests and doors, use crafting tables and furnaces, trade with villagers, breed animals, and eat food just like in vanilla Minecraft. Press `V` or Sneak + Right-Click in the air whenever you want to issue orders!
 > - 🦅 **Quarry & Architect Aerial Flight (Mining & Design Modes)**: Take flight in Survival mode while holding the scepter in either Mining or Design mode! Survey massive excavation quarries, check slope boundaries from above, frame custom blueprint selection boxes (`Pos1`/`Pos2`), and capture sprawling structures from high altitude with smooth, unconstrained 3D flight and safe touchdown landing.
 > - 🛡️ **Airborne Minion Ground-Tracking & Anti-Fall Teleportation**: When following you while you fly high in the air, minions no longer spawn in thin air and plummet to their death! If there is no safe elevated platform of at least 2x2 solid blocks near your altitude, minions safely track you from the ground below—teleporting along the (X, Z) coordinates directly onto safe solid terrain or water surfaces. If you fly over a lethal lava sea, minions strictly refuse to teleport into the fire and remain patiently waiting on the shore!
@@ -54,6 +88,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 #### ⛏️ Mining Storage Auto-Offload & Drop Safety (`MinionHarvestingHelper`, `MinionBuildGoal`)
+
 - **Mining Storage Auto-Offload (`offloadMinedItemsToStorages`, `findNearbyStorageBlocks`, `getContainerInventory`)**:
   - When mining minions' 9-slot backpacks become full during excavation or quarrying, minions automatically search for nearby storage blocks (chests, double chests, barrels, trapped chests, shulker boxes, hoppers) up to 128 blocks horizontally across full vertical world height.
   - Minions deposit their mined items (cobblestone, deepslate, stone, dirt, ores, minerals, gravel, netherrack, etc.) into these containers, freeing up backpack space so they can keep mining uninterrupted.
@@ -64,6 +99,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Instead, excess mined items that cannot fit into their backpack drop safely onto the ground as loose items, allowing miners to keep clearing their tasks without getting stuck or deadlocked.
 
 #### 🕊️ Neutral Standby Command Mode (`CommandMode.DEFAULT`, `CommandScepterItem`)
+
 - Added `DEFAULT("default", 0.6F, "Default", "§7")` as the 8th operational scepter mode.
 - In `DEFAULT` mode, `CommandScepterItem.useOnBlock` returns `ActionResult.PASS` for non-sneaking interactions, enabling vanilla interaction with chests, barrels, doors, trapdoors, crafting tables, furnaces, anvils, and redstone switches.
 - `CommandScepterItem.useOnEntity` returns `ActionResult.PASS`, enabling villager trading, animal breeding, shearing, milking, and riding mounts.
@@ -73,35 +109,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Added localization key `mode.modid-mmcli-agent-modding.default` in `en_us.json` and implemented `CommandMode.getTranslationKey()`.
 
 #### 🦅 Quarry Flight in Mining Mode (`BuildFlightManager`, `CommandScepterItem`)
+
 - Extended survival flight mechanics to `CommandMode.MINE`, granting seamless 3D creative-style flight while holding the scepter.
 - Displays `§6✦ Quarry Aerial Surveyor` in the client action bar during flight in `MINE` mode.
 - Enforced server-side fall damage immunity and safe touchdown landing via `ACTIVE_SERVER_BUILD_FLIERS`.
 - Supports unrestricted marine flight over deep water and underwater excavation surveying.
 
 #### 📐 Architect Aerial Flight in Design Mode (`BuildFlightManager`, `CommandScepterItem`)
+
 - Extended 3D survival flight to `CommandMode.DESIGN` while holding the Command Scepter.
 - Displays `§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[Space/Shift] Alt §8| §7[Pos1/Pos2] Capture` in the action bar.
 - Initial hover height targets `initialGroundY + 10.0D` (clamped below ceilings), allowing commanders to survey, frame, and capture blueprints with unconstrained vantage angles without placing temporary dirt towers.
 - Safe descent glide and server fall damage immunity on landing or mode exit.
 
 #### 🛡️ Airborne Minion Ground-Tracking & Safe Teleportation (`MinionEntity.teleportToPlayer`)
+
 - **2x2 Platform Validation (`hasAtLeast2x2Platform`)**: When the commander is elevated, verifies candidate positions have at least a 2x2 solid base beneath them, preventing minions from teleporting onto 1x1 needles or slippery edges.
 - **Air-to-Ground Vertical Scanning (`findSafeTeleportDestination`)**: If the player is airborne in `BUILD`, `MINE`, `DESIGN`, or Creative flight with no 2x2 platform nearby ($|\Delta Y| > 3$), minions do NOT teleport into mid-air. Instead, they scan downward vertically to locate the highest safe solid ground directly beneath the player, matching the player's X and Z coordinates on ground level with zero fall distance!
 - **Safe Water Landing (`isSafeWaterLanding`)**: If the airborne player is hovering over open water (ocean, river, lake) without solid land below, minions safely teleport to the surface of the water, utilizing their water breathing protection and buoyant swimming.
 - **Lava Refusal Guard**: If the player is flying over lava (e.g. the Nether lava sea), minions search up to 16 blocks horizontally for safe shore. If no safe land or water exists, minions strictly refuse to teleport into lava or mid-air, remaining safely stationed on the bank.
 
 #### 💧 Exterior Water Gathering & Chest Bucket Retrieval (`MinionHarvestingHelper`, `MinionBuildGoal`)
+
 - Added two-pass geometric search in `MinionHarvestingHelper.gatherWaterBucket`: immediate 16-block cuboid scan followed by an extended 64-block horizontal and 32-block vertical scan.
 - Permitted water harvesting outside barrier defense perimeters (`!isPositionProtected(pos)`), allowing citadel builders to journey beyond base boundaries to collect water from surrounding biomes.
 - Added `isInfiniteWaterSource(world, pos)` detection ($\ge 2$ horizontal still water neighbors) and cauldron validation, permitting safe water retrieval inside barriers without depleting single-source decorative pools.
 - Added `withdrawBucketFromNearbyContainers` allowing minions needing a `WATER_BUCKET` to autonomously scavenge empty buckets (`Items.BUCKET`) or filled water buckets (`Items.WATER_BUCKET`) from nearby village chests up to 64 blocks away.
 
 #### 🖥️ Command Hub GUI 8-Mode Symmetrical Grid (`CommandScepterScreen`)
+
 - Updated Command Hub mode selection to an 8-mode 2x4 grid layout.
 - Added dedicated Neutral Standby Mode dashboard in the right pane when `DEFAULT` mode is selected.
 - Moved `targetFilterBtn` (`§c⚔ Targets`) symmetrically to the left header at `startX + 87, startY + 100` (width 65, height 15) mirroring `explorerBtn` (`§3🔍 3D View`) on the right.
 
 #### 🌾 Virtual Items & Tool Transformation Engine (`BlueprintBlock`, `MinionBuildGoal`)
+
 - **Virtual Non-Item Item Mappings**: Implemented virtual item resolution in `BlueprintBlock.getRequiredItem()` for blocks lacking item forms:
   - `Blocks.FARMLAND` and `Blocks.DIRT_PATH` map to `Items.DIRT`.
   - Agricultural crops (`WHEAT`, `CARROTS`, `POTATOES`, `BEETROOTS`, `PUMPKIN_STEM`, `MELON_STEM`, `NETHER_WART`, `SWEET_BERRY_BUSH`, `COCOA`) map to their respective seeds, vegetables, and berries.
@@ -131,33 +173,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `ConstructionSession.isSatisfiedBlockState()` tolerates runtime properties that naturally vary in survival: dynamic leaf decay distance (`LeavesBlock`), composter fill levels, chest double-connection left/right flags, redstone wire power fluctuations, and cauldron liquid levels.
 
 #### 🧰 Autonomous Tool Crafting, Wielding & Durability Management (`MinionHarvestingHelper`)
+
 - **Dynamic Tool Autonomy (`ensureTool`)**:
   - Added `ensureTool(minion, world, toolClass)` which dynamically inspects the minion's inventory for a valid tool matching the required class (`HoeItem`, `ShearsItem`, `ShovelItem`, `AxeItem`, `PickaxeItem`, `FlintAndSteelItem`).
   - Added durability check in `findToolSlot`: tools with less than 2 durability remaining are rejected so minions do not swing broken tools.
   - Added autonomous tool crafting: `craftHoe` (2 Sticks + 2 Planks/Cobblestone/Iron), `craftShears` (2 Iron Ingots), and `craftFlintAndSteel` (1 Iron Ingot + 1 Flint).
 
 #### 📚 Multi-Tier Supply Chains & Crafting Pipelines (`MinionHarvestingHelper`)
+
 - **Non-Block to Block Synthesis**:
-  - *Scholastic Chain*: Sugar Cane $\to$ Paper $\to$ Book (+ Leather/Rabbit Hide) $\to$ Bookshelf $\to$ Lectern (Bookshelf + 4 Slabs) & Chiseled Bookshelf.
-  - *Concrete Hydration*: Sand + Gravel + Dye $\to$ Concrete Powder $\to$ hydrated into solid Concrete blocks.
-  - *Mud & Adobe*: Dirt + Water $\to$ Mud $\to$ Packed Mud (+ Wheat) $\to$ Mud Bricks $\to$ Stairs/Slabs/Walls.
-  - *Redstone Utility*: Hoppers, Pistons, Sticky Pistons, Observers, Dispensers, Droppers, Redstone Lamps, Target Blocks, Daylight Detectors, Repeaters, and Comparators.
-  - *Apiculture & Waxing*: Honeycomb + String $\to$ Candles (with 16 dye colors); Honeycomb + Copper $\to$ Waxed Copper.
-  - *Atmospheric Decor & Lighting*: Campfires, Soul Campfires, Chains, Flower Pots, Item Frames, Glow Item Frames, Armor Stands.
-  - *Wild Flora Foraging*: Autonomous foraging within 32 blocks for Sugar Cane, Bamboo, Pumpkins, Melons, Sweet Berries, Glow Berries, Cocoa Beans, Kelp, and Seeds.
+  - _Scholastic Chain_: Sugar Cane $\to$ Paper $\to$ Book (+ Leather/Rabbit Hide) $\to$ Bookshelf $\to$ Lectern (Bookshelf + 4 Slabs) & Chiseled Bookshelf.
+  - _Concrete Hydration_: Sand + Gravel + Dye $\to$ Concrete Powder $\to$ hydrated into solid Concrete blocks.
+  - _Mud & Adobe_: Dirt + Water $\to$ Mud $\to$ Packed Mud (+ Wheat) $\to$ Mud Bricks $\to$ Stairs/Slabs/Walls.
+  - _Redstone Utility_: Hoppers, Pistons, Sticky Pistons, Observers, Dispensers, Droppers, Redstone Lamps, Target Blocks, Daylight Detectors, Repeaters, and Comparators.
+  - _Apiculture & Waxing_: Honeycomb + String $\to$ Candles (with 16 dye colors); Honeycomb + Copper $\to$ Waxed Copper.
+  - _Atmospheric Decor & Lighting_: Campfires, Soul Campfires, Chains, Flower Pots, Item Frames, Glow Item Frames, Armor Stands.
+  - _Wild Flora Foraging_: Autonomous foraging within 32 blocks for Sugar Cane, Bamboo, Pumpkins, Melons, Sweet Berries, Glow Berries, Cocoa Beans, Kelp, and Seeds.
 
 #### ⏱️ Non-Blocking Task Queueing & Deficiency Cooldown (`ConstructionTask`, `ConstructionSession`, `MinionBuildGoal`)
+
 - **Per-Minion Task Deficiency Cooldown**:
   - Added `deficiencyCooldowns` map to `ConstructionTask` with `hasDeficiencyCooldown`, `setDeficiencyCooldown`, and `clearDeficiencyCooldown`.
   - When a builder minion cannot resolve materials for a task, it tags that task with a 200-tick cooldown for itself and drops failure cooldown to 10 ticks.
   - `ConstructionSession.claimNextTask()` skips tasks on deficiency cooldown for the requesting minion, allowing the worker to immediately claim other ready tasks in the queue rather than stalling the entire project.
 
 #### 🎒 Automatic Backpack Hygiene & Surplus Item Offload (`MinionHarvestingHelper`)
+
 - **Proactive Inventory Clearing (`maintainInventoryHygiene`)**:
   - Evaluates minion backpack capacity before each build cycle.
   - If free slots fall below 3, offloads excess byproducts (seeds, excess dirt/cobblestone, saplings) into nearby chests or barrels within 32 blocks, preventing inventory clogging.
 
 #### 🎨 Creative-Only Block Purge & Safe Palette Fallbacks (`BlueprintBlock`, `BlockPickerModalScreen`, `ModNetworking`)
+
 - **Survival Block Whitelist & Filtering (`isSurvivalPlaceableBlock`)**:
   - Strictly purges creative-only, operator, and indestructible blocks (`Blocks.LIGHT`, `BARRIER`, `COMMAND_BLOCK`, `STRUCTURE_BLOCK`, `JIGSAW`, `SPAWNER`, `BEDROCK`, `END_PORTAL`, etc.) from block pickers and network payloads.
   - Whitelists `Blocks.FARMLAND` and `Blocks.DIRT_PATH` in `BlockPickerModalScreen` with virtual tool placement.
@@ -165,6 +212,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Allows builder minions to substitute unavailable exotic materials (Purpur, Nether Bricks, End Stone, Deepslate Bricks) with available harmonious palette blocks (Stone Bricks, Cobblestone, Planks) rather than stalling.
 
 #### 🧱 Physical Placement Safeguards (`ConstructionSession`, `MinionBuildGoal`)
+
 - **Solid Foundation Contract for Falling Blocks**:
   - `ConstructionSession.isBuildTaskReady()` validates that gravity-affected blocks (Sand, Gravel, Concrete Powder, Anvils) have a solid block directly beneath them before scheduling placement.
 - **Substrate Readiness**:
@@ -181,6 +229,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### ⚔️ Combat Cluster Assault, Auto Minion Mining Retention, Post-Build Escort & Aquatic Construction
 
 > **Release Overview**:
+>
 > - ⚔️ **Smarter Group Combat**: Right-click an enemy and your squad will focus-fire it and line up all nearby monsters to eliminate them in sequence. If you click more enemies mid-fight, minions finish off their current target first before pivoting to the newly clicked targets—no more abrupt mid-battle distractions!
 > - ⛏️ **Auto Minions Keep Their Mining Loot**: Minions in Auto mode mining in Survival now safely store all mined blocks and ores in their backpacks just like dedicated Builders do, rather than dropping them when switching roles.
 > - 🛡️ **Guards Stay With You After Building**: Minions that were following you before helping with a build or mining job will immediately resume following you once the project finishes, while unselected helpers stay behind to guard the new site.
@@ -190,25 +239,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 #### ⚔️ Clustered Multi-Target Attack System (`CommandScepterItem`)
+
 - **Area-Wide Assault Queuing**: Right-clicking a hostile mob with the Command Scepter now targets the clicked entity as the primary focus target and automatically queries all nearby clustered hostiles within a 16-block radius (`clusterBox.expand(16.0D, 8.0D, 16.0D)`).
 - **Assault Queue Chaining & Non-Interrupting Queueing**: All valid monsters and enemy mobs in the cluster are populated directly into each combat minion's `assaultTargets` queue (`minion.setAssaultTargets(fullAssaultQueue)`). When the commander right-clicks multiple enemies, minions actively engaged in combat append the newly clicked targets to their assault queue (`minion.addAssaultTargets(fullAssaultQueue)`) so they finish killing their current enemy first before seamlessly pursuing the newly clicked mobs, preventing abrupt target swaps mid-fight.
 - **Visual Feedback & Action Bar Notification**: Displays sweeping lock-on particles around the primary target, subtle linkage sparks on secondary targets, and an action bar confirmation: `Minions targeting cluster: N hostile(s) queued!`.
 
 #### 🎨 Recent Picked Blocks Sidebar (`BlockPickerModalScreen`)
+
 - **Recent Block Quick-Selection Panel**: Integrated a dedicated "Recent Picked" sidebar panel inside `BlockPickerModalScreen` (width expanded to 380px) displaying up to 10 recently selected placeable blocks.
 - **LRU Cache & 1-Click Replacement**: Selecting a block pushes it to the front of the recent blocks list. Commanders can click any recent block directly from the sidebar to instantly select and remap without re-typing searches. Includes slot borders, item renderers, and tooltip info.
 
 #### 🌊 Flying Over Water & Under Water Construction
+
 - **Unrestricted Aquatic & Marine Flight**: Removed the previous 5-block water depth flight cancellation. Players in `BUILD` mode can now freely fly and hover over water bodies of any depth (oceans, rivers, deep lakes) and fly underwater to construct submerged structures, ocean monuments, docks, and bridges.
 - **Minion Underwater Construction & Breathing**: Minions engaged in construction or arcane levitation now yield `SwimGoal` so they are not forcibly bounced to the water surface, and their air supply is continuously replenished (`setAir(getMaxAir())`) while building underwater to prevent drowning. Hover station calculation also accepts water blocks for construction stations.
 
 ### Changed & Fixed
 
 #### ⛏️ Auto Mode Survival Mining Inventory Retention
+
 - **Resource Retention Invariant**: Fixed an issue where minions in `AUTO` mode, upon mining blocks or completing dismantle tasks in survival mode, dumped their inventory because `evaluateAutoRole()` dynamically reassigned them to `WARRIOR` or `MinionHarvestingHelper` treated their materials as excess.
 - **Unified Builder/Auto Logistics**: `MinionHarvestingHelper.checkAndDepositExcessMaterials` and `ConstructionManager.completeSession` now ensure that `AUTO` minions retain mined resources (stone, ores, dirt, wood) in their backpack inventory until full, matching dedicated `BUILDER` behavior. Overspill drops during block breaks also share into `AUTO` minion inventories.
 
 #### 🛡️ Post-Build / Post-Mine Follow State Preservation
+
 - **Escort Preservation**: If a minion was selected and actively following the player before helping with a build or mining session, it retains `isSelected() == true` upon session completion. As soon as construction finishes, `MinionFormationFollowGoal` immediately resumes formation escort.
 - **Unselected Helpers Roam**: Minions that were unselected helpers are stationed at structure waypoints or safe fallbacks and roam freely to guard the completed build site.
 

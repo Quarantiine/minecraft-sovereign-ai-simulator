@@ -103,6 +103,7 @@ public class CommandScepterScreen extends Screen {
 	private ButtonWidget nextPageBtn;
 	private ButtonWidget targetFilterBtn;
 	private ButtonWidget explorerBtn;
+	private ButtonWidget marketplaceBtn;
 
 	public enum ConfirmationType {
 		NONE,
@@ -442,6 +443,17 @@ public class CommandScepterScreen extends Screen {
 		.build();
 		this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.explorerBtn);
+
+		// Sovereign Blueprint Marketplace (SBM) Button (visible in BUILD + BLUEPRINT mode)
+		this.marketplaceBtn = ButtonWidget.builder(
+			Text.literal("§a🛒 Market"),
+			b -> openMarketplace()
+		)
+		.dimensions(startX + 206, startY + 100, 52, 15)
+		.tooltip(Tooltip.of(Text.literal("§a🛒 Sovereign Blueprint Marketplace (SBM)\n§7Browse, 3D preview & import community or local blueprints,\nexplore Top Creators, and manage your profile.")))
+		.build();
+		this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+		this.addDrawableChild(this.marketplaceBtn);
 
 		// Spatial Capture Modal Button (visible in DESIGN mode)
 		this.captureModalBtn = ButtonWidget.builder(
@@ -922,6 +934,9 @@ public class CommandScepterScreen extends Screen {
 		if (this.explorerBtn != null) {
 			this.explorerBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		}
+		if (this.marketplaceBtn != null) {
+			this.marketplaceBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+		}
 		if (this.buildConfirmModalBtn != null) {
 			this.buildConfirmModalBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.AREA);
 		}
@@ -1152,9 +1167,19 @@ public class CommandScepterScreen extends Screen {
 		return this.explorerBtn;
 	}
 
+	public ButtonWidget getMarketplaceBtn() {
+		return this.marketplaceBtn;
+	}
+
 	public void openBlueprintExplorer() {
 		if (this.client != null) {
 			this.client.setScreen(new BlueprintExplorerScreen(this.selectedBlueprintId, this.scepterStack, this));
+		}
+	}
+
+	public void openMarketplace() {
+		if (this.client != null) {
+			this.client.setScreen(new MarketplaceScreen(this.scepterStack, this));
 		}
 	}
 
@@ -1499,6 +1524,10 @@ public class CommandScepterScreen extends Screen {
 			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.explorerBtn.active = !isConfirming;
 		}
+		if (this.marketplaceBtn != null) {
+			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.marketplaceBtn.active = !isConfirming;
+		}
 
 		int modalW = 240;
 		int modalH = 110;
@@ -1694,6 +1723,10 @@ public class CommandScepterScreen extends Screen {
 		if (this.explorerBtn != null) {
 			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.explorerBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+		}
+		if (this.marketplaceBtn != null) {
+			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.marketplaceBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
 		}
 		updatePathwayButtons();
 		updateBarrierButtons();
@@ -2070,7 +2103,8 @@ public class CommandScepterScreen extends Screen {
 			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§ePress [V] or Sneak + R-Click in air"), startX + 245, startY + 185, 0xFFFF55);
 			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7to reconfigure command modes."), startX + 245, startY + 198, 0x888888);
 		} else {
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§bBlueprint Catalog:"), startX + 165, startY + 106, 0x55FFFF);
+			boolean showMarket = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BLUEPRINT;
+			context.drawTextWithShadow(this.textRenderer, Text.literal(showMarket ? "§bCatalog:" : "§bBlueprint Catalog:"), startX + 165, startY + 106, 0x55FFFF);
 			Collection<StructureBlueprint> allBlueprints = BlueprintRegistry.getAll();
 			if (allBlueprints.isEmpty()) {
 				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8[ No Custom Blueprints ]"), startX + 245, startY + 145, 0x888888);

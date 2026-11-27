@@ -1,0 +1,390 @@
+package com.example.marketplace;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.example.blueprint.StructureBlueprint;
+import com.example.client.gui.CreatorProfileEditScreen;
+import com.example.client.gui.CreatorProfileScreen;
+import com.example.client.gui.MarketplacePublishModalScreen;
+import com.example.client.gui.MarketplaceReportModalScreen;
+import com.example.client.gui.MarketplaceScreen;
+import com.example.client.marketplace.MarketplaceSessionCache;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import net.minecraft.Bootstrap;
+import net.minecraft.SharedConstants;
+import net.minecraft.block.BlockState;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/**
+ * Automated unit & contract tests for the Sovereign Blueprint Marketplace (SBM).
+ * Uses headless-safe Unsafe dummy BlockState tokens + injected codecs and source contract verification,
+ * matching the repository's JUnit pattern without requiring full Fabric Loom game bootstrap.
+ */
+public class SovereignMarketplaceTest {
+
+	@BeforeAll
+	static void ensureBootstrapFlagSet() {
+		try {
+			SharedConstants.createGameVersion();
+			Bootstrap.initialize();
+		} catch (Throwable ignored) {
+			// Sets Bootstrap.initialized = true before registry clinit checks even in split headless JUnit
+		}
+	}
+
+	@AfterEach
+	void resetSingletons() {
+		MarketplaceSessionCache.getInstance().clearAll();
+		MarketplaceSessionCache.getInstance().setDiskCacheDir(null);
+		MarketplaceCategoryRegistry.getInstance().loadBundledDefaults();
+	}
+
+	private static BlockState allocateDummyBlockState() {
+		try {
+			Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+			field.setAccessible(true);
+			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) field.get(null);
+			return (BlockState) unsafe.allocateInstance(BlockState.class);
+		} catch (Throwable t) {
+			throw new AssertionError("Failed to allocate dummy BlockState via Unsafe", t);
+		}
+	}
+
+	private static StructureBlueprint buildSampleTower(int blockCount, BlockState stateA, BlockState stateB) {
+		StructureBlueprint.Builder builder = StructureBlueprint.builder("test_watchtower", "Watchtower")
+			.description("Compact stone and oak watchtower");
+		for (int i = 0; i < blockCount; i++) {
+			int x = i % 4;
+			int y = i / 16;
+			int z = (i / 4) % 4;
+			builder.addBlock(new BlockPos(x, y, z), (i % 3 == 0) ? stateA : stateB);
+		}
+		return builder.build();
+	}
+
+	private static MarketplaceModels.BlueprintSummary sampleSummary(String id, String title, String authorUuid, int downloads) {
+		return new MarketplaceModels.BlueprintSummary(
+			id,
+			title,
+			"A fine build",
+			"castle",
+			List.of("medieval", "stone"),
+			4,
+			3,
+			4,
+			32,
+			List.of(new MarketplaceModels.PaletteEntry("minecraft:stone_bricks", 32)),
+			downloads,
+			"1.21.1",
+			false,
+			authorUuid,
+			"BuilderAlex",
+			false,
+			"2026-11-27T00:00:00Z",
+			null
+		);
+	}
+
+	@Test
+	@DisplayName("1. Config placeholder URL, compat tier normalization, and compact counters")
+	void testConfigAndModels() {
+		assertTrue(MarketplaceConfig.isPlaceholderUrl());
+		assertEquals(MarketplaceConfig.DEFAULT_API_BASE_URL + "/feedback", MarketplaceConfig.getFeedbackUrl());
+		assertEquals(12100, MarketplaceConfig.resolveCompatTier("1.21"));
+		assertEquals(12100, MarketplaceConfig.resolveCompatTier("1.21.1"));
+		assertEquals(12102, MarketplaceConfig.resolveCompatTier("1.21.2"));
+		assertEquals(12004, MarketplaceConfig.resolveCompatTier("1.20.4"));
+		assertEquals(MarketplaceConfig.MC_COMPAT_TIER, MarketplaceConfig.resolveCompatTier(null));
+
+		assertEquals(64, MarketplaceConfig.MAX_DIM);
+		assertEquals(15, MarketplaceConfig.MIN_PUBLISH_BLOCKS);
+		assertEquals(25000, MarketplaceConfig.MAX_BLOCKS);
+		assertEquals(4, MarketplaceConfig.MAX_SECONDARY_TAGS);
+		assertEquals(3, MarketplaceConfig.MAX_PINNED_BUILDS);
+
+		assertEquals("42", MarketplaceModels.formatCompactCount(42));
+		assertEquals("1k", MarketplaceModels.formatCompactCount(1000));
+		assertEquals("1.4k", MarketplaceModels.formatCompactCount(1420));
+		assertEquals("1.2m", MarketplaceModels.formatCompactCount(1_240_000));
+	}
+
+	@Test
+	@DisplayName("2. Category registry loads 51 bundled categories, searches, and updates remotely")
+	void testCategoryRegistry() {
+		MarketplaceCategoryRegistry registry = MarketplaceCategoryRegistry.getInstance();
+		List<MarketplaceCategory> active = registry.getActiveCategories();
+		assertEquals(51, active.size(), "Expected 51 curated bundled SBM categories");
+		assertTrue(registry.isActiveSlug("castle"));
+		assertTrue(registry.isActiveSlug("auto_farm"));
+		assertTrue(registry.isActiveSlug("crop_farm"));
+		assertFalse(registry.isActiveSlug("nonexistent_slug_xyz"));
+		assertEquals("Sky Island Port", MarketplaceCategory.formatFallbackDisplayName("sky_island_port"));
+		assertEquals("Sky Island Port", registry.getDisplayName("sky_island_port"));
+
+		List<MarketplaceCategory> castleHits = registry.searchActive("castle");
+		assertTrue(castleHits.stream().anyMatch(c -> c.slug().equals("castle")));
+
+		registry.setRemoteCategories(List.of(
+			new MarketplaceCategory("floating_citadel", "Floating Citadel", "Styles & Landmarks", 1, true),
+			new MarketplaceCategory("castle", "Castle", "Defense & Military", 2, false)
+		));
+		assertTrue(registry.isActiveSlug("floating_citadel"));
+		assertFalse(registry.isActiveSlug("castle"));
+		assertEquals("Floating Citadel", registry.getDisplayName("floating_citadel"));
+	}
+
+	@Test
+	@DisplayName("3. Social platform regex validation allows valid handles and blocks URLs/shorteners")
+	void testSocialHandleValidation() {
+		assertTrue(MarketplaceSocialPlatform.YOUTUBE.isValidHandle("@BuildMaster_1"));
+		assertTrue(MarketplaceSocialPlatform.TWITCH.isValidHandle("build_master"));
+		assertTrue(MarketplaceSocialPlatform.MODRINTH.isValidHandle("sovereign-dev"));
+		assertTrue(MarketplaceSocialPlatform.CURSEFORGE.isValidHandle("MinoCraft99"));
+		assertTrue(MarketplaceSocialPlatform.X.isValidHandle("mino_mc"));
+		assertTrue(MarketplaceSocialPlatform.TIKTOK.isValidHandle("mino.builds"));
+		assertTrue(MarketplaceSocialPlatform.INSTAGRAM.isValidHandle("mino.builds_mc"));
+
+		// Blank returns false for individual handle syntax (cleared at UI/save layer)
+		assertFalse(MarketplaceSocialPlatform.YOUTUBE.isValidHandle(""));
+
+		// URLs, slashes, shorteners, Discord invites, and scripts must be rejected
+		assertFalse(MarketplaceSocialPlatform.YOUTUBE.isValidHandle("https://youtube.com/@test"));
+		assertFalse(MarketplaceSocialPlatform.TWITCH.isValidHandle("twitch.tv/user"));
+		assertFalse(MarketplaceSocialPlatform.X.isValidHandle("user/path"));
+		assertFalse(MarketplaceSocialPlatform.MODRINTH.isValidHandle("discord.gg/abc"));
+		assertFalse(MarketplaceSocialPlatform.CURSEFORGE.isValidHandle("<script>alert(1)</script>"));
+		assertFalse(MarketplaceSocialPlatform.TWITCH.isValidHandle("ab"));
+
+		assertEquals("https://www.youtube.com/@Mino", MarketplaceSocialPlatform.YOUTUBE.buildCanonicalUrl("Mino"));
+		assertEquals("https://modrinth.com/user/Mino", MarketplaceSocialPlatform.MODRINTH.buildCanonicalUrl("@Mino"));
+		assertEquals("Mino", MarketplaceSocialPlatform.normalizeHandleInput(" @Mino "));
+		assertEquals(MarketplaceSocialPlatform.CURSEFORGE, MarketplaceSocialPlatform.fromKey("curseforge"));
+	}
+
+	@Test
+	@DisplayName("4. BlueprintJsonCodec lossless indexed round-trip, unknown block skip, bounds, hash & sbm_ IDs")
+	void testBlueprintJsonCodecRuntimeAndContracts() throws IOException {
+		BlockState stairState = allocateDummyBlockState();
+		BlockState stoneState = allocateDummyBlockState();
+		Function<BlockState, String> encoder = s -> s == stairState
+			? "minecraft:oak_stairs[facing=east,half=top]"
+			: (s == stoneState ? "minecraft:stone_bricks" : "minecraft:air");
+		Function<String, BlockState> decoder = spec -> {
+			if ("minecraft:oak_stairs[facing=east,half=top]".equals(spec)) return stairState;
+			if ("minecraft:stone_bricks".equals(spec)) return stoneState;
+			return null;
+		};
+
+		StructureBlueprint original = buildSampleTower(20, stairState, stoneState);
+		JsonObject payloadObj = BlueprintJsonCodec.encodePayloadObject(original, encoder);
+		assertEquals(2, payloadObj.getAsJsonArray("palette").size());
+		assertEquals(20, payloadObj.getAsJsonArray("blocks").size());
+
+		// Inject unknown modded block + duplicate coordinate + out-of-bounds coordinate
+		JsonObject injected = payloadObj.deepCopy();
+		JsonArray palette = injected.getAsJsonArray("palette");
+		int unknownIdx = palette.size();
+		palette.add("somemod:nonexistent_block");
+		JsonArray unknownTuple = new JsonArray();
+		unknownTuple.add(9);
+		unknownTuple.add(9);
+		unknownTuple.add(9);
+		unknownTuple.add(unknownIdx);
+		injected.getAsJsonArray("blocks").add(unknownTuple);
+
+		JsonArray dupTuple = new JsonArray();
+		dupTuple.add(0);
+		dupTuple.add(0);
+		dupTuple.add(0);
+		dupTuple.add(1);
+		injected.getAsJsonArray("blocks").add(dupTuple);
+
+		StructureBlueprint decoded = BlueprintJsonCodec.decodeBlueprint(
+			injected, "rt_id", "Watchtower", "desc", decoder, s -> s != null
+		);
+		assertEquals("rt_id", decoded.getId());
+		assertEquals("Watchtower", decoded.getName());
+		assertEquals(20, decoded.getBlockCount());
+		assertEquals(stairState, decoded.getBlocks().stream().filter(b -> b.offset().equals(new BlockPos(0, 0, 0))).findFirst().orElseThrow().state());
+
+		// 64x64x64 bounds rejection
+		JsonObject oversized = new JsonObject();
+		JsonArray p2 = new JsonArray();
+		p2.add("minecraft:stone_bricks");
+		oversized.add("palette", p2);
+		JsonArray b2 = new JsonArray();
+		JsonArray tA = new JsonArray();
+		tA.add(0); tA.add(0); tA.add(0); tA.add(0);
+		JsonArray tB = new JsonArray();
+		tB.add(70); tB.add(0); tB.add(0); tB.add(0);
+		b2.add(tA); b2.add(tB);
+		oversized.add("blocks", b2);
+		assertThrows(IllegalArgumentException.class, () ->
+			BlueprintJsonCodec.decodeBlueprint(oversized, "big", "Big", "", decoder, s -> s != null));
+
+		// Deterministic SHA-256 content hash across different block insertion order
+		StructureBlueprint bpA = StructureBlueprint.builder("a", "N1")
+			.addBlock(new BlockPos(0, 0, 0), stairState)
+			.addBlock(new BlockPos(1, 0, 0), stoneState)
+			.build();
+		StructureBlueprint bpB = StructureBlueprint.builder("b", "N2")
+			.addBlock(new BlockPos(1, 0, 0), stoneState)
+			.addBlock(new BlockPos(0, 0, 0), stairState)
+			.build();
+		assertEquals(
+			BlueprintJsonCodec.computeContentHash(bpA, encoder),
+			BlueprintJsonCodec.computeContentHash(bpB, encoder)
+		);
+
+		// Collision-safe sbm_ import IDs
+		List<StructureBlueprint> existing = List.of(
+			StructureBlueprint.builder("sbm_watchtower", "Watchtower").build(),
+			StructureBlueprint.builder("sbm_watchtower_2", "Watchtower").build()
+		);
+		assertEquals("sbm_watchtower_3", BlueprintJsonCodec.resolveUniqueImportId("watchtower", existing));
+
+		// Verify source contracts for real registry-backed methods (Bed OCCUPIED, unknown check, modded stripping)
+		String codecSrc = Files.readString(Path.of("src/main/java/com/example/marketplace/BlueprintJsonCodec.java"), StandardCharsets.UTF_8);
+		assertTrue(codecSrc.contains("BedBlock.OCCUPIED"));
+		assertTrue(codecSrc.contains("Registries.BLOCK.containsId"));
+		assertTrue(codecSrc.contains("MarketplaceConfig.MIN_PUBLISH_BLOCKS"));
+		assertTrue(codecSrc.contains("MarketplaceConfig.MAX_BLOCKS"));
+		assertTrue(codecSrc.contains("!\"minecraft\".equals(id.getNamespace())"));
+		assertTrue(codecSrc.contains("BlueprintBlock.isSurvivalPlaceableBlock"));
+	}
+
+	@Test
+	@DisplayName("5. BlueprintFileIO sanitizes filenames and safely ignores corrupt local .blueprint.json files")
+	void testBlueprintFileIO(@TempDir Path tempDir) throws IOException {
+		assertEquals("my_castle_v2", BlueprintFileIO.sanitizeFilename("My Castle v2!!"));
+		assertEquals("blueprint", BlueprintFileIO.sanitizeFilename("   "));
+		assertTrue(BlueprintFileIO.scanLocalBlueprints(tempDir.resolve("missing")).isEmpty());
+
+		Files.writeString(tempDir.resolve("broken.blueprint.json"), "{not-valid-json", StandardCharsets.UTF_8);
+		Files.writeString(tempDir.resolve("ignored.txt"), "hello", StandardCharsets.UTF_8);
+		assertTrue(BlueprintFileIO.scanLocalBlueprints(tempDir).isEmpty(), "Corrupt JSON must be skipped safely");
+
+		String ioSrc = Files.readString(Path.of("src/main/java/com/example/marketplace/BlueprintFileIO.java"), StandardCharsets.UTF_8);
+		assertTrue(ioSrc.contains("FILE_EXTENSION = \".blueprint.json\""));
+		assertTrue(ioSrc.contains("BlueprintJsonCodec.encodeFullFileObject"));
+		assertTrue(ioSrc.contains("BlueprintJsonCodec.decodeBlueprint"));
+	}
+
+	@Test
+	@DisplayName("6. Session cache enforces bounded LRU and applies real-time optimistic writes")
+	void testSessionCacheLruAndRealTimeWrites(@TempDir Path diskDir) throws IOException {
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.setDiskCacheDir(diskDir);
+
+		// Bounded LRU on feedPages (max 100)
+		for (int i = 0; i < 105; i++) {
+			MarketplaceSessionCache.FeedQueryKey k = new MarketplaceSessionCache.FeedQueryKey(
+				MarketplaceModels.FeedTab.TRENDING, "", "q" + i, "", 0, 5);
+			cache.putFeedPage(k, MarketplaceModels.PagedBlueprints.empty(0, 5));
+		}
+		assertNull(cache.getFeedPage(new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.TRENDING, "", "q0", "", 0, 5)), "Oldest LRU feed entry should be evicted");
+		assertNotNull(cache.getFeedPage(new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.TRENDING, "", "q104", "", 0, 5)));
+
+		// Bounded LRU on payload RAM cache (max 5) + disk cache file persistence
+		BlockState dummyA = allocateDummyBlockState();
+		BlockState dummyB = allocateDummyBlockState();
+		StructureBlueprint bp0 = buildSampleTower(16, dummyA, dummyB);
+		JsonObject dummyRaw = new JsonObject();
+		dummyRaw.addProperty("formatVersion", 1);
+		cache.putCachedPayload("bp_0", dummyRaw, bp0);
+		assertTrue(Files.isRegularFile(diskDir.resolve("bp_0.json")));
+
+		cache.setDiskCacheDir(null);
+		for (int i = 1; i <= 5; i++) {
+			StructureBlueprint b = buildSampleTower(16, dummyA, dummyB);
+			cache.putCachedPayload("bp_" + i, dummyRaw, b);
+		}
+		assertNull(cache.getCachedPayload("bp_0", null), "Oldest RAM payload should be evicted after 5 newer puts");
+		assertNotNull(cache.getCachedPayload("bp_5", null), "Most recent RAM payload should stay cached");
+
+		// Real-time optimistic write updates (publish -> patch -> install -> follow -> delete)
+		String authorUuid = "11111111-1111-1111-1111-111111111111";
+		MarketplaceSessionCache.FeedQueryKey newestKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, "", "", "", 0, 5);
+		cache.putFeedPage(newestKey, MarketplaceModels.PagedBlueprints.empty(0, 5));
+		MarketplaceSessionCache.FeedQueryKey followingKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.FOLLOWING, "", "", "", 0, 5);
+		cache.putFeedPage(followingKey, MarketplaceModels.PagedBlueprints.empty(0, 5));
+
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorUuid, "BuilderAlex", "Old bio", false, Map.of(), List.of("bp_new"),
+			10, 5, 0, false, false, List.of()
+		));
+
+		MarketplaceModels.BlueprintSummary published = sampleSummary("bp_new", "Sky Keep", authorUuid, 0);
+		cache.onOwnBlueprintPublished(published);
+		assertEquals(1, cache.getFeedPage(newestKey).items().size());
+		assertEquals("Sky Keep", cache.getCreatorProfile(authorUuid).builds().get(0).title());
+
+		MarketplaceModels.BlueprintSummary patched = sampleSummary("bp_new", "Sky Keep v2", authorUuid, 0);
+		cache.onOwnBlueprintUpdated(patched);
+		assertEquals("Sky Keep v2", cache.getFeedPage(newestKey).items().get(0).title());
+		assertEquals("Sky Keep v2", cache.getCreatorProfile(authorUuid).builds().get(0).title());
+
+		cache.onBlueprintInstalled("bp_new", 42);
+		assertTrue(cache.hasInstalledThisSession("bp_new"));
+		assertEquals(42, cache.getFeedPage(newestKey).items().get(0).downloads());
+
+		cache.onFollowToggled(authorUuid, true, 11);
+		assertTrue(cache.getCreatorProfile(authorUuid).viewerFollowing());
+		assertEquals(11, cache.getCreatorProfile(authorUuid).followerCount());
+		assertNull(cache.getFeedPage(followingKey), "Following feed should invalidate on follow toggle");
+
+		cache.onOwnBlueprintDeleted("bp_new", authorUuid);
+		assertTrue(cache.getFeedPage(newestKey).items().isEmpty());
+		assertTrue(cache.getCreatorProfile(authorUuid).pinnedBlueprintIds().isEmpty());
+		assertEquals(0, cache.getCreatorProfile(authorUuid).blueprintCount());
+	}
+
+	@Test
+	@DisplayName("7. SBM screens disable blur & mod maintains CurseForge/Modrinth startup privacy + server packet guards")
+	void testScreensBlurAndComplianceContracts() throws NoSuchMethodException, IOException {
+		Class<?>[] sbmScreens = {
+			MarketplaceScreen.class,
+			CreatorProfileScreen.class,
+			CreatorProfileEditScreen.class,
+			MarketplacePublishModalScreen.class,
+			MarketplaceReportModalScreen.class
+		};
+		for (Class<?> screenClass : sbmScreens) {
+			Method method = screenClass.getDeclaredMethod("applyBlur", float.class);
+			assertNotNull(method, screenClass.getSimpleName() + " must override applyBlur(float)");
+		}
+
+		String modMain = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"), StandardCharsets.UTF_8);
+		String modClient = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"), StandardCharsets.UTF_8);
+		for (String src : List.of(modMain, modClient)) {
+			assertFalse(src.contains("HttpClient"), "Mod startup entrypoint must never instantiate HttpClient");
+			assertFalse(src.contains("HttpURLConnection"), "Mod startup entrypoint must never open HTTP connections");
+			assertFalse(src.contains("joinServer"), "Mod startup entrypoint must never invoke Mojang joinServer");
+			assertFalse(src.contains("MarketplaceApiClient"), "Mod startup entrypoint must never call MarketplaceApiClient");
+		}
+
+		String modNet = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
+		assertTrue(modNet.contains("BlueprintBlock.isSurvivalPlaceableBlock"), "Server packet handler must sanitize blocks");
+		assertTrue(modNet.contains("MarketplaceConfig.MAX_BLOCKS"), "Server packet handler must enforce MAX_BLOCKS");
+		assertTrue(modNet.contains("MarketplaceConfig.MAX_DIM"), "Server packet handler must enforce MAX_DIM");
+	}
+}
