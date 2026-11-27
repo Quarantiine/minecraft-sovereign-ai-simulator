@@ -1,0 +1,437 @@
+# Sovereign Blueprint Marketplace (SBM) — System Architecture
+
+> **Architectural Specification & Cross-Repository Technical Reference**  
+> **Ecosystem**: Minecraft 1.21 Fabric Mod (`sovereign-sim`) -> Next.js 16 + Neon Serverless Postgres Backend (`sovereign-sim-web`)  
+> **Updated**: November 2026
+
+---
+
+## 1. Executive Overview & Core Invariants
+
+The **Sovereign Blueprint Marketplace (SBM)** enables players in **Sovereign Simulator: Arcane Strategy & Engineering** to capture structures in Survival/Creative, export portable `.blueprint.json` files locally, browse and preview community structures in 3D inside Minecraft, inspect survival Bills of Materials (BOMs), publish vanilla survival-safe blueprints to the cloud, follow creators, and participate in self-regulating community moderation.
+
+To guarantee zero credential leakage, CurseForge/Modrinth compliance, and smooth frame times inside Minecraft, SBM is split strictly across two repositories with an explicit boundary between the **game client/server** (`sovereign-sim`) and the **cloud API & moderation portal** (`sovereign-sim-web`).
+
+### Architectural Invariants
+
+1. **Zero Startup Network Activity**: On Minecraft launch or world join, `MarketplaceApiClient` and `MarketplaceAuthManager` make **zero** HTTP or Mojang `SessionService` requests. Network activity begins only when the player explicitly opens the Marketplace or Creator UI (`[ 🛒 Market ]`, `[ 🚀 Share ]`, `[ 👤 ]`).
+2. **Zero-Login Silent Mojang Authentication**: Players never create passwords or accounts for the marketplace. Write operations authenticate silently using Mojang's official `joinServer` / `hasJoined` proof flow. The player's Mojang `accessToken` is **never** sent to Vercel or Neon.
+3. **Vanilla Survival-Safe Cloud Builds**: Cloud blueprints accept `minecraft:` namespace blocks only (`64×64×64` max bounds, `15–25,000` blocks, `512 KB` JSON limit, `4,096` max palette entries, 21 creative/unbreakable block IDs forbidden). Modded structures still export and import locally via `.blueprint.json` with graceful missing-block skipping.
+4. **Downloads-Only Meritocracy (No Likes/Ratings)**: Builds are ranked strictly by `downloads`, `newest`, `featured`, and time-decayed `trending` to eliminate vote-brigading and rating manipulation.
+5. **Text-Only Safe Profiles**: Creator profiles support a short text `bio` (`240` chars), top `3` pinned builds, and handles for `7` allowlisted platforms validated on both client and server (`YouTube`, `Twitch`, `Modrinth`, `CurseForge`, `X`, `TikTok`, `Instagram`). Arbitrary URLs and Discord invites are rejected everywhere.
+6. **Two-Layer Deterministic Moderation**: Abuse prevention runs with zero third-party AI API keys—combining **Layer 1 live request gatekeeping** (homoglyph/leetspeak profanity, defanged link filtering, fresh-account Day-1 caps, escalating cooldowns, crowd auto-quarantine) with **Layer 2 admin Rule Triage** (grouped `0–100` risk scoring, 3D geometry & 2D billboard detection, Levenshtein category deduplication, and audit logging).
+7. **Server-Authoritative World Mutation**: Importing a downloaded cloud or local blueprint into a Minecraft world is validated server-side in `ModNetworking.handleCreateCustomBlueprint` before persisting to `CustomBlueprintManager`.
+
+### System Topology
+
+```mermaid
+flowchart TB
+    subgraph MC["Minecraft 1.21 Client & Integrated/Dedicated Server (sovereign-sim)"]
+        UI["In-Game GUI Screens (Marketplace, Publish, Profile, Report, Explorer)"]
+        NET_MC["MarketplaceApiClient & MarketplaceAuthManager (2-Thread Daemon Worker)"]
+        CACHE["MarketplaceSessionCache (Bounded LRU RAM + 50MB Disk Cache)"]
+        CODEC["BlueprintJsonCodec & BlueprintFileIO (.blueprint.json)"]
+        SRV["Fabric Server (ModNetworking -> CustomBlueprintManager / Builders)"]
+    end
+
+    MOJANG["Mojang SessionService (joinServer / hasJoined)"]
+
+    subgraph CLOUD["SBM Web App & API (sovereign-sim-web / Vercel)"]
+        API["/api/v1/* Mod REST API (Zod + Layer 1 Moderation)"]
+        WEB["Web Portal (Landing /, /feedback, /creators/uuid, Legal Docs)"]
+        ADMIN["Admin Console (/admin, /api/admin/*, 3D Canvas Preview, Layer 2 Triage)"]
+    end
+
+    DB[("Neon Serverless Postgres (10 Tables + pg_trgm + GIN Indexes)")]
+
+    UI --> CACHE
+    UI --> NET_MC
+    UI --> CODEC
+    UI -- "Import C2S CustomPayload" --> SRV
+    NET_MC -- "1. joinServer (accessToken stays with Mojang)" --> MOJANG
+    NET_MC -- "2. REST HTTPS + 30m HS256 JWT" --> API
+    API -- "3. hasJoined Verification" --> MOJANG
+    API --> DB
+    WEB --> DB
+    ADMIN --> DB
+```
+
+---
+
+## 2. Codebase & Module Topology
+
+### Minecraft Mod (`sovereign-sim`)
+
+| Layer                      | Package / Path                                         | Key Responsibilities                                                                                                                                                                                                                                                                      |
+| :------------------------- | :----------------------------------------------------- | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Shared Codec & Models**  | `src/main/java/com/example/marketplace/`               | `MarketplaceConfig`, `BlueprintJsonCodec`, `BlueprintFileIO`, `MarketplaceCategory`, `MarketplaceCategoryRegistry`, `MarketplaceSocialPlatform`, `MarketplaceModels`, plus bundled `marketplace/categories.json` (`51` categories).                                                       |
+| **Server Validation**      | `src/main/java/com/example/network/ModNetworking.java` | `handleCreateCustomBlueprint` validates bounds (`64×64×64`), block counts, non-air occupancy, and survival safety before storing imported builds with collision-safe `sbm_` IDs.                                                                                                          |
+| **Client Network & Cache** | `src/client/java/com/example/client/marketplace/`      | `MarketplaceApiClient` (lazy on-demand async HTTP/2 client), `MarketplaceAuthManager` (in-RAM 30m JWT & Mojang `joinServer`), `MarketplaceSessionCache` (bounded RAM LRU + disk payload cache + optimistic mutation patching).                                                            |
+| **Client Marketplace UI**  | `src/client/java/com/example/client/gui/`              | `MarketplaceScreen`, `Blueprint3DPreviewWidget`, `CategoryDropdownWidget`, `FeedTabDropdownWidget`, `MarketplacePublishModalScreen`, `MarketplaceReportModalScreen`, `CreatorProfileScreen`, `CreatorProfileEditScreen`, wired from `CommandScepterScreen` and `BlueprintExplorerScreen`. |
+
+### Web App, API & Moderation Backend (`sovereign-sim-web`)
+
+| Layer                 | Path                            | Key Responsibilities                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| :-------------------- | :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **App Pages & Proxy** | `app/`, `proxy.ts`              | Next.js `16.4.6` App Router (`cacheComponents: true`). `/` (studio landing + `HeroSecondaryCta` Suspense swap), `/feedback`, `/creators/[uuid]`, `/privacy-policy`, `/terms-of-service`, `/admin/login`, `/admin`, and optimistic cookie guard `proxy.ts`.                                                                                                                                                                            |
+| **Public Mod API**    | `app/api/v1/`                   | `15` REST route handlers covering health, auth challenge/verify, categories, blueprint browse/publish/detail/edit/delete/install/report, creator leaderboard/profile/follow/report, and feedback.                                                                                                                                                                                                                                     |
+| **Private Admin API** | `app/api/admin/`                | `8` authenticated admin endpoints (`auth`, `overview`, `reports`, `triage`, `blueprints`, `creators`, `categories`, `feedback`).                                                                                                                                                                                                                                                                                                      |
+| **Domain Libraries**  | `lib/`                          | `db.ts` (lazy pooled `@neondatabase/serverless`), `auth.ts` (Mojang HMAC + player JWT), `admin-auth.ts` (SHA-256 timing-safe passphrase + cookie JWT), `validators.ts` (Zod schemas, text/link/palette/geometry rules), `restrictions.ts` (Day-1 caps & escalating cooldowns), `rate-limit.ts` (Postgres fixed-window counter + auto-prune), `moderation.ts` (Layer 2 Rule Triage + audit logger), `serializers.ts`, `cache-tags.ts`. |
+| **UI & Legal**        | `components/`, `content/legal/` | `AnimatedHero`, `AnimatedViewportSilhouette` (GSAP 4-phase loop), `AdminDashboardClient`, `VoxelPreviewCanvas` (HTML5 `<canvas>` isometric 3D preview + Y-slicer), `FeedbackFormClient`, `PRIVACY_POLICY.md`, `TERMS_OF_SERVICE.md`.                                                                                                                                                                                                  |
+
+---
+
+## 3. Blueprint Wire Format & Local File Exchange
+
+### Canonical Blockstate Encoding (`BlueprintJsonCodec.java`)
+
+Every blueprint payload is encoded using a palette-indexed sparse coordinate format (`formatVersion = 1`):
+
+```json
+{
+	"formatVersion": 1,
+	"palette": [
+		"minecraft:stone_bricks",
+		"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]"
+	],
+	"blocks": [
+		[0, 0, 0, 0],
+		[1, 0, 0, 1]
+	]
+}
+```
+
+- **Canonical Property Sorting**: Blockstate properties (`[k=v,...]`) are sorted lexicographically by property name so identical blocks always produce identical strings and deterministic hashes.
+- **Bed Normalization**: `BedBlock.OCCUPIED` is always normalized to `false` during encode and decode so occupied beds never cause placement/hash drift.
+- **Collision-Safe Missing-Block Skipping**: On decode (`decodeBlockState`), if a block ID is absent from `Registries.BLOCK` (for example, a newer Minecraft version or uninstalled modpack block), that entry is safely skipped (`null`) instead of crashing the client.
+- **SHA-256 Deduplication (`contentHash`)**: Coordinates and canonical blockstate strings are sorted lexicographically (`x`, then `y`, then `z`) and hashed via SHA-256 (`64`-char hex). Identical active cloud builds return `HTTP 409`.
+
+### Hard Structural Limits & Compatibility Tiers
+
+| Constraint                         | Value                                                                                                                                                                                                                                                                                    | Enforced In                                                         |
+| :--------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :------------------------------------------------------------------ |
+| Max Bounding Box (`X × Y × Z`)     | `64 × 64 × 64` blocks                                                                                                                                                                                                                                                                    | `MarketplaceConfig`, `publishBlueprintSchema`, `ModNetworking`      |
+| Block Count Window (Cloud Publish) | `15` min – `25,000` max non-air blocks                                                                                                                                                                                                                                                   | `MarketplaceConfig`, `BlueprintJsonCodec`, `publishBlueprintSchema` |
+| Max Payload Size                   | `512 KB` (`524,288` bytes UTF-8)                                                                                                                                                                                                                                                         | `MarketplaceConfig`, `/api/v1/blueprints/publish`                   |
+| Max Distinct Palette States        | `4,096` states (`paletteSummary` capped at top `12`)                                                                                                                                                                                                                                     | `validateVanillaPalette`, `publishBlueprintSchema`                  |
+| Forbidden Cloud Blocks (`21` IDs)  | `air`, `cave_air`, `void_air`, `bedrock`, `barrier`, `light`, `command_block` variants, `structure_block`, `structure_void`, `jigsaw`, `spawner`, `trial_spawner`, `vault`, `reinforced_deepslate`, `end_portal`, `end_portal_frame`, `end_gateway`, `nether_portal`, `budding_amethyst` | `BlueprintJsonCodec`, `validateVanillaPalette`                      |
+| Compatibility Tier Mapping         | `resolveCompatTier("1.21")` / `"1.21.1"` $\rightarrow$ `12100`; `1.21.2` $\rightarrow$ `12102`; feeds filter `mc_compat_tier <= viewerTier`                                                                                                                                              | `MarketplaceConfig.resolveCompatTier`, `lib/validators.ts`          |
+
+### Local `.blueprint.json` Workflow (`BlueprintFileIO.java`)
+
+- **Export (`[ 📤 Export ]`)**: Writes pretty-printed JSON (full metadata + payload) into `<gameDir>/blueprints/<sanitized_name>.blueprint.json`, appending `_2`, `_3`, ... to avoid overwriting existing files.
+- **Local Tab Scan**: Reads `<gameDir>/blueprints/*.blueprint.json` offline, ignoring malformed or oversized (`> 1 MB`) files.
+- **World Import IDs**: Downloaded/local builds imported into a world's `CustomBlueprintManager` receive collision-safe `sbm_<slug>` IDs (`BlueprintJsonCodec.resolveUniqueImportId`, auto-suffixed `_2`, `_3`, ... on collision) and automatically arm the player's held `CommandScepterItem`.
+
+---
+
+## 4. Authentication & Security Architecture
+
+### A. Player Authentication (Zero-Login Mojang Proof)
+
+Player read endpoints (`GET /categories`, `GET /blueprints`, `GET /creators/top`, `GET /creators/[uuid]`) work anonymously. The `Following` feed tab and all write mutations (`publish`, `PATCH`, `DELETE`, `PUT /creators/me`, `follow`, `report`) trigger `MarketplaceAuthManager.ensureSessionToken` strictly on demand:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Mod as "Minecraft Client (MarketplaceAuthManager)"
+    participant API as "Vercel API (/api/v1/auth/*)"
+    participant Mojang as "sessionserver.mojang.com"
+    participant DB as "Neon Postgres (creators)"
+
+    Mod->>API: "GET /api/v1/auth/challenge?username=Alex"
+    API-->>Mod: "{ serverId (40 hex), challengeToken (base64url.HMAC) } [90s TTL]"
+    Mod->>Mojang: "joinServer(uuid, accessToken, serverId)"
+    Mojang-->>Mod: "204 No Content (session proof recorded at Mojang)"
+    Mod->>API: "POST /api/v1/auth/verify { username, serverId, challengeToken }"
+    API->>API: "Verify timing-safe HMAC & 90s expiry"
+    API->>Mojang: "GET /session/minecraft/hasJoined?username=...&serverId=..."
+    Mojang-->>API: "{ id (dashed UUID), name }"
+    API->>DB: "Upsert creators row; check is_banned"
+    API-->>Mod: "{ token (HS256 JWT, 1800s TTL), expiresInSeconds: 1800 }"
+    Note over Mod: "Cached strictly in RAM; 401 auto-invalidates and retries once"
+```
+
+- **Offline / Cracked Accounts**: Missing `accessToken`, `"0"`, or `AccountType.LEGACY` throws `OfflineAccountException` gracefully on the client without crashing, preserving offline local `.blueprint.json` browsing/importing.
+- **Stateless Challenge Nonces**: `/api/v1/auth/challenge` requires zero DB writes; challenges are validated cryptographically via `CHALLENGE_HMAC_SECRET` with `90s` expiration and constant-time comparison (`crypto.timingSafeEqual`).
+
+### B. Admin Authentication & Stealth Portal Switching
+
+- **Login (`POST /api/admin/auth`)**: Verifies `ADMIN_PASSWORD` by hashing both candidate and expected passphrases with SHA-256 (supporting passphrases of any length, including >72 chars) and comparing via `crypto.timingSafeEqual`, rate-limited at `10` attempts / `15 min` per hashed client IP.
+- **Cookie & Proxy Guard**: Issues a `12h` `HttpOnly`, `SameSite=Lax`, `Secure` (in production) HS256 JWT cookie (`sbm_admin_session`) signed with `ADMIN_AUTH_SECRET`. Next.js `proxy.ts` optimistically redirects unauthenticated `/admin/:path*` requests to `/admin/login`, while every admin Server Component and `/api/admin/*` route re-verifies the cryptographic JWT.
+- **Conditional Hero Button (`HeroSecondaryCta.tsx`)**: On the landing page (`/`), a `<Suspense>`-wrapped Server Component checks `getAdminSession()` cleanly—rendering **"Admin Dashboard"** (`/admin`) only for the verified admin cookie holder and **"Mod Privacy & Safety"** (`/privacy-policy`) for all public visitors, with zero client flash and zero DB queries.
+
+### C. Required Backend Environment Secrets (`sovereign-sim-web`)
+
+| Variable                | Purpose                                                                                                  |
+| :---------------------- | :------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`          | Neon pooled Postgres connection string (`sslmode=require`).                                              |
+| `ADMIN_PASSWORD`        | Private passphrase for `/admin/login`.                                                                   |
+| `SESSION_JWT_SECRET`    | HS256 signing key for 30-minute player session JWTs.                                                     |
+| `CHALLENGE_HMAC_SECRET` | HMAC-SHA256 key for stateless 90-second Mojang auth challenges.                                          |
+| `ADMIN_AUTH_SECRET`     | HS256 signing key for 12-hour `sbm_admin_session` cookies.                                               |
+| `DOWNLOAD_HASH_SALT`    | Salt used by `hashClientIp` for privacy-safe anonymous download deduplication and IP rate-limit buckets. |
+
+---
+
+## 5. Neon Serverless Postgres Database Schema
+
+All marketplace state resides in **10 tables** on Neon Serverless Postgres (with `pg_trgm` enabled for fast trigram fuzzy search):
+
+```mermaid
+erDiagram
+    categories ||--o{ blueprints : "category_slug"
+    creators ||--o{ blueprints : "author_uuid"
+    creators ||--o{ creator_follows : "follower_uuid / creator_uuid"
+    blueprints ||--o{ blueprint_downloads : "blueprint_id"
+    blueprints ||--o{ blueprint_reports : "blueprint_id"
+    creators ||--o{ blueprint_reports : "reporter_uuid"
+    creators ||--o{ creator_reports : "creator_uuid / reporter_uuid"
+
+    categories {
+        varchar slug PK
+        varchar display_name
+        varchar group_name
+        int sort_order
+        boolean is_active
+        timestamptz created_at
+    }
+    creators {
+        uuid uuid PK
+        varchar username
+        varchar bio
+        jsonb social_handles
+        text_arr pinned_blueprint_ids
+        int follower_count
+        boolean is_official
+        boolean bio_hidden_pending_review
+        boolean is_banned
+        timestamptz report_restricted_until
+        timestamptz publish_restricted_until
+        timestamptz profile_restricted_until
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    blueprints {
+        varchar id PK
+        varchar title
+        varchar description
+        uuid author_uuid FK
+        varchar category_slug FK
+        text_arr tag_slugs
+        int width
+        int height
+        int length
+        int total_blocks
+        char64 content_hash
+        varchar mc_version
+        int mc_compat_tier
+        jsonb palette_summary
+        jsonb payload
+        int downloads
+        boolean is_featured
+        boolean is_hidden_pending_review
+        boolean report_immune
+        boolean is_deleted
+        timestamptz created_at
+        timestamptz updated_at
+    }
+    blueprint_downloads {
+        varchar blueprint_id PK
+        varchar downloader_key PK
+        timestamptz created_at
+    }
+    creator_follows {
+        uuid follower_uuid PK
+        uuid creator_uuid PK
+        timestamptz created_at
+    }
+    blueprint_reports {
+        bigint id PK
+        varchar blueprint_id FK
+        uuid reporter_uuid FK
+        varchar reason
+        varchar status
+        timestamptz created_at
+    }
+    creator_reports {
+        bigint id PK
+        uuid creator_uuid FK
+        uuid reporter_uuid FK
+        varchar reason
+        varchar status
+        timestamptz created_at
+    }
+    feedback_submissions {
+        bigint id PK
+        varchar submission_type
+        varchar minecraft_username
+        varchar suggested_category
+        varchar suggested_group
+        varchar message
+        varchar status
+        varchar admin_notes
+        timestamptz created_at
+    }
+    admin_audit_log {
+        bigint id PK
+        varchar actor
+        varchar actor_type
+        varchar action
+        varchar target_type
+        varchar target_id
+        jsonb details
+        timestamptz created_at
+    }
+    api_rate_limits {
+        varchar bucket_key PK
+        timestamptz window_start
+        int hit_count
+    }
+```
+
+### Key Indexes & Database Constraints
+
+- **`blueprints`**: `idx_blueprints_active_hash` (partial unique deduplication check on active `content_hash`), `idx_blueprints_compat_downloads`, `idx_blueprints_created_at`, `idx_blueprints_category`, `idx_blueprints_author`, `idx_blueprints_featured`, `idx_blueprints_tags` (GIN on `tag_slugs`), `idx_blueprints_title_trgm` (GIN trigram on `title`).
+- **`creators`**: `idx_creators_username_trgm` (GIN trigram on `username`).
+- **`blueprint_reports` / `creator_reports`**: Unique `(target, reporter_uuid)` constraints preventing multi-voting per account, plus partial open-queue indexes (`idx_bp_reports_open`, `idx_creator_reports_open`).
+- **`blueprint_downloads`**: Composite primary key `(blueprint_id, downloader_key)` where `downloader_key` is `uuid:<playerUuid>` or `ip:<sha256SaltedIp>`, guaranteeing 1 counted install per account/IP and ignoring self-downloads.
+- **`admin_audit_log`**: `idx_audit_log_created` on `created_at DESC` tracking both `OWNER` and `RULE_ENGINE` actions.
+
+---
+
+## 6. HTTP API Contract & Web Portal Routes
+
+### Mod REST Endpoints (`/api/v1/*`)
+
+| Method & Path                                | Auth                           | Cache / Rate Limit                              | Behavior                                                                                                                                   |
+| :------------------------------------------- | :----------------------------- | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/health`                         | Public                         | Dynamic                                         | Verifies live DB responsiveness (`SELECT 1`).                                                                                              |
+| `GET /api/v1/auth/challenge`                 | Public                         | No-store                                        | Returns 90s stateless HMAC challenge (`serverId`, `challengeToken`).                                                                       |
+| `POST /api/v1/auth/verify`                   | Public                         | No-store                                        | Checks HMAC + Mojang `hasJoined`, upserts `creators`, returns 30m JWT.                                                                     |
+| `GET /api/v1/categories`                     | Public                         | `s-maxage=3600, swr=86400`                      | Returns active categories ordered by `sort_order` (`51` seeded across `6` groups).                                                         |
+| `GET /api/v1/blueprints`                     | Optional JWT (`tab=following`) | `s-maxage=60, swr=300` (private on `following`) | Paginated browse/search filtered by `mcCompatTier <= viewerTier`, excluding deleted, hidden, and banned rows.                              |
+| `POST /api/v1/blueprints/publish`            | Player JWT                     | Day-1 `2/24h` or `5/hr`                         | Enforces `publish_restricted_until`, Zod schema, Layer 1 text/link/palette checks, active category check, SHA-256 dedup, and stores build. |
+| `GET /api/v1/blueprints/[id]`                | Public                         | `s-maxage=300, swr=86400`                       | Returns full build summary + voxel `payload`.                                                                                              |
+| `PATCH /api/v1/blueprints/[id]`              | Player JWT (Owner)             | `10/hr`                                         | Enforces `publish_restricted_until` & Layer 1 text/link checks; updates title/description/category/tags.                                   |
+| `DELETE /api/v1/blueprints/[id]`             | Player JWT (Owner)             | —                                               | Soft-deletes own blueprint (`is_deleted = TRUE`) and strips it from `pinned_blueprint_ids`.                                                |
+| `POST /api/v1/blueprints/[id]/install`       | Public                         | Idempotent per downloader                       | Deduplicated download increment (`uuid:` or `ip:` hash); self-downloads skipped.                                                           |
+| `POST /api/v1/blueprints/[id]/report`        | Player JWT                     | Day-1 `3/24h` or `10/hr`                        | Enforces `report_restricted_until`, Layer 1 safety on reason, duplicate strike escalation, and 3-credible-report auto-hide.                |
+| `GET /api/v1/creators/top`                   | Public                         | `s-maxage=120, swr=600`                         | Ranked active creators leaderboard.                                                                                                        |
+| `GET /api/v1/creators/[uuid]`                | Public (`?viewerUuid`)         | `s-maxage=60, swr=300`                          | Public profile + active builds; redacts `bio` when `bio_hidden_pending_review = TRUE`.                                                     |
+| `PUT /api/v1/creators/me`                    | Player JWT                     | `10/hr`                                         | Enforces `profile_restricted_until`, Layer 1 bio safety, 7 allowlisted social regexes, and pin ownership checks.                           |
+| `POST/DELETE /api/v1/creators/[uuid]/follow` | Player JWT                     | `30/hr`                                         | Idempotent follow toggle updating `follower_count`.                                                                                        |
+| `POST /api/v1/creators/[uuid]/report`        | Player JWT                     | Day-1 `3/24h` or `10/hr`                        | Same anti-abuse safeguards as blueprint reports; 3 credible reports hide creator bio (`bio_hidden_pending_review = TRUE`).                 |
+| `POST /api/v1/feedback`                      | Public                         | `5/hr` per IP hash                              | Honeypot (`website`), 24h IP spam mute check, Layer 1 safety check, inserts `feedback_submissions`.                                        |
+
+### Trending Ranking Formula
+
+On `GET /api/v1/blueprints?tab=trending`, builds are ranked server-side in SQL with a time-decayed download velocity score:
+
+$$\text{Score} = \frac{\text{downloads} + 1}{\left(\max(\text{ageHours}, 0) + 2.0\right)^{1.4}}$$
+
+### Admin API & Web Portal Routes
+
+- **Admin REST (`/api/admin/*`, `sbm_admin_session` cookie required)**:
+  - `POST/DELETE /api/admin/auth`: Admin login (`10/15m` IP rate limit) and logout.
+  - `GET /api/admin/overview`: Live counts + latest `25` `admin_audit_log` rows.
+  - `GET/POST /api/admin/reports`: Open & resolved blueprint/creator reports + inline voxel payloads + `DISMISS` (triggers false-report check), `DELETE_BLUEPRINT`, `RESTORE`, `CLEAR_BIO`, `BAN_PURGE`, and manual timed restrictions (`24h`/`7d`/`30d` or `CLEAR`).
+  - `POST /api/admin/triage`: Runs Layer 2 `evaluateRuleTriage` across up to `120` open blueprint reports, `120` creator reports, and `120` open feedback rows, logging `RUN_RULE_TRIAGE` to `admin_audit_log`.
+  - `GET/PATCH/DELETE /api/admin/blueprints`: Search, feature/unfeature, toggle `report_immune`, hide/unhide, delete/restore.
+  - `GET/PATCH /api/admin/creators`: Search, toggle `is_official`, ban+purge, unban, apply/clear timed `report`/`publish`/`profile` restrictions.
+  - `GET/POST/PATCH /api/admin/categories`: Full taxonomy CRUD + group/sort/active status management.
+  - `GET/PATCH /api/admin/feedback`: Filterable workflow (`OPEN`, `IN_PROGRESS`, `COMPLETED`, `APPROVED`, `DISMISSED`) + 1-click `APPROVE_CATEGORY` creation directly into `categories`.
+- **Web Pages**: `/` (Studio Landing & interactive GSAP 4-phase Sovereign workflow visualizer), `/feedback`, `/creators/[uuid]`, `/privacy-policy` (`/privacy`), `/terms-of-service` (`/terms`), `/admin/login`, and `/admin` (`Overview`, `Moderation Queue + 3D Voxel Preview`, `Rule Triage`, `Blueprints`, `Creators`, `Categories`, `Feedback`).
+
+---
+
+## 7. Multi-Tier Caching, Real-Time Consistency & Offline Resilience
+
+```mermaid
+flowchart LR
+    MC["In-Game UI"] --> RAM["RAM LRU Caches (100 Feed / 20 Top / 40 Profiles / 5 Payloads)"]
+    RAM -- "Payload Miss" --> DISK["Disk Cache (cacheDir, 200 files / 50 MB max)"]
+    DISK -- "Miss" --> EDGE["Vercel Edge CDN Cache (s-maxage=60..3600 + swr)"]
+    EDGE -- "Miss / Write" --> NEON[("Neon Postgres")]
+    NEON -- "revalidateTag(..., expire: 0)" --> EDGE
+```
+
+1. **Mod-Side Bounded Hybrid Cache (`MarketplaceSessionCache.java`)**:
+   - **RAM**: Per-launch LRU maps capped at `100` feed pages, `20` top-creator pages, `40` creator profiles, and `5` decoded `StructureBlueprint` payloads so memory footprint remains bounded even in mega-sessions.
+   - **Disk**: Compact UTF-8 JSON payload files (`COMPACT_GSON`) capped at `200` files / `50 MB` with oldest-first eviction by file modification time (`pruneDiskCacheIfNeeded`).
+   - **Real-Time Optimistic Patching**: Player writes (`publish`, `patch`, `delete`, `edit profile`, `follow`, `install`) immediately update/patch in-memory caches so the UI reflects changes instantaneously without requiring a game restart.
+2. **Backend CDN & Next.js Tag Invalidation (`lib/cache-tags.ts`)**:
+   - Public GET endpoints serve `Cache-Control: public, s-maxage=..., stale-while-revalidate=...` headers so Vercel CDN absorbs repeat traffic without waking Neon's scale-to-zero compute.
+   - Every mutation (player or admin) calls `invalidateTags(...)` wrapping Next.js 16 `revalidateTag(tag, { expire: 0 })` for `categories`, `blueprints:feed`, `blueprint:<id>`, `creators:top`, and `creator:<uuid>`.
+3. **Offline & Cold-Start Resilience**:
+   - While `MarketplaceConfig.isPlaceholderUrl()` is true, or when the user is offline/rate-limited, `MarketplaceApiClient` degrades cleanly into Local Mode (`<gameDir>/blueprints/` + bundled `51` categories).
+   - `getWithRetry` retries HTTP `502`/`503`/`504` responses once after `300ms` to absorb Neon cold wake-ups seamlessly.
+
+---
+
+## 8. Two-Layer Deterministic Moderation, Rate Limits & Cooldowns
+
+Moderation uses zero external paid LLM APIs so triage runs deterministically in milliseconds with zero quota costs.
+
+### Layer 1: Live Request Gatekeeping (`lib/validators.ts`, `lib/restrictions.ts`, `lib/rate-limit.ts`)
+
+1. **Text Normalization Pipeline (`normalizeForModeration`)**:
+   - Strips invisible zero-width Unicode (`\u200B–\u200F`, `\u202A–\u202E`, `\u2060`, `\uFEFF`, `\u00AD`).
+   - Applies `NFKD` normalization and strips combining diacritics (`[\u0300-\u036f]`).
+   - Maps Cyrillic/Greek visual lookalikes (`mapHomoglyphs`, e.g., Cyrillic `а`, `е`, `і`, `о`, `с`; Greek `α`, `υ`, `ο`) to ASCII.
+   - Decodes leetspeak (`0→o`, `1/!/|→i`, `3→e`, `4/@→a`, `5/$→s`, `7→t`, `8→b`).
+   - Joins spaced single-letter tokens (`f u c k`, `s.h.i.t`) via word-boundary detection.
+   - Collapses `3+` repeated letters into **both** single (`fuuuuck → fuck`) and double (`nigggger → nigger`, `assshole → asshole`) variants so stretched double-letter slurs cannot evade checks.
+2. **Scunthorpe-Safe Profanity & External Link Blocking**:
+   - `PROFANITY_REGEX` checks profanity, slurs, extremist hate terms, self-harm, and explicit NSFW tokens strictly inside `\b...\b` boundaries—keeping legitimate Minecraft words safe (`glass`, `grass`, `brass`, `compass`, `blacksmith`, `basement`, `spruce`, `castle`, `obsidian`, `assassin`, `peacock`, `cockpit`, `spice`, `sky`).
+   - `containsBannedLink` blocks `http(s)://`, `www.`, commercial/high-risk domains (`.com`, `.xyz`, `.ru`, `.tk`, etc.), `t.me/`, `linktr.ee/`, and defanged high-risk invites (`discord . gg / raid`, `discord[.]gg/abc`) while ignoring normal punctuation in prose (`"Great build. Me and my friend made it"`, `"Saved as castle.json"`).
+3. **Day-1 Velocity Caps & Escalating Timed Cooldowns**:
+   - **Fresh Account Guardrails (`resolveAccountVelocityLimits`)**: Non-official accounts `< 24h` old are capped at `2` publishes / `24h` and `3` reports / `24h` (vs. `5/hr` publish and `10/hr` report for established/official creators).
+   - **Abuse Strike Escalation (`recordAbuseStrike` & `computeEscalatedCooldownHours`)**: Accumulating `3` text/link/palette rejections or `3` duplicate report attempts in `10` minutes automatically imposes a timed restriction (`publish_restricted_until`, `profile_restricted_until`, or `report_restricted_until`). Repeat `RULE_ENGINE` strikes in `30` days escalate automatically: `24h → 72h → 7d` (168h).
+   - **False Report Protection (`checkFalseReportAutoMute`)**: Dismissing `3+` open reports by the same reporter within `7` days triggers a `7d` report restriction (doubling up to `30d` on repeat 30d offenses).
+   - **Crowd Auto-Quarantine**: `3` unique non-banned, non-restricted players reporting a blueprint (`!report_immune`) or creator automatically hide the blueprint (`is_hidden_pending_review`) or creator bio (`bio_hidden_pending_review`).
+   - **Neon Storage Protection (`pruneExpiredRateLimits`)**: `checkRateLimit` runs a `2%` probabilistic cleanup deleting `api_rate_limits` rows older than `7` days.
+
+### Layer 2: Admin Rule Triage Engine (`lib/moderation.ts`, `/api/admin/triage`)
+
+When an admin clicks **Run Rule Triage** in `/admin`, `evaluateRuleTriage` collapses raw queues into actionable cards:
+
+| Queue                 | Grouping & Signals Scored (`0–100`)                                                                                                                                                                                                                                                                                                                                                                                                   | Recommended Actions                                                                                                        |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------- |
+| **Blueprints**        | Grouped by `blueprint_id`. Scores profanity (`+45`), banned links (`+30`), credible reports (`+10` / `+20` / `+30` ignoring muted reporters), prior author bad builds (`+12` each, max `25`), open creator reports (`+15`), and geometry flags (capped at `+40`: single-block spam `+20`, solid cube fill `+20`, tall 1× pillar `+15`, sparse degenerate box `+15`, and **tall `1–2` block thin 2D pixel-art billboard wall** `+25`). | `BAN_PURGE`, `DELETE_BLUEPRINT`, `HIDE_BLUEPRINT`, `NEEDS_REVIEW` (with inline `<canvas>` 3D Voxel Preview), or `DISMISS`. |
+| **Creators**          | Grouped by `creator_uuid`. Scores bio profanity (`+45`), bio banned links (`+35`), `3+` credible reports (`+20`), and prior flagged builds (`+10` each, max `25`).                                                                                                                                                                                                                                                                    | `BAN_PURGE`, `CLEAR_BIO`, `NEEDS_REVIEW`, or `DISMISS`.                                                                    |
+| **Category Requests** | Groups `CATEGORY_REQUEST` feedback by canonical singularized slug (`singularizeSlug`), flags profanity/links, and detects existing-slug collisions or typo duplicates via `levenshteinDistance <= 1`.                                                                                                                                                                                                                                 | Ranked by demand count: `APPROVE_CATEGORY` or `DISMISS`.                                                                   |
+
+> Permanent destructive actions (`DELETE_BLUEPRINT`, `BAN_PURGE`) always require explicit human admin confirmation in `/admin` (`window.confirm`) so coordinated troll report raids cannot auto-ban legitimate creators.
+
+---
+
+## 9. In-Game Client UI, Threading & Server-Authoritative Import
+
+- **Zero Render-Thread Stalls**: `MarketplaceApiClient` runs network I/O on a 2-thread daemon pool (`SBM-Marketplace-Worker`) with an `8s` HTTP timeout, dispatching UI updates cleanly onto `MinecraftClient.execute(...)`.
+- **Interactive 3D Previews (`Blueprint3DPreviewWidget.java`)**: Renders downloaded and local `.blueprint.json` models in real time inside `MarketplaceScreen` alongside a survival BOM item tally check against the player's inventory/nearby containers, dimension metrics, and a single-click **Import & Build** action.
+- **No-Blur Modal Discipline**: Marketplace and modal screens override `renderBackground` cleanly without Gaussian background blur so builds and menus remain crisp and readable at all UI scales.
+- **Server Safety Boundary**: On Import, the client sends the blueprint over Fabric networking (`CreateCustomBlueprintPayload`) to `ModNetworking.handleCreateCustomBlueprint`, which strips non-survival-placeable/air blocks (`BlueprintBlock.isSurvivalPlaceableBlock`), enforces `MAX_BLOCKS` (`25,000`) and `MAX_DIM` (`64×64×64`) bounds on the server thread, saves via `CustomBlueprintManager`, and arms the player's held `CommandScepterItem`.
+
+---
+
+## 10. Deployment, Configuration & Verification
+
+### Production & Local Testing
+
+1. **Deploy Web Backend (`sovereign-sim-web`)**: Deploy to Vercel with the 6 environment secrets configured in Project Settings and `DATABASE_URL` pointing to Neon Postgres (`drizzle`/SQL schema migrated + `51` seeded categories).
+2. **Switch Live URL in Mod (`sovereign-sim`)**: Replace `MarketplaceConfig.DEFAULT_API_BASE_URL` (currently `"https://YOUR_VERCEL_APP.vercel.app"`) with the production `https://...vercel.app` URL prior to building release JARs.
+3. **Local Staging Override**: Developers can test against a local Next.js dev server without editing Java source by launching Minecraft with:
+   ```bash
+   ./gradlew runClient -Dsbm.apiUrl=http://localhost:3000
+   ```
+
+### Scaling & Maintenance Profile
+
+- **Neon Scale-to-Zero Friendly**: CDN `Cache-Control` headers + mod-side launch caching avoid continuous keep-alive polling so Neon can sleep after 5 minutes of inactivity.
+- **Growth Path**: At `~5,000–10,000` active blueprints (`0.5 GB` Neon free tier), upgrading Neon storage or moving `blueprints.payload` JSONB to object storage (e.g., Cloudflare R2) and adding Vercel edge Firewall rate-limiting rules requires zero changes to the Minecraft mod client contract.
+
+### Verification Suites
+
+- **Mod Suite (`sovereign-sim`)**: `./gradlew test --rerun-tasks && ./gradlew build` (`SovereignMarketplaceTest` + full `822`-test suite).
+- **Backend Suite (`sovereign-sim-web`)**: `npx tsx --test tests/api-contract.test.ts && npm run lint && npm run build` (live Neon schema + Layer 1/2 moderation invariants + TypeScript + Next.js 16 production build across all `29` routes).
