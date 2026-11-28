@@ -233,7 +233,7 @@ public final class MarketplaceSessionCache {
 					existing.uuid(), existing.username(), existing.bio(), existing.bioHiddenPendingReview(),
 					existing.socialHandles(), existing.pinnedBlueprintIds(),
 					existing.followerCount(), existing.totalDownloads(), updatedBuilds.size(),
-					existing.official(), existing.viewerFollowing(), List.copyOf(updatedBuilds)
+					existing.official(), existing.founder(), existing.viewerFollowing(), List.copyOf(updatedBuilds)
 				));
 			}
 		}
@@ -297,7 +297,7 @@ public final class MarketplaceSessionCache {
 					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 					profile.socialHandles(), profile.pinnedBlueprintIds(),
 					profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
-					profile.official(), profile.viewerFollowing(), List.copyOf(items)
+					profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(items)
 				));
 			}
 		}
@@ -347,7 +347,7 @@ public final class MarketplaceSessionCache {
 					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 					profile.socialHandles(), List.copyOf(newPins),
 					profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
-					kept.size(), profile.official(), profile.viewerFollowing(), List.copyOf(kept)
+					kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(kept)
 				));
 			}
 		}
@@ -374,7 +374,7 @@ public final class MarketplaceSessionCache {
 				profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 				profile.socialHandles(), profile.pinnedBlueprintIds(),
 				nextCount, profile.totalDownloads(), profile.blueprintCount(),
-				profile.official(), nowFollowing, profile.builds()
+				profile.official(), profile.founder(), nowFollowing, profile.builds()
 			));
 		}
 		// Invalidate cached FOLLOWING feed pages so toggling Follow reflects immediately there too
@@ -417,7 +417,7 @@ public final class MarketplaceSessionCache {
 			b.id(), b.title(), b.description(), b.categorySlug(), b.tagSlugs(),
 			b.width(), b.height(), b.length(), b.totalBlocks(), b.paletteSummary(),
 			downloads, b.mcVersion(), b.featured(), b.authorUuid(), b.authorName(),
-			b.authorOfficial(), b.createdAt(), b.localFilePath()
+			b.authorOfficial(), b.authorFounder(), b.createdAt(), b.localFilePath()
 		);
 	}
 

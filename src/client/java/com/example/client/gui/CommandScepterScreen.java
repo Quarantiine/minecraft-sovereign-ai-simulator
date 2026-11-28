@@ -967,7 +967,7 @@ public class CommandScepterScreen extends Screen {
 
 		boolean hideBlueprints = isPathway || (this.selectedMode == CommandMode.DEFAULT) || (isBuild && (this.selectedBuildingMode == BuildingMode.AREA || this.selectedBuildingMode == BuildingMode.BARRIER));
 		for (ButtonWidget btn : this.blueprintButtons) {
-			btn.visible = !hideBlueprints;
+			btn.visible = !hideBlueprints && btn.visible;
 		}
 		for (ButtonWidget btn : this.blueprintDeleteButtons) {
 			btn.visible = !hideBlueprints && btn.visible;
@@ -1934,6 +1934,8 @@ public class CommandScepterScreen extends Screen {
 			} else {
 				btn.visible = false;
 				btn.active = false;
+				btn.setMessage(Text.empty());
+				btn.setTooltip(null);
 				if (delBtn != null) {
 					delBtn.visible = false;
 					delBtn.active = false;

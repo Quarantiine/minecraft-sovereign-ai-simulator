@@ -28,7 +28,7 @@ To guarantee zero credential leakage, CurseForge/Modrinth compliance, and smooth
 flowchart TB
     subgraph MC["Minecraft 1.21 Client & Integrated/Dedicated Server (sovereign-sim)"]
         UI["In-Game GUI Screens (Marketplace, Publish, Profile, Report, Explorer)"]
-        NET_MC["MarketplaceApiClient & MarketplaceAuthManager (2-Thread Daemon Worker)"]
+        NET_MC["MarketplaceApiClient & MarketplaceAuthManager (4-Thread Daemon Worker)"]
         CACHE["MarketplaceSessionCache (Bounded LRU RAM + 50MB Disk Cache)"]
         CODEC["BlueprintJsonCodec & BlueprintFileIO (.blueprint.json)"]
         SRV["Fabric Server (ModNetworking -> CustomBlueprintManager / Builders)"]
@@ -121,7 +121,7 @@ Every blueprint payload is encoded using a palette-indexed sparse coordinate for
 
 - **Export (`[ 📤 Export ]`)**: Writes pretty-printed JSON (full metadata + payload) into `<gameDir>/blueprints/<sanitized_name>.blueprint.json`, appending `_2`, `_3`, ... to avoid overwriting existing files.
 - **Local Tab Scan**: Reads `<gameDir>/blueprints/*.blueprint.json` offline, ignoring malformed or oversized (`> 1 MB`) files.
-- **World Import IDs**: Downloaded/local builds imported into a world's `CustomBlueprintManager` receive collision-safe `sbm_<slug>` IDs (`BlueprintJsonCodec.resolveUniqueImportId`, auto-suffixed `_2`, `_3`, ... on collision) and automatically arm the player's held `CommandScepterItem`.
+- **World Import IDs**: Downloaded/local builds imported into a world's `CustomBlueprintManager` receive deterministic canonical `sbm_<slug>` IDs (`BlueprintJsonCodec.canonicalImportId`), preventing duplicate spam-imports on both client (`✔ In Your World` / `⏳ Importing...` lock) and server (`ModNetworking`), and automatically arm the player's held `CommandScepterItem`.
 
 ---
 
@@ -204,6 +204,7 @@ erDiagram
         text_arr pinned_blueprint_ids
         int follower_count
         boolean is_official
+        boolean is_founder
         boolean bio_hidden_pending_review
         boolean is_banned
         timestamptz report_restricted_until
@@ -338,7 +339,7 @@ $$\text{Score} = \frac{\text{downloads} + 1}{\left(\max(\text{ageHours}, 0) + 2.
   - `GET/POST /api/admin/reports`: Open & resolved blueprint/creator reports + inline voxel payloads + `DISMISS` (triggers false-report check), `DELETE_BLUEPRINT`, `RESTORE`, `CLEAR_BIO`, `BAN_PURGE`, and manual timed restrictions (`24h`/`7d`/`30d` or `CLEAR`).
   - `POST /api/admin/triage`: Runs Layer 2 `evaluateRuleTriage` across up to `120` open blueprint reports, `120` creator reports, and `120` open feedback rows, logging `RUN_RULE_TRIAGE` to `admin_audit_log`.
   - `GET/PATCH/DELETE /api/admin/blueprints`: Search, feature/unfeature, toggle `report_immune`, hide/unhide, delete/restore.
-  - `GET/PATCH /api/admin/creators`: Search, toggle `is_official`, ban+purge, unban, apply/clear timed `report`/`publish`/`profile` restrictions.
+  - `GET/PATCH /api/admin/creators`: Search, toggle `is_founder` (`[♛ Founder]` gold mod-creator badge) & `is_official` (`[✔ Official]` verified builder badge), ban+purge, unban, apply/clear timed `report`/`publish`/`profile` restrictions.
   - `GET/POST/PATCH /api/admin/categories`: Full taxonomy CRUD + group/sort/active status management.
   - `GET/PATCH /api/admin/feedback`: Filterable workflow (`OPEN`, `IN_PROGRESS`, `COMPLETED`, `APPROVED`, `DISMISSED`) + 1-click `APPROVE_CATEGORY` creation directly into `categories`.
 - **Web Pages**: `/` (Studio Landing & interactive GSAP 4-phase Sovereign workflow visualizer), `/feedback`, `/creators/[uuid]`, `/privacy-policy` (`/privacy`), `/terms-of-service` (`/terms`), `/admin/login`, and `/admin` (`Overview`, `Moderation Queue + 3D Voxel Preview`, `Rule Triage`, `Blueprints`, `Creators`, `Categories`, `Feedback`).
@@ -408,7 +409,7 @@ When an admin clicks **Run Rule Triage** in `/admin`, `evaluateRuleTriage` colla
 
 ## 9. In-Game Client UI, Threading & Server-Authoritative Import
 
-- **Zero Render-Thread Stalls**: `MarketplaceApiClient` runs network I/O on a 2-thread daemon pool (`SBM-Marketplace-Worker`) with an `8s` HTTP timeout, dispatching UI updates cleanly onto `MinecraftClient.execute(...)`.
+- **Zero Render-Thread Stalls**: `MarketplaceApiClient` runs network I/O on a 4-thread daemon pool (`SBM-Marketplace-Worker`) separate from `HttpClient`'s internal async callback executor (preventing connect/TLS thread-pool starvation) with an `8s` HTTP timeout, dispatching UI updates cleanly onto `MinecraftClient.execute(...)`.
 - **Interactive 3D Previews (`Blueprint3DPreviewWidget.java`)**: Renders downloaded and local `.blueprint.json` models in real time inside `MarketplaceScreen` alongside a survival BOM item tally check against the player's inventory/nearby containers, dimension metrics, and a single-click **Import & Build** action.
 - **No-Blur Modal Discipline**: Marketplace and modal screens override `renderBackground` cleanly without Gaussian background blur so builds and menus remain crisp and readable at all UI scales.
 - **Chunked GZIP C2S & S2C Transfer (32 KB C2S & 1 MB S2C Netty Safety)**:

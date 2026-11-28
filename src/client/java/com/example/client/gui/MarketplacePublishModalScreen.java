@@ -11,7 +11,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.gui.screen.ConfirmLinkScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
@@ -104,17 +103,13 @@ public class MarketplacePublishModalScreen extends Screen {
 		this.addDrawableChild(this.titleField);
 
 		this.primaryCategoryDropdown = new CategoryDropdownWidget(
-			winX + 76, winY + 74, 152, 17, false, "", initCat,
+			winX + 76, winY + 74, WINDOW_WIDTH - 88, 17, false, "", initCat,
 			slug -> this.extraTags.removeIf(t -> t.equals(slug))
 		);
 		this.primaryCategoryDropdown.initSearchField(this.textRenderer);
 
-		this.addDrawableChild(ButtonWidget.builder(Text.literal("§b💬 Suggest"), b -> {
-			ConfirmLinkScreen.open(this, MarketplaceConfig.getFeedbackUrl(), true);
-		}).dimensions(winX + 232, winY + 74, 96, 17).build());
-
 		this.addTagDropdown = new CategoryDropdownWidget(
-			winX + 76, winY + 96, 152, 17, false, "+ Tag: ", "",
+			winX + 76, winY + 96, WINDOW_WIDTH - 88, 17, false, "+ Tag: ", "",
 			slug -> addExtraTag(slug)
 		);
 		this.addTagDropdown.initSearchField(this.textRenderer);

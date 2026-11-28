@@ -75,7 +75,29 @@ public class CreatorProfileScreen extends Screen {
 					Throwable root = err.getCause() != null ? err.getCause() : err;
 					this.statusText = "§c" + root.getMessage();
 				} else {
-					this.profile = loaded;
+					MarketplaceModels.CreatorProfile resolved = loaded;
+					if (resolved != null && isOwnProfile()
+							&& (resolved.username() == null || resolved.username().isBlank() || "New Builder".equalsIgnoreCase(resolved.username()))) {
+						String localName = MarketplaceAuthManager.getInstance().getCurrentUsername();
+						if (localName != null && !localName.isBlank()) {
+							resolved = new MarketplaceModels.CreatorProfile(
+								resolved.uuid(),
+								localName,
+								resolved.bio(),
+								resolved.bioHiddenPendingReview(),
+								resolved.socialHandles(),
+								resolved.pinnedBlueprintIds(),
+								resolved.followerCount(),
+								resolved.totalDownloads(),
+								resolved.blueprintCount(),
+								resolved.official(),
+								resolved.founder(),
+								resolved.viewerFollowing(),
+								resolved.builds()
+							);
+						}
+					}
+					this.profile = resolved;
 					this.statusText = "";
 				}
 				rebuildWidgets();
@@ -169,6 +191,13 @@ public class CreatorProfileScreen extends Screen {
 
 		// Paginated All Builds List
 		List<MarketplaceModels.BlueprintSummary> all = this.profile != null ? this.profile.builds() : List.of();
+		int maxPage = Math.max(0, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE - 1);
+		if (this.buildPage > maxPage) {
+			this.buildPage = maxPage;
+		}
+		if (this.buildPage < 0) {
+			this.buildPage = 0;
+		}
 		boolean showManage = canManageOwnBuilds();
 		int start = this.buildPage * LIST_PAGE_SIZE;
 		for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
@@ -309,7 +338,9 @@ public class CreatorProfileScreen extends Screen {
 		int statsW = this.textRenderer.getWidth(stats);
 		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + WINDOW_WIDTH - statsW - 12, winY + 31, 0xCCCCCC);
 
-		String badge = this.profile.official() ? " §a[✔ Official]" : "";
+		String badge = this.profile.founder()
+			? " §6[♛ Founder]"
+			: (this.profile.official() ? " §a[✔ Official]" : "");
 		String leftHeader = "§6" + this.profile.username() + badge;
 		int maxHeaderW = Math.max(40, (WINDOW_WIDTH - 32) - statsW);
 		if (this.textRenderer.getWidth(leftHeader) > maxHeaderW) {

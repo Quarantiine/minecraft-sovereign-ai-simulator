@@ -15,8 +15,11 @@ import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import net.minecraft.block.Block;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ConfirmLinkScreen;
@@ -24,10 +27,10 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
-import net.minecraft.client.sound.PositionedSoundInstance;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.registry.Registries;
-import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -49,6 +52,8 @@ public class MarketplaceScreen extends Screen {
 	public static final int WINDOW_HEIGHT = 274;
 	private static final int FEED_PAGE_SIZE = 5;
 	private static final int CREATORS_PAGE_SIZE = 7;
+	private static final int BOM_ROW_HEIGHT = 14;
+	private static final int BOM_VISIBLE_ROWS = 6;
 
 	private final ItemStack scepterStack;
 	private final Screen parentScreen;
@@ -72,6 +77,10 @@ public class MarketplaceScreen extends Screen {
 	private boolean offlineBanner = false;
 	private String statusNotice = "";
 	private boolean showBomOverlay = false;
+	private List<MarketplaceModels.PaletteEntry> cachedBomEntries = List.of();
+	private int bomScrollOffset = 0;
+	private boolean bomScrollbarDragging = false;
+	private final Set<String> pendingImportIds = new HashSet<>();
 
 	private final Blueprint3DPreviewWidget previewWidget = new Blueprint3DPreviewWidget();
 	private FeedTabDropdownWidget feedDropdown;
@@ -224,9 +233,14 @@ public class MarketplaceScreen extends Screen {
 		}).dimensions(vpX + 4, detailY + 3, 128, 15).build();
 		this.addDrawableChild(this.authorBtn);
 
-		this.bomBtn = ButtonWidget.builder(Text.literal("§e📋 BOM"), b -> this.showBomOverlay = !this.showBomOverlay)
+		this.bomBtn = ButtonWidget.builder(Text.literal("§e📋 BOM"), b -> {
+			this.showBomOverlay = !this.showBomOverlay;
+			this.bomScrollOffset = 0;
+			this.bomScrollbarDragging = false;
+			updateWidgetVisibility();
+		})
 				.dimensions(vpX + 4, detailY + 29, 48, 17)
-				.tooltip(Tooltip.of(Text.literal("Toggle required survival materials preview")))
+				.tooltip(Tooltip.of(Text.literal("Toggle full scrollable materials list (BOM)")))
 				.build();
 		this.addDrawableChild(this.bomBtn);
 
@@ -370,6 +384,9 @@ public class MarketplaceScreen extends Screen {
 							}
 							if (this.loadedPreviewBlueprint == null) {
 								loadPreviewForSelection(this.selectedSummary);
+							} else if (this.previewWidget.getBlueprint() != this.loadedPreviewBlueprint) {
+								// Restore mesh after returning from a child screen (removed() clears meshCache)
+								this.previewWidget.setBlueprint(this.loadedPreviewBlueprint, null);
 							}
 						}
 						updateWidgetVisibility();
@@ -409,6 +426,9 @@ public class MarketplaceScreen extends Screen {
 	private void selectSummary(MarketplaceModels.BlueprintSummary summary) {
 		this.selectedSummary = summary;
 		this.showBomOverlay = false;
+		this.bomScrollOffset = 0;
+		this.bomScrollbarDragging = false;
+		this.cachedBomEntries = List.of();
 		loadPreviewForSelection(summary);
 		updateWidgetVisibility();
 	}
@@ -416,11 +436,13 @@ public class MarketplaceScreen extends Screen {
 	private void loadPreviewForSelection(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) {
 			this.loadedPreviewBlueprint = null;
+			this.cachedBomEntries = List.of();
 			this.previewWidget.clearMesh();
 			return;
 		}
 		final long seqId = ++this.previewRequestSeqId;
 		this.loadedPreviewBlueprint = null;
+		this.cachedBomEntries = List.of();
 		this.previewWidget.setBlueprint(null, "§7⏳ Loading 3D Preview...");
 
 		if (summary.isLocalFile()) {
@@ -428,6 +450,8 @@ public class MarketplaceScreen extends Screen {
 				StructureBlueprint bp = BlueprintFileIO.loadLocalBlueprint(summary.localFilePath(), summary.id());
 				if (seqId == this.previewRequestSeqId) {
 					this.loadedPreviewBlueprint = bp;
+					this.cachedBomEntries = BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE);
+					this.bomScrollOffset = 0;
 					this.previewWidget.setBlueprint(bp, null);
 				}
 			} catch (Exception e) {
@@ -447,9 +471,12 @@ public class MarketplaceScreen extends Screen {
 				}
 				if (err != null || bp == null) {
 					this.loadedPreviewBlueprint = null;
+					this.cachedBomEntries = List.of();
 					this.previewWidget.setBlueprint(null, "§c3D preview unavailable offline");
 				} else {
 					this.loadedPreviewBlueprint = bp;
+					this.cachedBomEntries = BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE);
+					this.bomScrollOffset = 0;
 					this.previewWidget.setBlueprint(bp, null);
 				}
 				updateWidgetVisibility();
@@ -457,12 +484,45 @@ public class MarketplaceScreen extends Screen {
 		});
 	}
 
+	private String getSelectedCanonicalImportId() {
+		if (this.selectedSummary == null) {
+			return null;
+		}
+		return BlueprintJsonCodec.canonicalImportId(this.selectedSummary.id());
+	}
+
+	private boolean isSelectedAlreadyInWorld() {
+		String canonicalId = getSelectedCanonicalImportId();
+		return canonicalId != null && BlueprintRegistry.get(canonicalId).isPresent();
+	}
+
+	private boolean isSelectedImportPending() {
+		String canonicalId = getSelectedCanonicalImportId();
+		return canonicalId != null && this.pendingImportIds.contains(canonicalId);
+	}
+
+	public void onWorldCatalogSynced() {
+		this.pendingImportIds.clear();
+		updateWidgetVisibility();
+	}
+
 	private void importSelectedToWorld() {
 		if (this.selectedSummary == null || this.loadedPreviewBlueprint == null || this.client == null) {
 			return;
 		}
-		String uniqueId = BlueprintJsonCodec.resolveUniqueImportId(this.selectedSummary.id(), BlueprintRegistry.getAll());
-		StructureBlueprint.Builder builder = StructureBlueprint.builder(uniqueId, this.loadedPreviewBlueprint.getName())
+		String canonicalId = getSelectedCanonicalImportId();
+		if (canonicalId == null) {
+			return;
+		}
+		if (BlueprintRegistry.get(canonicalId).isPresent() || this.pendingImportIds.contains(canonicalId)) {
+			if (this.client.player != null) {
+				this.client.player.sendMessage(Text.literal("§eℹ This blueprint is already in your world catalog."), true);
+			}
+			updateWidgetVisibility();
+			return;
+		}
+
+		StructureBlueprint.Builder builder = StructureBlueprint.builder(canonicalId, this.loadedPreviewBlueprint.getName())
 				.description(this.loadedPreviewBlueprint.getDescription());
 		for (BlueprintBlock block : this.loadedPreviewBlueprint.getBlocks()) {
 			if (block != null && block.state() != null && !block.state().isAir()) {
@@ -470,6 +530,8 @@ public class MarketplaceScreen extends Screen {
 			}
 		}
 		StructureBlueprint imported = builder.build();
+		this.pendingImportIds.add(canonicalId);
+		updateWidgetVisibility();
 		// Let the server authoritatively validate, persist, arm the held scepter, and broadcast the updated catalog
 		// so SMP kill switches / cooldown rejections never leave ghost blueprints in client RAM.
 		ModClientNetworking.sendCreateCustomBlueprint(imported, true);
@@ -548,24 +610,43 @@ public class MarketplaceScreen extends Screen {
 		}
 
 		boolean showPreviewPane = !isCreatorsTab;
-		this.sliceDownBtn.visible = showPreviewPane;
-		this.sliceResetBtn.visible = showPreviewPane;
-		this.sliceUpBtn.visible = showPreviewPane;
-		this.spinBtn.visible = showPreviewPane;
-		this.resetCamBtn.visible = showPreviewPane;
+		boolean bomOpen = showPreviewPane && this.showBomOverlay && this.loadedPreviewBlueprint != null;
+		this.sliceDownBtn.visible = showPreviewPane && !bomOpen;
+		this.sliceResetBtn.visible = showPreviewPane && !bomOpen;
+		this.sliceUpBtn.visible = showPreviewPane && !bomOpen;
+		this.spinBtn.visible = showPreviewPane && !bomOpen;
+		this.resetCamBtn.visible = showPreviewPane && !bomOpen;
 		this.authorBtn.visible = showPreviewPane && this.selectedSummary != null
 				&& !this.selectedSummary.authorUuid().isBlank();
 		if (this.authorBtn.visible && this.selectedSummary != null) {
-			String label = "§b👤 " + this.selectedSummary.authorName();
+			String authorBadge = this.selectedSummary.authorFounder()
+					? " §6♛"
+					: (this.selectedSummary.authorOfficial() ? " §a✔" : "");
+			String label = "§b👤 " + this.selectedSummary.authorName() + authorBadge;
 			if (this.textRenderer.getWidth(label) > 120) {
 				label = this.textRenderer.trimToWidth(label, 114) + "…";
 			}
 			this.authorBtn.setMessage(Text.literal(label));
 		}
 		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null;
+		this.bomBtn.setMessage(Text.literal(bomOpen ? "§e✕ BOM" : "§e📋 BOM"));
 		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null && !this.selectedSummary.isLocalFile();
 		this.importBtn.visible = showPreviewPane && this.selectedSummary != null;
-		this.importBtn.active = this.importBtn.visible && this.loadedPreviewBlueprint != null;
+		boolean alreadyInWorld = this.importBtn.visible && isSelectedAlreadyInWorld();
+		boolean importPending = this.importBtn.visible && !alreadyInWorld && isSelectedImportPending();
+		if (alreadyInWorld) {
+			this.importBtn.setMessage(Text.literal("§7✔ In Your World"));
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("Already saved in your world catalog (delete it to re-import)")));
+			this.importBtn.active = false;
+		} else if (importPending) {
+			this.importBtn.setMessage(Text.literal("§7⏳ Importing..."));
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("Sending blueprint to server...")));
+			this.importBtn.active = false;
+		} else {
+			this.importBtn.setMessage(Text.literal("§a📥 Add to My World"));
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")));
+			this.importBtn.active = this.importBtn.visible && this.loadedPreviewBlueprint != null;
+		}
 
 		this.refreshLocalBtn.visible = isLocalTab;
 		this.prevPageBtn.active = this.page > 0;
@@ -654,6 +735,17 @@ public class MarketplaceScreen extends Screen {
 			return true;
 		}
 
+		if (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.showBomOverlay && this.loadedPreviewBlueprint != null) {
+			int winX = (this.width - WINDOW_WIDTH) / 2;
+			int winY = (this.height - WINDOW_HEIGHT) / 2;
+			if (handleBomMouseClicked(mouseX, mouseY, button, winX + 174, winY + 72, 258, 122)) {
+				if (this.searchField != null) {
+					this.searchField.setFocused(false);
+				}
+				return true;
+			}
+		}
+
 		if (super.mouseClicked(mouseX, mouseY, button)) {
 			return true;
 		}
@@ -671,6 +763,11 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+		if (this.bomScrollbarDragging && this.showBomOverlay && this.loadedPreviewBlueprint != null) {
+			int winY = (this.height - WINDOW_HEIGHT) / 2;
+			updateBomScrollFromMouseY(mouseY, winY + 72, 122);
+			return true;
+		}
 		if (this.previewWidget.mouseDragged(deltaX, deltaY)) {
 			return true;
 		}
@@ -679,6 +776,10 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(double mouseX, double mouseY, int button) {
+		if (this.bomScrollbarDragging) {
+			this.bomScrollbarDragging = false;
+			return true;
+		}
 		if (this.previewWidget.mouseReleased(button)) {
 			return true;
 		}
@@ -696,6 +797,14 @@ public class MarketplaceScreen extends Screen {
 		if (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS) {
 			int winX = (this.width - WINDOW_WIDTH) / 2;
 			int winY = (this.height - WINDOW_HEIGHT) / 2;
+			if (this.showBomOverlay && this.loadedPreviewBlueprint != null
+					&& isInsideRect(mouseX, mouseY, winX + 174, winY + 72, 258, 122)) {
+				int step = verticalAmount > 0 ? -1 : (verticalAmount < 0 ? 1 : 0);
+				if (step != 0) {
+					setBomScrollOffset(this.bomScrollOffset + step);
+				}
+				return true;
+			}
 			if (this.previewWidget.mouseScrolled(mouseX, mouseY, verticalAmount, winX + 174, winY + 72, 258, 122)) {
 				return true;
 			}
@@ -710,6 +819,30 @@ public class MarketplaceScreen extends Screen {
 		}
 		if (this.categoryDropdown != null && this.categoryDropdown.keyPressed(keyCode, scanCode, modifiers)) {
 			return true;
+		}
+		if (this.showBomOverlay && this.loadedPreviewBlueprint != null) {
+			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+				this.showBomOverlay = false;
+				this.bomScrollbarDragging = false;
+				updateWidgetVisibility();
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_UP) {
+				setBomScrollOffset(this.bomScrollOffset - 1);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_DOWN) {
+				setBomScrollOffset(this.bomScrollOffset + 1);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_PAGE_UP) {
+				setBomScrollOffset(this.bomScrollOffset - BOM_VISIBLE_ROWS);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+				setBomScrollOffset(this.bomScrollOffset + BOM_VISIBLE_ROWS);
+				return true;
+			}
 		}
 		if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 			closeScreen();
@@ -801,7 +934,7 @@ public class MarketplaceScreen extends Screen {
 
 		// BOM Popup inside right viewport if toggled
 		if (this.showBomOverlay && this.loadedPreviewBlueprint != null) {
-			renderBomOverlay(context, winX + 174, winY + 72, 258, 122);
+			renderBomOverlay(context, winX + 174, winY + 72, 258, 122, mouseX, mouseY);
 		}
 
 		boolean anyDropdownOpen = (this.feedDropdown != null && this.feedDropdown.isExpanded())
@@ -854,7 +987,7 @@ public class MarketplaceScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, Text.literal(title), listX + 5, cy + 5, 0xFFFFFF);
 				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), listX + cardW - badgeW - 5, cy + 5, 0x55FFFF);
 
-				String offTag = item.authorOfficial() ? " §a✔" : "";
+				String offTag = item.authorFounder() ? " §6♛" : (item.authorOfficial() ? " §a✔" : "");
 				String sub = "§7" + item.authorName() + offTag + " §8• §e" + item.width() + "×" + item.height() + "×"
 						+ item.length();
 				if (this.textRenderer.getWidth(sub) > cardW - 10) {
@@ -864,12 +997,17 @@ public class MarketplaceScreen extends Screen {
 			}
 		}
 
-		// Right 3D Viewport
+		// Right 3D Viewport (skipped while BOM overlay is open so "3D Preview" / deferred text never bleeds through)
 		int vpX = winX + 174;
 		int vpY = winY + 72;
 		int vpW = 258;
 		int vpH = 122;
-		this.previewWidget.render(context, this.textRenderer, vpX, vpY, vpW, vpH);
+		if (this.showBomOverlay && this.loadedPreviewBlueprint != null) {
+			context.fill(vpX, vpY, vpX + vpW, vpY + vpH, 0xFF0A0F16);
+			context.drawBorder(vpX, vpY, vpW, vpH, 0xFF2A3D54);
+		} else {
+			this.previewWidget.render(context, this.textRenderer, vpX, vpY, vpW, vpH);
+		}
 
 		// Details Card below Viewport
 		int detailY = vpY + vpH + 4;
@@ -940,7 +1078,7 @@ public class MarketplaceScreen extends Screen {
 
 			int rank = this.page * CREATORS_PAGE_SIZE + i + 1;
 			String rankCol = rank == 1 ? "§6" : (rank == 2 ? "§f" : (rank == 3 ? "§c" : "§7"));
-			String official = cs.official() ? " §a[✔ Official]" : "";
+			String official = cs.founder() ? " §6[♛ Founder]" : (cs.official() ? " §a[✔ Official]" : "");
 			String rankText = rankCol + "#" + rank + "  §f" + cs.username() + official;
 			int maxRankW = Math.max(40, (WINDOW_WIDTH - 48) - statsW);
 			if (this.textRenderer.getWidth(rankText) > maxRankW) {
@@ -951,25 +1089,218 @@ public class MarketplaceScreen extends Screen {
 		}
 	}
 
-	private void renderBomOverlay(DrawContext context, int vpX, int vpY, int vpW, int vpH) {
-		context.fill(vpX + 8, vpY + 22, vpX + vpW - 8, vpY + vpH - 8, 0xF00B111A);
-		context.drawBorder(vpX + 8, vpY + 22, vpW - 16, vpH - 30, 0xFFFFCC00);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📋 Top Materials Required:"), vpX + 14, vpY + 28,
-				0xFFCC00);
-		List<MarketplaceModels.PaletteEntry> entries = BlueprintJsonCodec.computePaletteSummary(this.loadedPreviewBlueprint,
-				6);
-		int maxLineW = Math.max(40, vpW - 32);
-		for (int i = 0; i < entries.size(); i++) {
-			MarketplaceModels.PaletteEntry e = entries.get(i);
-			Identifier id = Identifier.tryParse(e.blockId());
-			String name = (id != null && Registries.BLOCK.containsId(id)) ? Registries.BLOCK.get(id).getName().getString()
-					: e.blockId();
-			String line = "§7• §f" + name + " §8×§b" + e.count();
-			if (this.textRenderer.getWidth(line) > maxLineW) {
-				line = this.textRenderer.trimToWidth(line, maxLineW - 6) + "…";
-			}
-			context.drawTextWithShadow(this.textRenderer, Text.literal(line), vpX + 16, vpY + 41 + i * 11, 0xFFFFFF);
+	private int getBomMaxScroll() {
+		return Math.max(0, this.cachedBomEntries.size() - BOM_VISIBLE_ROWS);
+	}
+
+	private void setBomScrollOffset(int next) {
+		this.bomScrollOffset = Math.max(0, Math.min(getBomMaxScroll(), next));
+	}
+
+	private static boolean isInsideRect(double mx, double my, int x, int y, int w, int h) {
+		return mx >= x && mx < x + w && my >= y && my < y + h;
+	}
+
+	private static String formatBomCount(int count) {
+		if (count < 64) {
+			return "§b" + count;
 		}
+		int stacks = count / 64;
+		int rem = count % 64;
+		return rem == 0
+				? "§b" + count + " §8(" + stacks + "s)"
+				: "§b" + count + " §8(" + stacks + "s+" + rem + ")";
+	}
+
+	private boolean handleBomMouseClicked(double mouseX, double mouseY, int button, int vpX, int vpY, int vpW, int vpH) {
+		int boxX = vpX + 2;
+		int boxY = vpY + 2;
+		int boxW = vpW - 4;
+		int boxH = vpH - 4;
+		if (!isInsideRect(mouseX, mouseY, boxX, boxY, boxW, boxH)) {
+			return false;
+		}
+		if (button != 0) {
+			return true;
+		}
+
+		// Close [✕] button in top-right header
+		int closeX = boxX + boxW - 16;
+		int closeY = boxY + 3;
+		if (isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12)) {
+			this.showBomOverlay = false;
+			this.bomScrollbarDragging = false;
+			updateWidgetVisibility();
+			return true;
+		}
+
+		int maxScroll = getBomMaxScroll();
+		if (maxScroll > 0) {
+			// Footer ▲ / ▼ scroll buttons
+			int footY = boxY + boxH - 13;
+			int downX = boxX + boxW - 16;
+			int upX = downX - 15;
+			if (isInsideRect(mouseX, mouseY, upX, footY, 13, 11)) {
+				setBomScrollOffset(this.bomScrollOffset - 1);
+				return true;
+			}
+			if (isInsideRect(mouseX, mouseY, downX, footY, 13, 11)) {
+				setBomScrollOffset(this.bomScrollOffset + 1);
+				return true;
+			}
+
+			// Right-edge scrollbar track click / drag
+			int trackX = boxX + boxW - 9;
+			int listY = boxY + 19;
+			int listH = BOM_VISIBLE_ROWS * BOM_ROW_HEIGHT;
+			if (isInsideRect(mouseX, mouseY, trackX - 2, listY, 10, listH)) {
+				this.bomScrollbarDragging = true;
+				updateBomScrollFromMouseY(mouseY, vpY, vpH);
+				return true;
+			}
+		}
+
+		// Consume click inside BOM box so 3D camera behind it doesn't react
+		return true;
+	}
+
+	private void updateBomScrollFromMouseY(double mouseY, int vpY, int vpH) {
+		int maxScroll = getBomMaxScroll();
+		if (maxScroll <= 0) {
+			this.bomScrollOffset = 0;
+			return;
+		}
+		int listY = vpY + 21;
+		int listH = BOM_VISIBLE_ROWS * BOM_ROW_HEIGHT;
+		double ratio = (mouseY - listY) / Math.max(1.0, listH);
+		ratio = Math.max(0.0, Math.min(1.0, ratio));
+		setBomScrollOffset((int) Math.round(ratio * maxScroll));
+	}
+
+	private void renderBomOverlay(DrawContext context, int vpX, int vpY, int vpW, int vpH, int mouseX, int mouseY) {
+		context.getMatrices().push();
+		context.getMatrices().translate(0.0F, 0.0F, 120.0F);
+		int boxX = vpX + 2;
+		int boxY = vpY + 2;
+		int boxW = vpW - 4;
+		int boxH = vpH - 4;
+
+		context.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0xF40B111A);
+		context.drawBorder(boxX, boxY, boxW, boxH, 0xFFFFCC00);
+
+		// Header bar
+		int totalTypes = this.cachedBomEntries.size();
+		int totalBlocks = this.loadedPreviewBlueprint != null ? this.loadedPreviewBlueprint.getBlockCount() : 0;
+		String header = "§e📋 Materials §7(" + totalTypes + " types · §b" + totalBlocks + "b§7)";
+		int maxHeaderW = boxW - 24;
+		if (this.textRenderer.getWidth(header) > maxHeaderW) {
+			header = this.textRenderer.trimToWidth(header, Math.max(20, maxHeaderW - 6)) + "…";
+		}
+		context.drawTextWithShadow(this.textRenderer, Text.literal(header), boxX + 6, boxY + 5, 0xFFCC00);
+
+		int closeX = boxX + boxW - 16;
+		int closeY = boxY + 3;
+		boolean closeHov = isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12);
+		context.fill(closeX, closeY, closeX + 13, closeY + 12, closeHov ? 0xAA882222 : 0x66222E3E);
+		context.drawBorder(closeX, closeY, 13, 12, closeHov ? 0xFFFF6666 : 0xFF4A607A);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(closeHov ? "§c✕" : "§7✕"), closeX + 7, closeY + 2, 0xFFFFFF);
+
+		// Header divider
+		int listY = boxY + 19;
+		context.fill(boxX + 4, listY - 2, boxX + boxW - 4, listY - 1, 0xFF2A3D54);
+
+		int listH = BOM_VISIBLE_ROWS * BOM_ROW_HEIGHT;
+		int maxScroll = getBomMaxScroll();
+		if (this.bomScrollOffset > maxScroll) {
+			this.bomScrollOffset = maxScroll;
+		}
+		boolean scrollable = maxScroll > 0;
+		int contentRight = boxX + boxW - (scrollable ? 13 : 6);
+
+		context.enableScissor(boxX + 3, listY, contentRight + 1, listY + listH);
+		if (this.cachedBomEntries.isEmpty()) {
+			drawWrappedCenteredText(context, this.textRenderer, "§8[ No blocks in blueprint ]", boxX + 4, listY, boxW - 8, listH, 0x888888);
+		} else {
+			int visibleCount = Math.min(BOM_VISIBLE_ROWS, this.cachedBomEntries.size() - this.bomScrollOffset);
+			for (int row = 0; row < visibleCount; row++) {
+				int idx = this.bomScrollOffset + row;
+				MarketplaceModels.PaletteEntry entry = this.cachedBomEntries.get(idx);
+				int ry = listY + row * BOM_ROW_HEIGHT;
+
+				context.fill(boxX + 4, ry, contentRight, ry + BOM_ROW_HEIGHT - 1,
+						(idx % 2 == 0) ? 0x2A1A2636 : 0x14101824);
+
+				Identifier id = Identifier.tryParse(entry.blockId());
+				Block block = (id != null && Registries.BLOCK.containsId(id)) ? Registries.BLOCK.get(id) : null;
+				String name = block != null ? block.getName().getString() : entry.blockId();
+				Item item = block != null ? block.asItem() : Items.AIR;
+
+				int textStartX = boxX + 8;
+				if (item != null && item != Items.AIR) {
+					context.getMatrices().push();
+					context.getMatrices().translate(boxX + 6, ry + 1.5f, 0.0f);
+					context.getMatrices().scale(0.65f, 0.65f, 1.0f);
+					context.drawItem(new ItemStack(item), 0, 0);
+					context.getMatrices().pop();
+					textStartX = boxX + 20;
+				} else {
+					context.drawTextWithShadow(this.textRenderer, Text.literal("§7•"), boxX + 8, ry + 3, 0xAAAAAA);
+					textStartX = boxX + 16;
+				}
+
+				String countStr = formatBomCount(entry.count());
+				int countW = this.textRenderer.getWidth(countStr);
+				int maxNameW = Math.max(24, (contentRight - countW - 6) - textStartX);
+				String displayName = name;
+				if (this.textRenderer.getWidth(displayName) > maxNameW) {
+					displayName = this.textRenderer.trimToWidth(displayName, Math.max(12, maxNameW - 6)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal("§f" + displayName), textStartX, ry + 3, 0xFFFFFF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(countStr), contentRight - countW - 3, ry + 3, 0x55FFFF);
+			}
+		}
+		context.disableScissor();
+
+		// Scrollbar track & thumb
+		if (scrollable) {
+			int trackX = boxX + boxW - 9;
+			int trackW = 5;
+			context.fill(trackX, listY, trackX + trackW, listY + listH, 0xFF152030);
+			int thumbH = Math.max(14, (int) Math.round(listH * ((double) BOM_VISIBLE_ROWS / this.cachedBomEntries.size())));
+			int thumbRange = Math.max(1, listH - thumbH);
+			int thumbY = listY + (int) Math.round(((double) this.bomScrollOffset / maxScroll) * thumbRange);
+			boolean trackHov = this.bomScrollbarDragging || isInsideRect(mouseX, mouseY, trackX - 2, listY, 10, listH);
+			context.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, trackHov ? 0xFF55FFFF : 0xFF00B8D4);
+		}
+
+		// Footer bar
+		int footY = boxY + boxH - 13;
+		context.fill(boxX + 4, footY - 2, boxX + boxW - 4, footY - 1, 0xFF1E2D3E);
+		if (scrollable) {
+			int firstShown = this.bomScrollOffset + 1;
+			int lastShown = Math.min(totalTypes, this.bomScrollOffset + BOM_VISIBLE_ROWS);
+			String range = "§7" + firstShown + "–" + lastShown + " of " + totalTypes + " §8• Scroll wheel or ▲/▼";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(range), boxX + 6, footY + 2, 0xAAAAAA);
+
+			int downX = boxX + boxW - 16;
+			int upX = downX - 15;
+			boolean canUp = this.bomScrollOffset > 0;
+			boolean canDown = this.bomScrollOffset < maxScroll;
+			boolean upHov = canUp && isInsideRect(mouseX, mouseY, upX, footY, 13, 11);
+			boolean downHov = canDown && isInsideRect(mouseX, mouseY, downX, footY, 13, 11);
+
+			context.fill(upX, footY, upX + 13, footY + 11, upHov ? 0x882979FF : 0x55182434);
+			context.drawBorder(upX, footY, 13, 11, canUp ? 0xFF3E5A78 : 0xFF202C3C);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canUp ? "§f▲" : "§8▲"), upX + 7, footY + 2, 0xFFFFFF);
+
+			context.fill(downX, footY, downX + 13, footY + 11, downHov ? 0x882979FF : 0x55182434);
+			context.drawBorder(downX, footY, 13, 11, canDown ? 0xFF3E5A78 : 0xFF202C3C);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canDown ? "§f▼" : "§8▼"), downX + 7, footY + 2, 0xFFFFFF);
+		} else {
+			String footer = totalTypes == 1 ? "§7Showing 1 material" : "§7Showing all " + totalTypes + " materials";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(footer), boxX + 6, footY + 2, 0x888888);
+		}
+		context.getMatrices().pop();
 	}
 
 	private static void drawWrappedCenteredText(

@@ -35,6 +35,10 @@ public class ModClientNetworking {
 		}
 		if (client.currentScreen instanceof com.example.client.gui.CommandScepterScreen screen) {
 			screen.refreshButtonLabels();
+		} else if (client.currentScreen instanceof com.example.client.gui.MarketplaceScreen marketScreen) {
+			marketScreen.onWorldCatalogSynced();
+		} else if (client.currentScreen instanceof com.example.client.gui.BlueprintExplorerScreen explorerScreen) {
+			explorerScreen.onWorldCatalogSynced();
 		}
 	}
 

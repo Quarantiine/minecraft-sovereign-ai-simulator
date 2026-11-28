@@ -534,6 +534,10 @@ public class BlueprintExplorerScreen extends Screen {
 		}
 	}
 
+	public void onWorldCatalogSynced() {
+		refreshFilteredDataset();
+	}
+
 	public void refreshAndSelect(String blueprintId) {
 		if (blueprintId != null) {
 			this.selectedBlueprintId = blueprintId;

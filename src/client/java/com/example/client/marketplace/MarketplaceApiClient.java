@@ -51,14 +51,17 @@ public final class MarketplaceApiClient {
 	private final MarketplaceAuthManager auth = MarketplaceAuthManager.getInstance();
 
 	private MarketplaceApiClient() {
-		this.executor = Executors.newFixedThreadPool(2, r -> {
+		this.executor = Executors.newFixedThreadPool(4, r -> {
 			Thread t = new Thread(r, "SBM-Marketplace-Worker");
 			t.setDaemon(true);
 			return t;
 		});
+		// IMPORTANT: Do NOT pass this.executor into HttpClient.newBuilder().executor(...).
+		// Blocking calls inside this.executor (http.send) would starve HttpClient's own
+		// connect/TLS/response callbacks and deadlock into HTTP connect timeouts.
 		this.http = HttpClient.newBuilder()
 			.connectTimeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
-			.executor(this.executor)
+			.followRedirects(HttpClient.Redirect.NORMAL)
 			.build();
 	}
 
@@ -655,6 +658,7 @@ public final class MarketplaceApiClient {
 			str(o, "authorUuid", str(o, "author_uuid", "")),
 			str(o, "authorName", str(o, "author_name", "Unknown")),
 			bool(o, "authorOfficial", bool(o, "is_official", false)),
+			bool(o, "authorFounder", bool(o, "is_founder", false)),
 			str(o, "createdAt", str(o, "created_at", "")),
 			null
 		);
@@ -672,6 +676,7 @@ public final class MarketplaceApiClient {
 					str(o, "username", "Player"),
 					num(o, "followerCount", num(o, "follower_count", 0)),
 					bool(o, "official", bool(o, "is_official", false)),
+					bool(o, "founder", bool(o, "is_founder", false)),
 					num(o, "blueprintCount", num(o, "blueprint_count", 0)),
 					num(o, "totalDownloads", num(o, "total_downloads", 0))
 				));
@@ -724,6 +729,7 @@ public final class MarketplaceApiClient {
 			num(o, "totalDownloads", num(o, "total_downloads", 0)),
 			num(o, "blueprintCount", num(o, "blueprint_count", builds.size())),
 			bool(o, "official", bool(o, "is_official", false)),
+			bool(o, "founder", bool(o, "is_founder", false)),
 			bool(o, "viewerFollowing", bool(o, "viewer_following", false)),
 			List.copyOf(builds)
 		);
@@ -738,7 +744,7 @@ public final class MarketplaceApiClient {
 			Map.of(),
 			List.of(),
 			0, 0, 0,
-			false, false,
+			false, false, false,
 			List.of()
 		);
 	}

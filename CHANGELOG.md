@@ -4,10 +4,19 @@ All notable changes to **Sovereign Simulator: Arcane Strategy & Engineering** wi
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0]
 
 #### Fixed
 
+- **Dedicated Gold Mod Founder Badge (`is_founder`, `MarketplaceModels`, `MarketplaceScreen`, `CreatorProfileScreen`)**: Added a distinct gold **`[♛ Founder]`** badge (and gold `♛` card icon) separate from green **`[✔ Official]`**, so the mod creator stands out even when granting `[✔ Official]` to verified community builders.
+- **Duplicate Marketplace World Imports & Deleted Blueprint Ghost UI (`MarketplaceScreen`, `ModNetworking`, `CommandScepterScreen`, `CreatorProfileScreen`, `BlueprintExplorerScreen`)**:
+  - Switched Marketplace imports to deterministic canonical `sbm_<id>` IDs (`BlueprintJsonCodec.canonicalImportId`), disabling `📥 Add to My World` as `✔ In Your World` (and `⏳ Importing...` while in-flight) whenever that blueprint is already in the world catalog, backed by a matching server-side duplicate guard in `ModNetworking.handleVerifiedCustomBlueprint` so spam-clicking can never create duplicate copies.
+  - Fixed `CommandScepterScreen.updateControlsVisibility()` overwriting `btn.visible = false` on empty blueprint slots back to `true` after deleting a blueprint (leaving a ghost button until closing/switching menus), cleared empty slot labels/tooltips, clamped `CreatorProfileScreen.buildPage` after deleting the last build on a page, and wired S2C catalog sync refreshes to `MarketplaceScreen` and `BlueprintExplorerScreen`.
+- **Marketplace `HttpClient` Connect Timeout Deadlock (`MarketplaceApiClient`)**: Stopped passing the fixed blocking worker pool (`this.executor`) into `HttpClient.newBuilder().executor(...)` (which starved internal connect/TLS callbacks when `syncCategoriesOnceIfNeeded` and `fetchBlueprints` ran concurrently on screen open) and expanded the daemon worker pool to `4` threads with redirect support.
+- **Marketplace Scrollable Full BOM, Profile Username Fallback & Publish Modal Polish (`MarketplaceScreen`, `CreatorProfileScreen`, `MarketplacePublishModalScreen`)**:
+  - Upgraded the in-Marketplace `[ 📋 BOM ]` popup to render the **complete** material list with mini block item icons, stack-count formatting (`2s+22`), zebra rows, mouse-wheel/arrow/PgUp/PgDn scrolling, a draggable right-edge scrollbar, clickable `▲`/`▼`/`✕` controls, automatic hiding of the 3D preview widget & camera controls while open (preventing `"3D Preview"` / placeholder text bleed-through), and automatic 3D mesh restoration when returning from child screens (`CreatorProfileScreen` / `MarketplaceReportModalScreen`).
+  - Updated `CreatorProfileScreen` to immediately show the player's local Minecraft username when viewing their own unauthenticated profile instead of `"New Builder"`.
+  - Removed the redundant `[💬 Suggest]` button from `MarketplacePublishModalScreen` and aligned both category/tag dropdowns full-width with the title field.
 - **BOM Modal Pagination Label Alignment (`BlueprintResourceEstimatorModalScreen`)**: Centered the `Page X/Y` indicator at `startX + WINDOW_WIDTH / 2` and `startY + 193` between the `◀` and `▶` buttons instead of `startX + 160, startY + 190`, eliminating overlap with the `◀` button.
 - **Marketplace Responsive Layout & Placeholder Containment (`MarketplaceScreen`, `FeedTabDropdownWidget`, `CategoryDropdownWidget`, `Blueprint3DPreviewWidget`)**:
   - Replaced the 7 side-by-side top feed tab buttons with a compact `FeedTabDropdownWidget` paired side-by-side with `CategoryDropdownWidget` (with mutual-exclusion click/ESC/Z-order handling).

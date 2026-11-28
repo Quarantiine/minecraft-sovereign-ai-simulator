@@ -100,6 +100,7 @@ public class SovereignMarketplaceTest {
 			authorUuid,
 			"BuilderAlex",
 			false,
+			false,
 			"2026-11-27T00:00:00Z",
 			null
 		);
@@ -273,7 +274,9 @@ public class SovereignMarketplaceTest {
 			BlueprintJsonCodec.computeContentHash(bpB, encoder)
 		);
 
-		// Collision-safe sbm_ import IDs
+		// Deterministic canonical sbm_ ID + collision-safe sbm_ import IDs
+		assertEquals("sbm_watchtower", BlueprintJsonCodec.canonicalImportId("Watchtower"));
+		assertEquals("sbm_watchtower", BlueprintJsonCodec.canonicalImportId("sbm_watchtower"));
 		List<StructureBlueprint> existing = List.of(
 			StructureBlueprint.builder("sbm_watchtower", "Watchtower").build(),
 			StructureBlueprint.builder("sbm_watchtower_2", "Watchtower").build()
@@ -352,8 +355,9 @@ public class SovereignMarketplaceTest {
 
 		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
 			authorUuid, "BuilderAlex", "Old bio", false, Map.of(), List.of("bp_new"),
-			10, 5, 0, false, false, List.of()
+			10, 5, 0, false, true, false, List.of()
 		));
+		assertTrue(cache.getCreatorProfile(authorUuid).founder());
 
 		MarketplaceModels.BlueprintSummary published = sampleSummary("bp_new", "Sky Keep", authorUuid, 0);
 		cache.onOwnBlueprintPublished(published);
@@ -584,5 +588,15 @@ public class SovereignMarketplaceTest {
 		assertTrue(modNet.contains("SyncCustomBlueprintsChunkPayload.ID"));
 		assertTrue(modNet.contains("rejectCustomBlueprint"));
 		assertTrue(clientNet.contains("SyncCustomBlueprintsChunkPayload.ID"));
+
+		// Prevent HttpClient callback starvation deadlock (never share blocking fixed executor with HttpClient)
+		String apiClientSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
+		assertFalse(apiClientSrc.contains(".executor(this.executor)"),
+			"HttpClient must not share the blocking worker pool or concurrent http.send() calls will deadlock on connect");
+
+		// Prevent ghost deleted blueprint buttons in CommandScepterScreen
+		String scepterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"), StandardCharsets.UTF_8);
+		assertTrue(scepterSrc.contains("btn.visible = !hideBlueprints && btn.visible;"),
+			"updateControlsVisibility must preserve hidden empty blueprint slots after deletion");
 	}
 }

@@ -502,9 +502,9 @@ public final class BlueprintJsonCodec {
 	}
 
 	/**
-	 * Generates a collision-safe local catalog ID prefixed with {@code sbm_} and auto-suffixed on collision.
+	 * Computes the deterministic canonical local catalog ID prefixed with {@code sbm_} for a marketplace or local blueprint.
 	 */
-	public static String resolveUniqueImportId(String rawId, Collection<StructureBlueprint> existing) {
+	public static String canonicalImportId(String rawId) {
 		String base = (rawId == null || rawId.isBlank()) ? "blueprint" : rawId.trim().toLowerCase(Locale.ROOT);
 		base = base.replaceAll("[^a-z0-9_]+", "_").replaceAll("^_+|_+$", "");
 		if (base.isEmpty()) base = "blueprint";
@@ -514,6 +514,14 @@ public final class BlueprintJsonCodec {
 		if (base.length() > 56) {
 			base = base.substring(0, 56);
 		}
+		return base;
+	}
+
+	/**
+	 * Generates a collision-safe local catalog ID prefixed with {@code sbm_} and auto-suffixed on collision.
+	 */
+	public static String resolveUniqueImportId(String rawId, Collection<StructureBlueprint> existing) {
+		String base = canonicalImportId(rawId);
 
 		Set<String> taken = new HashSet<>();
 		if (existing != null) {

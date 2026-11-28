@@ -904,6 +904,22 @@ public class ModNetworking {
 		boolean effectiveMarketplaceImport = marketplaceImport
 			|| blueprint.getId().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
 		if (effectiveMarketplaceImport) {
+			// Prevent duplicate spam-imports of the exact same Marketplace blueprint ID
+			com.example.blueprint.StructureBlueprint existingImport =
+				com.example.blueprint.CustomBlueprintManager.getInstance().getCustomBlueprint(blueprint.getId());
+			if (existingImport != null) {
+				net.minecraft.item.ItemStack mh = player.getMainHandStack();
+				if (mh.getItem() instanceof com.example.item.custom.CommandScepterItem) {
+					com.example.item.custom.CommandScepterItem.setBlueprintId(mh, existingImport.getId());
+				} else {
+					net.minecraft.item.ItemStack oh = player.getOffHandStack();
+					if (oh.getItem() instanceof com.example.item.custom.CommandScepterItem) {
+						com.example.item.custom.CommandScepterItem.setBlueprintId(oh, existingImport.getId());
+					}
+				}
+				rejectCustomBlueprint(player, "§eℹ This Marketplace blueprint is already in your world catalog.");
+				return;
+			}
 			com.example.marketplace.MarketplaceServerConfig serverCfg = com.example.marketplace.MarketplaceServerConfig.getInstance();
 			if (!serverCfg.isAllowCloudMarketplaceImports()) {
 				rejectCustomBlueprint(player, "§c⚠ Marketplace blueprint imports are disabled by this server's configuration.");

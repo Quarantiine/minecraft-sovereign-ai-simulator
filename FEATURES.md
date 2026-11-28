@@ -2867,7 +2867,7 @@ Sovereign Simulator includes an integrated **Sovereign Blueprint Marketplace (`M
 
 - **51 Bundled Curated Categories (`categories.json`, `MarketplaceCategoryRegistry`)**: Organized into 6 semantic groups (`Defense & Military`, `Towns & Housing`, `Marine & Travel`, `Survival & Farming`, `Redstone`, `Styles & Landmarks`), searchable live via `CategoryDropdownWidget` alongside the `FeedTabDropdownWidget` discovery selector (both rendered at Z+320 overlay with isolated scroll/click handling and mutual exclusion).
 - **Live Cloud Sync & Forward Compatibility**: Syncs active categories once per game launch when an API URL is configured while gracefully formatting any unseen future slugs via `MarketplaceCategory.formatFallbackDisplayName`.
-- **Single Primary Category + Secondary Tags**: Publishing (`MarketplacePublishModalScreen`) requires 1 primary curated category and supports up to `4` secondary tags (`MarketplaceConfig.MAX_SECONDARY_TAGS`). Players can also request new categories via `[💬 Suggest]` opening the external feedback URL inside Minecraft's `ConfirmLinkScreen`.
+- **Single Primary Category + Secondary Tags**: Publishing (`MarketplacePublishModalScreen`) requires 1 primary curated category and supports up to `4` secondary tags (`MarketplaceConfig.MAX_SECONDARY_TAGS`). Players can suggest new categories from the Marketplace footer via `[ 💬 Give Feedback ]` opening the external form inside Minecraft's `ConfirmLinkScreen`.
 
 ### 37.3 Lossless Blueprint JSON Codec & Local `.blueprint.json` Exchange
 

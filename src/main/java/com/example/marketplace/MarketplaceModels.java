@@ -62,6 +62,7 @@ public final class MarketplaceModels {
 		String authorUuid,
 		String authorName,
 		boolean authorOfficial,
+		boolean authorFounder,
 		String createdAt,
 		Path localFilePath
 	) {
@@ -87,6 +88,7 @@ public final class MarketplaceModels {
 		String username,
 		int followerCount,
 		boolean official,
+		boolean founder,
 		int blueprintCount,
 		int totalDownloads
 	) {}
@@ -114,6 +116,7 @@ public final class MarketplaceModels {
 		int totalDownloads,
 		int blueprintCount,
 		boolean official,
+		boolean founder,
 		boolean viewerFollowing,
 		List<BlueprintSummary> builds
 	) {}
