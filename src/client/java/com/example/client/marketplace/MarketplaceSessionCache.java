@@ -4,6 +4,8 @@ import com.example.blueprint.StructureBlueprint;
 import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -58,6 +61,13 @@ public final class MarketplaceSessionCache {
 	private volatile boolean categoriesFetchedThisSession = false;
 	private volatile Path diskCacheDir = null;
 
+	private static final long NOTIFICATION_CACHE_TTL_MS = 60_000L;
+	private static final int MAX_LOCAL_READ_BROADCAST_IDS = 100;
+	private volatile MarketplaceModels.NotificationFeed cachedNotifications = null;
+	private volatile long cachedNotificationsAtMs = 0L;
+	private final Set<Long> localReadBroadcastIds = Collections.synchronizedSet(new LinkedHashSet<>());
+	private volatile boolean localReadBroadcastsLoaded = false;
+
 	private MarketplaceSessionCache() {}
 
 	public static MarketplaceSessionCache getInstance() {
@@ -75,6 +85,9 @@ public final class MarketplaceSessionCache {
 
 	public void setDiskCacheDir(Path dir) {
 		this.diskCacheDir = dir;
+		if (dir != null && !this.localReadBroadcastsLoaded) {
+			loadLocalReadBroadcastIdsFromDisk();
+		}
 	}
 
 	public Path getDiskCacheDir() {
@@ -421,6 +434,144 @@ public final class MarketplaceSessionCache {
 		);
 	}
 
+	public MarketplaceModels.NotificationFeed getCachedNotificationsIfFresh(boolean requireAuthenticated) {
+		MarketplaceModels.NotificationFeed feed = this.cachedNotifications;
+		if (feed == null) return null;
+		if (requireAuthenticated && !feed.authenticated()) return null;
+		if ((System.currentTimeMillis() - this.cachedNotificationsAtMs) > NOTIFICATION_CACHE_TTL_MS) {
+			return null;
+		}
+		return feed;
+	}
+
+	public MarketplaceModels.NotificationFeed getCachedNotificationsSnapshot() {
+		return this.cachedNotifications;
+	}
+
+	public void putNotifications(MarketplaceModels.NotificationFeed feed) {
+		if (feed != null) {
+			this.cachedNotifications = feed;
+			this.cachedNotificationsAtMs = System.currentTimeMillis();
+		}
+	}
+
+	public void invalidateNotificationsCache() {
+		this.cachedNotificationsAtMs = 0L;
+	}
+
+	public boolean isLocalBroadcastRead(long id) {
+		if (!this.localReadBroadcastsLoaded && this.diskCacheDir != null) {
+			loadLocalReadBroadcastIdsFromDisk();
+		}
+		return this.localReadBroadcastIds.contains(id);
+	}
+
+	public List<Long> getLocalReadBroadcastIds() {
+		if (!this.localReadBroadcastsLoaded && this.diskCacheDir != null) {
+			loadLocalReadBroadcastIdsFromDisk();
+		}
+		synchronized (this.localReadBroadcastIds) {
+			return List.copyOf(this.localReadBroadcastIds);
+		}
+	}
+
+	public void markLocalBroadcastRead(long id) {
+		if (id <= 0) return;
+		if (!this.localReadBroadcastsLoaded && this.diskCacheDir != null) {
+			loadLocalReadBroadcastIdsFromDisk();
+		}
+		synchronized (this.localReadBroadcastIds) {
+			this.localReadBroadcastIds.remove(id);
+			this.localReadBroadcastIds.add(id);
+			while (this.localReadBroadcastIds.size() > MAX_LOCAL_READ_BROADCAST_IDS) {
+				Long oldest = this.localReadBroadcastIds.iterator().next();
+				this.localReadBroadcastIds.remove(oldest);
+			}
+		}
+		saveLocalReadBroadcastIdsToDisk();
+	}
+
+	public void markLocalBroadcastsRead(List<Long> ids) {
+		if (ids == null || ids.isEmpty()) return;
+		if (!this.localReadBroadcastsLoaded && this.diskCacheDir != null) {
+			loadLocalReadBroadcastIdsFromDisk();
+		}
+		synchronized (this.localReadBroadcastIds) {
+			for (Long id : ids) {
+				if (id == null || id <= 0) continue;
+				this.localReadBroadcastIds.remove(id);
+				this.localReadBroadcastIds.add(id);
+			}
+			while (this.localReadBroadcastIds.size() > MAX_LOCAL_READ_BROADCAST_IDS) {
+				Long oldest = this.localReadBroadcastIds.iterator().next();
+				this.localReadBroadcastIds.remove(oldest);
+			}
+		}
+		saveLocalReadBroadcastIdsToDisk();
+	}
+
+	public void markNotificationReadOptimistic(long notificationId) {
+		MarketplaceModels.NotificationFeed cur = this.cachedNotifications;
+		if (cur == null) return;
+		List<MarketplaceModels.NotificationItem> next = new ArrayList<>(cur.items().size());
+		int unread = 0;
+		for (MarketplaceModels.NotificationItem item : cur.items()) {
+			MarketplaceModels.NotificationItem updated = (item.id() == notificationId && !item.read())
+				? item.withRead(true)
+				: item;
+			if (!updated.read()) unread++;
+			next.add(updated);
+		}
+		this.cachedNotifications = new MarketplaceModels.NotificationFeed(List.copyOf(next), unread, cur.authenticated());
+	}
+
+	public void markAllNotificationsReadOptimistic() {
+		MarketplaceModels.NotificationFeed cur = this.cachedNotifications;
+		if (cur == null) return;
+		List<MarketplaceModels.NotificationItem> next = new ArrayList<>(cur.items().size());
+		for (MarketplaceModels.NotificationItem item : cur.items()) {
+			next.add(item.read() ? item : item.withRead(true));
+		}
+		this.cachedNotifications = new MarketplaceModels.NotificationFeed(List.copyOf(next), 0, cur.authenticated());
+	}
+
+	private void loadLocalReadBroadcastIdsFromDisk() {
+		this.localReadBroadcastsLoaded = true;
+		Path dir = this.diskCacheDir;
+		if (dir == null) return;
+		Path file = dir.resolve("read_broadcasts.json");
+		if (!Files.isRegularFile(file)) return;
+		try {
+			String raw = Files.readString(file, StandardCharsets.UTF_8);
+			JsonElement el = JsonParser.parseString(raw);
+			if (el.isJsonArray()) {
+				synchronized (this.localReadBroadcastIds) {
+					for (JsonElement item : el.getAsJsonArray()) {
+						if (item.isJsonPrimitive() && item.getAsJsonPrimitive().isNumber()) {
+							long id = item.getAsLong();
+							if (id > 0) this.localReadBroadcastIds.add(id);
+						}
+					}
+				}
+			}
+		} catch (Exception ignored) {}
+	}
+
+	private void saveLocalReadBroadcastIdsToDisk() {
+		Path dir = this.diskCacheDir;
+		if (dir == null) return;
+		try {
+			Files.createDirectories(dir);
+			JsonArray arr = new JsonArray();
+			synchronized (this.localReadBroadcastIds) {
+				for (Long id : this.localReadBroadcastIds) {
+					arr.add(id);
+				}
+			}
+			Files.writeString(dir.resolve("read_broadcasts.json"), arr.toString(), StandardCharsets.UTF_8);
+		} catch (Exception ignored) {}
+	}
+
 	public void clearAll() {
 		this.feedPages.clear();
 		this.topCreatorsPages.clear();
@@ -428,6 +579,10 @@ public final class MarketplaceSessionCache {
 		this.payloadRamCache.clear();
 		this.installedIdsThisSession.clear();
 		this.categoriesFetchedThisSession = false;
+		this.cachedNotifications = null;
+		this.cachedNotificationsAtMs = 0L;
+		this.localReadBroadcastIds.clear();
+		this.localReadBroadcastsLoaded = false;
 	}
 
 	private static String sanitizeFileKey(String id) {

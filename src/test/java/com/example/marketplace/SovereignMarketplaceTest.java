@@ -8,6 +8,8 @@ import com.example.client.gui.CreatorProfileScreen;
 import com.example.client.gui.MarketplacePublishModalScreen;
 import com.example.client.gui.MarketplaceReportModalScreen;
 import com.example.client.gui.MarketplaceScreen;
+import com.example.client.gui.NotificationDetailScreen;
+import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.network.BlueprintChunkReassembler;
 import com.example.network.ChunkedBlueprintUploadPayload;
@@ -176,7 +178,7 @@ public class SovereignMarketplaceTest {
 	void testSocialHandleValidation() {
 		assertTrue(MarketplaceSocialPlatform.YOUTUBE.isValidHandle("@BuildMaster_1"));
 		assertTrue(MarketplaceSocialPlatform.TWITCH.isValidHandle("build_master"));
-		assertTrue(MarketplaceSocialPlatform.MODRINTH.isValidHandle("sovereign-dev"));
+		assertTrue(MarketplaceSocialPlatform.BUYMEACOFFEE.isValidHandle("sovereign.dev"));
 		assertTrue(MarketplaceSocialPlatform.CURSEFORGE.isValidHandle("MinoCraft99"));
 		assertTrue(MarketplaceSocialPlatform.X.isValidHandle("mino_mc"));
 		assertTrue(MarketplaceSocialPlatform.TIKTOK.isValidHandle("mino.builds"));
@@ -189,14 +191,16 @@ public class SovereignMarketplaceTest {
 		assertFalse(MarketplaceSocialPlatform.YOUTUBE.isValidHandle("https://youtube.com/@test"));
 		assertFalse(MarketplaceSocialPlatform.TWITCH.isValidHandle("twitch.tv/user"));
 		assertFalse(MarketplaceSocialPlatform.X.isValidHandle("user/path"));
-		assertFalse(MarketplaceSocialPlatform.MODRINTH.isValidHandle("discord.gg/abc"));
+		assertFalse(MarketplaceSocialPlatform.BUYMEACOFFEE.isValidHandle("discord.gg/abc"));
 		assertFalse(MarketplaceSocialPlatform.CURSEFORGE.isValidHandle("<script>alert(1)</script>"));
 		assertFalse(MarketplaceSocialPlatform.TWITCH.isValidHandle("ab"));
 
 		assertEquals("https://www.youtube.com/@Mino", MarketplaceSocialPlatform.YOUTUBE.buildCanonicalUrl("Mino"));
-		assertEquals("https://modrinth.com/user/Mino", MarketplaceSocialPlatform.MODRINTH.buildCanonicalUrl("@Mino"));
+		assertEquals("https://buymeacoffee.com/Mino", MarketplaceSocialPlatform.BUYMEACOFFEE.buildCanonicalUrl("@Mino"));
 		assertEquals("Mino", MarketplaceSocialPlatform.normalizeHandleInput(" @Mino "));
 		assertEquals(MarketplaceSocialPlatform.CURSEFORGE, MarketplaceSocialPlatform.fromKey("curseforge"));
+		assertEquals(MarketplaceSocialPlatform.BUYMEACOFFEE, MarketplaceSocialPlatform.fromKey("buymeacoffee"));
+		assertNull(MarketplaceSocialPlatform.fromKey("modrinth"), "Modrinth handle option must be removed");
 	}
 
 	@Test
@@ -598,5 +602,99 @@ public class SovereignMarketplaceTest {
 		String scepterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"), StandardCharsets.UTF_8);
 		assertTrue(scepterSrc.contains("btn.visible = !hideBlueprints && btn.visible;"),
 			"updateControlsVisibility must preserve hidden empty blueprint slots after deletion");
+	}
+
+	@Test
+	@DisplayName("11. Notifications parsing, deep/external link routing, 7-per-page cap, and local broadcast read persistence")
+	void testNotificationModelsCacheAndContracts(@TempDir Path tempDir) throws Exception {
+		assertEquals(7, MarketplaceScreen.NOTIF_PAGE_SIZE, "Notification dropdown must show 7 items per page");
+
+		JsonObject root = new JsonObject();
+		root.addProperty("unreadCount", 2);
+		JsonArray items = new JsonArray();
+
+		JsonObject ext = new JsonObject();
+		ext.addProperty("id", 101L);
+		ext.addProperty("kind", "ANNOUNCEMENT");
+		ext.addProperty("senderLabel", "Quarantiine");
+		ext.addProperty("senderBadge", "FOUNDER");
+		ext.addProperty("title", "Patch 1.3.0");
+		ext.addProperty("body", "New castle pieces are live!");
+		ext.addProperty("linkUrl", "https://sovereign-simulator.vercel.app/docs");
+		ext.addProperty("linkLabel", "Read Notes");
+		ext.addProperty("global", true);
+		ext.addProperty("pinned", true);
+		ext.addProperty("read", false);
+		ext.addProperty("createdAt", "2026-11-28T12:00:00Z");
+		items.add(ext);
+
+		JsonObject bp = new JsonObject();
+		bp.addProperty("id", 102L);
+		bp.addProperty("kind", "FEATURED");
+		bp.addProperty("senderLabel", "Quarantiine");
+		bp.addProperty("senderBadge", "FOUNDER");
+		bp.addProperty("title", "Your Blueprint Was Featured!");
+		bp.addProperty("body", "Awesome tower!");
+		bp.addProperty("linkUrl", "sbm://blueprint/oak_tower_7");
+		bp.addProperty("linkLabel", "View Featured Blueprint");
+		bp.addProperty("global", false);
+		bp.addProperty("pinned", false);
+		bp.addProperty("read", false);
+		bp.addProperty("createdAt", "2026-11-28T13:00:00Z");
+		items.add(bp);
+
+		JsonObject cr = new JsonObject();
+		cr.addProperty("id", 103L);
+		cr.addProperty("kind", "OFFICIAL");
+		cr.addProperty("senderLabel", "Quarantiine");
+		cr.addProperty("senderBadge", "FOUNDER");
+		cr.addProperty("title", "Official Builder");
+		cr.addProperty("body", "Congrats!");
+		cr.addProperty("linkUrl", "sbm://creator/ee5d4219-f846-4a8c-86a6-c34cd16f072c");
+		cr.addProperty("global", false);
+		cr.addProperty("pinned", false);
+		cr.addProperty("read", true);
+		cr.addProperty("createdAt", "2026-11-28T11:00:00Z");
+		items.add(cr);
+
+		root.add("items", items);
+
+		MarketplaceModels.NotificationFeed parsed = MarketplaceApiClient.parseNotificationFeed(root, true);
+		assertEquals(3, parsed.items().size());
+		assertEquals(2, parsed.unreadCount());
+		assertTrue(parsed.authenticated());
+
+		MarketplaceModels.NotificationItem n0 = parsed.items().get(0);
+		assertTrue(n0.hasLink());
+		assertTrue(n0.isExternalLink());
+		assertFalse(n0.isBlueprintDeepLink());
+		assertEquals("sovereign-simulator.vercel.app", n0.extractHostDomain());
+
+		MarketplaceModels.NotificationItem n1 = parsed.items().get(1);
+		assertTrue(n1.isBlueprintDeepLink());
+		assertEquals("oak_tower_7", n1.extractDeepLinkTarget());
+
+		MarketplaceModels.NotificationItem n2 = parsed.items().get(2);
+		assertTrue(n2.isCreatorDeepLink());
+		assertEquals("ee5d4219-f846-4a8c-86a6-c34cd16f072c", n2.extractDeepLinkTarget());
+
+		// Optimistic read decrement & local broadcast persistence
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.setDiskCacheDir(tempDir);
+		cache.putNotifications(parsed);
+		cache.markNotificationReadOptimistic(101L);
+		assertEquals(1, cache.getCachedNotificationsSnapshot().unreadCount());
+		cache.markAllNotificationsReadOptimistic();
+		assertEquals(0, cache.getCachedNotificationsSnapshot().unreadCount());
+
+		cache.markLocalBroadcastRead(101L);
+		assertTrue(cache.isLocalBroadcastRead(101L));
+		assertTrue(Files.isRegularFile(tempDir.resolve("read_broadcasts.json")));
+
+		// NotificationDetailScreen must override applyBlur(float) to avoid MC 1.21 double-blur crash
+		Method blurMethod = NotificationDetailScreen.class.getDeclaredMethod("applyBlur", float.class);
+		assertNotNull(blurMethod);
+		assertEquals("§6[♛ Founder]", NotificationDetailScreen.formatSenderBadge("FOUNDER"));
+		assertEquals("§e[★ Featured]", NotificationDetailScreen.formatKindTag("FEATURED"));
 	}
 }

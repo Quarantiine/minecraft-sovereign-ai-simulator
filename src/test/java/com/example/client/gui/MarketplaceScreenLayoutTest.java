@@ -111,9 +111,11 @@ public class MarketplaceScreenLayoutTest {
 			"MarketplaceScreen must wrap and scissor placeholder text within modal bounds"
 		);
 		Assertions.assertTrue(
-			screenSrc.contains("int bannerW = WINDOW_WIDTH - 20;")
-				&& screenSrc.contains("int bannerMaxW = bannerW - 12;"),
-			"MarketplaceScreen must clamp the status/heads-up banner inside WINDOW_WIDTH"
+			screenSrc.contains("int bannerW = 258;")
+				&& screenSrc.contains("int bannerMaxW = bannerW - 12;")
+				&& screenSrc.contains("winX + 10, winY + 50, 156, 16")
+				&& screenSrc.contains("renderNotifDropdownOverlay("),
+			"MarketplaceScreen must place Search above blueprints, clamp status banner, and render notification dropdown on top Z-layer"
 		);
 	}
 
@@ -157,8 +159,9 @@ public class MarketplaceScreenLayoutTest {
 				&& profileSrc.contains("int maxTitleW = Math.max(40, rowW - rightStatW - 18);"),
 			"CreatorProfileScreen must trim username and build titles so they never overlap stats"
 		);
+		String compactProfileSrc = profileSrc.replaceAll("\\s+", " ");
 		Assertions.assertTrue(
-			profileSrc.contains("context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(\"§7Page \" + (this.buildPage + 1) + \"/\" + totalPages), winX + 69"),
+			compactProfileSrc.contains("context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(\"§7Page \" + (this.buildPage + 1) + \"/\" + totalPages), winX + 69"),
 			"CreatorProfileScreen must center Page readout between prev/next pagination buttons"
 		);
 	}
@@ -173,7 +176,7 @@ public class MarketplaceScreenLayoutTest {
 			"CreatorProfileEditScreen must size modal cleanly for 2-column labels and status row"
 		);
 		Assertions.assertTrue(
-			editSrc.contains("winX + 94 + col * 194") && editSrc.contains("if (this.textRenderer.getWidth(pLabel) > 78)"),
+			editSrc.contains("winX + 102 + col * 194") && editSrc.contains("if (this.textRenderer.getWidth(pLabel) > 86)"),
 			"CreatorProfileEditScreen must trim social platform labels before column input fields"
 		);
 		Assertions.assertTrue(

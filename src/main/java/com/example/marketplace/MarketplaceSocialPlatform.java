@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 public enum MarketplaceSocialPlatform {
 	YOUTUBE("youtube", "YouTube", "▶", "^[A-Za-z0-9_.-]{3,30}$", "https://www.youtube.com/@%s"),
 	TWITCH("twitch", "Twitch", "🟣", "^[A-Za-z0-9_]{3,25}$", "https://www.twitch.tv/%s"),
-	MODRINTH("modrinth", "Modrinth", "🟢", "^[A-Za-z0-9_-]{3,32}$", "https://modrinth.com/user/%s"),
+	BUYMEACOFFEE("buymeacoffee", "BuyMeACoffee", "☕", "^[A-Za-z0-9_.-]{3,30}$", "https://buymeacoffee.com/%s"),
 	CURSEFORGE("curseforge", "CurseForge", "🔥", "^[A-Za-z0-9_-]{3,32}$", "https://www.curseforge.com/members/%s"),
 	X("x", "X", "✖", "^[A-Za-z0-9_]{1,15}$", "https://x.com/%s"),
 	TIKTOK("tiktok", "TikTok", "🎵", "^[A-Za-z0-9_.]{2,24}$", "https://www.tiktok.com/@%s"),

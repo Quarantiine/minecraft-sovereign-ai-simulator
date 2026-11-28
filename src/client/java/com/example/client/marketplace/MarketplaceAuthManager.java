@@ -55,6 +55,14 @@ public final class MarketplaceAuthManager {
 		this.expiresAtMillis = 0L;
 	}
 
+	/**
+	 * Returns true if the player already holds a valid in-RAM SBM JWT for this game session.
+	 */
+	public boolean hasActiveSession() {
+		String jwt = this.sessionJwt;
+		return jwt != null && !jwt.isBlank() && System.currentTimeMillis() < (this.expiresAtMillis - 30_000L);
+	}
+
 	public UUID getCurrentSessionUuidOrNull() {
 		if (this.verifiedUuid != null) {
 			return this.verifiedUuid;

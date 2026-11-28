@@ -749,6 +749,210 @@ public final class MarketplaceApiClient {
 		);
 	}
 
+	public boolean hasActiveSession() {
+		return this.auth.hasActiveSession();
+	}
+
+	/**
+	 * Fetches notifications according to current session state:
+	 * - Unauthenticated: strictly fetches public global broadcasts (zero player UUID sent) and applies local read state.
+	 * - Authenticated: fetches the merged 50-item inbox (personal + active global broadcasts) with server read state.
+	 */
+	public CompletableFuture<MarketplaceModels.NotificationFeed> fetchNotifications(boolean forceRefresh) {
+		boolean authed = this.auth.hasActiveSession();
+		if (!forceRefresh) {
+			MarketplaceModels.NotificationFeed cached = this.cache.getCachedNotificationsIfFresh(authed);
+			if (cached != null) {
+				return CompletableFuture.completedFuture(cached);
+			}
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(MarketplaceModels.NotificationFeed.empty(authed));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				if (this.auth.hasActiveSession()) {
+					String raw = sendAuthorized("GET", "/api/v1/notifications?filter=all", null);
+					JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+					MarketplaceModels.NotificationFeed feed = parseNotificationFeed(root, true);
+					this.cache.putNotifications(feed);
+					return feed;
+				}
+				return fetchPublicBroadcastsSync();
+			} catch (Exception e) {
+				MarketplaceModels.NotificationFeed fallback = this.cache.getCachedNotificationsSnapshot();
+				if (fallback != null) {
+					return fallback;
+				}
+				return MarketplaceModels.NotificationFeed.empty(this.auth.hasActiveSession());
+			}
+		}, this.executor);
+	}
+
+	/**
+	 * Triggers Mojang session verification, syncs any locally-read broadcast IDs to the server,
+	 * and fetches the full authenticated inbox (personal + global announcements).
+	 */
+	public CompletableFuture<MarketplaceModels.NotificationFeed> authenticateSilentlyAndSyncNotifications() {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+				List<Long> localReads = this.cache.getLocalReadBroadcastIds();
+				if (!localReads.isEmpty()) {
+					try {
+						JsonObject syncBody = new JsonObject();
+						JsonArray idsArr = new JsonArray();
+						for (Long id : localReads) {
+							idsArr.add(id);
+						}
+						syncBody.add("notificationIds", idsArr);
+						sendAuthorized("POST", "/api/v1/notifications/read", BlueprintJsonCodec.COMPACT_GSON.toJson(syncBody));
+					} catch (Exception ignored) {
+						// Non-fatal: server read sync can retry later
+					}
+				}
+				String raw = sendAuthorized("GET", "/api/v1/notifications?filter=all", null);
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.NotificationFeed feed = parseNotificationFeed(root, true);
+				this.cache.putNotifications(feed);
+				return feed;
+			} catch (Exception e) {
+				throw new RuntimeException(e.getMessage(), e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> markNotificationRead(MarketplaceModels.NotificationItem item) {
+		if (item == null || item.id() <= 0) {
+			return CompletableFuture.completedFuture(null);
+		}
+		this.cache.markNotificationReadOptimistic(item.id());
+		if (item.global()) {
+			this.cache.markLocalBroadcastRead(item.id());
+		}
+		if (!this.auth.hasActiveSession() || MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(null);
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("notificationId", item.id());
+				sendAuthorized("POST", "/api/v1/notifications/read", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+			} catch (Exception ignored) {
+				// Optimistic read state already applied
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> markAllNotificationsRead() {
+		MarketplaceModels.NotificationFeed snap = this.cache.getCachedNotificationsSnapshot();
+		if (snap != null) {
+			List<Long> globalIds = new ArrayList<>();
+			for (MarketplaceModels.NotificationItem item : snap.items()) {
+				if (item.global()) {
+					globalIds.add(item.id());
+				}
+			}
+			this.cache.markLocalBroadcastsRead(globalIds);
+		}
+		this.cache.markAllNotificationsReadOptimistic();
+		if (!this.auth.hasActiveSession() || MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.completedFuture(null);
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("markAll", true);
+				sendAuthorized("POST", "/api/v1/notifications/read", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+			} catch (Exception ignored) {
+				// Optimistic read state already applied
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> fetchBlueprintSummaryById(String blueprintId) {
+		if (blueprintId == null || blueprintId.isBlank()) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Blueprint ID is required"));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId.trim());
+				String raw = getWithRetry(url, null);
+				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.BlueprintSummary summary = parseBlueprintSummary(obj);
+				if (summary.id().isBlank()) {
+					throw new IOException("Blueprint not found");
+				}
+				return summary;
+			} catch (Exception e) {
+				throw new RuntimeException(e.getMessage(), e);
+			}
+		}, this.executor);
+	}
+
+	private MarketplaceModels.NotificationFeed fetchPublicBroadcastsSync() throws IOException, InterruptedException {
+		String raw = getWithRetry(MarketplaceConfig.getApiBaseUrl() + "/api/v1/notifications/broadcasts", null);
+		JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+		MarketplaceModels.NotificationFeed rawFeed = parseNotificationFeed(root, false);
+		List<MarketplaceModels.NotificationItem> merged = new ArrayList<>(rawFeed.items().size());
+		int unread = 0;
+		for (MarketplaceModels.NotificationItem item : rawFeed.items()) {
+			boolean localRead = this.cache.isLocalBroadcastRead(item.id());
+			MarketplaceModels.NotificationItem resolved = item.withRead(localRead);
+			if (!localRead) unread++;
+			merged.add(resolved);
+		}
+		MarketplaceModels.NotificationFeed feed = new MarketplaceModels.NotificationFeed(List.copyOf(merged), unread, false);
+		this.cache.putNotifications(feed);
+		return feed;
+	}
+
+	public static MarketplaceModels.NotificationFeed parseNotificationFeed(JsonObject root, boolean authenticated) {
+		List<MarketplaceModels.NotificationItem> list = new ArrayList<>();
+		JsonArray arr = root.has("items") && root.get("items").isJsonArray() ? root.getAsJsonArray("items") : null;
+		int computedUnread = 0;
+		if (arr != null) {
+			for (JsonElement e : arr) {
+				if (e.isJsonObject()) {
+					MarketplaceModels.NotificationItem item = parseNotificationItem(e.getAsJsonObject());
+					if (!item.read()) computedUnread++;
+					list.add(item);
+				}
+			}
+		}
+		int unread = root.has("unreadCount") && !root.get("unreadCount").isJsonNull()
+			? root.get("unreadCount").getAsInt()
+			: computedUnread;
+		return new MarketplaceModels.NotificationFeed(List.copyOf(list), Math.max(0, unread), authenticated);
+	}
+
+	public static MarketplaceModels.NotificationItem parseNotificationItem(JsonObject o) {
+		long id = (o.has("id") && !o.get("id").isJsonNull()) ? o.get("id").getAsLong() : 0L;
+		String linkUrl = str(o, "linkUrl", str(o, "link_url", ""));
+		String linkLabel = str(o, "linkLabel", str(o, "link_label", ""));
+		return new MarketplaceModels.NotificationItem(
+			id,
+			str(o, "kind", "ANNOUNCEMENT"),
+			str(o, "senderLabel", str(o, "sender_label", "Sovereign Marketplace")),
+			str(o, "senderBadge", str(o, "sender_badge", "SYSTEM")),
+			str(o, "title", "Notification"),
+			str(o, "body", ""),
+			linkUrl.isBlank() ? null : linkUrl,
+			linkLabel.isBlank() ? null : linkLabel,
+			bool(o, "global", false),
+			bool(o, "pinned", bool(o, "is_pinned", false)),
+			bool(o, "read", bool(o, "is_read", false)),
+			str(o, "createdAt", str(o, "created_at", "")),
+			str(o, "expiresAt", str(o, "expires_at", ""))
+		);
+	}
+
 	private static String str(JsonObject o, String key, String def) {
 		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsString() : def;
 	}

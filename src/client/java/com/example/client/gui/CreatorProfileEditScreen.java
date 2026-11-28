@@ -67,9 +67,9 @@ public class CreatorProfileEditScreen extends Screen {
 			MarketplaceSocialPlatform p = platforms[i];
 			int col = i % 2;
 			int row = i / 2;
-			int fx = winX + 94 + col * 194;
+			int fx = winX + 102 + col * 194;
 			int fy = winY + 80 + row * 22;
-			TextFieldWidget hf = new TextFieldWidget(this.textRenderer, fx, fy, 100, 16, Text.literal(p.getDisplayName()));
+			TextFieldWidget hf = new TextFieldWidget(this.textRenderer, fx, fy, 92, 16, Text.literal(p.getDisplayName()));
 			hf.setMaxLength(32);
 			hf.setPlaceholder(Text.literal("§8@handle"));
 			if (this.initialProfile != null && this.initialProfile.socialHandles().containsKey(p)) {
@@ -209,8 +209,8 @@ public class CreatorProfileEditScreen extends Screen {
 			int col = i % 2;
 			int row = i / 2;
 			String pLabel = "§7" + p.getBadge() + " " + p.getDisplayName();
-			if (this.textRenderer.getWidth(pLabel) > 78) {
-				pLabel = this.textRenderer.trimToWidth(pLabel, 72) + "…";
+			if (this.textRenderer.getWidth(pLabel) > 86) {
+				pLabel = this.textRenderer.trimToWidth(pLabel, 80) + "…";
 			}
 			context.drawTextWithShadow(this.textRenderer, Text.literal(pLabel), winX + 12 + col * 194, winY + 84 + row * 22, 0xAAAAAA);
 		}

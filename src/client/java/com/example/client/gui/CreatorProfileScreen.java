@@ -64,6 +64,20 @@ public class CreatorProfileScreen extends Screen {
 	protected void init() {
 		super.init();
 		refreshProfileData();
+		// Opening your own profile triggers a silent background Mojang session check so your
+		// verified creator record syncs immediately and personal notifications unlock for this session.
+		if (isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl()
+				&& !MarketplaceApiClient.getInstance().hasActiveSession()) {
+			MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
+				if (err == null && this.client != null) {
+					this.client.execute(() -> {
+						if (this.client.currentScreen == this) {
+							refreshProfileData();
+						}
+					});
+				}
+			});
+		}
 		rebuildWidgets();
 	}
 

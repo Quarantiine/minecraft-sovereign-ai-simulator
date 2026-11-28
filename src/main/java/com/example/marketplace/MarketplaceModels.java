@@ -1,6 +1,9 @@
 package com.example.marketplace;
 
+import java.net.URI;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -120,6 +123,116 @@ public final class MarketplaceModels {
 		boolean viewerFollowing,
 		List<BlueprintSummary> builds
 	) {}
+
+	public enum NotificationFilter {
+		ALL("all", "All"),
+		ANNOUNCEMENTS("announcements", "Announcements"),
+		PERSONAL("personal", "Personal");
+
+		private final String apiParam;
+		private final String label;
+
+		NotificationFilter(String apiParam, String label) {
+			this.apiParam = apiParam;
+			this.label = label;
+		}
+
+		public String getApiParam() {
+			return this.apiParam;
+		}
+
+		public String getLabel() {
+			return this.label;
+		}
+	}
+
+	public record NotificationItem(
+		long id,
+		String kind,
+		String senderLabel,
+		String senderBadge,
+		String title,
+		String body,
+		String linkUrl,
+		String linkLabel,
+		boolean global,
+		boolean pinned,
+		boolean read,
+		String createdAt,
+		String expiresAt
+	) {
+		public NotificationItem withRead(boolean nextRead) {
+			return new NotificationItem(
+				this.id, this.kind, this.senderLabel, this.senderBadge,
+				this.title, this.body, this.linkUrl, this.linkLabel,
+				this.global, this.pinned, nextRead, this.createdAt, this.expiresAt
+			);
+		}
+
+		public boolean hasLink() {
+			return this.linkUrl != null && !this.linkUrl.isBlank();
+		}
+
+		public boolean isExternalLink() {
+			return hasLink() && this.linkUrl.toLowerCase(Locale.ROOT).startsWith("https://");
+		}
+
+		public boolean isBlueprintDeepLink() {
+			return hasLink() && this.linkUrl.startsWith("sbm://blueprint/")
+				&& this.linkUrl.length() > "sbm://blueprint/".length();
+		}
+
+		public boolean isCreatorDeepLink() {
+			return hasLink() && this.linkUrl.startsWith("sbm://creator/")
+				&& this.linkUrl.length() > "sbm://creator/".length();
+		}
+
+		public String extractDeepLinkTarget() {
+			if (isBlueprintDeepLink()) {
+				return this.linkUrl.substring("sbm://blueprint/".length()).trim();
+			}
+			if (isCreatorDeepLink()) {
+				return this.linkUrl.substring("sbm://creator/".length()).trim();
+			}
+			return "";
+		}
+
+		public String extractHostDomain() {
+			if (!isExternalLink()) return "";
+			try {
+				URI uri = URI.create(this.linkUrl);
+				return uri.getHost() != null ? uri.getHost() : "";
+			} catch (Exception ignored) {
+				return "";
+			}
+		}
+
+		public String formatRelativeAge() {
+			if (this.createdAt == null || this.createdAt.isBlank()) return "";
+			try {
+				Instant then = Instant.parse(this.createdAt);
+				long secs = Math.max(0L, Duration.between(then, Instant.now()).getSeconds());
+				if (secs < 60L) return "now";
+				if (secs < 3600L) return (secs / 60L) + "m";
+				if (secs < 86400L) return (secs / 3600L) + "h";
+				long days = secs / 86400L;
+				if (days < 30L) return days + "d";
+				return (days / 30L) + "mo";
+			} catch (Exception ignored) {
+				return "";
+			}
+		}
+	}
+
+	public record NotificationFeed(
+		List<NotificationItem> items,
+		int unreadCount,
+		boolean authenticated
+	) {
+		public static NotificationFeed empty(boolean authenticated) {
+			return new NotificationFeed(List.of(), 0, authenticated);
+		}
+	}
 
 	/**
 	 * Formats large download/follower counts cleanly for compact card badges ({@code 42}, {@code 1.2k}, {@code 14.8k}).

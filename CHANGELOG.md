@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
+#### Added
+
+- **In-Game Marketplace Notification System, Header/Search Layout & BuyMeACoffee Social Support (`MarketplaceScreen`, `NotificationDetailScreen`, `CreatorProfileScreen`, `MarketplaceApiClient`, `MarketplaceSessionCache`, `MarketplaceSocialPlatform`)**:
+  - Added a top-bar `🔔` notification button with live unread badge directly beside `👤 Profile` in `MarketplaceScreen`, and relocated the Search bar directly above the blueprint list (moving the status banner beside it above the 3D preview).
+  - Built a 7-per-page clickable paginated notification dropdown (`All` | `Announcements` | `Personal` filters, `Read All`, refresh, link indicator pills, Z-layered above the 3D preview with zero depth bleed-through) and `NotificationDetailScreen` displaying complete sender badges (`[♛ Founder]`, `[Admin]`, `[System]`), timestamps, scrollable message body, and clickable attached links supporting both external `https://` URLs (via `ConfirmLinkScreen`) and in-game `sbm://blueprint/<id>` & `sbm://creator/<uuid>` deep links.
+  - Enforced strict global-broadcast-only access before sign-in (with local `read_broadcasts.json` persistence); opening your own `CreatorProfileScreen` or clicking the `Personal` notifications tab seamlessly runs Mojang session verification in the background, syncs local read receipts, and unlocks personal notifications (Featured, Official, Download/Follower Milestones, and direct Admin notices) capped at 50 FIFO per bucket.
+  - Replaced the `Modrinth` social handle option with `BuyMeACoffee` (`https://buymeacoffee.com/<handle>`) across the mod and web portal while gracefully ignoring legacy `modrinth` keys.
+
 #### Fixed
 
 - **Dedicated Gold Mod Founder Badge (`is_founder`, `MarketplaceModels`, `MarketplaceScreen`, `CreatorProfileScreen`)**: Added a distinct gold **`[♛ Founder]`** badge (and gold `♛` card icon) separate from green **`[✔ Official]`**, so the mod creator stands out even when granting `[✔ Official]` to verified community builders.
