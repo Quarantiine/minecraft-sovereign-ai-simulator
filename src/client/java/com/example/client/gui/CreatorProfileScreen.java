@@ -21,8 +21,10 @@ import net.minecraft.text.Text;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Displays a creator's SBM profile: read-only Mojang username (no head avatars), editable bio,
- * allowlisted safe social links, Followers count, 📌 Top 3 Pinned Builds, and full build catalog.
+ * Displays a creator's SBM profile: read-only Mojang username (no head
+ * avatars), editable bio,
+ * allowlisted safe social links, Followers count, 📌 Top 3 Pinned Builds, and
+ * full build catalog.
  */
 public class CreatorProfileScreen extends Screen {
 
@@ -68,7 +70,8 @@ public class CreatorProfileScreen extends Screen {
 	private void refreshProfileData() {
 		this.loading = true;
 		MarketplaceApiClient.getInstance().fetchCreatorProfile(this.creatorUuid).whenComplete((loaded, err) -> {
-			if (this.client == null) return;
+			if (this.client == null)
+				return;
 			this.client.execute(() -> {
 				this.loading = false;
 				if (err != null) {
@@ -77,24 +80,24 @@ public class CreatorProfileScreen extends Screen {
 				} else {
 					MarketplaceModels.CreatorProfile resolved = loaded;
 					if (resolved != null && isOwnProfile()
-							&& (resolved.username() == null || resolved.username().isBlank() || "New Builder".equalsIgnoreCase(resolved.username()))) {
+							&& (resolved.username() == null || resolved.username().isBlank()
+									|| "New Builder".equalsIgnoreCase(resolved.username()))) {
 						String localName = MarketplaceAuthManager.getInstance().getCurrentUsername();
 						if (localName != null && !localName.isBlank()) {
 							resolved = new MarketplaceModels.CreatorProfile(
-								resolved.uuid(),
-								localName,
-								resolved.bio(),
-								resolved.bioHiddenPendingReview(),
-								resolved.socialHandles(),
-								resolved.pinnedBlueprintIds(),
-								resolved.followerCount(),
-								resolved.totalDownloads(),
-								resolved.blueprintCount(),
-								resolved.official(),
-								resolved.founder(),
-								resolved.viewerFollowing(),
-								resolved.builds()
-							);
+									resolved.uuid(),
+									localName,
+									resolved.bio(),
+									resolved.bioHiddenPendingReview(),
+									resolved.socialHandles(),
+									resolved.pinnedBlueprintIds(),
+									resolved.followerCount(),
+									resolved.totalDownloads(),
+									resolved.blueprintCount(),
+									resolved.official(),
+									resolved.founder(),
+									resolved.viewerFollowing(),
+									resolved.builds());
 						}
 					}
 					this.profile = resolved;
@@ -134,7 +137,7 @@ public class CreatorProfileScreen extends Screen {
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7◀ Back"), b -> closeScreen())
-			.dimensions(winX + 10, winY + 5, 58, 17).build());
+				.dimensions(winX + 10, winY + 5, 58, 17).build());
 
 		boolean isSelf = isOwnProfile();
 		if (isSelf) {
@@ -155,7 +158,7 @@ public class CreatorProfileScreen extends Screen {
 
 			boolean following = this.profile != null && this.profile.viewerFollowing();
 			this.followBtn = ButtonWidget.builder(Text.literal(following ? "§a✔ Following" : "§e+ Follow"), b -> toggleFollow())
-				.dimensions(winX + WINDOW_WIDTH - 90, winY + 5, 80, 17).build();
+					.dimensions(winX + WINDOW_WIDTH - 90, winY + 5, 80, 17).build();
 			this.followBtn.active = this.profile != null && !this.followInFlight && !MarketplaceConfig.isPlaceholderUrl();
 			this.addDrawableChild(this.followBtn);
 		}
@@ -167,9 +170,11 @@ public class CreatorProfileScreen extends Screen {
 			for (Map.Entry<MarketplaceSocialPlatform, String> e : this.profile.socialHandles().entrySet()) {
 				MarketplaceSocialPlatform p = e.getKey();
 				String url = p.buildCanonicalUrl(e.getValue());
-				if (url == null) continue;
+				if (url == null)
+					continue;
 				int w = Math.max(48, this.textRenderer.getWidth(p.getBadge() + " " + p.getDisplayName()) + 10);
-				if (sx + w > winX + WINDOW_WIDTH - 10) break;
+				if (sx + w > winX + WINDOW_WIDTH - 10)
+					break;
 				ButtonWidget sb = ButtonWidget.builder(Text.literal("§f" + p.getBadge() + " " + p.getDisplayName()), b -> {
 					ConfirmLinkScreen.open(this, url, true);
 				}).dimensions(sx, sy, w, 15).tooltip(Tooltip.of(Text.literal("§7Open " + url))).build();
@@ -184,7 +189,8 @@ public class CreatorProfileScreen extends Screen {
 		int pinW = 128;
 		for (int i = 0; i < Math.min(3, pinnedBuilds.size()); i++) {
 			final MarketplaceModels.BlueprintSummary pb = pinnedBuilds.get(i);
-			ButtonWidget pBtn = new InvisibleSlotBtn(winX + 12 + i * (pinW + 6), winY + 108, pinW, 28, b -> openBlueprintInMarketplace(pb));
+			ButtonWidget pBtn = new InvisibleSlotBtn(winX + 12 + i * (pinW + 6), winY + 108, pinW, 28,
+					b -> openBlueprintInMarketplace(pb));
 			this.pinCardButtons.add(pBtn);
 			this.addDrawableChild(pBtn);
 		}
@@ -215,7 +221,7 @@ public class CreatorProfileScreen extends Screen {
 					}
 				}).dimensions(winX + WINDOW_WIDTH - 78, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Edit Metadata"))).build();
 				ButtonWidget db = ButtonWidget.builder(Text.literal("§c🗑"), b -> deleteOwnBuild(build))
-					.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Delete Blueprint"))).build();
+						.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Delete Blueprint"))).build();
 				this.buildEditButtons.add(eb);
 				this.buildDeleteButtons.add(db);
 				this.addDrawableChild(eb);
@@ -243,12 +249,15 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void toggleFollow() {
-		if (this.profile == null || this.followInFlight || isOwnProfile()) return;
+		if (this.profile == null || this.followInFlight || isOwnProfile())
+			return;
 		this.followInFlight = true;
 		boolean nextState = !this.profile.viewerFollowing();
-		if (this.followBtn != null) this.followBtn.active = false;
+		if (this.followBtn != null)
+			this.followBtn.active = false;
 		MarketplaceApiClient.getInstance().setFollowing(this.profile.uuid(), nextState).whenComplete((ignored, err) -> {
-			if (this.client == null) return;
+			if (this.client == null)
+				return;
 			this.client.execute(() -> {
 				this.followInFlight = false;
 				if (err != null) {
@@ -263,9 +272,11 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void deleteOwnBuild(MarketplaceModels.BlueprintSummary build) {
-		if (build == null || this.profile == null) return;
+		if (build == null || this.profile == null)
+			return;
 		MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
-			if (this.client == null) return;
+			if (this.client == null)
+				return;
 			this.client.execute(() -> {
 				if (err != null) {
 					Throwable root = err.getCause() != null ? err.getCause() : err;
@@ -315,7 +326,8 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	@Override
-	protected void applyBlur(float delta) {}
+	protected void applyBlur(float delta) {
+	}
 
 	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
@@ -326,21 +338,24 @@ public class CreatorProfileScreen extends Screen {
 		context.fill(winX + 1, winY + 1, winX + WINDOW_WIDTH - 1, winY + 25, 0xDD1B2A3A);
 
 		if (this.profile == null) {
-			String msg = this.loading ? "§7⏳ Loading Creator Profile..." : (this.statusText.isEmpty() ? "§8Profile unavailable" : this.statusText);
-			drawWrappedCenteredText(context, this.textRenderer, msg, winX + 12, winY + 30, WINDOW_WIDTH - 24, WINDOW_HEIGHT - 42, 0xFFFFFF);
+			String msg = this.loading ? "§7⏳ Loading Creator Profile..."
+					: (this.statusText.isEmpty() ? "§8Profile unavailable" : this.statusText);
+			drawWrappedCenteredText(context, this.textRenderer, msg, winX + 12, winY + 30, WINDOW_WIDTH - 24, WINDOW_HEIGHT - 42,
+					0xFFFFFF);
 			super.render(context, mouseX, mouseY, delta);
 			return;
 		}
 
 		String stats = "§b📥 " + MarketplaceModels.formatCompactCount(this.profile.totalDownloads()) + " Installs"
-			+ "  §8•  §e🏛 " + this.profile.blueprintCount() + " Builds"
-			+ "  §8•  §a👥 " + MarketplaceModels.formatCompactCount(this.profile.followerCount()) + " Followers";
+				+ "  §8•  §e🏛 " + this.profile.blueprintCount() + " Builds"
+				+ "  §8•  §a👥 " + MarketplaceModels.formatCompactCount(this.profile.followerCount()) + " Followers";
 		int statsW = this.textRenderer.getWidth(stats);
-		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + WINDOW_WIDTH - statsW - 12, winY + 31, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + WINDOW_WIDTH - statsW - 12, winY + 31,
+				0xCCCCCC);
 
 		String badge = this.profile.founder()
-			? " §6[♛ Founder]"
-			: (this.profile.official() ? " §a[✔ Official]" : "");
+				? " §6[♛ Mod Founder]"
+				: (this.profile.official() ? " §a[✔ Official]" : "");
 		String leftHeader = "§6" + this.profile.username() + badge;
 		int maxHeaderW = Math.max(40, (WINDOW_WIDTH - 32) - statsW);
 		if (this.textRenderer.getWidth(leftHeader) > maxHeaderW) {
@@ -349,8 +364,8 @@ public class CreatorProfileScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, Text.literal(leftHeader), winX + 12, winY + 31, 0xFFFFFF);
 
 		String bio = this.profile.bioHiddenPendingReview()
-			? "§8[Bio hidden pending moderation review]"
-			: (this.profile.bio().isBlank() ? "§8No creator bio yet." : "§7" + this.profile.bio());
+				? "§8[Bio hidden pending moderation review]"
+				: (this.profile.bio().isBlank() ? "§8No creator bio yet." : "§7" + this.profile.bio());
 		List<OrderedText> bioLines = this.textRenderer.wrapLines(Text.literal(bio), WINDOW_WIDTH - 24);
 		context.enableScissor(winX + 12, winY + 44, winX + WINDOW_WIDTH - 12, winY + 70);
 		for (int i = 0; i < Math.min(2, bioLines.size()); i++) {
@@ -359,12 +374,14 @@ public class CreatorProfileScreen extends Screen {
 		context.disableScissor();
 
 		// Pinned Top 3 Section
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📌 Pinned Top Builds:"), winX + 12, winY + 96, 0xFFCC00);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📌 Pinned Top Builds:"), winX + 12, winY + 96,
+				0xFFCC00);
 		List<MarketplaceModels.BlueprintSummary> pins = resolvePinnedBuilds();
 		if (pins.isEmpty()) {
 			context.fill(winX + 12, winY + 108, winX + WINDOW_WIDTH - 12, winY + 136, 0x440D141F);
 			context.drawBorder(winX + 12, winY + 108, WINDOW_WIDTH - 24, 28, 0xFF1E2D3E);
-			drawWrappedCenteredText(context, this.textRenderer, "§8[ No pinned builds ]", winX + 12, winY + 108, WINDOW_WIDTH - 24, 28, 0x777777);
+			drawWrappedCenteredText(context, this.textRenderer, "§8[ No pinned builds ]", winX + 12, winY + 108,
+					WINDOW_WIDTH - 24, 28, 0x777777);
 		} else {
 			int pinW = 128;
 			for (int i = 0; i < Math.min(3, pins.size()); i++) {
@@ -378,7 +395,8 @@ public class CreatorProfileScreen extends Screen {
 					t = this.textRenderer.trimToWidth(t, Math.max(12, pinW - 16)) + "…";
 				}
 				context.drawTextWithShadow(this.textRenderer, Text.literal(t), px + 5, py + 4, 0xFFFFFF);
-				String pinStat = "§b📥 " + MarketplaceModels.formatCompactCount(pb.downloads()) + " §8• §7" + pb.totalBlocks() + "b";
+				String pinStat = "§b📥 " + MarketplaceModels.formatCompactCount(pb.downloads()) + " §8• §7" + pb.totalBlocks()
+						+ "b";
 				if (this.textRenderer.getWidth(pinStat) > pinW - 10) {
 					pinStat = this.textRenderer.trimToWidth(pinStat, Math.max(12, pinW - 16)) + "…";
 				}
@@ -387,7 +405,8 @@ public class CreatorProfileScreen extends Screen {
 		}
 
 		// All Builds
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§bAll Builds by Builder:"), winX + 12, winY + 142, 0x55FFFF);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§bAll Builds by Builder:"), winX + 12, winY + 142,
+				0x55FFFF);
 		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
 		if (all.isEmpty()) {
 			int emptyX = winX + 12;
@@ -397,8 +416,8 @@ public class CreatorProfileScreen extends Screen {
 			context.fill(emptyX, emptyY, emptyX + emptyW, emptyY + emptyH, 0x550D141F);
 			context.drawBorder(emptyX, emptyY, emptyW, emptyH, 0xFF1E2D3E);
 			String emptyMsg = isOwnProfile()
-				? "§8[ No published builds yet — Share a build from 3D Explorer ]"
-				: "§8[ No published builds yet ]";
+					? "§8[ No published builds yet — Share a build from 3D Explorer ]"
+					: "§8[ No published builds yet ]";
 			drawWrappedCenteredText(context, this.textRenderer, emptyMsg, emptyX, emptyY, emptyW, emptyH, 0x888888);
 		} else {
 			boolean showManage = canManageOwnBuilds();
@@ -409,9 +428,11 @@ public class CreatorProfileScreen extends Screen {
 				int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
 				context.fill(winX + 12, rowY, winX + 12 + rowW, rowY + 19, 0x44141E28);
 				context.drawBorder(winX + 12, rowY, rowW, 19, 0xFF253548);
-				String rightStat = "§b📥 " + MarketplaceModels.formatCompactCount(b.downloads()) + " §8• §7" + b.totalBlocks() + "b";
+				String rightStat = "§b📥 " + MarketplaceModels.formatCompactCount(b.downloads()) + " §8• §7" + b.totalBlocks()
+						+ "b";
 				int rightStatW = this.textRenderer.getWidth(rightStat);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), winX + 12 + rowW - rightStatW - 6, rowY + 5, 0xCCCCCC);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), winX + 12 + rowW - rightStatW - 6, rowY + 5,
+						0xCCCCCC);
 
 				String rowTitle = "§f" + b.title();
 				int maxTitleW = Math.max(40, rowW - rightStatW - 18);
@@ -423,7 +444,8 @@ public class CreatorProfileScreen extends Screen {
 		}
 
 		int totalPages = Math.max(1, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Page " + (this.buildPage + 1) + "/" + totalPages), winX + 69, winY + WINDOW_HEIGHT - 18, 0xAAAAAA);
+		context.drawCenteredTextWithShadow(this.textRenderer,
+				Text.literal("§7Page " + (this.buildPage + 1) + "/" + totalPages), winX + 69, winY + WINDOW_HEIGHT - 18, 0xAAAAAA);
 
 		boolean truncatedStatus = false;
 		int statusX = winX + 134;
@@ -441,22 +463,21 @@ public class CreatorProfileScreen extends Screen {
 		}
 		super.render(context, mouseX, mouseY, delta);
 		if (truncatedStatus
-			&& mouseX >= statusX && mouseX < winX + WINDOW_WIDTH - 10
-			&& mouseY >= winY + WINDOW_HEIGHT - 22 && mouseY < winY + WINDOW_HEIGHT - 4) {
+				&& mouseX >= statusX && mouseX < winX + WINDOW_WIDTH - 10
+				&& mouseY >= winY + WINDOW_HEIGHT - 22 && mouseY < winY + WINDOW_HEIGHT - 4) {
 			context.drawTooltip(this.textRenderer, Text.literal(this.statusText), mouseX, mouseY);
 		}
 	}
 
 	private static void drawWrappedCenteredText(
-		DrawContext context,
-		TextRenderer textRenderer,
-		String text,
-		int boxX,
-		int boxY,
-		int boxW,
-		int boxH,
-		int color
-	) {
+			DrawContext context,
+			TextRenderer textRenderer,
+			String text,
+			int boxX,
+			int boxY,
+			int boxW,
+			int boxH,
+			int color) {
 		int maxW = Math.max(16, boxW - 12);
 		List<OrderedText> lines = textRenderer.wrapLines(Text.literal(text), maxW);
 		int lineStep = textRenderer.fontHeight + 2;
@@ -479,6 +500,7 @@ public class CreatorProfileScreen extends Screen {
 		}
 
 		@Override
-		protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {}
+		protected void renderWidget(DrawContext context, int mouseX, int mouseY, float delta) {
+		}
 	}
 }

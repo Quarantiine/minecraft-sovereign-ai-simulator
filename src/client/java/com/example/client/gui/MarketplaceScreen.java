@@ -42,7 +42,8 @@ import org.lwjgl.glfw.GLFW;
  * <p>
  * Supports paginated discovery feeds ({@code Trending}, {@code Newest},
  * {@code Most DL}, {@code Following}, {@code Featured}, {@code Creators},
- * {@code Local}) via a compact {@link FeedTabDropdownWidget}, searchable curated
+ * {@code Local}) via a compact {@link FeedTabDropdownWidget}, searchable
+ * curated
  * category dropdown filtering, lazy 3D isometric previews, unique install
  * tracking, Top Creators leaderboard, and feedback onboarding.
  */
@@ -532,8 +533,10 @@ public class MarketplaceScreen extends Screen {
 		StructureBlueprint imported = builder.build();
 		this.pendingImportIds.add(canonicalId);
 		updateWidgetVisibility();
-		// Let the server authoritatively validate, persist, arm the held scepter, and broadcast the updated catalog
-		// so SMP kill switches / cooldown rejections never leave ghost blueprints in client RAM.
+		// Let the server authoritatively validate, persist, arm the held scepter, and
+		// broadcast the updated catalog
+		// so SMP kill switches / cooldown rejections never leave ghost blueprints in
+		// client RAM.
 		ModClientNetworking.sendCreateCustomBlueprint(imported, true);
 
 		if (!this.selectedSummary.isLocalFile()) {
@@ -679,7 +682,8 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(double mouseX, double mouseY, int button) {
-		boolean showCategoryDropdown = this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.categoryDropdown != null;
+		boolean showCategoryDropdown = this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS
+				&& this.categoryDropdown != null;
 
 		if (this.feedDropdown != null && this.feedDropdown.isExpanded()) {
 			if (showCategoryDropdown && this.categoryDropdown.isButtonHovered(mouseX, mouseY)) {
@@ -735,7 +739,8 @@ public class MarketplaceScreen extends Screen {
 			return true;
 		}
 
-		if (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.showBomOverlay && this.loadedPreviewBlueprint != null) {
+		if (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.showBomOverlay
+				&& this.loadedPreviewBlueprint != null) {
 			int winX = (this.width - WINDOW_WIDTH) / 2;
 			int winY = (this.height - WINDOW_HEIGHT) / 2;
 			if (handleBomMouseClicked(mouseX, mouseY, button, winX + 174, winY + 72, 258, 122)) {
@@ -997,7 +1002,8 @@ public class MarketplaceScreen extends Screen {
 			}
 		}
 
-		// Right 3D Viewport (skipped while BOM overlay is open so "3D Preview" / deferred text never bleeds through)
+		// Right 3D Viewport (skipped while BOM overlay is open so "3D Preview" /
+		// deferred text never bleeds through)
 		int vpX = winX + 174;
 		int vpY = winY + 72;
 		int vpW = 258;
@@ -1040,7 +1046,8 @@ public class MarketplaceScreen extends Screen {
 			}
 			context.drawTextWithShadow(this.textRenderer, Text.literal(dims), vpX + 6, detailY + 19, 0xDDDDDD);
 		} else {
-			drawWrappedCenteredText(context, this.textRenderer, "§8Select a blueprint to inspect & install", vpX, detailY, vpW, detailH, 0x888888);
+			drawWrappedCenteredText(context, this.textRenderer, "§8Select a blueprint to inspect & install", vpX, detailY, vpW,
+					detailH, 0x888888);
 		}
 	}
 
@@ -1078,7 +1085,7 @@ public class MarketplaceScreen extends Screen {
 
 			int rank = this.page * CREATORS_PAGE_SIZE + i + 1;
 			String rankCol = rank == 1 ? "§6" : (rank == 2 ? "§f" : (rank == 3 ? "§c" : "§7"));
-			String official = cs.founder() ? " §6[♛ Founder]" : (cs.official() ? " §a[✔ Official]" : "");
+			String official = cs.founder() ? " §6[♛ Mod Founder]" : (cs.official() ? " §a[✔ Official]" : "");
 			String rankText = rankCol + "#" + rank + "  §f" + cs.username() + official;
 			int maxRankW = Math.max(40, (WINDOW_WIDTH - 48) - statsW);
 			if (this.textRenderer.getWidth(rankText) > maxRankW) {
@@ -1203,7 +1210,8 @@ public class MarketplaceScreen extends Screen {
 		boolean closeHov = isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12);
 		context.fill(closeX, closeY, closeX + 13, closeY + 12, closeHov ? 0xAA882222 : 0x66222E3E);
 		context.drawBorder(closeX, closeY, 13, 12, closeHov ? 0xFFFF6666 : 0xFF4A607A);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(closeHov ? "§c✕" : "§7✕"), closeX + 7, closeY + 2, 0xFFFFFF);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(closeHov ? "§c✕" : "§7✕"), closeX + 7, closeY + 2,
+				0xFFFFFF);
 
 		// Header divider
 		int listY = boxY + 19;
@@ -1219,7 +1227,8 @@ public class MarketplaceScreen extends Screen {
 
 		context.enableScissor(boxX + 3, listY, contentRight + 1, listY + listH);
 		if (this.cachedBomEntries.isEmpty()) {
-			drawWrappedCenteredText(context, this.textRenderer, "§8[ No blocks in blueprint ]", boxX + 4, listY, boxW - 8, listH, 0x888888);
+			drawWrappedCenteredText(context, this.textRenderer, "§8[ No blocks in blueprint ]", boxX + 4, listY, boxW - 8, listH,
+					0x888888);
 		} else {
 			int visibleCount = Math.min(BOM_VISIBLE_ROWS, this.cachedBomEntries.size() - this.bomScrollOffset);
 			for (int row = 0; row < visibleCount; row++) {
@@ -1291,11 +1300,13 @@ public class MarketplaceScreen extends Screen {
 
 			context.fill(upX, footY, upX + 13, footY + 11, upHov ? 0x882979FF : 0x55182434);
 			context.drawBorder(upX, footY, 13, 11, canUp ? 0xFF3E5A78 : 0xFF202C3C);
-			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canUp ? "§f▲" : "§8▲"), upX + 7, footY + 2, 0xFFFFFF);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canUp ? "§f▲" : "§8▲"), upX + 7, footY + 2,
+					0xFFFFFF);
 
 			context.fill(downX, footY, downX + 13, footY + 11, downHov ? 0x882979FF : 0x55182434);
 			context.drawBorder(downX, footY, 13, 11, canDown ? 0xFF3E5A78 : 0xFF202C3C);
-			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canDown ? "§f▼" : "§8▼"), downX + 7, footY + 2, 0xFFFFFF);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canDown ? "§f▼" : "§8▼"), downX + 7, footY + 2,
+					0xFFFFFF);
 		} else {
 			String footer = totalTypes == 1 ? "§7Showing 1 material" : "§7Showing all " + totalTypes + " materials";
 			context.drawTextWithShadow(this.textRenderer, Text.literal(footer), boxX + 6, footY + 2, 0x888888);
@@ -1311,8 +1322,7 @@ public class MarketplaceScreen extends Screen {
 			int boxY,
 			int boxW,
 			int boxH,
-			int color
-	) {
+			int color) {
 		int maxW = Math.max(16, boxW - 12);
 		List<OrderedText> lines = textRenderer.wrapLines(Text.literal(text), maxW);
 		int lineStep = textRenderer.fontHeight + 2;
