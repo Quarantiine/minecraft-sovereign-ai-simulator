@@ -63,6 +63,15 @@ public final class MarketplaceAuthManager {
 		return jwt != null && !jwt.isBlank() && System.currentTimeMillis() < (this.expiresAtMillis - 30_000L);
 	}
 
+	/**
+	 * Returns true if the player already completed a Mojang session verification earlier in this game launch
+	 * (even if the 30-minute JWT has since expired). Used to silently renew the session for the personal
+	 * notification inbox without ever authenticating a player who has not opted in via an SBM action.
+	 */
+	public boolean hasAuthenticatedThisSession() {
+		return this.verifiedUuid != null;
+	}
+
 	public UUID getCurrentSessionUuidOrNull() {
 		if (this.verifiedUuid != null) {
 			return this.verifiedUuid;

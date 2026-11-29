@@ -566,11 +566,51 @@ public final class MarketplaceApiClient {
 		throw new IOException(extractServerError(res));
 	}
 
+	/**
+	 * Resolves an API path (e.g. {@code "/api/v1/notifications"}) or absolute URL into a full request URL.
+	 *
+	 * <ul>
+	 *   <li>Root-relative paths are prefixed with {@link MarketplaceConfig#getApiBaseUrl()}.</li>
+	 *   <li>Absolute URLs must already point at the configured SBM base URL; anything else is rejected so the
+	 *       SBM session JWT can never be sent to a foreign host.</li>
+	 * </ul>
+	 *
+	 * @throws IOException if the target is blank, malformed, or outside the configured SBM API origin
+	 */
+	public static String resolveApiUrl(String pathOrUrl) throws IOException {
+		if (pathOrUrl == null || pathOrUrl.isBlank()) {
+			throw new IOException("Request URL is missing");
+		}
+		String base = MarketplaceConfig.getApiBaseUrl();
+		String trimmed = pathOrUrl.trim();
+		String resolved;
+		if (trimmed.startsWith("/")) {
+			resolved = base + trimmed;
+		} else if (trimmed.equals(base) || trimmed.startsWith(base + "/") || trimmed.startsWith(base + "?")) {
+			resolved = trimmed;
+		} else {
+			throw new IOException("Refusing to send authenticated request outside the SBM API origin");
+		}
+		try {
+			URI parsed = URI.create(resolved);
+			if (parsed.getScheme() == null || parsed.getHost() == null) {
+				throw new IOException("Malformed SBM API URL");
+			}
+		} catch (IllegalArgumentException e) {
+			throw new IOException("Malformed SBM API URL (" + compactError(e) + ")", e);
+		}
+		return resolved;
+	}
+
 	private String sendAuthorized(String method, String url, String jsonBody) throws MarketplaceAuthManager.OfflineAccountException, IOException, InterruptedException {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			throw new IOException("Offline / Placeholder API mode");
+		}
+		final URI target = URI.create(resolveApiUrl(url));
 		for (int attempt = 0; attempt < 2; attempt++) {
 			String token = this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
 			HttpRequest.Builder b = HttpRequest.newBuilder()
-				.uri(URI.create(url))
+				.uri(target)
 				.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
 				.header("Authorization", "Bearer " + token)
 				.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
@@ -759,7 +799,9 @@ public final class MarketplaceApiClient {
 	 * - Authenticated: fetches the merged 50-item inbox (personal + active global broadcasts) with server read state.
 	 */
 	public CompletableFuture<MarketplaceModels.NotificationFeed> fetchNotifications(boolean forceRefresh) {
-		boolean authed = this.auth.hasActiveSession();
+		// A player who already verified earlier this launch keeps their personal inbox after the 30-minute JWT
+		// expires (sendAuthorized silently renews it). Players who never authenticated only get public broadcasts.
+		boolean authed = this.auth.hasActiveSession() || this.auth.hasAuthenticatedThisSession();
 		if (!forceRefresh) {
 			MarketplaceModels.NotificationFeed cached = this.cache.getCachedNotificationsIfFresh(authed);
 			if (cached != null) {
@@ -770,21 +812,30 @@ public final class MarketplaceApiClient {
 			return CompletableFuture.completedFuture(MarketplaceModels.NotificationFeed.empty(authed));
 		}
 		return CompletableFuture.supplyAsync(() -> {
-			try {
-				if (this.auth.hasActiveSession()) {
+			if (authed) {
+				try {
 					String raw = sendAuthorized("GET", "/api/v1/notifications?filter=all", null);
 					JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 					MarketplaceModels.NotificationFeed feed = parseNotificationFeed(root, true);
 					this.cache.putNotifications(feed);
 					return feed;
+				} catch (Exception e) {
+					// Keep showing the last known personal inbox instead of silently downgrading to public-only.
+					MarketplaceModels.NotificationFeed snapshot = this.cache.getCachedNotificationsSnapshot();
+					if (snapshot != null && snapshot.authenticated()) {
+						return snapshot;
+					}
+					// Fall through to public broadcasts below.
 				}
+			}
+			try {
 				return fetchPublicBroadcastsSync();
 			} catch (Exception e) {
 				MarketplaceModels.NotificationFeed fallback = this.cache.getCachedNotificationsSnapshot();
 				if (fallback != null) {
 					return fallback;
 				}
-				return MarketplaceModels.NotificationFeed.empty(this.auth.hasActiveSession());
+				return MarketplaceModels.NotificationFeed.empty(false);
 			}
 		}, this.executor);
 	}
@@ -833,7 +884,7 @@ public final class MarketplaceApiClient {
 		if (item.global()) {
 			this.cache.markLocalBroadcastRead(item.id());
 		}
-		if (!this.auth.hasActiveSession() || MarketplaceConfig.isPlaceholderUrl()) {
+		if (!(this.auth.hasActiveSession() || this.auth.hasAuthenticatedThisSession()) || MarketplaceConfig.isPlaceholderUrl()) {
 			return CompletableFuture.completedFuture(null);
 		}
 		return CompletableFuture.runAsync(() -> {
@@ -859,7 +910,7 @@ public final class MarketplaceApiClient {
 			this.cache.markLocalBroadcastsRead(globalIds);
 		}
 		this.cache.markAllNotificationsReadOptimistic();
-		if (!this.auth.hasActiveSession() || MarketplaceConfig.isPlaceholderUrl()) {
+		if (!(this.auth.hasActiveSession() || this.auth.hasAuthenticatedThisSession()) || MarketplaceConfig.isPlaceholderUrl()) {
 			return CompletableFuture.completedFuture(null);
 		}
 		return CompletableFuture.runAsync(() -> {

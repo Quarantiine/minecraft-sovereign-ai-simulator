@@ -708,4 +708,30 @@ public class SovereignMarketplaceTest {
 				MarketplaceScreen.buildFeedbackUrlWithProfileId("EE5D4219-F846-4A8C-86A6-C34CD16F072C"));
 		assertEquals(MarketplaceConfig.getFeedbackUrl(), MarketplaceScreen.buildFeedbackUrlWithProfileId(null));
 	}
+
+	@Test
+	@DisplayName("12. Authenticated requests resolve root-relative API paths against the SBM base URL and never leak the JWT to foreign hosts")
+	void testAuthorizedRequestUrlResolution() throws Exception {
+		String base = MarketplaceConfig.getApiBaseUrl();
+
+		// Regression: notification endpoints were passed as bare "/api/v1/..." paths -> URI.create() threw.
+		assertEquals(base + "/api/v1/notifications?filter=all",
+				MarketplaceApiClient.resolveApiUrl("/api/v1/notifications?filter=all"));
+		assertEquals(base + "/api/v1/notifications/read",
+				MarketplaceApiClient.resolveApiUrl("  /api/v1/notifications/read  "));
+
+		// Already-absolute URLs on the configured origin pass through unchanged
+		assertEquals(base + "/api/v1/blueprints/publish",
+				MarketplaceApiClient.resolveApiUrl(base + "/api/v1/blueprints/publish"));
+
+		// Foreign origins, look-alike hosts, schemeless hosts, blanks and nulls are rejected
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl("https://evil.example.com/api/v1/notifications"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl(base + ".evil.example.com/api/v1/notifications"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl("api/v1/notifications"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl("   "));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl(null));
+
+		// Nobody is considered authenticated until they explicitly complete a Mojang session proof
+		assertFalse(com.example.client.marketplace.MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession());
+	}
 }
