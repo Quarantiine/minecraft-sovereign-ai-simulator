@@ -31,6 +31,9 @@ import net.minecraft.client.session.Session;
  */
 public final class MarketplaceAuthManager {
 
+	public static final String SUSPENDED_WRITE_NOTICE =
+		"§c⚠ Your SBM account is suspended. Check 🔔 Notifications or 👤 Profile to appeal.";
+
 	public static final class OfflineAccountException extends Exception {
 		public OfflineAccountException(String message) {
 			super(message);
@@ -43,6 +46,7 @@ public final class MarketplaceAuthManager {
 	private volatile long expiresAtMillis = 0L;
 	private volatile UUID verifiedUuid = null;
 	private volatile String verifiedUsername = "";
+	private volatile boolean accountBanned = false;
 
 	private MarketplaceAuthManager() {}
 
@@ -53,6 +57,17 @@ public final class MarketplaceAuthManager {
 	public synchronized void invalidateToken() {
 		this.sessionJwt = null;
 		this.expiresAtMillis = 0L;
+	}
+
+	/**
+	 * Resets all in-memory session state (used by unit tests).
+	 */
+	public synchronized void clearSessionForTest() {
+		this.sessionJwt = null;
+		this.expiresAtMillis = 0L;
+		this.verifiedUuid = null;
+		this.verifiedUsername = "";
+		this.accountBanned = false;
 	}
 
 	/**
@@ -70,6 +85,24 @@ public final class MarketplaceAuthManager {
 	 */
 	public boolean hasAuthenticatedThisSession() {
 		return this.verifiedUuid != null;
+	}
+
+	/**
+	 * Returns true if the last {@code /api/v1/auth/verify} response reported {@code banned: true}.
+	 * Banned accounts still receive a read-only JWT for notifications and appeal status, while write endpoints return 403.
+	 */
+	public boolean isAccountBanned() {
+		return this.accountBanned;
+	}
+
+	/**
+	 * Forces the next authenticated call to re-verify {@code /api/v1/auth/verify} when the session was previously
+	 * flagged as banned, allowing unbanned players to recover in real time without restarting Minecraft.
+	 */
+	public void refreshBanStatusOnWriteRetry() {
+		if (this.accountBanned) {
+			invalidateToken();
+		}
 	}
 
 	public UUID getCurrentSessionUuidOrNull() {
@@ -163,19 +196,29 @@ public final class MarketplaceAuthManager {
 			.POST(HttpRequest.BodyPublishers.ofString(BlueprintJsonCodec.COMPACT_GSON.toJson(verifyBody)))
 			.build();
 		HttpResponse<String> verifyRes = http.send(verifyReq, HttpResponse.BodyHandlers.ofString());
-		if (verifyRes.statusCode() == 403) {
-			throw new OfflineAccountException("Your SBM account is suspended from community uploads.");
-		}
 		if (verifyRes.statusCode() < 200 || verifyRes.statusCode() >= 300) {
 			throw new IOException("Mojang session verification failed (HTTP " + verifyRes.statusCode() + ")");
 		}
 
 		JsonObject resJson = JsonParser.parseString(verifyRes.body()).getAsJsonObject();
+		return applyVerifyResponseJson(resJson, uuid, username);
+	}
+
+	/**
+	 * Parses a {@code 200 OK} response from {@code /api/v1/auth/verify} ({@code token}, {@code expiresInSeconds},
+	 * {@code username}, {@code banned}) and updates in-memory session state.
+	 */
+	public synchronized String applyVerifyResponseJson(JsonObject resJson, UUID uuid, String fallbackUsername) {
 		this.sessionJwt = resJson.get("token").getAsString();
-		long ttlSeconds = resJson.has("expiresInSeconds") ? resJson.get("expiresInSeconds").getAsLong() : 1800L;
+		long ttlSeconds = (resJson.has("expiresInSeconds") && !resJson.get("expiresInSeconds").isJsonNull())
+			? resJson.get("expiresInSeconds").getAsLong()
+			: 1800L;
 		this.expiresAtMillis = System.currentTimeMillis() + (ttlSeconds * 1000L);
 		this.verifiedUuid = uuid;
-		this.verifiedUsername = resJson.has("username") ? resJson.get("username").getAsString() : username;
+		this.verifiedUsername = (resJson.has("username") && !resJson.get("username").isJsonNull())
+			? resJson.get("username").getAsString()
+			: (fallbackUsername != null ? fallbackUsername : "Player");
+		this.accountBanned = resJson.has("banned") && !resJson.get("banned").isJsonNull() && resJson.get("banned").getAsBoolean();
 		return this.sessionJwt;
 	}
 }

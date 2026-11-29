@@ -1,6 +1,7 @@
 package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
+import com.example.client.marketplace.MarketplaceAuthManager;
 import com.example.marketplace.MarketplaceConfig;
 import java.util.List;
 import net.minecraft.client.gui.DrawContext;
@@ -66,6 +67,10 @@ public class MarketplaceReportModalScreen extends Screen {
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7Cancel"), b -> closeScreen())
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 30, 74, 20)
 			.build());
+
+		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
+		}
 	}
 
 	private void submitReport() {
@@ -82,6 +87,7 @@ public class MarketplaceReportModalScreen extends Screen {
 		this.submitting = true;
 		this.submitBtn.active = false;
 		this.statusText = "§7Submitting report via Mojang session...";
+		MarketplaceAuthManager.getInstance().refreshBanStatusOnWriteRetry();
 
 		var future = this.isCreatorReport
 			? MarketplaceApiClient.getInstance().reportCreator(this.targetId, reason)

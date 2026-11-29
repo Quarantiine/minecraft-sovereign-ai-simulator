@@ -80,7 +80,12 @@ public class CreatorProfileScreen extends Screen {
 				if (err == null && this.client != null) {
 					this.client.execute(() -> {
 						if (this.client.currentScreen == this) {
-							refreshProfileData();
+							if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.profile == null) {
+								this.profileSuspended = true;
+								rebuildWidgets();
+							} else {
+								refreshProfileData();
+							}
 						}
 					});
 				}
@@ -153,7 +158,8 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private boolean isSuspendedOwnProfile() {
-		return isOwnProfile() && this.profile == null && !this.loading && this.profileSuspended;
+		return isOwnProfile() && this.profile == null && !this.loading
+				&& (this.profileSuspended || MarketplaceAuthManager.getInstance().isAccountBanned());
 	}
 
 	public static String buildAppealUrl(String profileId, String restriction) {

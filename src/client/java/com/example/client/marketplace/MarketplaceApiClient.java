@@ -793,6 +793,14 @@ public final class MarketplaceApiClient {
 		return this.auth.hasActiveSession();
 	}
 
+	public boolean hasAuthenticatedThisSession() {
+		return this.auth.hasAuthenticatedThisSession();
+	}
+
+	public boolean isAccountBanned() {
+		return this.auth.isAccountBanned();
+	}
+
 	/**
 	 * Fetches notifications according to current session state:
 	 * - Unauthenticated: strictly fetches public global broadcasts (zero player UUID sent) and applies local read state.

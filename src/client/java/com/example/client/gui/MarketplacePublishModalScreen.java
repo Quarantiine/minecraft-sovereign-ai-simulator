@@ -155,6 +155,10 @@ public class MarketplacePublishModalScreen extends Screen {
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7Cancel"), b -> closeScreen())
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 28, 70, 18)
 			.build());
+
+		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
+		}
 	}
 
 	private void addExtraTag(String slug) {
@@ -233,6 +237,7 @@ public class MarketplacePublishModalScreen extends Screen {
 		this.submitting = true;
 		this.submitBtn.active = false;
 		this.statusText = "§7Verifying Mojang session & uploading...";
+		MarketplaceAuthManager.getInstance().refreshBanStatusOnWriteRetry();
 
 		var future = this.editMode
 			? MarketplaceApiClient.getInstance().updateBlueprintMetadata(this.existingSummary.id(), title, desc, cat, List.copyOf(this.extraTags))

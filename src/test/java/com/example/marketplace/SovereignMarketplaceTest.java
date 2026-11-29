@@ -59,6 +59,7 @@ public class SovereignMarketplaceTest {
 		MarketplaceSessionCache.getInstance().setDiskCacheDir(null);
 		MarketplaceCategoryRegistry.getInstance().loadBundledDefaults();
 		MarketplaceServerConfig.getInstance().resetToDefaults();
+		com.example.client.marketplace.MarketplaceAuthManager.getInstance().clearSessionForTest();
 	}
 
 	private static BlockState allocateDummyBlockState() {
@@ -733,5 +734,52 @@ public class SovereignMarketplaceTest {
 
 		// Nobody is considered authenticated until they explicitly complete a Mojang session proof
 		assertFalse(com.example.client.marketplace.MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession());
+	}
+
+	@Test
+	@DisplayName("13. Auth verify parses banned status cleanly without dead 403 rejection and allows live unban re-verification")
+	void testAuthVerifyBannedFlagAndSessionRenewal() throws Exception {
+		var auth = com.example.client.marketplace.MarketplaceAuthManager.getInstance();
+		java.util.UUID testUuid = java.util.UUID.fromString("ee5d4219-f846-4a8c-86a6-c34cd16f072c");
+
+		assertFalse(auth.isAccountBanned());
+		assertFalse(auth.hasActiveSession());
+		assertFalse(auth.hasAuthenticatedThisSession());
+
+		// Banned user receives 200 OK with read-only JWT + banned=true
+		JsonObject bannedVerify = new JsonObject();
+		bannedVerify.addProperty("token", "jwt-read-only-token");
+		bannedVerify.addProperty("expiresInSeconds", 1800);
+		bannedVerify.addProperty("username", "BuilderAlex");
+		bannedVerify.addProperty("banned", true);
+		assertEquals("jwt-read-only-token", auth.applyVerifyResponseJson(bannedVerify, testUuid, "Fallback"));
+		assertTrue(auth.hasActiveSession());
+		assertTrue(auth.hasAuthenticatedThisSession());
+		assertTrue(auth.isAccountBanned());
+		assertEquals(testUuid, auth.getCurrentSessionUuidOrNull());
+		assertEquals("BuilderAlex", auth.getCurrentUsername());
+
+		// Write retry while banned invalidates cached JWT so backend /auth/verify is re-checked live,
+		// while preserving hasAuthenticatedThisSession() for read-only personal notifications.
+		auth.refreshBanStatusOnWriteRetry();
+		assertFalse(auth.hasActiveSession());
+		assertTrue(auth.hasAuthenticatedThisSession());
+		assertTrue(auth.isAccountBanned());
+
+		// After admin unbans, fresh verify response clears accountBanned
+		JsonObject unbannedVerify = new JsonObject();
+		unbannedVerify.addProperty("token", "jwt-full-token");
+		unbannedVerify.addProperty("expiresInSeconds", 1800);
+		unbannedVerify.addProperty("banned", false);
+		assertEquals("jwt-full-token", auth.applyVerifyResponseJson(unbannedVerify, testUuid, "BuilderAlex"));
+		assertTrue(auth.hasActiveSession());
+		assertFalse(auth.isAccountBanned());
+
+		// Dead 403 branch in MarketplaceAuthManager.ensureSessionToken must be removed
+		String authSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/marketplace/MarketplaceAuthManager.java"),
+				StandardCharsets.UTF_8);
+		assertFalse(authSrc.contains("verifyRes.statusCode() == 403"),
+				"Dead 403 check on /api/v1/auth/verify must be removed since backend returns 200 with banned: true");
 	}
 }

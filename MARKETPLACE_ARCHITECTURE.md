@@ -149,7 +149,7 @@ sequenceDiagram
     Mojang-->>API: "{ id (dashed UUID), name }"
     API->>DB: "Upsert creators row; check is_banned"
     API-->>Mod: "{ token (HS256 JWT, 1800s TTL), expiresInSeconds: 1800, banned }"
-    Note over Mod: "Cached strictly in RAM; banned JWT is read-only for notifications/status only; 401 retries once; API paths resolved via resolveApiUrl (foreign origins rejected)"
+    Note over Mod: "Cached strictly in RAM; banned: true tracked for upfront write-modal notices & suspended profile fallback (write retries re-verify live so unbans recover without restart); banned JWT remains read-only for notifications/status; 401 retries once; API paths resolved via resolveApiUrl (foreign origins rejected)"
 ```
 
 - **Offline / Cracked Accounts**: Missing `accessToken`, `"0"`, or `AccountType.LEGACY` throws `OfflineAccountException` gracefully on the client without crashing, preserving offline local `.blueprint.json` browsing/importing.

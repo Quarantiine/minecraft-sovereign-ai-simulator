@@ -1335,8 +1335,13 @@ public class MarketplaceScreen extends Screen {
 		if (isInsideRect(mouseX, mouseY, ddX + 106, tabY, 50, tabH)) {
 			this.notifFilter = MarketplaceModels.NotificationFilter.PERSONAL;
 			this.notifPage = 0;
-			if (!MarketplaceApiClient.getInstance().hasActiveSession() && !MarketplaceConfig.isPlaceholderUrl()) {
+			if (!MarketplaceApiClient.getInstance().hasActiveSession()
+					&& !MarketplaceApiClient.getInstance().hasAuthenticatedThisSession()
+					&& !MarketplaceConfig.isPlaceholderUrl()) {
 				triggerSignInForPersonalNotifications();
+			} else if (MarketplaceApiClient.getInstance().hasAuthenticatedThisSession()
+					&& (this.notifFeed == null || !this.notifFeed.authenticated())) {
+				refreshNotifications(true);
 			}
 			return true;
 		}
@@ -1361,8 +1366,9 @@ public class MarketplaceScreen extends Screen {
 		// Unauthenticated sign-in prompt button inside Personal tab
 		int listY = ddY + 22;
 		int listH = NOTIF_PAGE_SIZE * NOTIF_ROW_HEIGHT;
-		if (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL
-				&& !MarketplaceApiClient.getInstance().hasActiveSession()) {
+		boolean hasNotifAuth = MarketplaceApiClient.getInstance().hasActiveSession()
+				|| MarketplaceApiClient.getInstance().hasAuthenticatedThisSession();
+		if (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL && !hasNotifAuth) {
 			int signBtnX = ddX + 34;
 			int signBtnY = listY + 78;
 			if (isInsideRect(mouseX, mouseY, signBtnX, signBtnY, NOTIF_DD_WIDTH - 68, 20)) {
@@ -1444,7 +1450,9 @@ public class MarketplaceScreen extends Screen {
 		int listH = NOTIF_PAGE_SIZE * NOTIF_ROW_HEIGHT;
 		context.fill(ddX + 4, listY - 2, ddX + NOTIF_DD_WIDTH - 4, listY - 1, 0xFF253548);
 
-		boolean authed = MarketplaceApiClient.getInstance().hasActiveSession();
+		boolean authed = MarketplaceApiClient.getInstance().hasActiveSession()
+				|| MarketplaceApiClient.getInstance().hasAuthenticatedThisSession()
+				|| (this.notifFeed != null && this.notifFeed.authenticated());
 		if (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL && !authed) {
 			String info = !this.notifStatusMsg.isEmpty()
 					? this.notifStatusMsg

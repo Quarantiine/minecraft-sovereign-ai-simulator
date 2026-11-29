@@ -1,6 +1,7 @@
 package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
+import com.example.client.marketplace.MarketplaceAuthManager;
 import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import com.example.marketplace.MarketplaceSocialPlatform;
@@ -108,6 +109,10 @@ public class CreatorProfileEditScreen extends Screen {
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7Cancel"), b -> closeScreen())
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 26, 70, 18)
 			.build());
+
+		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
+		}
 	}
 
 	private void togglePin(String id, ButtonWidget btn, String shortTitle) {
@@ -147,6 +152,7 @@ public class CreatorProfileEditScreen extends Screen {
 		this.saving = true;
 		this.saveBtn.active = false;
 		this.statusText = "§7Saving via Mojang session...";
+		MarketplaceAuthManager.getInstance().refreshBanStatusOnWriteRetry();
 		String bio = this.bioField != null ? this.bioField.getText().trim() : "";
 
 		MarketplaceApiClient.getInstance().updateOwnProfile(bio, handles, List.copyOf(this.selectedPins)).whenComplete((updated, err) -> {
