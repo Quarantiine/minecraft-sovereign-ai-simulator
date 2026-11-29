@@ -1,12 +1,14 @@
 package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
+import com.example.client.marketplace.MarketplaceAuthManager;
 import com.example.marketplace.MarketplaceModels;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ConfirmLinkScreen;
 import net.minecraft.client.gui.screen.Screen;
@@ -35,9 +37,11 @@ public class NotificationDetailScreen extends Screen {
 	private final MarketplaceModels.NotificationItem notification;
 
 	private ButtonWidget openLinkBtn;
+	private ButtonWidget copyProfileIdBtn;
 	private int bodyScrollOffset = 0;
 	private int maxBodyScroll = 0;
 	private boolean resolvingLink = false;
+	private long copiedProfileIdUntilMs = 0L;
 	private String linkStatus = "";
 
 	public NotificationDetailScreen(
@@ -65,15 +69,69 @@ public class NotificationDetailScreen extends Screen {
 				.build());
 
 		this.openLinkBtn = null;
+		this.copyProfileIdBtn = null;
 		if (this.notification != null && this.notification.hasLink()) {
-			String btnLabel = resolveLinkButtonText();
-			this.openLinkBtn = ButtonWidget.builder(Text.literal(btnLabel), b -> handleOpenLink())
-					.dimensions(winX + WINDOW_WIDTH - 134, winY + WINDOW_HEIGHT - 34, 120, 20)
-					.tooltip(Tooltip.of(Text.literal(resolveLinkTooltip())))
-					.build();
-			this.openLinkBtn.active = !this.resolvingLink;
-			this.addDrawableChild(this.openLinkBtn);
+			String ownId = resolveViewerProfileId();
+			if (isAppealNotification() && !ownId.isBlank()) {
+				int cardX = winX + 12;
+				int cardW = WINDOW_WIDTH - 24;
+				boolean showingCopied = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
+				this.copyProfileIdBtn = ButtonWidget.builder(
+								Text.literal(showingCopied ? "§a✔ Copied Profile ID!" : "§e📋 Copy Profile ID"),
+								b -> {
+									if (this.client != null) {
+										this.client.keyboard.setClipboard(ownId);
+										this.copiedProfileIdUntilMs = System.currentTimeMillis() + 2200L;
+										b.setMessage(Text.literal("§a✔ Copied Profile ID!"));
+									}
+								})
+						.dimensions(cardX + 8, winY + WINDOW_HEIGHT - 33, 160, 20)
+						.tooltip(Tooltip.of(Text.literal("§7Copy your Profile ID:\n§f" + ownId)))
+						.build();
+				this.addDrawableChild(this.copyProfileIdBtn);
+
+				this.openLinkBtn = ButtonWidget.builder(Text.literal("§b🔗 Open Appeal"), b -> handleOpenLink())
+						.dimensions(cardX + cardW - 168, winY + WINDOW_HEIGHT - 33, 160, 20)
+						.tooltip(Tooltip.of(Text.literal(resolveLinkTooltip())))
+						.build();
+				this.openLinkBtn.active = !this.resolvingLink;
+				this.addDrawableChild(this.openLinkBtn);
+			} else {
+				String btnLabel = resolveLinkButtonText();
+				this.openLinkBtn = ButtonWidget.builder(Text.literal(btnLabel), b -> handleOpenLink())
+						.dimensions(winX + WINDOW_WIDTH - 134, winY + WINDOW_HEIGHT - 34, 120, 20)
+						.tooltip(Tooltip.of(Text.literal(resolveLinkTooltip())))
+						.build();
+				this.openLinkBtn.active = !this.resolvingLink;
+				this.addDrawableChild(this.openLinkBtn);
+			}
 		}
+	}
+
+	public static boolean isAppealNotificationUrl(String url) {
+		if (url == null || url.isBlank()) {
+			return false;
+		}
+		String upper = url.toUpperCase(Locale.ROOT);
+		return upper.startsWith("HTTPS://")
+				&& upper.contains("/FEEDBACK")
+				&& upper.contains("TYPE=APPEAL");
+	}
+
+	private boolean isAppealNotification() {
+		if (this.notification == null || !this.notification.hasLink()) {
+			return false;
+		}
+		if (isAppealNotificationUrl(this.notification.linkUrl())) {
+			return true;
+		}
+		String lbl = this.notification.linkLabel();
+		return lbl != null && lbl.toLowerCase(Locale.ROOT).contains("appeal");
+	}
+
+	private String resolveViewerProfileId() {
+		UUID viewer = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		return viewer != null ? viewer.toString().toLowerCase(Locale.ROOT) : "";
 	}
 
 	private String resolveLinkButtonText() {
@@ -199,6 +257,12 @@ public class NotificationDetailScreen extends Screen {
 		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(kindBadge + " §fNOTIFICATION"),
 				winX + WINDOW_WIDTH / 2, winY + 9, 0xFFFFFF);
 
+		if (this.copyProfileIdBtn != null && System.currentTimeMillis() > this.copiedProfileIdUntilMs) {
+			if (!"§e📋 Copy Profile ID".equals(this.copyProfileIdBtn.getMessage().getString())) {
+				this.copyProfileIdBtn.setMessage(Text.literal("§e📋 Copy Profile ID"));
+			}
+		}
+
 		if (this.notification != null) {
 			// Title
 			String pinPrefix = this.notification.pinned() ? "§e📌 " : "";
@@ -221,12 +285,14 @@ public class NotificationDetailScreen extends Screen {
 						winX + WINDOW_WIDTH - tw - 14, winY + 47, 0x888888);
 			}
 
-			// Body box (shrinks slightly when attached link footer card is visible)
+			// Body box (shrinks cleanly to leave room for standard link card or Appeal + Copy Profile ID card)
 			boolean hasLink = this.notification.hasLink();
+			String ownId = resolveViewerProfileId();
+			boolean showAppealFooter = hasLink && isAppealNotification() && !ownId.isBlank();
 			int bodyX = winX + 12;
 			int bodyY = winY + 62;
 			int bodyW = WINDOW_WIDTH - 24;
-			int bodyH = hasLink ? 124 : 162;
+			int bodyH = showAppealFooter ? 104 : (hasLink ? 124 : 162);
 
 			context.fill(bodyX, bodyY, bodyX + bodyW, bodyY + bodyH, 0x880B111A);
 			context.drawBorder(bodyX, bodyY, bodyW, bodyH, 0xFF253548);
@@ -258,8 +324,29 @@ public class NotificationDetailScreen extends Screen {
 				context.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xFF00C4E0);
 			}
 
-			// Attached Link Card
-			if (hasLink) {
+			// Attached Link Card or Moderation Appeal Footer Card
+			if (showAppealFooter) {
+				int cardX = winX + 12;
+				int cardY = winY + WINDOW_HEIGHT - 64;
+				int cardW = WINDOW_WIDTH - 24;
+				int cardH = 56;
+				context.fill(cardX, cardY, cardX + cardW, cardY + cardH, 0xAA132030);
+				context.drawBorder(cardX, cardY, cardW, cardH, 0xFF2D557A);
+
+				String idLine = "§7Your Profile ID: §f" + ownId;
+				int maxIdW = cardW - 16;
+				if (this.textRenderer.getWidth(idLine) > maxIdW) {
+					idLine = this.textRenderer.trimToWidth(idLine, Math.max(20, maxIdW - 6)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal(idLine), cardX + 8, cardY + 6, 0xEEEEEE);
+
+				boolean copiedNow = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
+				String hintLine = copiedNow
+						? "§a✔ Copied Profile ID to clipboard!"
+						: "§8Auto-filled on Open Appeal (or copy to paste manually)";
+				context.drawTextWithShadow(this.textRenderer, Text.literal(hintLine), cardX + 8, cardY + 18,
+						copiedNow ? 0x55FF55 : 0x99AABB);
+			} else if (hasLink) {
 				int cardX = winX + 12;
 				int cardY = winY + WINDOW_HEIGHT - 44;
 				int cardW = WINDOW_WIDTH - 24;
@@ -314,7 +401,7 @@ public class NotificationDetailScreen extends Screen {
 	public static String formatSenderBadge(String badge) {
 		if (badge == null) return "§b[System]";
 		return switch (badge.toUpperCase(Locale.ROOT)) {
-			case "FOUNDER" -> "§6[♛ Founder]";
+			case "FOUNDER" -> "§6[♛ Mod Founder]";
 			case "ADMIN" -> "§d[Admin]";
 			default -> "§b[System]";
 		};

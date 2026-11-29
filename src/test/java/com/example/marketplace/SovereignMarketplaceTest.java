@@ -694,7 +694,18 @@ public class SovereignMarketplaceTest {
 		// NotificationDetailScreen must override applyBlur(float) to avoid MC 1.21 double-blur crash
 		Method blurMethod = NotificationDetailScreen.class.getDeclaredMethod("applyBlur", float.class);
 		assertNotNull(blurMethod);
-		assertEquals("§6[♛ Founder]", NotificationDetailScreen.formatSenderBadge("FOUNDER"));
+		assertEquals("§6[♛ Mod Founder]", NotificationDetailScreen.formatSenderBadge("FOUNDER"));
 		assertEquals("§e[★ Featured]", NotificationDetailScreen.formatKindTag("FEATURED"));
+		assertTrue(NotificationDetailScreen.isAppealNotificationUrl(
+				"https://sovereign-simulator.vercel.app/feedback?type=APPEAL&profileId=ee5d4219-f846-4a8c-86a6-c34cd16f072c&restriction=ACCOUNT_BAN"));
+		assertFalse(NotificationDetailScreen.isAppealNotificationUrl(
+				"https://sovereign-simulator.vercel.app/feedback?type=BUG"));
+		assertFalse(NotificationDetailScreen.isAppealNotificationUrl("sbm://blueprint/castle_1"));
+		String builtAppeal = CreatorProfileScreen.buildAppealUrl(
+				"EE5D4219-F846-4A8C-86A6-C34CD16F072C", "ACCOUNT_BAN");
+		assertTrue(builtAppeal.contains("/feedback?type=APPEAL&profileId=ee5d4219-f846-4a8c-86a6-c34cd16f072c&restriction=ACCOUNT_BAN"));
+		assertEquals("https://sovereign-simulator.vercel.app/feedback?profileId=ee5d4219-f846-4a8c-86a6-c34cd16f072c",
+				MarketplaceScreen.buildFeedbackUrlWithProfileId("EE5D4219-F846-4A8C-86A6-C34CD16F072C"));
+		assertEquals(MarketplaceConfig.getFeedbackUrl(), MarketplaceScreen.buildFeedbackUrlWithProfileId(null));
 	}
 }

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.block.Block;
@@ -622,8 +623,18 @@ public class MarketplaceScreen extends Screen {
 		}
 	}
 
+	public static String buildFeedbackUrlWithProfileId(String profileId) {
+		String base = MarketplaceConfig.getFeedbackUrl();
+		if (profileId == null || profileId.isBlank()) {
+			return base;
+		}
+		return base + "?profileId=" + profileId.trim().toLowerCase(Locale.ROOT);
+	}
+
 	private void openFeedbackForm() {
-		ConfirmLinkScreen.open(this, MarketplaceConfig.getFeedbackUrl(), true);
+		UUID viewer = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		String url = buildFeedbackUrlWithProfileId(viewer != null ? viewer.toString() : null);
+		ConfirmLinkScreen.open(this, url, true);
 	}
 
 	private Path getLocalBlueprintsDir() {

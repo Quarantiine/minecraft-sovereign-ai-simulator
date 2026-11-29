@@ -7,8 +7,10 @@ import com.example.marketplace.MarketplaceModels;
 import com.example.marketplace.MarketplaceSocialPlatform;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ConfirmLinkScreen;
@@ -31,6 +33,8 @@ public class CreatorProfileScreen extends Screen {
 	private static final int WINDOW_WIDTH = 420;
 	private static final int WINDOW_HEIGHT = 266;
 	private static final int LIST_PAGE_SIZE = 4;
+	private static final Pattern UUID_PATTERN = Pattern.compile(
+			"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
 
 	private final Screen parentScreen;
 	private final ItemStack scepterStack;
@@ -38,10 +42,14 @@ public class CreatorProfileScreen extends Screen {
 
 	private MarketplaceModels.CreatorProfile profile;
 	private boolean loading = true;
+	private boolean profileSuspended = false;
 	private boolean followInFlight = false;
 	private int buildPage = 0;
 	private String statusText = "";
+	private long copiedProfileIdUntilMs = 0L;
 
+	private ButtonWidget copyProfileIdBtn;
+	private ButtonWidget appealBtn;
 	private ButtonWidget followBtn;
 	private ButtonWidget editProfileBtn;
 	private ButtonWidget reportProfileBtn;
@@ -90,8 +98,11 @@ public class CreatorProfileScreen extends Screen {
 				this.loading = false;
 				if (err != null) {
 					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					String errMsg = root.getMessage() != null ? root.getMessage() : "Unable to load profile.";
+					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
+					this.statusText = "§c" + errMsg;
 				} else {
+					this.profileSuspended = false;
 					MarketplaceModels.CreatorProfile resolved = loaded;
 					if (resolved != null && isOwnProfile()
 							&& (resolved.username() == null || resolved.username().isBlank()
@@ -130,6 +141,47 @@ public class CreatorProfileScreen extends Screen {
 		return "offline".equalsIgnoreCase(this.creatorUuid);
 	}
 
+	private String resolveOwnProfileId() {
+		UUID viewer = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		if (viewer != null) {
+			return viewer.toString().toLowerCase(Locale.ROOT);
+		}
+		if (this.creatorUuid != null && UUID_PATTERN.matcher(this.creatorUuid).matches()) {
+			return this.creatorUuid.toLowerCase(Locale.ROOT);
+		}
+		return "";
+	}
+
+	private boolean isSuspendedOwnProfile() {
+		return isOwnProfile() && this.profile == null && !this.loading && this.profileSuspended;
+	}
+
+	public static String buildAppealUrl(String profileId, String restriction) {
+		StringBuilder sb = new StringBuilder(MarketplaceConfig.getApiBaseUrl());
+		sb.append("/feedback?type=APPEAL");
+		if (profileId != null && !profileId.isBlank()) {
+			sb.append("&profileId=").append(profileId.trim().toLowerCase(Locale.ROOT));
+		}
+		if (restriction != null && !restriction.isBlank()) {
+			sb.append("&restriction=").append(restriction.trim().toUpperCase(Locale.ROOT));
+		}
+		return sb.toString();
+	}
+
+	private void copyOwnProfileId(String ownId) {
+		if (this.client == null || ownId == null || ownId.isBlank()) {
+			return;
+		}
+		this.client.keyboard.setClipboard(ownId);
+		this.copiedProfileIdUntilMs = System.currentTimeMillis() + 2200L;
+		if (!this.profileSuspended) {
+			this.statusText = "§aCopied Profile ID to clipboard.";
+		}
+		if (this.copyProfileIdBtn != null) {
+			this.copyProfileIdBtn.setMessage(Text.literal("§a✔ Copied ID!"));
+		}
+	}
+
 	private boolean canManageOwnBuilds() {
 		return isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl();
 	}
@@ -141,6 +193,8 @@ public class CreatorProfileScreen extends Screen {
 
 	private void rebuildWidgets() {
 		this.clearChildren();
+		this.copyProfileIdBtn = null;
+		this.appealBtn = null;
 		this.socialButtons.clear();
 		this.pinCardButtons.clear();
 		this.buildCardButtons.clear();
@@ -154,14 +208,47 @@ public class CreatorProfileScreen extends Screen {
 				.dimensions(winX + 10, winY + 5, 58, 17).build());
 
 		boolean isSelf = isOwnProfile();
+		boolean suspended = isSuspendedOwnProfile();
 		if (isSelf) {
-			this.editProfileBtn = ButtonWidget.builder(Text.literal("§b✏ Edit Profile"), b -> {
-				if (this.client != null && this.profile != null) {
-					this.client.setScreen(new CreatorProfileEditScreen(this, this.profile));
+			String ownId = resolveOwnProfileId();
+			boolean showingCopied = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
+			if (!suspended) {
+				if (!ownId.isBlank()) {
+					this.copyProfileIdBtn = ButtonWidget.builder(
+									Text.literal(showingCopied ? "§a✔ Copied ID!" : "§e📋 Copy Profile ID"),
+									b -> copyOwnProfileId(ownId))
+							.dimensions(winX + WINDOW_WIDTH - 208, winY + 5, 108, 17)
+							.tooltip(Tooltip.of(Text.literal("§7Copy your Profile ID for appeals:\n§f" + ownId)))
+							.build();
+					this.addDrawableChild(this.copyProfileIdBtn);
 				}
-			}).dimensions(winX + WINDOW_WIDTH - 96, winY + 5, 86, 17).build();
-			this.editProfileBtn.active = this.profile != null;
-			this.addDrawableChild(this.editProfileBtn);
+				this.editProfileBtn = ButtonWidget.builder(Text.literal("§b✏ Edit Profile"), b -> {
+					if (this.client != null && this.profile != null) {
+						this.client.setScreen(new CreatorProfileEditScreen(this, this.profile));
+					}
+				}).dimensions(winX + WINDOW_WIDTH - 96, winY + 5, 86, 17).build();
+				this.editProfileBtn.active = this.profile != null;
+				this.addDrawableChild(this.editProfileBtn);
+			} else {
+				if (!ownId.isBlank()) {
+					this.copyProfileIdBtn = ButtonWidget.builder(
+									Text.literal(showingCopied ? "§a✔ Copied ID!" : "§e📋 Copy Profile ID"),
+									b -> copyOwnProfileId(ownId))
+							.dimensions(winX + WINDOW_WIDTH / 2 - 132, winY + 152, 128, 20)
+							.tooltip(Tooltip.of(Text.literal("§7Copy your Profile ID:\n§f" + ownId)))
+							.build();
+					this.addDrawableChild(this.copyProfileIdBtn);
+				}
+				int appealX = ownId.isBlank() ? (winX + WINDOW_WIDTH / 2 - 64) : (winX + WINDOW_WIDTH / 2 + 4);
+				this.appealBtn = ButtonWidget.builder(Text.literal("§b🔗 Submit Appeal"), b -> {
+					if (this.client != null) {
+						ConfirmLinkScreen.open(this, buildAppealUrl(ownId, "ACCOUNT_BAN"), true);
+					}
+				}).dimensions(appealX, winY + 152, 128, 20)
+						.tooltip(Tooltip.of(Text.literal("Open the Moderation Appeal form (Profile ID pre-filled)")))
+						.build();
+				this.addDrawableChild(this.appealBtn);
+			}
 		} else {
 			this.reportProfileBtn = ButtonWidget.builder(Text.literal("§c⚑ Report"), b -> {
 				if (this.client != null && this.profile != null) {
@@ -243,23 +330,25 @@ public class CreatorProfileScreen extends Screen {
 			}
 		}
 
-		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
-			if (this.buildPage > 0) {
-				this.buildPage--;
-				rebuildWidgets();
-			}
-		}).dimensions(winX + 12, winY + WINDOW_HEIGHT - 22, 22, 16).build();
-		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
-			int totalPages = Math.max(1, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
-			if (this.buildPage + 1 < totalPages) {
-				this.buildPage++;
-				rebuildWidgets();
-			}
-		}).dimensions(winX + 104, winY + WINDOW_HEIGHT - 22, 22, 16).build();
-		this.prevPageBtn.active = this.buildPage > 0;
-		this.nextPageBtn.active = (this.buildPage + 1) * LIST_PAGE_SIZE < all.size();
-		this.addDrawableChild(this.prevPageBtn);
-		this.addDrawableChild(this.nextPageBtn);
+		if (!suspended) {
+			this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
+				if (this.buildPage > 0) {
+					this.buildPage--;
+					rebuildWidgets();
+				}
+			}).dimensions(winX + 12, winY + WINDOW_HEIGHT - 22, 22, 16).build();
+			this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
+				int totalPages = Math.max(1, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE);
+				if (this.buildPage + 1 < totalPages) {
+					this.buildPage++;
+					rebuildWidgets();
+				}
+			}).dimensions(winX + 104, winY + WINDOW_HEIGHT - 22, 22, 16).build();
+			this.prevPageBtn.active = this.buildPage > 0;
+			this.nextPageBtn.active = (this.buildPage + 1) * LIST_PAGE_SIZE < all.size();
+			this.addDrawableChild(this.prevPageBtn);
+			this.addDrawableChild(this.nextPageBtn);
+		}
 	}
 
 	private void toggleFollow() {
@@ -294,8 +383,11 @@ public class CreatorProfileScreen extends Screen {
 			this.client.execute(() -> {
 				if (err != null) {
 					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					String errMsg = root.getMessage() != null ? root.getMessage() : "Unable to load profile.";
+					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
+					this.statusText = "§c" + errMsg;
 				} else {
+					this.profileSuspended = false;
 					refreshProfileData();
 				}
 			});
@@ -351,7 +443,42 @@ public class CreatorProfileScreen extends Screen {
 		context.drawBorder(winX, winY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFFE2B007);
 		context.fill(winX + 1, winY + 1, winX + WINDOW_WIDTH - 1, winY + 25, 0xDD1B2A3A);
 
+		if (this.copyProfileIdBtn != null && System.currentTimeMillis() > this.copiedProfileIdUntilMs) {
+			if (!"§e📋 Copy Profile ID".equals(this.copyProfileIdBtn.getMessage().getString())) {
+				this.copyProfileIdBtn.setMessage(Text.literal("§e📋 Copy Profile ID"));
+			}
+			if ("§aCopied Profile ID to clipboard.".equals(this.statusText)) {
+				this.statusText = "";
+			}
+		}
+
 		if (this.profile == null) {
+			if (isSuspendedOwnProfile()) {
+				String ownId = resolveOwnProfileId();
+				int cardX = winX + 28;
+				int cardY = winY + 46;
+				int cardW = WINDOW_WIDTH - 56;
+				int cardH = 144;
+				context.fill(cardX, cardY, cardX + cardW, cardY + cardH, 0x881A0E14);
+				context.drawBorder(cardX, cardY, cardW, cardH, 0xFFAA3344);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚠ Account Suspended"),
+						winX + WINDOW_WIDTH / 2, cardY + 12, 0xFF6677);
+				String suspendedBody = "§7Your Sovereign Blueprint Marketplace profile is currently suspended. "
+						+ "Copy your Profile ID below or open the Moderation Appeal form (also available in your 🔔 inbox).";
+				drawWrappedCenteredText(context, this.textRenderer, suspendedBody,
+						cardX + 10, cardY + 26, cardW - 20, 44, 0xDDDDDD);
+				if (!ownId.isBlank()) {
+					context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8Profile ID: §f" + ownId),
+							winX + WINDOW_WIDTH / 2, cardY + 78, 0xEEEEEE);
+				}
+				if (System.currentTimeMillis() <= this.copiedProfileIdUntilMs) {
+					context.drawCenteredTextWithShadow(this.textRenderer,
+							Text.literal("§a✔ Copied Profile ID to clipboard!"),
+							winX + WINDOW_WIDTH / 2, cardY + 131, 0x55FF55);
+				}
+				super.render(context, mouseX, mouseY, delta);
+				return;
+			}
 			String msg = this.loading ? "§7⏳ Loading Creator Profile..."
 					: (this.statusText.isEmpty() ? "§8Profile unavailable" : this.statusText);
 			drawWrappedCenteredText(context, this.textRenderer, msg, winX + 12, winY + 30, WINDOW_WIDTH - 24, WINDOW_HEIGHT - 42,
