@@ -152,7 +152,7 @@ sequenceDiagram
     Note over Mod: "Cached strictly in RAM; banned: true tracked for upfront write-modal notices & suspended profile fallback (write retries re-verify live so unbans recover without restart); banned JWT remains read-only for notifications/status; 401 retries once; API paths resolved via resolveApiUrl (foreign origins rejected)"
 ```
 
-- **Offline / Cracked Accounts**: Missing `accessToken`, `"0"`, or `AccountType.LEGACY` throws `OfflineAccountException` gracefully on the client without crashing, preserving offline local `.blueprint.json` browsing/importing.
+- **Offline / Cracked Accounts**: Missing `accessToken`, `"0"`, or `AccountType.LEGACY` is detected upfront via `MarketplaceAuthManager.getOnlineSessionIssue()` across the Publish, Report, Edit Profile, and Own Profile screens and throws `OfflineAccountException` gracefully during `ensureSessionToken` without crashing, preserving offline local `.blueprint.json` browsing/importing.
 - **Stateless Challenge Nonces**: `/api/v1/auth/challenge` requires zero DB writes; challenges are validated cryptographically via `CHALLENGE_HMAC_SECRET` with `90s` expiration and constant-time comparison (`crypto.timingSafeEqual`).
 
 ### B. Admin Authentication & Stealth Portal Switching

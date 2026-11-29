@@ -68,20 +68,30 @@ public class MarketplaceReportModalScreen extends Screen {
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 30, 74, 20)
 			.build());
 
-		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: connect Live Vercel URL to submit reports.";
+		} else if (sessionIssue != null) {
+			this.statusText = "§c⚠ " + sessionIssue;
+		} else if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
 			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
 		}
 	}
 
 	private void submitReport() {
 		if (this.submitting) return;
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: connect Live Vercel URL to submit reports.";
+			return;
+		}
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (sessionIssue != null) {
+			this.statusText = "§c" + sessionIssue;
+			return;
+		}
 		String reason = this.reasonField != null ? this.reasonField.getText().trim() : "";
 		if (reason.isBlank()) {
 			this.statusText = "§cPlease choose or type a reason.";
-			return;
-		}
-		if (MarketplaceConfig.isPlaceholderUrl()) {
-			this.statusText = "§eOffline mode: connect Live Vercel URL to submit reports.";
 			return;
 		}
 		this.submitting = true;

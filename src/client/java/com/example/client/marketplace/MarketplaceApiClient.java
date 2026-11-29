@@ -94,6 +94,24 @@ public final class MarketplaceApiClient {
 		String statusMessage
 	) {}
 
+	public record NotificationFetchResult(
+		MarketplaceModels.NotificationFeed feed,
+		String statusMessage
+	) {}
+
+	public static final class ApiStatusException extends IOException {
+		private final int statusCode;
+
+		public ApiStatusException(int statusCode, String message) {
+			super(message);
+			this.statusCode = statusCode;
+		}
+
+		public int getStatusCode() {
+			return this.statusCode;
+		}
+	}
+
 	public CompletableFuture<Void> syncCategoriesOnceIfNeeded() {
 		if (this.cache.isCategoriesFetchedThisSession() || MarketplaceConfig.isPlaceholderUrl()) {
 			this.cache.markCategoriesFetched();
@@ -183,7 +201,7 @@ public final class MarketplaceApiClient {
 				return new FeedFetchResult(
 					MarketplaceModels.PagedBlueprints.empty(page, limit),
 					true,
-					"Offline Mode (" + compactError(e) + ")"
+					formatFetchErrorMessage(e)
 				);
 			}
 		}, this.executor);
@@ -212,7 +230,7 @@ public final class MarketplaceApiClient {
 				this.cache.putCachedPayload(summary.id(), payloadObj, decoded);
 				return decoded;
 			} catch (Exception e) {
-				throw new RuntimeException(e.getMessage(), e);
+				throw new RuntimeException(formatFetchErrorMessage(e), e);
 			}
 		}, this.executor);
 	}
@@ -273,7 +291,7 @@ public final class MarketplaceApiClient {
 				return new CreatorsFetchResult(
 					MarketplaceModels.PagedCreators.empty(page, limit),
 					true,
-					"Offline Mode (" + compactError(e) + ")"
+					formatFetchErrorMessage(e)
 				);
 			}
 		}, this.executor);
@@ -523,14 +541,16 @@ public final class MarketplaceApiClient {
 					return res.body();
 				}
 				if (res.statusCode() == 502 || res.statusCode() == 503 || res.statusCode() == 504) {
-					lastErr = new IOException("Server waking up (HTTP " + res.statusCode() + ")");
+					lastErr = new ApiStatusException(res.statusCode(), "Server waking up (HTTP " + res.statusCode() + ")");
 					if (attempt + 1 < maxAttempts) {
 						sleepWithJitter(attempt);
 						continue;
 					}
 					break;
 				}
-				throw new IOException(extractServerError(res));
+				throw new ApiStatusException(res.statusCode(), extractServerError(res));
+			} catch (ApiStatusException e) {
+				throw e;
 			} catch (IOException e) {
 				lastErr = e;
 				if (attempt + 1 < maxAttempts) {
@@ -563,7 +583,7 @@ public final class MarketplaceApiClient {
 		if (res.statusCode() >= 200 && res.statusCode() < 300) {
 			return res.body();
 		}
-		throw new IOException(extractServerError(res));
+		throw new ApiStatusException(res.statusCode(), extractServerError(res));
 	}
 
 	/**
@@ -629,7 +649,7 @@ public final class MarketplaceApiClient {
 			if (res.statusCode() >= 200 && res.statusCode() < 300) {
 				return res.body();
 			}
-			throw new IOException(extractServerError(res));
+			throw new ApiStatusException(res.statusCode(), extractServerError(res));
 		}
 		throw new IOException("Authorization failed");
 	}
@@ -807,43 +827,57 @@ public final class MarketplaceApiClient {
 	 * - Authenticated: fetches the merged 50-item inbox (personal + active global broadcasts) with server read state.
 	 */
 	public CompletableFuture<MarketplaceModels.NotificationFeed> fetchNotifications(boolean forceRefresh) {
+		return fetchNotificationsWithStatus(forceRefresh).thenApply(NotificationFetchResult::feed);
+	}
+
+	/**
+	 * Fetches notifications along with any user-facing error/status notice so the UI never silently
+	 * displays an empty inbox when a request fails.
+	 */
+	public CompletableFuture<NotificationFetchResult> fetchNotificationsWithStatus(boolean forceRefresh) {
 		// A player who already verified earlier this launch keeps their personal inbox after the 30-minute JWT
 		// expires (sendAuthorized silently renews it). Players who never authenticated only get public broadcasts.
 		boolean authed = this.auth.hasActiveSession() || this.auth.hasAuthenticatedThisSession();
 		if (!forceRefresh) {
 			MarketplaceModels.NotificationFeed cached = this.cache.getCachedNotificationsIfFresh(authed);
 			if (cached != null) {
-				return CompletableFuture.completedFuture(cached);
+				return CompletableFuture.completedFuture(new NotificationFetchResult(cached, ""));
 			}
 		}
 		if (MarketplaceConfig.isPlaceholderUrl()) {
-			return CompletableFuture.completedFuture(MarketplaceModels.NotificationFeed.empty(authed));
+			return CompletableFuture.completedFuture(new NotificationFetchResult(
+				MarketplaceModels.NotificationFeed.empty(authed),
+				"Offline / Placeholder API mode"
+			));
 		}
 		return CompletableFuture.supplyAsync(() -> {
+			String personalErr = "";
 			if (authed) {
 				try {
 					String raw = sendAuthorized("GET", "/api/v1/notifications?filter=all", null);
 					JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 					MarketplaceModels.NotificationFeed feed = parseNotificationFeed(root, true);
 					this.cache.putNotifications(feed);
-					return feed;
+					return new NotificationFetchResult(feed, "");
 				} catch (Exception e) {
+					personalErr = formatFetchErrorMessage(e);
 					// Keep showing the last known personal inbox instead of silently downgrading to public-only.
 					MarketplaceModels.NotificationFeed snapshot = this.cache.getCachedNotificationsSnapshot();
 					if (snapshot != null && snapshot.authenticated()) {
-						return snapshot;
+						return new NotificationFetchResult(snapshot, forceRefresh ? personalErr : "");
 					}
-					// Fall through to public broadcasts below.
+					// Fall through to public broadcasts below while preserving personalErr.
 				}
 			}
 			try {
-				return fetchPublicBroadcastsSync();
+				return new NotificationFetchResult(fetchPublicBroadcastsSync(), personalErr);
 			} catch (Exception e) {
 				MarketplaceModels.NotificationFeed fallback = this.cache.getCachedNotificationsSnapshot();
+				String errMsg = !personalErr.isEmpty() ? personalErr : formatFetchErrorMessage(e);
 				if (fallback != null) {
-					return fallback;
+					return new NotificationFetchResult(fallback, errMsg);
 				}
-				return MarketplaceModels.NotificationFeed.empty(false);
+				return new NotificationFetchResult(MarketplaceModels.NotificationFeed.empty(false), errMsg);
 			}
 		}, this.executor);
 	}
@@ -1026,6 +1060,34 @@ public final class MarketplaceApiClient {
 
 	private static String enc(String val) {
 		return URLEncoder.encode(val != null ? val : "", StandardCharsets.UTF_8);
+	}
+
+	public static String formatFetchErrorMessage(Throwable t) {
+		if (t == null) return "Request failed";
+		Throwable cur = t;
+		while (cur.getCause() != null
+			&& !(cur instanceof ApiStatusException)
+			&& !(cur instanceof MarketplaceAuthManager.OfflineAccountException)
+			&& cur.getCause() != cur) {
+			cur = cur.getCause();
+		}
+		if (cur instanceof MarketplaceAuthManager.OfflineAccountException) {
+			return compactError(cur);
+		}
+		if (cur instanceof ApiStatusException apiEx) {
+			int code = apiEx.getStatusCode();
+			if (code == 429) {
+				return "Rate limited by SBM server — please wait a moment.";
+			}
+			if (code == 502 || code == 503 || code == 504) {
+				return "SBM server waking up or unavailable (" + compactError(apiEx) + ")";
+			}
+			if (code == 404) {
+				return compactError(apiEx);
+			}
+			return "Server error (" + compactError(apiEx) + ")";
+		}
+		return "Offline / Network unreachable (" + compactError(cur) + ")";
 	}
 
 	private static String compactError(Throwable t) {

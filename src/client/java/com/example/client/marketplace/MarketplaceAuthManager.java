@@ -34,6 +34,9 @@ public final class MarketplaceAuthManager {
 	public static final String SUSPENDED_WRITE_NOTICE =
 		"§c⚠ Your SBM account is suspended. Check 🔔 Notifications or 👤 Profile to appeal.";
 
+	public static final String OFFLINE_SESSION_REQUIRED_NOTICE =
+		"Sign in with an online Minecraft/Microsoft account to use cloud SBM features.";
+
 	public static final class OfflineAccountException extends Exception {
 		public OfflineAccountException(String message) {
 			super(message);
@@ -105,6 +108,47 @@ public final class MarketplaceAuthManager {
 		}
 	}
 
+	/**
+	 * Checks whether the current Minecraft launcher session looks ready for online Mojang verification
+	 * without making any network calls. Returns {@code null} when ready, or a concise user-facing reason
+	 * when the client is running offline/unauthenticated.
+	 */
+	public String getOnlineSessionIssue() {
+		if (this.verifiedUuid != null && hasActiveSession()) {
+			return null;
+		}
+		try {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client == null || client.getSession() == null || client.getSessionService() == null) {
+				return OFFLINE_SESSION_REQUIRED_NOTICE;
+			}
+			return validateSessionForOnlineAuth(client.getSession());
+		} catch (Throwable ignored) {
+			return OFFLINE_SESSION_REQUIRED_NOTICE;
+		}
+	}
+
+	/**
+	 * Validates a Minecraft {@link Session} for online Mojang {@code joinServer} proof.
+	 * Returns {@code null} if valid, or a clear user-facing error message otherwise.
+	 */
+	public static String validateSessionForOnlineAuth(Session session) {
+		if (session == null) {
+			return OFFLINE_SESSION_REQUIRED_NOTICE;
+		}
+		UUID uuid = session.getUuidOrNull();
+		String username = session.getUsername();
+		String accessToken = session.getAccessToken();
+		if (uuid == null
+			|| username == null || username.isBlank()
+			|| accessToken == null || accessToken.isBlank()
+			|| "0".equals(accessToken)
+			|| session.getAccountType() == Session.AccountType.LEGACY) {
+			return OFFLINE_SESSION_REQUIRED_NOTICE;
+		}
+		return null;
+	}
+
 	public UUID getCurrentSessionUuidOrNull() {
 		if (this.verifiedUuid != null) {
 			return this.verifiedUuid;
@@ -143,19 +187,16 @@ public final class MarketplaceAuthManager {
 
 		MinecraftClient client = MinecraftClient.getInstance();
 		if (client == null || client.getSession() == null || client.getSessionService() == null) {
-			throw new OfflineAccountException("Minecraft client session unavailable.");
+			throw new OfflineAccountException(OFFLINE_SESSION_REQUIRED_NOTICE);
 		}
 		Session session = client.getSession();
+		String sessionIssue = validateSessionForOnlineAuth(session);
+		if (sessionIssue != null) {
+			throw new OfflineAccountException(sessionIssue);
+		}
 		UUID uuid = session.getUuidOrNull();
 		String username = session.getUsername();
 		String accessToken = session.getAccessToken();
-		if (uuid == null
-			|| username == null || username.isBlank()
-			|| accessToken == null || accessToken.isBlank()
-			|| "0".equals(accessToken)
-			|| session.getAccountType() == Session.AccountType.LEGACY) {
-			throw new OfflineAccountException("An online Minecraft account session is required to publish, follow, or edit profiles in SBM.");
-		}
 
 		// 1. Request short-lived stateless challenge nonce from Vercel API
 		String challengeUrl = baseUrl + "/api/v1/auth/challenge?username=" + URLEncoder.encode(username, StandardCharsets.UTF_8);

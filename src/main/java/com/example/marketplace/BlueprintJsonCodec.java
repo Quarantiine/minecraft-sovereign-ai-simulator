@@ -57,6 +57,14 @@ public final class BlueprintJsonCodec {
 		public boolean hasModdedBlocks() {
 			return this.moddedBlockIds != null && !this.moddedBlockIds.isEmpty();
 		}
+
+		public boolean hasRestrictedBlocks() {
+			return this.strippedIllegalCount > 0;
+		}
+
+		public boolean hasStrippableBlocks() {
+			return hasModdedBlocks() || hasRestrictedBlocks();
+		}
 	}
 
 	/**
@@ -409,6 +417,22 @@ public final class BlueprintJsonCodec {
 	 * block count ({@code 15..25000}), survival-safe blocks, and detects non-vanilla modded blocks.
 	 */
 	public static PublishValidationResult validateForPublish(StructureBlueprint blueprint) {
+		return validateForPublish(
+			blueprint,
+			BlockState::isAir,
+			state -> BlueprintBlock.isSurvivalPlaceableBlock(state.getBlock()),
+			state -> Registries.BLOCK.getId(state.getBlock()),
+			state -> formatBlockLabel(null, state.getBlock())
+		);
+	}
+
+	public static PublishValidationResult validateForPublish(
+		StructureBlueprint blueprint,
+		Predicate<BlockState> isAirPredicate,
+		Predicate<BlockState> survivalPlaceablePredicate,
+		Function<BlockState, Identifier> idResolver,
+		Function<BlockState, String> fallbackLabelResolver
+	) {
 		if (blueprint == null || blueprint.getBlocks().isEmpty()) {
 			return new PublishValidationResult(false, "Blueprint contains zero blocks.", List.of(), 0);
 		}
@@ -425,16 +449,18 @@ public final class BlueprintJsonCodec {
 		}
 
 		Set<String> moddedIds = new LinkedHashSet<>();
+		Set<String> restrictedNames = new LinkedHashSet<>();
 		int illegalCount = 0;
 		int validCount = 0;
 		for (BlueprintBlock b : blueprint.getBlocks()) {
-			if (b == null || b.state() == null || b.state().isAir()) continue;
-			Block block = b.state().getBlock();
-			if (!BlueprintBlock.isSurvivalPlaceableBlock(block)) {
+			if (b == null || b.state() == null || isAirPredicate.test(b.state())) continue;
+			BlockState state = b.state();
+			Identifier id = idResolver.apply(state);
+			if (!survivalPlaceablePredicate.test(state) || isCloudForbiddenVanillaBlock(id)) {
 				illegalCount++;
+				restrictedNames.add(id != null ? formatBlockLabel(id, null) : fallbackLabelResolver.apply(state));
 				continue;
 			}
-			Identifier id = Registries.BLOCK.getId(block);
 			if (id == null || !"minecraft".equals(id.getNamespace())) {
 				if (id != null) moddedIds.add(id.toString());
 			} else {
@@ -442,10 +468,23 @@ public final class BlueprintJsonCodec {
 			}
 		}
 
-		if (blueprint.getBlockCount() < MarketplaceConfig.MIN_PUBLISH_BLOCKS || validCount < MarketplaceConfig.MIN_PUBLISH_BLOCKS && moddedIds.isEmpty()) {
+		if (blueprint.getBlockCount() < MarketplaceConfig.MIN_PUBLISH_BLOCKS) {
 			return new PublishValidationResult(
 				false,
 				"Minimum " + MarketplaceConfig.MIN_PUBLISH_BLOCKS + " blocks required to publish.",
+				List.copyOf(moddedIds),
+				illegalCount
+			);
+		}
+		if (validCount < MarketplaceConfig.MIN_PUBLISH_BLOCKS && moddedIds.isEmpty()) {
+			String msg = illegalCount > 0
+				? "Only " + validCount + " valid block(s) remain after excluding " + illegalCount
+					+ " non-survival/restricted block(s) (" + formatSampleList(restrictedNames) + ") — min "
+					+ MarketplaceConfig.MIN_PUBLISH_BLOCKS + " required."
+				: "Minimum " + MarketplaceConfig.MIN_PUBLISH_BLOCKS + " blocks required to publish.";
+			return new PublishValidationResult(
+				false,
+				msg,
 				List.copyOf(moddedIds),
 				illegalCount
 			);
@@ -458,10 +497,19 @@ public final class BlueprintJsonCodec {
 				illegalCount
 			);
 		}
+		if (!moddedIds.isEmpty() && illegalCount > 0) {
+			return new PublishValidationResult(
+				false,
+				"Contains " + moddedIds.size() + " modded type(s) & " + illegalCount + " restricted block(s) ("
+					+ formatSampleList(restrictedNames) + "). Strip them to publish!",
+				List.copyOf(moddedIds),
+				illegalCount
+			);
+		}
 		if (!moddedIds.isEmpty()) {
 			return new PublishValidationResult(
 				false,
-				"Contains " + moddedIds.size() + " modded block type(s). Strip them to publish vanilla-safe!",
+				"Contains " + moddedIds.size() + " modded block type(s) (" + formatSampleList(moddedIds) + "). Strip them to publish vanilla-safe!",
 				List.copyOf(moddedIds),
 				illegalCount
 			);
@@ -469,7 +517,7 @@ public final class BlueprintJsonCodec {
 		if (illegalCount > 0) {
 			return new PublishValidationResult(
 				false,
-				"Contains " + illegalCount + " restricted/creative-only block(s).",
+				"Contains " + illegalCount + " non-survival/restricted block(s) (" + formatSampleList(restrictedNames) + "). Strip them to publish!",
 				List.of(),
 				illegalCount
 			);
@@ -481,14 +529,28 @@ public final class BlueprintJsonCodec {
 	 * Creates a vanilla-safe copy stripping any modded or non-survival blocks before cloud publishing.
 	 */
 	public static StructureBlueprint stripNonVanillaBlocks(StructureBlueprint blueprint) {
+		return stripNonVanillaBlocks(
+			blueprint,
+			BlockState::isAir,
+			state -> BlueprintBlock.isSurvivalPlaceableBlock(state.getBlock()),
+			state -> Registries.BLOCK.getId(state.getBlock())
+		);
+	}
+
+	public static StructureBlueprint stripNonVanillaBlocks(
+		StructureBlueprint blueprint,
+		Predicate<BlockState> isAirPredicate,
+		Predicate<BlockState> survivalPlaceablePredicate,
+		Function<BlockState, Identifier> idResolver
+	) {
 		if (blueprint == null) return null;
 		List<BlueprintBlock> clean = new ArrayList<>();
 		for (BlueprintBlock b : blueprint.getBlocks()) {
-			if (b == null || b.state() == null || b.state().isAir()) continue;
-			Block block = b.state().getBlock();
-			if (!BlueprintBlock.isSurvivalPlaceableBlock(block)) continue;
-			Identifier id = Registries.BLOCK.getId(block);
-			if (id != null && "minecraft".equals(id.getNamespace())) {
+			if (b == null || b.state() == null || isAirPredicate.test(b.state())) continue;
+			BlockState state = b.state();
+			if (!survivalPlaceablePredicate.test(state)) continue;
+			Identifier id = idResolver.apply(state);
+			if (id != null && "minecraft".equals(id.getNamespace()) && !isCloudForbiddenVanillaBlock(id)) {
 				clean.add(b);
 			}
 		}
@@ -539,6 +601,31 @@ public final class BlueprintJsonCodec {
 			suffix++;
 		}
 		return base + "_" + suffix;
+	}
+
+	private static boolean isCloudForbiddenVanillaBlock(Identifier id) {
+		return id != null && "minecraft".equals(id.getNamespace()) && "budding_amethyst".equals(id.getPath());
+	}
+
+	private static String formatBlockLabel(Identifier id, Block block) {
+		if (id != null) {
+			return "minecraft".equals(id.getNamespace()) ? id.getPath() : id.toString();
+		}
+		return block != null ? block.getName().getString() : "unknown";
+	}
+
+	private static String formatSampleList(Collection<String> names) {
+		if (names == null || names.isEmpty()) return "";
+		List<String> list = new ArrayList<>();
+		int shown = 0;
+		for (String name : names) {
+			if (shown >= 3) break;
+			list.add(name);
+			shown++;
+		}
+		return names.size() > 3
+			? String.join(", ", list) + ", +" + (names.size() - 3) + " more"
+			: String.join(", ", list);
 	}
 
 	private static String getString(JsonObject obj, String key, String fallback) {

@@ -514,7 +514,8 @@ public class MarketplaceScreen extends Screen {
 				if (err != null || bp == null) {
 					this.loadedPreviewBlueprint = null;
 					this.cachedBomEntries = List.of();
-					this.previewWidget.setBlueprint(null, "§c3D preview unavailable offline");
+					String msg = err != null ? MarketplaceApiClient.formatFetchErrorMessage(err) : "3D preview unavailable";
+					this.previewWidget.setBlueprint(null, "§c" + msg);
 				} else {
 					this.loadedPreviewBlueprint = bp;
 					this.cachedBomEntries = BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE);
@@ -1005,10 +1006,11 @@ public class MarketplaceScreen extends Screen {
 		int bannerY = winY + 50;
 		int bannerW = 258;
 		int bannerH = 16;
-		context.fill(bannerX, bannerY, bannerX + bannerW, bannerY + bannerH, this.offlineBanner ? 0x443A2E0E : 0x33141E28);
-		context.drawBorder(bannerX, bannerY, bannerW, bannerH, this.offlineBanner ? 0xAA8A6D1B : 0xFF1E2D3E);
+		boolean showAlertBanner = this.offlineBanner || (!this.loadingFeed && !this.statusNotice.isEmpty());
+		context.fill(bannerX, bannerY, bannerX + bannerW, bannerY + bannerH, showAlertBanner ? 0x443A2E0E : 0x33141E28);
+		context.drawBorder(bannerX, bannerY, bannerW, bannerH, showAlertBanner ? 0xAA8A6D1B : 0xFF1E2D3E);
 
-		String headsUp = this.offlineBanner
+		String headsUp = showAlertBanner
 				? "§e⚠ " + this.statusNotice
 				: "§7ℹ Marketplace feeds refresh on game restart.";
 		int bannerMaxW = bannerW - 12;
@@ -1169,7 +1171,7 @@ public class MarketplaceScreen extends Screen {
 		if (this.currentCreators.isEmpty()) {
 			String msg = this.loadingFeed
 					? "§7⏳ Loading Top Creators..."
-					: (this.offlineBanner && !this.statusNotice.isEmpty()
+					: (!this.statusNotice.isEmpty()
 							? "§8" + this.statusNotice
 							: "§8[ No ranked creators available yet ]");
 			drawWrappedCenteredText(context, this.textRenderer, msg, boxX, boxY, boxW, boxH, 0x888888);
@@ -1233,13 +1235,18 @@ public class MarketplaceScreen extends Screen {
 	private void refreshNotifications(boolean forceRefresh) {
 		this.loadingNotifs = true;
 		this.notifStatusMsg = "";
-		MarketplaceApiClient.getInstance().fetchNotifications(forceRefresh).whenComplete((feed, err) -> {
+		MarketplaceApiClient.getInstance().fetchNotificationsWithStatus(forceRefresh).whenComplete((res, err) -> {
 			if (this.client == null) return;
 			this.client.execute(() -> {
 				this.loadingNotifs = false;
-				if (err == null && feed != null) {
-					this.notifFeed = feed;
-					clampNotifPage();
+				if (err != null || res == null) {
+					this.notifStatusMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+				} else {
+					if (res.feed() != null) {
+						this.notifFeed = res.feed();
+						clampNotifPage();
+					}
+					this.notifStatusMsg = res.statusMessage() != null ? res.statusMessage() : "";
 				}
 				updateNotificationBellButton();
 			});
@@ -1472,11 +1479,13 @@ public class MarketplaceScreen extends Screen {
 			clampNotifPage();
 			if (filtered.isEmpty()) {
 				String emptyMsg = this.loadingNotifs ? "§7⏳ Loading notifications..."
-						: (this.notifFilter == MarketplaceModels.NotificationFilter.ANNOUNCEMENTS
-								? "§8[ No active announcements ]"
-								: (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL
-										? "§8[ No personal notifications yet ]"
-										: "§8[ No notifications yet ]"));
+						: (!this.notifStatusMsg.isEmpty()
+								? (this.notifStatusMsg.startsWith("§") ? this.notifStatusMsg : "§c" + this.notifStatusMsg)
+								: (this.notifFilter == MarketplaceModels.NotificationFilter.ANNOUNCEMENTS
+										? "§8[ No active announcements ]"
+										: (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL
+												? "§8[ No personal notifications yet ]"
+												: "§8[ No notifications yet ]")));
 				drawWrappedCenteredText(context, this.textRenderer, emptyMsg, ddX + 8, listY, NOTIF_DD_WIDTH - 16, listH, 0x888888);
 			} else {
 				int start = this.notifPage * NOTIF_PAGE_SIZE;
@@ -1546,7 +1555,9 @@ public class MarketplaceScreen extends Screen {
 		context.drawBorder(ddX + 94, footY, 20, 14, canNext ? 0xFF3E5A78 : 0xFF1E2A38);
 		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canNext ? "§f▶" : "§8▶"), ddX + 104, footY + 3, 0xFFFFFF);
 
-		String rightFoot = authed ? "§8Click a notice to open" : "§8Global only (open Profile to sign in)";
+		String rightFoot = !this.notifStatusMsg.isEmpty()
+				? "§e⚠ " + this.notifStatusMsg
+				: (authed ? "§8Click a notice to open" : "§8Global only (open Profile to sign in)");
 		int maxFootW = NOTIF_DD_WIDTH - 122;
 		if (this.textRenderer.getWidth(rightFoot) > maxFootW) {
 			rightFoot = this.textRenderer.trimToWidth(rightFoot, Math.max(16, maxFootW - 6)) + "…";

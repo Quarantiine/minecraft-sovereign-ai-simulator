@@ -71,11 +71,20 @@ public class CreatorProfileScreen extends Screen {
 	@Override
 	protected void init() {
 		super.init();
+		if ("offline".equalsIgnoreCase(this.creatorUuid)) {
+			this.loading = false;
+			this.profile = null;
+			this.profileSuspended = false;
+			this.statusText = "§e" + MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE;
+			rebuildWidgets();
+			return;
+		}
 		refreshProfileData();
 		// Opening your own profile triggers a silent background Mojang session check so your
 		// verified creator record syncs immediately and personal notifications unlock for this session.
 		if (isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl()
-				&& !MarketplaceApiClient.getInstance().hasActiveSession()) {
+				&& !MarketplaceApiClient.getInstance().hasActiveSession()
+				&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null) {
 			MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
 				if (err == null && this.client != null) {
 					this.client.execute(() -> {
@@ -95,6 +104,13 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void refreshProfileData() {
+		if ("offline".equalsIgnoreCase(this.creatorUuid)) {
+			this.loading = false;
+			this.profile = null;
+			this.statusText = "§e" + MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE;
+			rebuildWidgets();
+			return;
+		}
 		this.loading = true;
 		MarketplaceApiClient.getInstance().fetchCreatorProfile(this.creatorUuid).whenComplete((loaded, err) -> {
 			if (this.client == null)
@@ -105,7 +121,12 @@ public class CreatorProfileScreen extends Screen {
 					Throwable root = err.getCause() != null ? err.getCause() : err;
 					String errMsg = root.getMessage() != null ? root.getMessage() : "Unable to load profile.";
 					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
-					this.statusText = "§c" + errMsg;
+					if (isOwnProfile() && !this.profileSuspended
+							&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() != null) {
+						this.statusText = "§e" + MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+					} else {
+						this.statusText = "§c" + errMsg;
+					}
 				} else {
 					this.profileSuspended = false;
 					MarketplaceModels.CreatorProfile resolved = loaded;

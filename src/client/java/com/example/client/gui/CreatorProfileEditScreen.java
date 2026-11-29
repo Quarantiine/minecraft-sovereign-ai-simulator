@@ -110,7 +110,12 @@ public class CreatorProfileEditScreen extends Screen {
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 26, 70, 18)
 			.build());
 
-		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: connect Live Vercel URL to save cloud profiles.";
+		} else if (sessionIssue != null) {
+			this.statusText = "§c⚠ " + sessionIssue;
+		} else if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
 			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
 		}
 	}
@@ -133,6 +138,15 @@ public class CreatorProfileEditScreen extends Screen {
 
 	private void saveChanges() {
 		if (this.saving) return;
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: connect Live Vercel URL to save cloud profiles.";
+			return;
+		}
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (sessionIssue != null) {
+			this.statusText = "§c" + sessionIssue;
+			return;
+		}
 		Map<MarketplaceSocialPlatform, String> handles = new EnumMap<>(MarketplaceSocialPlatform.class);
 		for (Map.Entry<MarketplaceSocialPlatform, TextFieldWidget> e : this.handleFields.entrySet()) {
 			String raw = e.getValue().getText();
@@ -142,11 +156,6 @@ public class CreatorProfileEditScreen extends Screen {
 				return;
 			}
 			handles.put(e.getKey(), MarketplaceSocialPlatform.normalizeHandleInput(raw));
-		}
-
-		if (MarketplaceConfig.isPlaceholderUrl()) {
-			this.statusText = "§eOffline mode: connect Live Vercel URL to save cloud profiles.";
-			return;
 		}
 
 		this.saving = true;

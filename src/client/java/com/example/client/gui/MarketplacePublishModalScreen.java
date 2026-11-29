@@ -124,13 +124,14 @@ public class MarketplacePublishModalScreen extends Screen {
 
 		if (!this.editMode) {
 			this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
-			this.stripModdedBtn = ButtonWidget.builder(Text.literal("§e🧹 Strip Modded Blocks"), b -> {
+			this.stripModdedBtn = ButtonWidget.builder(Text.literal(resolveStripButtonLabel(this.validationResult)), b -> {
 				this.blueprint = BlueprintJsonCodec.stripNonVanillaBlocks(this.blueprint);
 				this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
-				b.visible = this.validationResult.hasModdedBlocks();
+				b.visible = this.validationResult.hasStrippableBlocks();
+				b.setMessage(Text.literal(resolveStripButtonLabel(this.validationResult)));
 				this.statusText = this.validationResult.valid() ? "§a✔ Ready to publish vanilla-safe!" : "§c" + this.validationResult.errorMessage();
-			}).dimensions(winX + 12, winY + 174, 150, 16).build();
-			this.stripModdedBtn.visible = this.validationResult != null && this.validationResult.hasModdedBlocks();
+			}).dimensions(winX + 12, winY + 174, 178, 16).build();
+			this.stripModdedBtn.visible = this.validationResult != null && this.validationResult.hasStrippableBlocks();
 			this.addDrawableChild(this.stripModdedBtn);
 		}
 
@@ -156,9 +157,27 @@ public class MarketplacePublishModalScreen extends Screen {
 			.dimensions(winX + 12, winY + WINDOW_HEIGHT - 28, 70, 18)
 			.build());
 
-		if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
+		} else if (sessionIssue != null) {
+			this.statusText = "§c⚠ " + sessionIssue;
+		} else if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.statusText.isEmpty()) {
 			this.statusText = MarketplaceAuthManager.SUSPENDED_WRITE_NOTICE;
+		} else if (!this.editMode && this.validationResult != null && !this.validationResult.valid() && this.statusText.isEmpty()) {
+			this.statusText = "§e⚠ " + this.validationResult.errorMessage();
 		}
+	}
+
+	private static String resolveStripButtonLabel(BlueprintJsonCodec.PublishValidationResult res) {
+		if (res == null) return "§e🧹 Strip Blocks";
+		if (res.hasModdedBlocks() && res.hasRestrictedBlocks()) {
+			return "§e🧹 Strip Modded & Restricted";
+		}
+		if (res.hasRestrictedBlocks()) {
+			return "§e🧹 Strip Restricted Blocks";
+		}
+		return "§e🧹 Strip Modded Blocks";
 	}
 
 	private void addExtraTag(String slug) {
@@ -206,6 +225,15 @@ public class MarketplacePublishModalScreen extends Screen {
 
 	private void submit() {
 		if (this.submitting) return;
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
+			return;
+		}
+		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+		if (sessionIssue != null) {
+			this.statusText = "§c" + sessionIssue;
+			return;
+		}
 		String title = this.titleField != null ? this.titleField.getText().trim() : "";
 		String desc = this.descField != null ? this.descField.getText().trim() : "";
 		String cat = this.primaryCategoryDropdown.getSelectedSlug();
@@ -228,10 +256,6 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.statusText = "§ePlease confirm the safe content checkbox.";
 				return;
 			}
-		}
-		if (MarketplaceConfig.isPlaceholderUrl()) {
-			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
-			return;
 		}
 
 		this.submitting = true;

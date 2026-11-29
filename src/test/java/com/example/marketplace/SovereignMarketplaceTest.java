@@ -782,4 +782,97 @@ public class SovereignMarketplaceTest {
 		assertFalse(authSrc.contains("verifyRes.statusCode() == 403"),
 				"Dead 403 check on /api/v1/auth/verify must be removed since backend returns 200 with banned: true");
 	}
+
+	@Test
+	@DisplayName("14. Session readiness, restricted-block error clarity, and HTTP vs offline error formatting")
+	void testSessionReadinessBlockValidationAndErrorFormatting() throws Exception {
+		var auth = com.example.client.marketplace.MarketplaceAuthManager.getInstance();
+
+		// Offline/LEGACY/missing-token sessions produce a clear sign-in error before any block validation runs
+		assertNotNull(com.example.client.marketplace.MarketplaceAuthManager.validateSessionForOnlineAuth(null));
+		net.minecraft.client.session.Session legacySession = new net.minecraft.client.session.Session(
+				"Player1",
+				java.util.UUID.randomUUID(),
+				"0",
+				java.util.Optional.empty(),
+				java.util.Optional.empty(),
+				net.minecraft.client.session.Session.AccountType.LEGACY);
+		assertEquals(com.example.client.marketplace.MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE,
+				com.example.client.marketplace.MarketplaceAuthManager.validateSessionForOnlineAuth(legacySession));
+
+		net.minecraft.client.session.Session msaSession = new net.minecraft.client.session.Session(
+				"BuilderAlex",
+				java.util.UUID.randomUUID(),
+				"valid-msa-access-token",
+				java.util.Optional.empty(),
+				java.util.Optional.empty(),
+				net.minecraft.client.session.Session.AccountType.MSA);
+		assertNull(com.example.client.marketplace.MarketplaceAuthManager.validateSessionForOnlineAuth(msaSession));
+
+		// Error formatting distinguishes rate limits, server errors, auth failures, and real network offline errors
+		assertTrue(MarketplaceApiClient.formatFetchErrorMessage(
+				new MarketplaceApiClient.ApiStatusException(429, "Too many requests")).contains("Rate limited"));
+		assertFalse(MarketplaceApiClient.formatFetchErrorMessage(
+				new MarketplaceApiClient.ApiStatusException(500, "Database error")).contains("Offline Mode"));
+		assertEquals("Blueprint not found", MarketplaceApiClient.formatFetchErrorMessage(
+				new MarketplaceApiClient.ApiStatusException(404, "Blueprint not found")));
+		assertTrue(MarketplaceApiClient.formatFetchErrorMessage(
+				new java.net.ConnectException("Connection refused")).contains("Offline / Network unreachable"));
+		assertEquals("Custom auth message", MarketplaceApiClient.formatFetchErrorMessage(
+				new com.example.client.marketplace.MarketplaceAuthManager.OfflineAccountException("Custom auth message")));
+
+		// Restricted vanilla blocks show exact sample names and expose hasStrippableBlocks() without modded blocks
+		BlockState stoneToken = allocateDummyBlockState();
+		BlockState barrierToken = allocateDummyBlockState();
+		BlockState buddingToken = allocateDummyBlockState();
+		StructureBlueprint.Builder mixedBuilder = StructureBlueprint.builder("test_mixed", "Mixed");
+		for (int i = 0; i < 16; i++) {
+			mixedBuilder.addBlock(new BlockPos(i % 4, 0, i / 4), stoneToken);
+		}
+		mixedBuilder.addBlock(new BlockPos(0, 1, 0), barrierToken);
+		mixedBuilder.addBlock(new BlockPos(1, 1, 0), buddingToken);
+		StructureBlueprint mixed = mixedBuilder.build();
+
+		java.util.function.Predicate<BlockState> isAirFn = s -> false;
+		java.util.function.Predicate<BlockState> survivalFn = s -> s != barrierToken;
+		Function<BlockState, net.minecraft.util.Identifier> idFn = s -> {
+			if (s == barrierToken) return net.minecraft.util.Identifier.of("minecraft", "barrier");
+			if (s == buddingToken) return net.minecraft.util.Identifier.of("minecraft", "budding_amethyst");
+			return net.minecraft.util.Identifier.of("minecraft", "stone");
+		};
+		Function<BlockState, String> labelFn = s -> idFn.apply(s).getPath();
+
+		BlueprintJsonCodec.PublishValidationResult res = BlueprintJsonCodec.validateForPublish(
+				mixed, isAirFn, survivalFn, idFn, labelFn);
+		assertFalse(res.valid());
+		assertFalse(res.hasModdedBlocks());
+		assertTrue(res.hasRestrictedBlocks());
+		assertTrue(res.hasStrippableBlocks(), "Strip button must be available for restricted blocks even with 0 modded blocks");
+		assertEquals(2, res.strippedIllegalCount());
+		assertTrue(res.errorMessage().contains("barrier"), "Error must name offending block IDs: " + res.errorMessage());
+		assertTrue(res.errorMessage().contains("budding_amethyst"), "Error must flag budding_amethyst: " + res.errorMessage());
+
+		StructureBlueprint stripped = BlueprintJsonCodec.stripNonVanillaBlocks(mixed, isAirFn, survivalFn, idFn);
+		assertTrue(BlueprintJsonCodec.validateForPublish(stripped, isAirFn, survivalFn, idFn, labelFn).valid());
+		assertEquals(16, stripped.getBlockCount());
+
+		// Auth check precedes validateForPublish in Publish modal and guards Profile "offline" path
+		String publishSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"),
+				StandardCharsets.UTF_8);
+		int authIdx = publishSrc.indexOf("getOnlineSessionIssue()");
+		int submitIdx = publishSrc.indexOf("private void submit()");
+		int authInSubmitIdx = publishSrc.indexOf("getOnlineSessionIssue()", submitIdx);
+		int valInSubmitIdx = publishSrc.indexOf("BlueprintJsonCodec.validateForPublish", submitIdx);
+		assertTrue(authIdx > 0 && authInSubmitIdx > submitIdx && authInSubmitIdx < valInSubmitIdx,
+				"MarketplacePublishModalScreen.submit() must check online session before block validation");
+
+		String profileSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/gui/CreatorProfileScreen.java"),
+				StandardCharsets.UTF_8);
+		assertTrue(profileSrc.contains("\"offline\".equalsIgnoreCase(this.creatorUuid)"),
+				"CreatorProfileScreen must handle offline UUID locally without querying /api/v1/creators/offline");
+
+		assertNotNull(auth);
+	}
 }
