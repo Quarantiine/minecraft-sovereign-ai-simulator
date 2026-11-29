@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-832%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-833%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -184,8 +184,8 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - **Dynamic `RecipeManager` Auto-Crafting (`ModRecipeCraftHelper`)**: Builders fall back to an $O(1)$ output-indexed `RecipeManager` cache (auto-invalidated on `/reload` and server stop) across `CRAFTING`, `STONECUTTING`, and `SMELTING` with 2-step chaining, cycle protection, recipe remainder preservation, and enchanted/damaged gear protection to craft modded blocks and scavenge modded ingredients from containers.
   - **Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `CommandScepterItem`)**: Recognizes custom modded weapons, drills, paxels, shields, and wearable armor via Minecraft 1.21 data components (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS`), `UseAction.BLOCK`, `Equipment`, vanilla `ItemTags`, and Fabric conventional `c:` tags while protecting modded gear from creative discard or mining offload, and blocking recruitment of vanilla bosses and `#c:bosses` modded bosses in `RECRUIT` mode.
 - **Sovereign Blueprint Marketplace (SBM) & `.blueprint.json` Sharing**:
-  - **In-Game Browser & Local File Exchange (`[ 🛒 Market ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`) with 51 curated categories, real-time 3D isometric previews, BOM resource readiness checks, text-only creator profiles (Bio, 7 allowlisted social handles, Top 3 Pinned builds), and 1-click collision-safe `sbm_` world imports.
-  - **Network Privacy & CurseForge/Modrinth Compliance**: Makes **zero** background HTTP or Mojang `SessionService` calls on game launch or world join. Network requests and on-demand `joinServer` session verification trigger strictly when opening/using Marketplace screens, Mojang `accessToken` secrets are never transmitted, and the live backend (`https://sovereign-simulator.vercel.app`, overridable via `-Dsbm.apiUrl=...`) degrades cleanly into offline/local mode when unreachable.
+  - **In-Game Browser, Notifications & Local File Exchange (`[ 🛒 Market ]`, `[ 🔔 ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`) with 51 curated categories, real-time 3D isometric previews, scrollable full BOM resource checks, top-bar `🔔` notifications (7/page paginated dropdown + `NotificationDetailScreen` supporting external `https://` & in-game `sbm://` deep links, download/follower milestones, and moderation notices), text-only creator profiles (gold `[♛ Founder]` & green `[✔ Official]` badges, Bio, 7 allowlisted handles including `BuyMeACoffee`, Top 3 Pinned builds), and 1-click collision-safe `sbm_` world imports.
+  - **Network Privacy, Moderation & CurseForge/Modrinth Compliance**: Makes **zero** background HTTP or Mojang `SessionService` calls on game launch or world join. Network requests and on-demand `joinServer` session verification trigger strictly when opening/using Marketplace screens (with global-broadcast-only `🔔` access prior to sign-in, read-only banned `🔔` inbox access for viewing pinned notices & submitting `/feedback` Moderation Appeals, non-destructive bans/profile locks, and a 5-tier escalating standing ladder with 30-day clean decay). Mojang `accessToken` secrets are never transmitted, and the live backend (`https://sovereign-simulator.vercel.app`, overridable via `-Dsbm.apiUrl=...`) degrades cleanly into offline/local mode when unreachable.
 
 ---
 
@@ -326,7 +326,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 # Launch a standalone dedicated server for network/multiplayer debugging
 ./gradlew runServer
 
-# Run the complete automated test suite (832 tests)
+# Run the complete automated test suite (833 tests)
 ./gradlew test
 
 # Compile and package the production mod JAR (outputs to build/libs/)

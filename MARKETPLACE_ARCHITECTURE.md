@@ -42,7 +42,7 @@ flowchart TB
         ADMIN["Admin Console (/admin, /api/admin/*, 3D Canvas Preview, Layer 2 Triage)"]
     end
 
-    DB[("Neon Serverless Postgres (10 Tables + pg_trgm + GIN Indexes)")]
+    DB[("Neon Serverless Postgres (14 Tables + pg_trgm + GIN Indexes)")]
 
     UI --> CACHE
     UI --> NET_MC
@@ -74,10 +74,10 @@ flowchart TB
 | Layer                 | Path                            | Key Responsibilities                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | :-------------------- | :------------------------------ | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **App Pages & Proxy** | `app/`, `proxy.ts`              | Next.js `16.4.6` App Router (`cacheComponents: true`). `/` (studio landing + `HeroSecondaryCta` Suspense swap), `/feedback`, `/creators/[uuid]`, `/privacy-policy`, `/terms-of-service`, `/admin/login`, `/admin`, and optimistic cookie guard `proxy.ts`.                                                                                                                                                                            |
-| **Public Mod API**    | `app/api/v1/`                   | `18` REST route handlers covering health, auth challenge/verify, categories, blueprint browse/publish/detail/edit/delete/install/report, creator leaderboard/profile/follow/report, notifications (`broadcasts`, authenticated merged inbox, read receipts), and feedback.                                                                                                                                                             |
-| **Private Admin API** | `app/api/admin/`                | `10` authenticated admin endpoints (`auth`, `overview`, `reports`, `triage`, `blueprints`, `creators`, `notifications`, `feature-candidates`, `categories`, `feedback`).                                                                                                                                                                                                                                                              |
-| **Domain Libraries**  | `lib/`                          | `db.ts` (lazy pooled `@neondatabase/serverless`), `auth.ts` (Mojang HMAC + player JWT), `admin-auth.ts` (SHA-256 timing-safe passphrase + cookie JWT), `validators.ts` (Zod schemas, text/link/palette/geometry rules), `blueprint-metrics.ts` (server-side bounds, palette summary & SHA-256 `contentHash` recomputation), `notifications.ts` (50-item FIFO pruning on both personal & global buckets, download/follower milestone awards with `milestone_awards` dedupe, strict `https://` + `sbm://` link validation), `restrictions.ts` (Day-1 caps & escalating cooldowns), `rate-limit.ts` (Postgres fixed-window counter + auto-prune), `moderation.ts` (Layer 2 Rule Triage + audit logger), `serializers.ts`, `cache-tags.ts`. |
-| **UI & Legal**        | `components/`, `content/legal/` | `AnimatedHero`, `AnimatedViewportSilhouette` (GSAP 4-phase loop), `AdminDashboardClient` (including `Notifications` tab, `Feature Candidates` banner, and `NotifyCreatorDialog` with optional message & Silent mode), `VoxelPreviewCanvas` (HTML5 `<canvas>` isometric 3D preview + Y-slicer), `FeedbackFormClient`, `PRIVACY_POLICY.md`, `TERMS_OF_SERVICE.md`.                                                                            |
+| **Public Mod API**    | `app/api/v1/`                   | `19` REST route handlers covering health, auth challenge/verify (issuing read-only JWTs for banned users on notifications/status), categories, blueprint browse/publish (with `blocked_blueprint_hashes` enforcement)/detail/edit/delete/install/report (partial `OPEN` unique indexes + 24h post-dismissal cooldown), creator leaderboard/profile/me/status/follow/report, notifications (`broadcasts`, authenticated merged inbox, read receipts), and feedback/appeals. |
+| **Private Admin API** | `app/api/admin/`                | `11` authenticated admin endpoints (`auth`, `overview`, `reports`, `triage`, `blueprints` incl. hard-delete + hash blocklist, `creators`, `creators/[uuid]` SBM-only Creator Inspector, `notifications`, `feature-candidates`, `categories`, `feedback` incl. appeal approve/deny). |
+| **Domain Libraries**  | `lib/`                          | `db.ts` (lazy pooled `@neondatabase/serverless`), `auth.ts` (Mojang HMAC + player JWT with `allowBanned` read-only opt-in), `admin-auth.ts` (SHA-256 timing-safe passphrase + cookie JWT), `validators.ts` (Zod schemas, appeals, text/link/palette/geometry rules), `blueprint-metrics.ts` (server-side bounds, palette summary & SHA-256 `contentHash` recomputation), `blueprint-moderation.ts` (hard-delete + `blocked_blueprint_hashes` + non-destructive ban/unban helpers), `notifications.ts` (50-item FIFO pruning on both personal & global buckets with pinned moderation-notice preservation, download/follower milestone awards with `milestone_awards` dedupe, strict `https://` + `sbm://` link validation), `restrictions.ts` (5-tier `24h→72h→7d→30d→Permanent` ladder with 30-day clean step-down decay & automatic `🔔` warnings), `rate-limit.ts` (Postgres fixed-window counter + auto-prune), `moderation.ts` (Layer 2 Rule Triage + audit logger), `serializers.ts` (dynamic profile-lock redaction), `cache-tags.ts`. |
+| **UI & Legal**        | `components/`, `content/legal/` | `AnimatedHero`, `AnimatedViewportSilhouette` (GSAP 4-phase loop), `AdminDashboardClient` (including `CreatorInspectorDialog`, `Notifications` tab, `Feature Candidates` banner, `NotifyCreatorDialog`, `ConfirmActionDialog` with reason input, state-aware creator controls, and Appeals queue), `VoxelPreviewCanvas` (HTML5 `<canvas>` isometric 3D preview + Y-slicer), `FeedbackFormClient` (with `?type=APPEAL` prefill), `PRIVACY_POLICY.md`, `TERMS_OF_SERVICE.md`. |
 
 ---
 
@@ -148,8 +148,8 @@ sequenceDiagram
     API->>Mojang: "GET /session/minecraft/hasJoined?username=...&serverId=..."
     Mojang-->>API: "{ id (dashed UUID), name }"
     API->>DB: "Upsert creators row; check is_banned"
-    API-->>Mod: "{ token (HS256 JWT, 1800s TTL), expiresInSeconds: 1800 }"
-    Note over Mod: "Cached strictly in RAM; 401 auto-invalidates and retries once"
+    API-->>Mod: "{ token (HS256 JWT, 1800s TTL), expiresInSeconds: 1800, banned }"
+    Note over Mod: "Cached strictly in RAM; banned JWT is read-only for notifications/status only; 401 retries once"
 ```
 
 - **Offline / Cracked Accounts**: Missing `accessToken`, `"0"`, or `AccountType.LEGACY` throws `OfflineAccountException` gracefully on the client without crashing, preserving offline local `.blueprint.json` browsing/importing.
@@ -176,7 +176,7 @@ sequenceDiagram
 
 ## 5. Neon Serverless Postgres Database Schema
 
-All marketplace state resides in **10 tables** on Neon Serverless Postgres (with `pg_trgm` enabled for fast trigram fuzzy search):
+All marketplace state resides in **14 tables** on Neon Serverless Postgres (with `pg_trgm` enabled for fast trigram fuzzy search):
 
 ```mermaid
 erDiagram
@@ -187,6 +187,11 @@ erDiagram
     blueprints ||--o{ blueprint_reports : "blueprint_id"
     creators ||--o{ blueprint_reports : "reporter_uuid"
     creators ||--o{ creator_reports : "creator_uuid / reporter_uuid"
+    creators ||--o{ notifications : "recipient_uuid"
+    notifications ||--o{ notification_reads : "notification_id"
+    creators ||--o{ notification_reads : "reader_uuid"
+    creators ||--o{ milestone_awards : "creator_uuid"
+    creators ||--o{ feedback_submissions : "creator_uuid"
 
     categories {
         varchar slug PK
@@ -207,6 +212,10 @@ erDiagram
         boolean is_founder
         boolean bio_hidden_pending_review
         boolean is_banned
+        text ban_reason
+        timestamptz banned_at
+        int strike_tier
+        timestamptz last_restriction_ended_at
         timestamptz report_restricted_until
         timestamptz publish_restricted_until
         timestamptz profile_restricted_until
@@ -234,6 +243,7 @@ erDiagram
         boolean is_hidden_pending_review
         boolean report_immune
         boolean is_deleted
+        int feature_candidate_dismissed_tier
         timestamptz created_at
         timestamptz updated_at
     }
@@ -263,10 +273,45 @@ erDiagram
         varchar status
         timestamptz created_at
     }
+    blocked_blueprint_hashes {
+        char64 content_hash PK
+        varchar original_blueprint_id
+        uuid original_author_uuid
+        text reason
+        varchar blocked_by
+        timestamptz blocked_at
+    }
+    notifications {
+        bigint id PK
+        uuid recipient_uuid FK
+        varchar type
+        varchar title
+        text body
+        varchar sender_label
+        text link_url
+        varchar link_label
+        boolean is_pinned
+        timestamptz expires_at
+        timestamptz created_at
+    }
+    notification_reads {
+        bigint notification_id PK
+        uuid reader_uuid PK
+        timestamptz read_at
+    }
+    milestone_awards {
+        varchar award_key PK
+        uuid creator_uuid FK
+        varchar target_id
+        int threshold
+        timestamptz awarded_at
+    }
     feedback_submissions {
         bigint id PK
         varchar submission_type
         varchar minecraft_username
+        uuid creator_uuid FK
+        text appeal_restriction
         varchar suggested_category
         varchar suggested_group
         varchar message
@@ -294,10 +339,12 @@ erDiagram
 ### Key Indexes & Database Constraints
 
 - **`blueprints`**: `idx_blueprints_active_hash` (partial unique deduplication check on active `content_hash`), `idx_blueprints_compat_downloads`, `idx_blueprints_created_at`, `idx_blueprints_category`, `idx_blueprints_author`, `idx_blueprints_featured`, `idx_blueprints_tags` (GIN on `tag_slugs`), `idx_blueprints_title_trgm` (GIN trigram on `title`).
-- **`creators`**: `idx_creators_username_trgm` (GIN trigram on `username`).
-- **`blueprint_reports` / `creator_reports`**: Unique `(target, reporter_uuid)` constraints preventing multi-voting per account, plus partial open-queue indexes (`idx_bp_reports_open`, `idx_creator_reports_open`).
+- **`creators`**: `idx_creators_username_trgm` (GIN trigram on `username`). Permanent per-capability mutes use sentinel timestamp `9999-12-31T23:59:59.000Z` on `*_restricted_until` so all `> NOW()` SQL checks work automatically.
+- **`blueprint_reports` / `creator_reports`**: Partial unique indexes (`WHERE status = 'OPEN'`) on `(blueprint_id, reporter_uuid)` and `(creator_uuid, reporter_uuid)` prevent duplicate open reports while allowing closed reports to remain permanently closed and fresh reports on new violations (subject to a 24-hour cooldown after dismissal), paired with open-queue indexes (`idx_bp_reports_open`, `idx_creator_reports_open`).
+- **`blocked_blueprint_hashes`**: Primary key on `content_hash` (`CHAR(64)`) populated by `HARD_DELETE_BLUEPRINT` to permanently reject re-uploads of hard-deleted violating blueprints (`HTTP 403` + publish strike).
+- **`notifications` / `notification_reads` / `milestone_awards`**: Indexed on `(recipient_uuid, created_at DESC)` and `(is_pinned DESC, created_at DESC)` for fast inbox merges and 50-item FIFO pruning (preserving pinned moderation notices); `notification_reads` composite PK `(notification_id, reader_uuid)` tracks per-player read state; `milestone_awards` PK `award_key` deduplicates download (`25/100/500/1000`) and follower (`10/50/100/500`) milestones.
 - **`blueprint_downloads`**: Composite primary key `(blueprint_id, downloader_key)` where `downloader_key` is `uuid:<playerUuid>` or `ip:<sha256SaltedIp>`, guaranteeing 1 counted install per account/IP and ignoring self-downloads.
-- **`admin_audit_log`**: `idx_audit_log_created` on `created_at DESC` tracking both `OWNER` and `RULE_ENGINE` actions.
+- **`admin_audit_log`**: `idx_audit_log_created` on `created_at DESC` tracking `OWNER`, `MODERATOR`, and `RULE_ENGINE` actions.
 
 ---
 
@@ -305,25 +352,29 @@ erDiagram
 
 ### Mod REST Endpoints (`/api/v1/*`)
 
-| Method & Path                                | Auth                           | Cache / Rate Limit                              | Behavior                                                                                                                                   |
-| :------------------------------------------- | :----------------------------- | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/v1/health`                         | Public                         | Dynamic                                         | Verifies live DB responsiveness (`SELECT 1`).                                                                                              |
-| `GET /api/v1/auth/challenge`                 | Public                         | No-store, `15/15m` per IP hash                  | Returns 90s stateless HMAC challenge (`serverId`, `challengeToken`).                                                                       |
-| `POST /api/v1/auth/verify`                   | Public                         | No-store, `15/15m` per IP hash                  | Checks timing-safe HMAC first (zero DB/Mojang cost on bad tokens), then IP limit + Mojang `hasJoined`, upserts `creators`, returns 30m JWT. |
-| `GET /api/v1/categories`                     | Public                         | `s-maxage=3600, swr=86400`                      | Returns active categories ordered by `sort_order` (`51` seeded across `6` groups).                                                         |
-| `GET /api/v1/blueprints`                     | Optional JWT (`tab=following`) | `s-maxage=60, swr=300` (private on `following`) | Paginated browse/search filtered by `mcCompatTier <= viewerTier`, excluding deleted, hidden, and banned rows.                              |
-| `POST /api/v1/blueprints/publish`            | Player JWT                     | Day-1 `2/24h` or `5/hr`                         | Enforces `publish_restricted_until`, Zod schema, Layer 1 text/link checks, server-side `computeBlueprintMetricsFromPayload` (vanilla palette, bounds, deduped blocks, palette summary & SHA-256 hash), active category check, and stores normalized build. |
-| `GET /api/v1/blueprints/[id]`                | Public                         | `s-maxage=300, swr=86400`                       | Returns full build summary + voxel `payload`.                                                                                              |
-| `PATCH /api/v1/blueprints/[id]`              | Player JWT (Owner)             | `10/hr`                                         | Enforces `publish_restricted_until` & Layer 1 text/link checks; updates title/description/category/tags.                                   |
-| `DELETE /api/v1/blueprints/[id]`             | Player JWT (Owner)             | —                                               | Soft-deletes own blueprint (`is_deleted = TRUE`) and strips it from `pinned_blueprint_ids`.                                                |
-| `POST /api/v1/blueprints/[id]/install`       | Public                         | Idempotent per downloader (no CDN bust)         | Deduplicated download increment (`uuid:` or `ip:` hash); self-downloads skipped; returns live count without invalidating feed CDN tags.    |
-| `POST /api/v1/blueprints/[id]/report`        | Player JWT                     | Day-1 `3/24h` or `10/hr`                        | Enforces `report_restricted_until`, Layer 1 safety on reason, duplicate strike escalation, and 3-credible-report auto-hide.                |
-| `GET /api/v1/creators/top`                   | Public                         | `s-maxage=120, swr=600`                         | Ranked active creators leaderboard.                                                                                                        |
-| `GET /api/v1/creators/[uuid]`                | Public (`?viewerUuid`)         | `s-maxage=60, swr=300`                          | Public profile + active builds; redacts `bio` when `bio_hidden_pending_review = TRUE`.                                                     |
-| `PUT /api/v1/creators/me`                    | Player JWT                     | `10/hr`                                         | Enforces `profile_restricted_until`, Layer 1 bio safety, 7 allowlisted social regexes, and pin ownership checks.                           |
-| `POST/DELETE /api/v1/creators/[uuid]/follow` | Player JWT                     | `30/hr`                                         | Idempotent follow toggle updating `follower_count`.                                                                                        |
-| `POST /api/v1/creators/[uuid]/report`        | Player JWT                     | Day-1 `3/24h` or `10/hr`                        | Same anti-abuse safeguards as blueprint reports; 3 credible reports hide creator bio (`bio_hidden_pending_review = TRUE`).                 |
-| `POST /api/v1/feedback`                      | Public                         | `5/hr` per IP hash                              | Honeypot (`website`), 24h IP spam mute check, Layer 1 safety check, inserts `feedback_submissions`.                                        |
+| Method & Path                                | Auth                                 | Cache / Rate Limit                              | Behavior                                                                                                                                   |
+| :------------------------------------------- | :----------------------------------- | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/health`                         | Public                               | Dynamic                                         | Verifies live DB responsiveness (`SELECT 1`).                                                                                              |
+| `GET /api/v1/auth/challenge`                 | Public                               | No-store, `15/15m` per IP hash                  | Returns 90s stateless HMAC challenge (`serverId`, `challengeToken`).                                                                       |
+| `POST /api/v1/auth/verify`                   | Public                               | No-store, `15/15m` per IP hash                  | Checks timing-safe HMAC first (zero DB/Mojang cost on bad tokens), then IP limit + Mojang `hasJoined`, upserts `creators`, returns 30m JWT (`banned: true` when suspended; read-only on notifications/status). |
+| `GET /api/v1/categories`                     | Public                               | `s-maxage=3600, swr=86400`                      | Returns active categories ordered by `sort_order` (`51` seeded across `6` groups).                                                         |
+| `GET /api/v1/blueprints`                     | Optional JWT (`tab=following`)       | `s-maxage=60, swr=300` (private on `following`) | Paginated browse/search filtered by `mcCompatTier <= viewerTier`, excluding deleted, hidden, and banned rows.                              |
+| `POST /api/v1/blueprints/publish`            | Player JWT                           | Day-1 `2/24h` or `5/hr`                         | Enforces `publish_restricted_until`, Zod schema, Layer 1 text/link checks, server-side `computeBlueprintMetricsFromPayload` (vanilla palette, bounds, deduped blocks, palette summary & SHA-256 hash), `blocked_blueprint_hashes` re-upload block (`403` + publish strike), active category check, and stores normalized build. |
+| `GET /api/v1/blueprints/[id]`                | Public                               | `s-maxage=300, swr=86400`                       | Returns full build summary + voxel `payload`.                                                                                              |
+| `PATCH /api/v1/blueprints/[id]`              | Player JWT (Owner)                   | `10/hr`                                         | Enforces `publish_restricted_until` & Layer 1 text/link checks; updates title/description/category/tags.                                   |
+| `DELETE /api/v1/blueprints/[id]`             | Player JWT (Owner)                   | —                                               | Soft-deletes own blueprint (`is_deleted = TRUE`) and strips it from `pinned_blueprint_ids`.                                                |
+| `POST /api/v1/blueprints/[id]/install`       | Public                               | Idempotent per downloader (no CDN bust)         | Deduplicated download increment (`uuid:` or `ip:` hash); self-downloads skipped; awards `25/100/500/1,000` download milestone notifications via `milestone_awards`; returns live count without invalidating feed CDN tags. |
+| `POST /api/v1/blueprints/[id]/report`        | Player JWT                           | Day-1 `3/24h` or `10/hr`                        | Enforces `report_restricted_until`, Layer 1 safety on reason, 24h post-dismissal cooldown, partial `OPEN` unique conflict check, duplicate strike escalation, and 3-credible-report auto-hide. |
+| `GET /api/v1/creators/top`                   | Public                               | `s-maxage=120, swr=600`                         | Ranked active creators leaderboard.                                                                                                        |
+| `GET /api/v1/creators/[uuid]`                | Public (`?viewerUuid`)               | `s-maxage=60, swr=300`                          | Public profile + active builds; dynamically redacts `bio` when `bio_hidden_pending_review = TRUE` and redacts both `bio` & `socialHandles` while `profile_restricted_until > NOW()`. |
+| `PUT /api/v1/creators/me`                    | Player JWT                           | `10/hr`                                         | Enforces `profile_restricted_until`, Layer 1 bio safety, 7 allowlisted social regexes (incl. `BuyMeACoffee`), and pin ownership checks.    |
+| `GET /api/v1/creators/me/status`             | Player JWT (`allowBanned: true`)     | No-store                                        | Returns the player's own standing (`strikeTier`, `effectiveTier`, clean-decay progress), active restrictions/expiries, banned state, and prefilled `/feedback?type=APPEAL` URL. |
+| `POST/DELETE /api/v1/creators/[uuid]/follow` | Player JWT                           | `30/hr`                                         | Idempotent follow toggle updating `follower_count` and awarding `10/50/100/500` follower milestone notifications.                          |
+| `POST /api/v1/creators/[uuid]/report`        | Player JWT                           | Day-1 `3/24h` or `10/hr`                        | Same anti-abuse safeguards, 24h post-dismissal cooldown, and partial `OPEN` unique guard as blueprint reports; 3 credible reports hide creator bio (`bio_hidden_pending_review = TRUE`). |
+| `GET /api/v1/notifications/broadcasts`       | Public                               | `s-maxage=30, swr=120`                          | Returns active global admin broadcasts (`recipient_uuid IS NULL`, max 50 FIFO) for unauthenticated mod clients.                            |
+| `GET /api/v1/notifications`                  | Player JWT (`allowBanned: true`)     | No-store                                        | Returns merged personal + global notifications (read-only allowed while banned), unread count, and read state from `notification_reads`.   |
+| `POST /api/v1/notifications/read`            | Player JWT (`allowBanned: true`)     | No-store                                        | Marks one notification ID, an array of IDs (local broadcast receipt sync), or `all: true` as read in `notification_reads`.                 |
+| `POST /api/v1/feedback`                      | Public                               | `5/hr` general or `2/24h` appeals per IP hash   | Honeypot (`website`), 24h IP spam mute check, Layer 1 safety check, resolves `creator_uuid` on `APPEAL` submissions, inserts `feedback_submissions`. |
 
 ### Trending Ranking Formula
 
@@ -336,13 +387,15 @@ $$\text{Score} = \frac{\text{downloads} + 1}{\left(\max(\text{ageHours}, 0) + 2.
 - **Admin REST (`/api/admin/*`, `sbm_admin_session` cookie required)**:
   - `POST/DELETE /api/admin/auth`: Admin login (`10/15m` IP rate limit) and logout.
   - `GET /api/admin/overview`: Live counts + latest `25` `admin_audit_log` rows.
-  - `GET/POST /api/admin/reports`: Open & resolved blueprint/creator reports + inline voxel payloads + `DISMISS` (triggers false-report check), `DELETE_BLUEPRINT`, `RESTORE`, `CLEAR_BIO`, `BAN_PURGE`, and manual timed restrictions (`24h`/`7d`/`30d` or `CLEAR`).
+  - `GET/POST /api/admin/reports`: Open & resolved blueprint/creator reports + inline voxel payloads + `DISMISS` (triggers false-report check), `HARD_DELETE_BLUEPRINT` (permanent delete + `blocked_blueprint_hashes` entry), `RESTORE`, `CLEAR_PROFILE_DATA` (wipes bio & socials + locks profile), non-destructive `BAN`, and manual timed/permanent restrictions.
   - `POST /api/admin/triage`: Runs Layer 2 `evaluateRuleTriage` across up to `120` open blueprint reports, `120` creator reports, and `120` open feedback rows, logging `RUN_RULE_TRIAGE` to `admin_audit_log`.
-  - `GET/PATCH/DELETE /api/admin/blueprints`: Search, feature/unfeature, toggle `report_immune`, hide/unhide, delete/restore.
-  - `GET/PATCH /api/admin/creators`: Search, toggle `is_founder` (`[♛ Founder]` gold mod-creator badge) & `is_official` (`[✔ Official]` verified builder badge), ban+purge, unban, apply/clear timed `report`/`publish`/`profile` restrictions.
+  - `GET/PATCH/DELETE /api/admin/blueprints`: Search, feature/unfeature (with optional personal notification & Silent mode), toggle `report_immune`, hide/unhide, restore, and `DELETE` hard-delete + hash blocklist.
+  - `GET/PATCH /api/admin/creators` & `GET /api/admin/creators/[uuid]`: Search, SBM-only **Creator Inspector** profile/standing/audit/reports/builds view, toggle `is_founder` (`[♛ Founder]`) & `is_official` (`[✔ Official]`, with Notify modal & Silent mode), non-destructive `BAN`/`UNBAN`, `CLEAR_BIO`/`CLEAR_SOCIALS`/`CLEAR_PROFILE_DATA`, and granular per-capability timed/permanent mute or individual unmute/unlock (`UNMUTE_REPORTS`, `UNMUTE_PUBLISH`, `UNLOCK_PROFILE`, `CLEAR_RESTRICTIONS`).
+  - `GET/POST/DELETE /api/admin/notifications`: Manage global broadcasts (optional pin/expiry/`https://` or `sbm://` link, 50 FIFO cap) and direct creator messages (50 FIFO cap per user).
+  - `GET/POST /api/admin/feature-candidates`: Surfaces high-performing builds (`25+ / 100+ / 500+ / 1K+` DL, `0` open reports, `< 10%` report rate) for 1-click manual featuring or tier dismissal / Never Suggest.
   - `GET/POST/PATCH /api/admin/categories`: Full taxonomy CRUD + group/sort/active status management.
-  - `GET/PATCH /api/admin/feedback`: Filterable workflow (`OPEN`, `IN_PROGRESS`, `COMPLETED`, `APPROVED`, `DISMISSED`) + 1-click `APPROVE_CATEGORY` creation directly into `categories`.
-- **Web Pages**: `/` (Studio Landing & interactive GSAP 4-phase Sovereign workflow visualizer), `/feedback`, `/creators/[uuid]`, `/privacy-policy` (`/privacy`), `/terms-of-service` (`/terms`), `/admin/login`, and `/admin` (`Overview`, `Moderation Queue + 3D Voxel Preview`, `Rule Triage`, `Blueprints`, `Creators`, `Categories`, `Feedback`).
+  - `GET/PATCH/POST /api/admin/feedback`: Filterable workflow (`OPEN`, `IN_PROGRESS`, `COMPLETED`, `APPROVED`, `DISMISSED`), 1-click `APPROVE_CATEGORY` creation, and `APPEAL` resolution (`APPROVE_AND_LIFT` lifting the target restriction/ban + notifying the creator, or `DENY` with reason).
+- **Web Pages**: `/` (Studio Landing & interactive GSAP 4-phase Sovereign workflow visualizer), `/feedback` (including `?type=APPEAL` prefill), `/creators/[uuid]`, `/privacy-policy` (`/privacy`), `/terms-of-service` (`/terms`), `/admin/login`, and `/admin` (`Overview + Feature Candidates`, `Moderation Queue + 3D Voxel Preview`, `Rule Triage`, `Blueprints + 3D Inspector`, `Creators + Inspect User Modal`, `Notifications`, `Categories`, `Feedback & Appeals`).
 
 ---
 
@@ -386,10 +439,12 @@ Moderation uses zero external paid LLM APIs so triage runs deterministically in 
 2. **Scunthorpe-Safe Profanity & External Link Blocking**:
    - `PROFANITY_REGEX` checks profanity, slurs, extremist hate terms, self-harm, and explicit NSFW tokens strictly inside `\b...\b` boundaries—keeping legitimate Minecraft words safe (`glass`, `grass`, `brass`, `compass`, `blacksmith`, `basement`, `spruce`, `castle`, `obsidian`, `assassin`, `peacock`, `cockpit`, `spice`, `sky`).
    - `containsBannedLink` blocks `http(s)://`, `www.`, commercial/high-risk domains (`.com`, `.xyz`, `.ru`, `.tk`, etc.), `t.me/`, `linktr.ee/`, and defanged high-risk invites (`discord . gg / raid`, `discord[.]gg/abc`) while ignoring normal punctuation in prose (`"Great build. Me and my friend made it"`, `"Saved as castle.json"`).
-3. **Day-1 Velocity Caps & Escalating Timed Cooldowns**:
+3. **Day-1 Velocity Caps, 5-Tier Escalation Ladder & Non-Destructive Moderation**:
    - **Fresh Account Guardrails (`resolveAccountVelocityLimits`)**: Non-official accounts `< 24h` old are capped at `2` publishes / `24h` and `3` reports / `24h` (vs. `5/hr` publish and `10/hr` report for established/official creators).
-   - **Abuse Strike Escalation (`recordAbuseStrike` & `computeEscalatedCooldownHours`)**: Accumulating `3` text/link/palette rejections or `3` duplicate report attempts in `10` minutes automatically imposes a timed restriction (`publish_restricted_until`, `profile_restricted_until`, or `report_restricted_until`). Repeat `RULE_ENGINE` strikes in `30` days escalate automatically: `24h → 72h → 7d` (168h).
-   - **False Report Protection (`checkFalseReportAutoMute`)**: Dismissing `3+` open reports by the same reporter within `7` days triggers a `7d` report restriction (doubling up to `30d` on repeat 30d offenses).
+   - **5-Tier Standing Ladder & 30-Day Clean Step-Down Decay (`lib/restrictions.ts`)**: Accumulating `3` text/link/palette rejections or `3` duplicate report attempts in `10` minutes (or re-uploading a `blocked_blueprint_hashes` build) advances the creator's effective `strike_tier` along **`Tier 1 (24h) → Tier 2 (72h) → Tier 3 (7d) → Tier 4 (30d) → Tier 5 (Permanent Mute)`** (stored via sentinel `9999-12-31T23:59:59.000Z`). Every `30` clean days elapsed **after** the most recent temporary restriction expires automatically steps standing down by 1 tier (`Tier 5` never auto-decays and requires admin unmute or approved appeal).
+   - **Automatic In-Game `🔔` Warnings & Banned Read-Only Access**: Applying or lifting a mute, profile lock, ban, or blueprint hard-delete dispatches a personal `🔔` notification (pinned above the 50-item FIFO cap for permanent mutes & bans) with expiry, standing tier, and a pre-filled `/feedback?type=APPEAL` link. Banned users retain read-only JWT access to `/api/v1/notifications*` and `/api/v1/creators/me/status`.
+   - **Non-Destructive Bans, Profile Locks & Hard-Delete Blocklist (`lib/blueprint-moderation.ts`)**: `BAN` records `ban_reason` and `banned_at` without deleting bios, socials, pins, or builds (public views hide banned accounts dynamically; `UNBAN` restores intact). Profile locks dynamically hide `bio` & `socialHandles` in `serializeCreatorProfile` while `profile_restricted_until > NOW()`. Violating blueprints are permanently removed via `HARD_DELETE_BLUEPRINT`, which inserts `content_hash` into `blocked_blueprint_hashes`.
+   - **False Report Protection (`checkFalseReportAutoMute`)**: Dismissing `3+` open reports by the same reporter within `7` days triggers a Tier 3 (`7d`) report restriction escalating on repeat offenses, alongside a `24`-hour cooldown before re-reporting the same dismissed target.
    - **Crowd Auto-Quarantine**: `3` unique non-banned, non-restricted players reporting a blueprint (`!report_immune`) or creator automatically hide the blueprint (`is_hidden_pending_review`) or creator bio (`bio_hidden_pending_review`).
    - **Neon Storage Protection (`pruneExpiredRateLimits`)**: `checkRateLimit` runs a `2%` probabilistic cleanup deleting `api_rate_limits` rows older than `7` days.
 
@@ -397,13 +452,13 @@ Moderation uses zero external paid LLM APIs so triage runs deterministically in 
 
 When an admin clicks **Run Rule Triage** in `/admin`, `evaluateRuleTriage` collapses raw queues into actionable cards:
 
-| Queue                 | Grouping & Signals Scored (`0–100`)                                                                                                                                                                                                                                                                                                                                                                                                   | Recommended Actions                                                                                                        |
-| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :------------------------------------------------------------------------------------------------------------------------- |
-| **Blueprints**        | Grouped by `blueprint_id`. Scores profanity (`+45`), banned links (`+30`), credible reports (`+10` / `+20` / `+30` ignoring muted reporters), prior author bad builds (`+12` each, max `25`), open creator reports (`+15`), and geometry flags (capped at `+40`: single-block spam `+20`, solid cube fill `+20`, tall 1× pillar `+15`, sparse degenerate box `+15`, and **tall `1–2` block thin 2D pixel-art billboard wall** `+25`). | `BAN_PURGE`, `DELETE_BLUEPRINT`, `HIDE_BLUEPRINT`, `NEEDS_REVIEW` (with inline `<canvas>` 3D Voxel Preview), or `DISMISS`. |
-| **Creators**          | Grouped by `creator_uuid`. Scores bio profanity (`+45`), bio banned links (`+35`), `3+` credible reports (`+20`), and prior flagged builds (`+10` each, max `25`).                                                                                                                                                                                                                                                                    | `BAN_PURGE`, `CLEAR_BIO`, `NEEDS_REVIEW`, or `DISMISS`.                                                                    |
-| **Category Requests** | Groups `CATEGORY_REQUEST` feedback by canonical singularized slug (`singularizeSlug`), flags profanity/links, and detects existing-slug collisions or typo duplicates via `levenshteinDistance <= 1`.                                                                                                                                                                                                                                 | Ranked by demand count: `APPROVE_CATEGORY` or `DISMISS`.                                                                   |
+| Queue                 | Grouping & Signals Scored (`0–100`)                                                                                                                                                                                                                                                                                                                                                                                                   | Recommended Actions                                                                                                                 |
+| :-------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------- |
+| **Blueprints**        | Grouped by `blueprint_id`. Scores profanity (`+45`), banned links (`+30`), credible reports (`+10` / `+20` / `+30` ignoring muted reporters), prior author bad builds (`+12` each, max `25`), open creator reports (`+15`), and geometry flags (capped at `+40`: single-block spam `+20`, solid cube fill `+20`, tall 1× pillar `+15`, sparse degenerate box `+15`, and **tall `1–2` block thin 2D pixel-art billboard wall** `+25`). | `BAN`, `HARD_DELETE_BLUEPRINT`, `HIDE_BLUEPRINT`, `NEEDS_REVIEW` (with inline `<canvas>` 3D Voxel Preview), or `DISMISS`.           |
+| **Creators**          | Grouped by `creator_uuid`. Scores bio profanity (`+45`), bio banned links (`+35`), `3+` credible reports (`+20`), and prior flagged builds (`+10` each, max `25`).                                                                                                                                                                                                                                                                    | `BAN`, `CLEAR_PROFILE_DATA` (bio & social links + lock), `NEEDS_REVIEW` (with SBM-only `Inspect User` modal), or `DISMISS`.         |
+| **Category Requests** | Groups `CATEGORY_REQUEST` feedback by canonical singularized slug (`singularizeSlug`), flags profanity/links, and detects existing-slug collisions or typo duplicates via `levenshteinDistance <= 1`.                                                                                                                                                                                                                                 | Ranked by demand count: `APPROVE_CATEGORY` or `DISMISS`.                                                                            |
 
-> Permanent destructive actions (`DELETE_BLUEPRINT`, `BAN_PURGE`) always require explicit human admin confirmation in `/admin` (`window.confirm`) so coordinated troll report raids cannot auto-ban legitimate creators.
+> High-impact enforcement actions (`HARD_DELETE_BLUEPRINT`, `BAN`, `CLEAR_PROFILE_DATA`) always require explicit human admin confirmation in `/admin` via the native `<dialog>` `ConfirmActionDialog` (with optional/required moderation reason input) so coordinated troll report raids cannot auto-ban legitimate creators.
 
 ---
 
@@ -437,5 +492,5 @@ When an admin clicks **Run Rule Triage** in `/admin`, `evaluateRuleTriage` colla
 
 ### Verification Suites
 
-- **Mod Suite (`sovereign-sim`)**: `./gradlew test --rerun-tasks && ./gradlew build` (`SovereignMarketplaceTest` + full `832`-test suite).
-- **Backend Suite (`sovereign-sim-web`)**: `npx tsx --test tests/api-contract.test.ts && npm run lint && npm run build` (`7` contract + live Neon schema + Layer 1/2 moderation & server-metric tests + TypeScript + Next.js 16 production build across all `29` routes).
+- **Mod Suite (`sovereign-sim`)**: `./gradlew test --rerun-tasks && ./gradlew build` (`SovereignMarketplaceTest` + full `833`-test suite).
+- **Backend Suite (`sovereign-sim-web`)**: `npx tsx --test tests/api-contract.test.ts && npm run lint && npm run build` (`10` contract + live Neon schema + Layer 1/2 moderation, standing ladder, notifications & server-metric tests + TypeScript + Next.js 16 production build across all `38` routes).
