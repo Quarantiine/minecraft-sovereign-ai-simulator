@@ -429,7 +429,7 @@ public class ModClientNetworking {
 	 * for Marketplace imports and any large blueprint exceeding {@link #CHUNKED_UPLOAD_BLOCK_THRESHOLD} blocks.
 	 *
 	 * @param blueprint         The StructureBlueprint to serialize and send.
-	 * @param marketplaceImport Whether this blueprint originated from the Sovereign Blueprint Marketplace.
+	 * @param marketplaceImport Whether this blueprint originated from the Blueprint Marketplace.
 	 */
 	public static void sendCreateCustomBlueprint(com.example.blueprint.StructureBlueprint blueprint, boolean marketplaceImport) {
 		if (blueprint == null) return;

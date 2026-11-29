@@ -1,4 +1,4 @@
-# Sovereign Blueprint Marketplace (SBM) — System Architecture
+# Blueprint Marketplace (SBM) — System Architecture
 
 > **Architectural Specification & Cross-Repository Technical Reference**  
 > **Ecosystem**: Minecraft 1.21 Fabric Mod (`sovereign-sim`) -> Next.js 16 + Neon Serverless Postgres Backend (`sovereign-sim-web`)  
@@ -8,7 +8,7 @@
 
 ## 1. Executive Overview & Core Invariants
 
-The **Sovereign Blueprint Marketplace (SBM)** enables players in **Sovereign Simulator: Arcane Strategy & Engineering** to capture structures in Survival/Creative, export portable `.blueprint.json` files locally, browse and preview community structures in 3D inside Minecraft, inspect survival Bills of Materials (BOMs), publish vanilla survival-safe blueprints to the cloud, follow creators, and participate in self-regulating community moderation.
+The **Blueprint Marketplace (SBM)** enables players in **Sovereign AI Simulator: Arcane Strategy & Engineering** to capture structures in Survival/Creative, export portable `.blueprint.json` files locally, browse and preview community structures in 3D inside Minecraft, inspect survival Bills of Materials (BOMs), publish vanilla survival-safe blueprints to the cloud, follow creators, and participate in self-regulating community moderation.
 
 To guarantee zero credential leakage, CurseForge/Modrinth compliance, and smooth frame times inside Minecraft, SBM is split strictly across two repositories with an explicit boundary between the **game client/server** (`sovereign-sim`) and the **cloud API & moderation portal** (`sovereign-sim-web`).
 

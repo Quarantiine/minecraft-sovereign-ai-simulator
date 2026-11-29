@@ -149,7 +149,7 @@ public class NotificationDetailScreen extends Screen {
 
 	private String resolveLinkTooltip() {
 		if (this.notification.isBlueprintDeepLink()) {
-			return "Open this blueprint directly inside Sovereign Blueprint Marketplace";
+			return "Open this blueprint directly inside Blueprint Marketplace";
 		}
 		if (this.notification.isCreatorDeepLink()) {
 			return "Open this creator's SBM profile";

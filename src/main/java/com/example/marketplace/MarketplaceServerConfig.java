@@ -9,7 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
- * Server-side administrator kill switches and safety limits for Sovereign Blueprint Marketplace (SBM) imports.
+ * Server-side administrator kill switches and safety limits for Blueprint Marketplace (SBM) imports.
  *
  * <p>Persists to {@code config/sovereign-sim/marketplace_server.json} so SMP owners and modpack curators can
  * disable marketplace imports, cap imported block counts, or enforce per-player import cooldowns without

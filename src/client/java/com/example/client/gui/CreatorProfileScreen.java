@@ -469,7 +469,7 @@ public class CreatorProfileScreen extends Screen {
 				context.drawBorder(cardX, cardY, cardW, cardH, 0xFFAA3344);
 				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚠ Account Suspended"),
 						winX + WINDOW_WIDTH / 2, cardY + 12, 0xFF6677);
-				String suspendedBody = "§7Your Sovereign Blueprint Marketplace profile is currently suspended. "
+				String suspendedBody = "§7Your Blueprint Marketplace profile is currently suspended. "
 						+ "Copy your Profile ID below or open the Moderation Appeal form (also available in your 🔔 inbox).";
 				drawWrappedCenteredText(context, this.textRenderer, suspendedBody,
 						cardX + 10, cardY + 26, cardW - 20, 44, 0xDDDDDD);

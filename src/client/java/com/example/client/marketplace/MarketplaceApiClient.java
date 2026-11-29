@@ -31,7 +31,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Strictly on-demand asynchronous HTTP client for Sovereign Blueprint Marketplace (SBM).
+ * Strictly on-demand asynchronous HTTP client for Blueprint Marketplace (SBM).
  *
  * <p>CurseForge / Modrinth Compliance Guarantees:
  * <ul>
@@ -998,7 +998,7 @@ public final class MarketplaceApiClient {
 		return new MarketplaceModels.NotificationItem(
 			id,
 			str(o, "kind", "ANNOUNCEMENT"),
-			str(o, "senderLabel", str(o, "sender_label", "Sovereign Marketplace")),
+			str(o, "senderLabel", str(o, "sender_label", "Blueprint Marketplace")),
 			str(o, "senderBadge", str(o, "sender_badge", "SYSTEM")),
 			str(o, "title", "Notification"),
 			str(o, "body", ""),

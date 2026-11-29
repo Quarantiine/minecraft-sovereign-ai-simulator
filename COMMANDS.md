@@ -1,6 +1,6 @@
-# 📜 Sovereign Simulator: Strategy & Engineering — Command & Tactics Guide
+# 📜 Sovereign AI Simulator: Strategy & Engineering — Command & Tactics Guide
 
-A comprehensive, quick-reference manual for all minion commands, controls, squad directives, and scepter abilities in **Sovereign Simulator: Arcane Strategy & Engineering**.
+A comprehensive, quick-reference manual for all minion commands, controls, squad directives, and scepter abilities in **Sovereign AI Simulator: Arcane Strategy & Engineering**.
 
 ---
 
@@ -51,7 +51,7 @@ A comprehensive, quick-reference manual for all minion commands, controls, squad
   - [B. Shift + R: Emergency Citadel Call (Fortress Muster)](#b-shift--r-emergency-citadel-call-fortress-muster)
 - [🎮 12. Survival vs. Creative Mode Mechanics](#-12-survival-vs-creative-mode-mechanics)
 - [🔨 13. Survival Crafting Recipes](#-13-survival-crafting-recipes)
-- [🌐 14. Sovereign Blueprint Marketplace (SBM) & Local Sharing](#-14-sovereign-blueprint-marketplace-sbm--local-sharing)
+- [🌐 14. Blueprint Marketplace (SBM) & Local Sharing](#-14-blueprint-marketplace-sbm--local-sharing)
 
 ---
 
@@ -106,7 +106,7 @@ A comprehensive, quick-reference manual for all minion commands, controls, squad
 | **Ctrl + Mouse Scroll**                                               | In `BLUEPRINT` Sub-Mode  | **Smooth Camera Zoom**: Smoothly zooms tactical perspective without hotbar cycling conflicts.                                                                                                                                                        |
 | **`[ 📋 BOM ]` Button**                                               | In Command Hub           | **Material BOM Modal**: Live resource readiness & inventory delta calculator across bags and nearby minion backpacks within 64m.                                                                                                                     |
 | **`[ 🔍 3D View ]` Button**                                           | In Command Hub           | **3D Architectural Blueprint Explorer**: Interactive 3D voxel inspection, floor slicer, palette remapping (`[ 🎨 Remap ]`), direct renaming (`[ ✏ Rename ]` / `[R]`), local export (`[ 📤 Export ]`), and cloud publishing (`[ 🚀 Share ]`).         |
-| **`[ 🛒 Market ]` Button**                                            | In Command Hub           | **Sovereign Blueprint Marketplace**: Browse local `.blueprint.json` files and community feeds with 3D previews, category filtering, BOM checks, creator profiles, and 1-click import.                                                                |
+| **`[ 🛒 Market ]` Button**                                            | In Command Hub           | **Blueprint Marketplace**: Browse local `.blueprint.json` files and community feeds with 3D previews, category filtering, BOM checks, creator profiles, and 1-click import.                                                                |
 | **Catalog Delete `[ ✕ ]`**                                            | In Command Hub           | **Delete Custom Blueprint**: Permanently deletes player-captured blueprint with safety confirmation modal.                                                                                                                                           |
 
 ### 📐 Custom Blueprint Capture & Palette Remap (`DESIGN` Mode)
@@ -922,7 +922,7 @@ All core mod items can be crafted directly on a crafting table in Survival mode:
 
 ---
 
-## 🌐 14. Sovereign Blueprint Marketplace (SBM) & Local Sharing
+## 🌐 14. Blueprint Marketplace (SBM) & Local Sharing
 
 Share blueprints offline via standalone `.blueprint.json` files or connect to the community marketplace cloud directly from your Command Scepter:
 

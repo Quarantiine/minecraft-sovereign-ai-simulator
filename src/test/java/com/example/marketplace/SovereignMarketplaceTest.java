@@ -37,7 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
- * Automated unit & contract tests for the Sovereign Blueprint Marketplace (SBM).
+ * Automated unit & contract tests for the Blueprint Marketplace (SBM).
  * Uses headless-safe Unsafe dummy BlockState tokens + injected codecs and source contract verification,
  * matching the repository's JUnit pattern without requiring full Fabric Loom game bootstrap.
  */

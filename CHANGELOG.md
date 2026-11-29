@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to **Sovereign Simulator: Arcane Strategy & Engineering** will be documented in this file.
+All notable changes to **Sovereign AI Simulator: Arcane Strategy & Engineering** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
@@ -65,7 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Automated Tests (`ModpackCompatibilityTest`)**:
   - Added unit and contract tests covering all four modpack compatibility pillars and all 6 edge-case safeguards (815 total passing tests).
 
-### 🌐 Sovereign Blueprint Marketplace (SBM) — Local Sharing & Cloud-Ready Client
+### 🌐 Blueprint Marketplace (SBM) — Local Sharing & Cloud-Ready Client
 
 #### Added
 

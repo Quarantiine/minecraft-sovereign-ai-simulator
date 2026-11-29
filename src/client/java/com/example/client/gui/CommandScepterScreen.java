@@ -444,13 +444,13 @@ public class CommandScepterScreen extends Screen {
 		this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.explorerBtn);
 
-		// Sovereign Blueprint Marketplace (SBM) Button (visible in BUILD + BLUEPRINT mode)
+		// Blueprint Marketplace (SBM) Button (visible in BUILD + BLUEPRINT mode)
 		this.marketplaceBtn = ButtonWidget.builder(
 			Text.literal("§a🛒 Market"),
 			b -> openMarketplace()
 		)
 		.dimensions(startX + 206, startY + 100, 52, 15)
-		.tooltip(Tooltip.of(Text.literal("§a🛒 Sovereign Blueprint Marketplace (SBM)\n§7Browse, 3D preview & import community or local blueprints,\nexplore Top Creators, and manage your profile.")))
+		.tooltip(Tooltip.of(Text.literal("§a🛒 Blueprint Marketplace (SBM)\n§7Browse, 3D preview & import community or local blueprints,\nexplore Top Creators, and manage your profile.")))
 		.build();
 		this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.marketplaceBtn);

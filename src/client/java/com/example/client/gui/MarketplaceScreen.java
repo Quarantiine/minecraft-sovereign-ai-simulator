@@ -38,7 +38,7 @@ import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Sovereign Blueprint Marketplace (SBM) primary browser screen.
+ * Blueprint Marketplace (SBM) primary browser screen.
  *
  * <p>
  * Supports paginated discovery feeds ({@code Trending}, {@code Newest},
@@ -128,7 +128,7 @@ public class MarketplaceScreen extends Screen {
 
 	public MarketplaceScreen(ItemStack scepterStack, Screen parentScreen,
 			MarketplaceModels.BlueprintSummary initialFocus) {
-		super(Text.literal("Sovereign Blueprint Marketplace"));
+		super(Text.literal("Blueprint Marketplace"));
 		this.scepterStack = scepterStack;
 		this.parentScreen = parentScreen;
 		this.selectedSummary = initialFocus;
@@ -983,7 +983,7 @@ public class MarketplaceScreen extends Screen {
 		context.fill(winX, winY, winX + WINDOW_WIDTH, winY + WINDOW_HEIGHT, 0xEE111822);
 		context.drawBorder(winX, winY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFFE2B007);
 		context.fill(winX + 1, winY + 1, winX + WINDOW_WIDTH - 1, winY + 25, 0xDD1B2A3A);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§6✦ SOVEREIGN MARKETPLACE"), winX + 10, winY + 10,
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§6✦ BLUEPRINT MARKETPLACE"), winX + 10, winY + 10,
 				0xFFFFFF);
 
 		// Row 2: Feed Dropdown + Category Dropdown / Creators Label

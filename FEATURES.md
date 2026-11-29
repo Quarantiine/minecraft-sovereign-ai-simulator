@@ -1,6 +1,6 @@
-# Sovereign Simulator: Strategy & Engineering — Feature Showcase & Technical Specifications
+# Sovereign AI Simulator: Strategy & Engineering — Feature Showcase & Technical Specifications
 
-This document provides a comprehensive technical breakdown of all gameplay features, items, entities, blocks, AI behaviors, construction mechanics, client rendering pipelines, GUIs, pathfinding engines, and networking protocols implemented in **Sovereign Simulator: Arcane Strategy & Engineering** (`modid-mmcli-agent-modding`).
+This document provides a comprehensive technical breakdown of all gameplay features, items, entities, blocks, AI behaviors, construction mechanics, client rendering pipelines, GUIs, pathfinding engines, and networking protocols implemented in **Sovereign AI Simulator: Arcane Strategy & Engineering** (`modid-mmcli-agent-modding`).
 
 ---
 
@@ -110,7 +110,7 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [36.2 Fabric Transfer API Modded Storage Integration](#362-fabric-transfer-api-modded-storage-integration)
     - [36.3 Dynamic RecipeManager Modded Auto-Crafting](#363-dynamic-recipemanager-modded-auto-crafting)
     - [36.4 Tag- & Component-Based Modded Gear, Weapons & Tools](#364-tag---component-based-modded-gear-weapons--tools)
-35. [Sovereign Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-sovereign-blueprint-marketplace-sbm--local-blueprint-sharing)
+35. [Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-blueprint-marketplace-sbm--local-blueprint-sharing)
     - [37.1 Marketplace Entry Points & 3D Preview Browser](#371-marketplace-entry-points--3d-preview-browser)
     - [37.2 Curated Category Taxonomy & Searchable Dropdown](#372-curated-category-taxonomy--searchable-dropdown)
     - [37.3 Lossless Blueprint JSON Codec & Local .blueprint.json Exchange](#373-lossless-blueprint-json-codec--local-blueprintjson-exchange)
@@ -1894,7 +1894,7 @@ To bridge the gap between in-world capture and survival mode practical construct
 
 ## 22. Unified Surface Anchoring Contract & Hollow Grid Mechanics
 
-A fundamental design principle of **Sovereign Simulator: Arcane Strategy & Engineering** is the **Unified Surface Anchoring Contract** governing how hollow grid borders, wireframe holograms, spatial corner markers, and tactical beacons interact with terrain and block surfaces across all operational modes (`BUILD`, `MINE`, `DESIGN`, `PATHWAY`, and RTS Waypoint Pings).
+A fundamental design principle of **Sovereign AI Simulator: Arcane Strategy & Engineering** is the **Unified Surface Anchoring Contract** governing how hollow grid borders, wireframe holograms, spatial corner markers, and tactical beacons interact with terrain and block surfaces across all operational modes (`BUILD`, `MINE`, `DESIGN`, `PATHWAY`, and RTS Waypoint Pings).
 
 ### 22.1 The Core Surface Anchoring Formula
 
@@ -1945,7 +1945,7 @@ BlockPos anchorPos = state.isReplaceable() ? hitPos : hitPos.offset(hitSide);
 
 ## 23. Survival Crafting Recipes & Progression
 
-Sovereign Simulator provides full native progression in vanilla Survival mode without requiring cheats or `/give` commands:
+Sovereign AI Simulator provides full native progression in vanilla Survival mode without requiring cheats or `/give` commands:
 
 ### 23.1 Data-Driven Crafting Recipes
 
@@ -2812,7 +2812,7 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 
 ## 36. Modpack Compatibility Pack (Cross-Mod Support)
 
-Sovereign Simulator includes a four-pillar **Modpack Compatibility Pack** so worlds containing third-party Fabric 1.21 mods work seamlessly across blueprint persistence, storage logistics, survival crafting, and minion equipment.
+Sovereign AI Simulator includes a four-pillar **Modpack Compatibility Pack** so worlds containing third-party Fabric 1.21 mods work seamlessly across blueprint persistence, storage logistics, survival crafting, and minion equipment.
 
 ### 36.1 Mod-Safe Registry-ID Blueprint Persistence
 
@@ -2852,9 +2852,9 @@ Sovereign Simulator includes a four-pillar **Modpack Compatibility Pack** so wor
 
 ---
 
-## 37. Sovereign Blueprint Marketplace (SBM) & Local Blueprint Sharing
+## 37. Blueprint Marketplace (SBM) & Local Blueprint Sharing
 
-Sovereign Simulator includes an integrated **Sovereign Blueprint Marketplace (`MarketplaceScreen`)** paired with offline-first **`.blueprint.json` File Exchange (`BlueprintFileIO`)** so players can export, import, preview, verify BOM readiness, and share community builds directly inside Minecraft 1.21.x.
+Sovereign AI Simulator includes an integrated **Blueprint Marketplace (`MarketplaceScreen`)** paired with offline-first **`.blueprint.json` File Exchange (`BlueprintFileIO`)** so players can export, import, preview, verify BOM readiness, and share community builds directly inside Minecraft 1.21.x.
 
 ### 37.1 Marketplace Entry Points & 3D Preview Browser
 

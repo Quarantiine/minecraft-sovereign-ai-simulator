@@ -9,7 +9,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Immutable data contracts for Sovereign Blueprint Marketplace (SBM) feeds, profiles, and payloads.
+ * Immutable data contracts for Blueprint Marketplace (SBM) feeds, profiles, and payloads.
  * Strictly downloads-only (no likes) and text-only creator identities (no head avatars).
  */
 public final class MarketplaceModels {
