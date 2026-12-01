@@ -255,4 +255,42 @@ public class MarketplaceScreenLayoutTest {
 			"RequiredModsModalScreen must open safe Modrinth/CurseForge URLs via ConfirmLinkScreen and guard script namespaces"
 		);
 	}
+
+	@Test
+	@DisplayName("Notification filter uses non-overlapping dropdown, self-reports are blocked, and Save Local + sbm_ publish locks hold")
+	void testNotifDropdownSelfReportAndSaveLocalContracts() throws IOException {
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String publishSrc = Files.readString(PUBLISH_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+		String reportSrc = Files.readString(REPORT_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
+		String saveChoiceSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintSaveChoiceModalScreen.java"), StandardCharsets.UTF_8);
+
+		// Notification filter dropdown defaults to ALL and replaces overlapping pill buttons
+		Assertions.assertTrue(
+			screenSrc.contains("private MarketplaceModels.NotificationFilter notifFilter = MarketplaceModels.NotificationFilter.ALL;")
+				&& screenSrc.contains("renderNotifFilterMenu(")
+				&& !screenSrc.contains("drawNotifFilterPill("),
+			"MarketplaceScreen must use the non-overlapping notification filter dropdown defaulting to ALL"
+		);
+
+		// Self-report guards across MarketplaceScreen and MarketplaceReportModalScreen
+		Assertions.assertTrue(
+			screenSrc.contains("!isOwnBlueprint(this.selectedSummary)") && screenSrc.contains("if (isOwnBlueprint(this.selectedSummary))"),
+			"MarketplaceScreen must hide and guard reportBtn on player's own blueprints"
+		);
+		Assertions.assertTrue(
+			reportSrc.contains("isSelfReportTarget()") && !reportSrc.isEmpty(),
+			"MarketplaceReportModalScreen must reject reporting own profile or own blueprint"
+		);
+
+		// Creator / UUID multi-token search helper
+		Assertions.assertTrue(MarketplaceScreen.matchesSearchTokens("Medieval Castle Quarantiine 550e8400-e29b-41d4-a716-446655440000", "quarantiine castle"));
+		Assertions.assertTrue(MarketplaceScreen.matchesSearchTokens("Quarantiine 550e8400-e29b-41d4-a716-446655440000", "550e8400e29b41d4a716446655440000"));
+		Assertions.assertFalse(MarketplaceScreen.matchesSearchTokens("Medieval Castle Alex", "bob"));
+
+		// Save Local label + Marketplace download (sbm_*) publish block + remix copy prefix
+		Assertions.assertTrue(explorerSrc.contains("💾 Save Local") && !explorerSrc.contains("📤 Export"));
+		Assertions.assertTrue(explorerSrc.contains("isMarketplaceImportId(") && publishSrc.contains("isMarketplaceImportId("));
+		Assertions.assertTrue(saveChoiceSrc.contains("\"sbm_remix_\""));
+	}
 }

@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-839%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-840%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -184,7 +184,7 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - **Dynamic `RecipeManager` Auto-Crafting (`ModRecipeCraftHelper`)**: Builders fall back to an $O(1)$ output-indexed `RecipeManager` cache (auto-invalidated on `/reload` and server stop) across `CRAFTING`, `STONECUTTING`, and `SMELTING` with 2-step chaining, cycle protection, recipe remainder preservation, and enchanted/damaged gear protection to craft modded blocks and scavenge modded ingredients from containers.
   - **Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `CommandScepterItem`)**: Recognizes custom modded weapons, drills, paxels, shields, and wearable armor via Minecraft 1.21 data components (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS`), `UseAction.BLOCK`, `Equipment`, vanilla `ItemTags`, and Fabric conventional `c:` tags while protecting modded gear from creative discard or mining offload, and blocking recruitment of vanilla bosses and `#c:bosses` modded bosses in `RECRUIT` mode.
 - **Blueprint Marketplace (SBM) & `.blueprint.json` Sharing**:
-  - **In-Game Browser, Mod Compatibility & Notifications (`[ 🛒 Market ]`, `[ 📦 Mods ]`, `[ 🔔 ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`, `Local`) via `FeedTabDropdownWidget`, 51 curated categories (`CategoryDropdownWidget`), and an **`All` / `Vanilla` / `Modded`** filter (defaulting to **`All`**). Real-time 3D isometric previews render vanilla and installed modded blocks (`getDefaultMapColor()` fallback), while a zero-login 2-step check (`FabricLoader.isModLoaded` + `Registries.BLOCK`) locks `[ 📥 Add to My World ]` whenever mods/blocks are missing and opens `RequiredModsModalScreen` (`[ 📦 Mods ]`) with `Installed` / `Update Needed` / `Missing` badges and safe Modrinth/CurseForge links (`ConfirmLinkScreen`). Includes scrollable full BOM checks, top-bar `🔔` notifications (`All` | `Announcements` | `Personal`, external `https://` & `sbm://` deep links), text-only creator profiles (`[♛ Mod Founder]` / `[✔ Official]`, Bio, 7 allowlisted handles incl. `BuyMeACoffee`, Top 3 Pinned builds, `[ 📋 Copy Profile ID ]`, **Account Suspended** + `[ 🔗 Submit Appeal ]`), and 1-click collision-safe `sbm_` world imports.
+  - **In-Game Browser, Mod Compatibility & Notifications (`[ 🛒 Market ]`, `[ 📦 Mods ]`, `[ 🔔 ]`, `[ 💾 Save Local ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`, `Local`) via `FeedTabDropdownWidget`, 51 curated categories (`CategoryDropdownWidget`), creator/UUID search, and an **`All` / `Vanilla` / `Modded`** filter (defaulting to **`All`**). Real-time 3D isometric previews render vanilla and installed modded blocks (`getDefaultMapColor()` fallback), while a zero-login 2-step check (`FabricLoader.isModLoaded` + `Registries.BLOCK`) locks `[ 📥 Add to My World ]` whenever mods/blocks are missing and opens `RequiredModsModalScreen` (`[ 📦 Mods ]`) with `Installed` / `Update Needed` / `Missing` badges and safe Modrinth/CurseForge links (`ConfirmLinkScreen`). Includes scrollable full BOM checks, top-bar `🔔` notifications (`Filter: All ▾` dropdown with `All` / `Announcements` / `Personal`, external `https://` & `sbm://` deep links), text-only creator profiles (`[♛ Mod Founder]` / `[✔ Official]`, Bio, 7 allowlisted handles incl. `BuyMeACoffee`, Top 3 Pinned builds, `[ 📋 Copy Profile ID ]`, **Account Suspended** + `[ 🔗 Submit Appeal ]`), self-report guards, download re-upload locks (`sbm_*`), and 1-click collision-safe `sbm_` world imports.
   - **Network Privacy, Moderation & CurseForge/Modrinth Compliance**: Makes **zero** background HTTP or Mojang `SessionService` calls on game launch or world join. Network requests and on-demand `joinServer` session verification trigger strictly when opening/using Marketplace screens (with global-broadcast-only `🔔` access prior to sign-in, read-only banned `🔔` inbox access for viewing pinned notices & submitting Profile ID-prefilled `/feedback` Moderation Appeals, non-destructive bans/profile locks, and a 5-tier escalating strike ladder with 30-day clean decay). Mojang `accessToken` secrets are never transmitted, and the live backend (`https://sovereign-simulator.vercel.app`, overridable via `-Dsbm.apiUrl=...`) degrades cleanly into offline/local mode when unreachable.
 
 ---
@@ -238,7 +238,7 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 | **`Tab` / `F` Key**                  | In 3D Explorer | **Maximize Viewport**: Toggles full-width $404 \times 194$ px 3D inspection view.                                                                      |
 | **Right-Click Drag**                 | In 3D Explorer | **Camera Pan**: Translates 3D model horizontally and vertically.                                                                                       |
 | **`▲` / `▼` Slicer**                 | In 3D Explorer | **Architectural Floor Slicer**: Steps through floors to inspect interior room layouts.                                                                 |
-| **`[ 📤 Export ]` / `[ 🚀 Share ]`** | In 3D Explorer | Exports standalone `.blueprint.json` to `<gameDir>/blueprints/` or publishes vanilla/modded survival-safe builds (`<= 32` required mods) to SBM cloud. |
+| **`[ 💾 Save Local ]` / `[ 🚀 Share ]`** | In 3D Explorer | Saves standalone `.blueprint.json` to `<gameDir>/blueprints/` or publishes original vanilla/modded survival-safe builds (`<= 32` required mods) to SBM cloud (`sbm_*` downloads cannot be re-uploaded). |
 
 > 📖 For the exhaustive controls manual, see [**COMMANDS.md**](COMMANDS.md).
 
@@ -326,7 +326,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 # Launch a standalone dedicated server for network/multiplayer debugging
 ./gradlew runServer
 
-# Run the complete automated test suite (839 tests)
+# Run the complete automated test suite (840 tests)
 ./gradlew test
 
 # Compile and package the production mod JAR (outputs to build/libs/)

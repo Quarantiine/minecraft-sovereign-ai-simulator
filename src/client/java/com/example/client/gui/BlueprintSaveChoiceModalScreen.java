@@ -122,7 +122,10 @@ public class BlueprintSaveChoiceModalScreen extends Screen {
 		} else {
 			String sanitized = cleanName.toLowerCase().replaceAll("[^a-z0-9_]+", "_");
 			if (sanitized.isBlank()) sanitized = "custom";
-			targetId = sanitized + "_" + System.currentTimeMillis();
+			String prefix = com.example.marketplace.BlueprintJsonCodec.isMarketplaceImportId(this.sourceBlueprint.getId())
+				? "sbm_remix_"
+				: "";
+			targetId = prefix + sanitized + "_" + System.currentTimeMillis();
 		}
 
 		StructureBlueprint remapped = StructureBlueprint.createRemapped(
@@ -138,8 +141,8 @@ public class BlueprintSaveChoiceModalScreen extends Screen {
 			return;
 		}
 
-		// 1. Dispatch persistence payload to server
-		ModClientNetworking.sendCreateCustomBlueprint(remapped);
+		// 1. Dispatch persistence payload to server (edit/save copy, never a new Marketplace import)
+		ModClientNetworking.sendCreateCustomBlueprint(remapped, false);
 
 		// 2. Register immediately in client registry
 		BlueprintRegistry.registerCustomBlueprint(remapped, false);

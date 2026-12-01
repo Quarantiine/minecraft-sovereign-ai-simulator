@@ -292,7 +292,12 @@ public final class MarketplaceApiClient {
 	}
 
 	public CompletableFuture<CreatorsFetchResult> fetchTopCreators(int page, int limit) {
-		MarketplaceModels.PagedCreators cached = this.cache.getTopCreatorsPage(page, limit);
+		return fetchTopCreators(page, limit, "");
+	}
+
+	public CompletableFuture<CreatorsFetchResult> fetchTopCreators(int page, int limit, String searchQuery) {
+		String q = searchQuery != null ? searchQuery.trim() : "";
+		MarketplaceModels.PagedCreators cached = this.cache.getTopCreatorsPage(page, limit, q);
 		if (cached != null) {
 			return CompletableFuture.completedFuture(new CreatorsFetchResult(cached, false, ""));
 		}
@@ -305,11 +310,16 @@ public final class MarketplaceApiClient {
 		}
 		return CompletableFuture.supplyAsync(() -> {
 			try {
-				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/top?page=" + page + "&limit=" + limit;
-				String raw = getWithRetry(url, null);
+				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
+					.append("/api/v1/creators/top?page=").append(page)
+					.append("&limit=").append(limit);
+				if (!q.isEmpty()) {
+					url.append("&search=").append(enc(q));
+				}
+				String raw = getWithRetry(url.toString(), null);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.PagedCreators paged = parsePagedCreators(root, page, limit);
-				this.cache.putTopCreatorsPage(page, limit, paged);
+				this.cache.putTopCreatorsPage(page, limit, q, paged);
 				return new CreatorsFetchResult(paged, false, "");
 			} catch (Exception e) {
 				return new CreatorsFetchResult(

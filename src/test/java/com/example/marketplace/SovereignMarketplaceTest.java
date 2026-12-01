@@ -1079,6 +1079,32 @@ public class SovereignMarketplaceTest {
 				StandardCharsets.UTF_8);
 		assertFalse(profileSrc.contains("\"Unable to load profile.\""),
 				"CreatorProfileScreen error handlers must use MarketplaceApiClient.formatFetchErrorMessage");
+
+		// Download origin detection, UUID normalization, and creator search cache isolation
+		assertTrue(BlueprintJsonCodec.isMarketplaceImportId("sbm_watchtower"));
+		assertTrue(BlueprintJsonCodec.isMarketplaceImportId("sbm_remix_castle_123"));
+		assertFalse(BlueprintJsonCodec.isMarketplaceImportId("custom_watchtower"));
+		assertFalse(BlueprintJsonCodec.isMarketplaceImportId(null));
+
+		assertTrue(com.example.client.marketplace.MarketplaceAuthManager.sameUuid(
+				"550e8400-e29b-41d4-a716-446655440000",
+				"550E8400E29B41D4A716446655440000"));
+		assertFalse(com.example.client.marketplace.MarketplaceAuthManager.sameUuid(
+				"550e8400-e29b-41d4-a716-446655440000",
+				"660e8400-e29b-41d4-a716-446655440000"));
+
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.clearAll();
+		var allCreators = new MarketplaceModels.PagedCreators(List.of(), 0, 15, 0, false);
+		var searchedCreators = new MarketplaceModels.PagedCreators(
+				List.of(new MarketplaceModels.CreatorSummary("550e8400-e29b-41d4-a716-446655440000", "Alex", 2, false, false, 1, 10)),
+				0, 15, 1, false);
+		cache.putTopCreatorsPage(0, 15, "", allCreators);
+		cache.putTopCreatorsPage(0, 15, "Alex", searchedCreators);
+		assertEquals(0, cache.getTopCreatorsPage(0, 15, "").items().size());
+		assertEquals(1, cache.getTopCreatorsPage(0, 15, "alex").items().size());
+		cache.onFollowToggled("550e8400-e29b-41d4-a716-446655440000", true, 3);
+		assertNull(cache.getTopCreatorsPage(0, 15, "alex"));
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {

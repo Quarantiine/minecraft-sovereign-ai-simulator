@@ -176,6 +176,24 @@ public final class MarketplaceAuthManager {
 	}
 
 	/**
+	 * Compares two Minecraft/SBM profile UUID strings ignoring case and optional hyphens.
+	 */
+	public static boolean sameUuid(String a, String b) {
+		if (a == null || b == null || a.isBlank() || b.isBlank()) {
+			return false;
+		}
+		return a.trim().replace("-", "").equalsIgnoreCase(b.trim().replace("-", ""));
+	}
+
+	/**
+	 * Returns true if {@code uuid} matches the currently active Minecraft/SBM session UUID.
+	 */
+	public boolean isOwnProfileUuid(String uuid) {
+		UUID own = getCurrentSessionUuidOrNull();
+		return own != null && sameUuid(own.toString(), uuid);
+	}
+
+	/**
 	 * Returns a valid SBM Session JWT from RAM or silently obtains one via Mojang {@code joinServer} +
 	 * backend {@code hasJoined} verification. Never runs on mod startup.
 	 */

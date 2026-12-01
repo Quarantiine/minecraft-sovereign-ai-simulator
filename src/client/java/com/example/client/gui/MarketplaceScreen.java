@@ -94,6 +94,7 @@ public class MarketplaceScreen extends Screen {
 
 	// Notification dropdown state
 	private boolean showNotifDropdown = false;
+	private boolean notifFilterMenuOpen = false;
 	private boolean loadingNotifs = false;
 	private boolean signingInForNotifs = false;
 	private String notifStatusMsg = "";
@@ -410,7 +411,7 @@ public class MarketplaceScreen extends Screen {
 		if (this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS) {
 			this.loadingFeed = true;
 			this.statusNotice = "Loading Top Creators...";
-			MarketplaceApiClient.getInstance().fetchTopCreators(this.page, CREATORS_PAGE_SIZE).whenComplete((res, err) -> {
+			MarketplaceApiClient.getInstance().fetchTopCreators(this.page, CREATORS_PAGE_SIZE, this.searchQuery).whenComplete((res, err) -> {
 				if (this.client == null)
 					return;
 				this.client.execute(() -> {
@@ -420,11 +421,13 @@ public class MarketplaceScreen extends Screen {
 						this.offlineBanner = true;
 						this.statusNotice = MarketplaceApiClient.formatFetchErrorMessage(err);
 					} else {
-						this.currentCreators = filterCreatorsBySearch(res.data().items());
-						this.creatorsTotalCount = this.searchQuery != null && !this.searchQuery.isBlank()
+						List<MarketplaceModels.CreatorSummary> rawItems = res.data().items();
+						this.currentCreators = filterCreatorsBySearch(rawItems);
+						boolean clientFiltered = this.currentCreators.size() != rawItems.size();
+						this.creatorsTotalCount = clientFiltered
 								? this.currentCreators.size()
 								: res.data().totalCount();
-						this.creatorsHasMore = (this.searchQuery == null || this.searchQuery.isBlank()) && res.data().hasMore();
+						this.creatorsHasMore = !clientFiltered && res.data().hasMore();
 						this.offlineBanner = res.offlineFallback();
 						this.statusNotice = res.statusMessage();
 					}
@@ -490,7 +493,8 @@ public class MarketplaceScreen extends Screen {
 			if (!this.moddedFilter.matches(b.modded())) {
 				continue;
 			}
-			if (!q.isEmpty() && !b.title().toLowerCase().contains(q) && !b.id().toLowerCase().contains(q)) {
+			String haystack = b.title() + " " + b.authorName() + " " + b.authorUuid() + " " + b.id();
+			if (!matchesSearchTokens(haystack, q)) {
 				continue;
 			}
 			filtered.add(b);
@@ -752,11 +756,24 @@ public class MarketplaceScreen extends Screen {
 		}
 	}
 
+	private static boolean isOwnBlueprint(MarketplaceModels.BlueprintSummary summary) {
+		return summary != null
+				&& !summary.isLocalFile()
+				&& MarketplaceAuthManager.getInstance().isOwnProfileUuid(summary.authorUuid());
+	}
+
 	private void openReportModal() {
-		if (this.client != null && this.selectedSummary != null && !this.selectedSummary.isLocalFile()) {
-			this.client
-					.setScreen(new MarketplaceReportModalScreen(this, false, this.selectedSummary.id(), this.selectedSummary.title()));
+		if (this.client == null || this.selectedSummary == null || this.selectedSummary.isLocalFile()) {
+			return;
 		}
+		if (isOwnBlueprint(this.selectedSummary)) {
+			if (this.client.player != null) {
+				this.client.player.sendMessage(Text.literal("§eYou cannot report your own blueprint."), true);
+			}
+			return;
+		}
+		this.client.setScreen(new MarketplaceReportModalScreen(
+				this, false, this.selectedSummary.id(), this.selectedSummary.title(), this.selectedSummary.authorUuid()));
 	}
 
 	public static String buildFeedbackUrlWithProfileId(String profileId) {
@@ -808,7 +825,10 @@ public class MarketplaceScreen extends Screen {
 		this.spinBtn.visible = showPreviewPane && !hidePreviewControls;
 		this.resetCamBtn.visible = showPreviewPane && !hidePreviewControls;
 		if (this.searchField != null) {
-			this.searchField.setPlaceholder(Text.literal(isCreatorsTab ? "§8🔍 Filter creators..." : "§8🔍 Search builds..."));
+			String placeholder = isCreatorsTab
+					? "§8🔍 Creator name or ID..."
+					: (isLocalTab ? "§8🔍 Filter local builds..." : "§8🔍 Build, creator, or ID...");
+			this.searchField.setPlaceholder(Text.literal(placeholder));
 		}
 		updateNotificationBellButton();
 		this.authorBtn.visible = showPreviewPane && this.selectedSummary != null
@@ -832,7 +852,9 @@ public class MarketplaceScreen extends Screen {
 
 		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null && this.loadedPreviewBlueprint.getBlockCount() > 0;
 		this.bomBtn.setMessage(Text.literal(bomOpen ? "§e✕ BOM" : "§e📋 BOM"));
-		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null && !this.selectedSummary.isLocalFile();
+		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null
+				&& !this.selectedSummary.isLocalFile()
+				&& !isOwnBlueprint(this.selectedSummary);
 
 		boolean missingReqs = showPreviewPane && hasSelectedMissingRequirements();
 		boolean showModsBtn = showPreviewPane && this.selectedSummary != null
@@ -918,6 +940,7 @@ public class MarketplaceScreen extends Screen {
 		if (this.showNotifDropdown) {
 			if (this.notificationsBtn != null && this.notificationsBtn.isMouseOver(mouseX, mouseY)) {
 				this.showNotifDropdown = false;
+				this.notifFilterMenuOpen = false;
 				updateWidgetVisibility();
 				return true;
 			}
@@ -931,6 +954,7 @@ public class MarketplaceScreen extends Screen {
 			}
 			// Click outside notification dropdown closes it cleanly without firing underlying widgets
 			this.showNotifDropdown = false;
+			this.notifFilterMenuOpen = false;
 			updateWidgetVisibility();
 			return true;
 		}
@@ -1079,6 +1103,10 @@ public class MarketplaceScreen extends Screen {
 	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
 		if (this.showNotifDropdown) {
 			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+				if (this.notifFilterMenuOpen) {
+					this.notifFilterMenuOpen = false;
+					return true;
+				}
 				this.showNotifDropdown = false;
 				updateWidgetVisibility();
 				return true;
@@ -1381,14 +1409,29 @@ public class MarketplaceScreen extends Screen {
 		}
 	}
 
+	public static boolean matchesSearchTokens(String haystack, String query) {
+		if (query == null || query.isBlank()) {
+			return true;
+		}
+		String hay = haystack != null ? haystack.toLowerCase(Locale.ROOT) : "";
+		String hayNoDash = hay.replace("-", "");
+		for (String rawTok : query.trim().toLowerCase(Locale.ROOT).split("\\s+")) {
+			if (rawTok.isEmpty()) continue;
+			String tokNoDash = rawTok.replace("-", "");
+			if (!hay.contains(rawTok) && !hayNoDash.contains(tokNoDash)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private List<MarketplaceModels.CreatorSummary> filterCreatorsBySearch(List<MarketplaceModels.CreatorSummary> list) {
 		if (list == null || list.isEmpty() || this.searchQuery == null || this.searchQuery.isBlank()) {
 			return list != null ? list : List.of();
 		}
-		String q = this.searchQuery.trim().toLowerCase();
 		List<MarketplaceModels.CreatorSummary> out = new ArrayList<>();
 		for (MarketplaceModels.CreatorSummary c : list) {
-			if (c.username().toLowerCase().contains(q)) {
+			if (matchesSearchTokens(c.username() + " " + c.uuid(), this.searchQuery)) {
 				out.add(c);
 			}
 		}
@@ -1397,6 +1440,7 @@ public class MarketplaceScreen extends Screen {
 
 	private void toggleNotificationsDropdown() {
 		this.showNotifDropdown = !this.showNotifDropdown;
+		this.notifFilterMenuOpen = false;
 		if (this.showNotifDropdown) {
 			this.showBomOverlay = false;
 			if (this.feedDropdown != null) this.feedDropdown.close();
@@ -1495,30 +1539,11 @@ public class MarketplaceScreen extends Screen {
 		if (this.notifPage < 0) this.notifPage = 0;
 	}
 
-	private boolean handleNotifDropdownClicked(double mouseX, double mouseY, int button, int ddX, int ddY) {
-		if (!isInsideRect(mouseX, mouseY, ddX, ddY, NOTIF_DD_WIDTH, NOTIF_DD_HEIGHT)) {
-			return false;
-		}
-		if (button != 0) {
-			return true;
-		}
-
-		// Top bar: Filter tabs (All | Announcements | Personal) + Mark All Read + Refresh
-		int tabY = ddY + 4;
-		int tabH = 14;
-		if (isInsideRect(mouseX, mouseY, ddX + 4, tabY, 26, tabH)) {
-			this.notifFilter = MarketplaceModels.NotificationFilter.ALL;
-			this.notifPage = 0;
-			return true;
-		}
-		if (isInsideRect(mouseX, mouseY, ddX + 32, tabY, 72, tabH)) {
-			this.notifFilter = MarketplaceModels.NotificationFilter.ANNOUNCEMENTS;
-			this.notifPage = 0;
-			return true;
-		}
-		if (isInsideRect(mouseX, mouseY, ddX + 106, tabY, 50, tabH)) {
-			this.notifFilter = MarketplaceModels.NotificationFilter.PERSONAL;
-			this.notifPage = 0;
+	private void selectNotifFilter(MarketplaceModels.NotificationFilter nextFilter) {
+		this.notifFilter = nextFilter != null ? nextFilter : MarketplaceModels.NotificationFilter.ALL;
+		this.notifPage = 0;
+		this.notifFilterMenuOpen = false;
+		if (this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL) {
 			if (!MarketplaceApiClient.getInstance().hasActiveSession()
 					&& !MarketplaceApiClient.getInstance().hasAuthenticatedThisSession()
 					&& !MarketplaceConfig.isPlaceholderUrl()) {
@@ -1527,6 +1552,40 @@ public class MarketplaceScreen extends Screen {
 					&& (this.notifFeed == null || !this.notifFeed.authenticated())) {
 				refreshNotifications(true);
 			}
+		}
+	}
+
+	private boolean handleNotifDropdownClicked(double mouseX, double mouseY, int button, int ddX, int ddY) {
+		if (!isInsideRect(mouseX, mouseY, ddX, ddY, NOTIF_DD_WIDTH, NOTIF_DD_HEIGHT)) {
+			return false;
+		}
+		if (button != 0) {
+			return true;
+		}
+
+		// Top bar: Filter dropdown (All / Announcements / Personal) + Read All + Refresh
+		int tabY = ddY + 4;
+		int tabH = 14;
+		int filterX = ddX + 4;
+		int filterW = 146;
+		int menuY = tabY + tabH + 1;
+		int rowH = 16;
+		MarketplaceModels.NotificationFilter[] filterOpts = MarketplaceModels.NotificationFilter.values();
+
+		if (this.notifFilterMenuOpen) {
+			if (isInsideRect(mouseX, mouseY, filterX, menuY, filterW, filterOpts.length * rowH)) {
+				int idx = (int) ((mouseY - menuY) / rowH);
+				if (idx >= 0 && idx < filterOpts.length) {
+					selectNotifFilter(filterOpts[idx]);
+				}
+				return true;
+			}
+			this.notifFilterMenuOpen = false;
+			return true;
+		}
+
+		if (isInsideRect(mouseX, mouseY, filterX, tabY, filterW, tabH)) {
+			this.notifFilterMenuOpen = !this.notifFilterMenuOpen;
 			return true;
 		}
 		// Mark All Read button
@@ -1608,15 +1667,20 @@ public class MarketplaceScreen extends Screen {
 		context.fill(ddX, ddY, ddX + NOTIF_DD_WIDTH, ddY + NOTIF_DD_HEIGHT, 0xF70C131D);
 		context.drawBorder(ddX, ddY, NOTIF_DD_WIDTH, NOTIF_DD_HEIGHT, 0xFFE2B007);
 
-		// Header strip: Filter pills + Mark All + Refresh
+		// Header strip: Filter dropdown + Mark All + Refresh
 		int tabY = ddY + 4;
 		int tabH = 14;
-		drawNotifFilterPill(context, ddX + 4, tabY, 26, tabH, "All",
-				this.notifFilter == MarketplaceModels.NotificationFilter.ALL, mouseX, mouseY);
-		drawNotifFilterPill(context, ddX + 32, tabY, 72, tabH, "Announcements",
-				this.notifFilter == MarketplaceModels.NotificationFilter.ANNOUNCEMENTS, mouseX, mouseY);
-		drawNotifFilterPill(context, ddX + 106, tabY, 50, tabH, "Personal",
-				this.notifFilter == MarketplaceModels.NotificationFilter.PERSONAL, mouseX, mouseY);
+		int filterX = ddX + 4;
+		int filterW = 146;
+		boolean filterHov = isInsideRect(mouseX, mouseY, filterX, tabY, filterW, tabH);
+		context.fill(filterX, tabY, filterX + filterW, tabY + tabH,
+				this.notifFilterMenuOpen ? 0xAA25558A : (filterHov ? 0x7720344A : 0x55182434));
+		context.drawBorder(filterX, tabY, filterW, tabH,
+				this.notifFilterMenuOpen ? 0xFF00E5FF : (filterHov ? 0xFF55FFFF : 0xFF2E435C));
+		String filterLabel = "§7Filter: §f" + this.notifFilter.getLabel();
+		context.drawTextWithShadow(this.textRenderer, Text.literal(filterLabel), filterX + 5, tabY + 3, 0xFFFFFF);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(this.notifFilterMenuOpen ? "§b▴" : "§b▾"),
+				filterX + filterW - 10, tabY + 3, 0x55FFFF);
 
 		int markX = ddX + NOTIF_DD_WIDTH - 68;
 		boolean markHov = isInsideRect(mouseX, mouseY, markX, tabY, 48, tabH);
@@ -1742,18 +1806,35 @@ public class MarketplaceScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, Text.literal(rightFoot),
 				ddX + NOTIF_DD_WIDTH - this.textRenderer.getWidth(rightFoot) - 6, footY + 3, 0x888888);
 
+		if (this.notifFilterMenuOpen) {
+			renderNotifFilterMenu(context, filterX, tabY + tabH + 1, filterW, mouseX, mouseY);
+		}
+
 		context.getMatrices().pop();
 	}
 
-	private void drawNotifFilterPill(
-			DrawContext context, int x, int y, int w, int h, String label, boolean selected, int mouseX, int mouseY) {
-		boolean hov = isInsideRect(mouseX, mouseY, x, y, w, h);
-		int bg = selected ? 0xAA25558A : (hov ? 0x7720344A : 0x44131D2B);
-		int border = selected ? 0xFF00E5FF : (hov ? 0xFF4A688F : 0xFF253548);
-		context.fill(x, y, x + w, y + h, bg);
-		context.drawBorder(x, y, w, h, border);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal((selected ? "§f" : "§7") + label),
-				x + w / 2, y + 3, 0xFFFFFF);
+	private void renderNotifFilterMenu(DrawContext context, int menuX, int menuY, int menuW, int mouseX, int mouseY) {
+		MarketplaceModels.NotificationFilter[] opts = MarketplaceModels.NotificationFilter.values();
+		int rowH = 16;
+		int menuH = opts.length * rowH;
+		context.getMatrices().push();
+		context.getMatrices().translate(0.0F, 0.0F, 12.0F);
+		context.fill(menuX, menuY, menuX + menuW, menuY + menuH, 0xFA0C1521);
+		context.drawBorder(menuX, menuY, menuW, menuH, 0xFF00E5FF);
+		for (int i = 0; i < opts.length; i++) {
+			MarketplaceModels.NotificationFilter opt = opts[i];
+			int ry = menuY + i * rowH;
+			boolean selected = opt == this.notifFilter;
+			boolean hov = isInsideRect(mouseX, mouseY, menuX, ry, menuW, rowH);
+			if (selected || hov) {
+				context.fill(menuX + 1, ry + 1, menuX + menuW - 1, ry + rowH - 1, selected ? 0xAA25558A : 0x771E3552);
+			}
+			String prefix = selected ? "§b▶ " : "§8  ";
+			context.drawTextWithShadow(this.textRenderer,
+					Text.literal(prefix + (selected ? "§f" : "§7") + opt.getLabel()),
+					menuX + 5, ry + 4, 0xFFFFFF);
+		}
+		context.getMatrices().pop();
 	}
 
 	private static String compactNotifKindTag(String kind) {

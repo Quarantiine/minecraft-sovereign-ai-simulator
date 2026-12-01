@@ -905,9 +905,7 @@ public class ModNetworking {
 			return;
 		}
 
-		boolean effectiveMarketplaceImport = marketplaceImport
-			|| blueprint.getId().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
-		if (effectiveMarketplaceImport) {
+		if (marketplaceImport) {
 			// Prevent duplicate spam-imports of the exact same Marketplace blueprint ID
 			com.example.blueprint.StructureBlueprint existingImport =
 				com.example.blueprint.CustomBlueprintManager.getInstance().getCustomBlueprint(blueprint.getId());

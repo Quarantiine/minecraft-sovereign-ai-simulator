@@ -159,7 +159,12 @@ public class MarketplacePublishModalScreen extends Screen {
 			.build());
 
 		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
-		if (MarketplaceConfig.isPlaceholderUrl()) {
+		boolean downloadedFromSbm = !this.editMode && this.blueprint != null
+			&& BlueprintJsonCodec.isMarketplaceImportId(this.blueprint.getId());
+		if (downloadedFromSbm) {
+			this.statusText = "§c🚫 Downloaded Marketplace blueprints cannot be re-published as your own.";
+			this.submitBtn.active = false;
+		} else if (MarketplaceConfig.isPlaceholderUrl()) {
 			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
 		} else if (sessionIssue != null) {
 			this.statusText = "§c⚠ " + sessionIssue;
@@ -215,6 +220,10 @@ public class MarketplacePublishModalScreen extends Screen {
 
 	private void submit() {
 		if (this.submitting) return;
+		if (!this.editMode && this.blueprint != null && BlueprintJsonCodec.isMarketplaceImportId(this.blueprint.getId())) {
+			this.statusText = "§c🚫 Downloaded Marketplace blueprints cannot be re-published as your own.";
+			return;
+		}
 		if (MarketplaceConfig.isPlaceholderUrl()) {
 			this.statusText = "§eOffline mode: set Live Vercel URL in MarketplaceConfig (or -Dsbm.apiUrl) to publish.";
 			return;

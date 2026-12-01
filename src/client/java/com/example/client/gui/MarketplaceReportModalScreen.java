@@ -24,6 +24,7 @@ public class MarketplaceReportModalScreen extends Screen {
 	private final boolean isCreatorReport;
 	private final String targetId;
 	private final String targetLabel;
+	private final String targetAuthorUuid;
 
 	private TextFieldWidget reasonField;
 	private ButtonWidget submitBtn;
@@ -31,11 +32,22 @@ public class MarketplaceReportModalScreen extends Screen {
 	private boolean submitting = false;
 
 	public MarketplaceReportModalScreen(Screen parentScreen, boolean isCreatorReport, String targetId, String targetLabel) {
+		this(parentScreen, isCreatorReport, targetId, targetLabel, isCreatorReport ? targetId : "");
+	}
+
+	public MarketplaceReportModalScreen(
+		Screen parentScreen,
+		boolean isCreatorReport,
+		String targetId,
+		String targetLabel,
+		String targetAuthorUuid
+	) {
 		super(Text.literal(isCreatorReport ? "Report Creator Profile" : "Report Blueprint"));
 		this.parentScreen = parentScreen;
 		this.isCreatorReport = isCreatorReport;
 		this.targetId = targetId != null ? targetId : "";
 		this.targetLabel = targetLabel != null ? targetLabel : "Target";
+		this.targetAuthorUuid = targetAuthorUuid != null ? targetAuthorUuid : "";
 	}
 
 	@Override
@@ -69,7 +81,12 @@ public class MarketplaceReportModalScreen extends Screen {
 			.build());
 
 		String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
-		if (MarketplaceConfig.isPlaceholderUrl()) {
+		if (isSelfReportTarget()) {
+			this.statusText = this.isCreatorReport
+				? "§cYou cannot report your own creator profile."
+				: "§cYou cannot report your own blueprint.";
+			this.submitBtn.active = false;
+		} else if (MarketplaceConfig.isPlaceholderUrl()) {
 			this.statusText = "§eOffline mode: connect Live Vercel URL to submit reports.";
 		} else if (sessionIssue != null) {
 			this.statusText = "§c⚠ " + sessionIssue;
@@ -78,8 +95,19 @@ public class MarketplaceReportModalScreen extends Screen {
 		}
 	}
 
+	private boolean isSelfReportTarget() {
+		String ownerUuid = this.isCreatorReport ? this.targetId : this.targetAuthorUuid;
+		return MarketplaceAuthManager.getInstance().isOwnProfileUuid(ownerUuid);
+	}
+
 	private void submitReport() {
 		if (this.submitting) return;
+		if (isSelfReportTarget()) {
+			this.statusText = this.isCreatorReport
+				? "§cYou cannot report your own creator profile."
+				: "§cYou cannot report your own blueprint.";
+			return;
+		}
 		if (MarketplaceConfig.isPlaceholderUrl()) {
 			this.statusText = "§eOffline mode: connect Live Vercel URL to submit reports.";
 			return;

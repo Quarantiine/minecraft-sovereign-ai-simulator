@@ -116,8 +116,8 @@ public class BlueprintPaletteRemapAndSaveChoiceTest {
 		Assertions.assertTrue(content.contains("remapped.getBlockCount() == 0"), "Must validate that remapped blueprint is not empty");
 
 		// Networking & Registry integration
-		Assertions.assertTrue(content.contains("ModClientNetworking.sendCreateCustomBlueprint(remapped)"),
-			"Must send CreateCustomBlueprint payload on save");
+		Assertions.assertTrue(content.contains("ModClientNetworking.sendCreateCustomBlueprint(remapped, false)"),
+			"Must send CreateCustomBlueprint payload (non-Marketplace edit/copy) on save");
 		Assertions.assertTrue(content.contains("BlueprintRegistry.registerCustomBlueprint(remapped, false)"),
 			"Must register in client registry immediately");
 		Assertions.assertTrue(content.contains("CommandScepterItem.setBlueprintId"),

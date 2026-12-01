@@ -126,12 +126,22 @@ public final class MarketplaceSessionCache {
 	}
 
 	public MarketplaceModels.PagedCreators getTopCreatorsPage(int page, int limit) {
-		return this.topCreatorsPages.get(page + ":" + limit);
+		return getTopCreatorsPage(page, limit, "");
+	}
+
+	public MarketplaceModels.PagedCreators getTopCreatorsPage(int page, int limit, String searchQuery) {
+		String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+		return this.topCreatorsPages.get(normQ + ":" + page + ":" + limit);
 	}
 
 	public void putTopCreatorsPage(int page, int limit, MarketplaceModels.PagedCreators data) {
+		putTopCreatorsPage(page, limit, "", data);
+	}
+
+	public void putTopCreatorsPage(int page, int limit, String searchQuery, MarketplaceModels.PagedCreators data) {
 		if (data != null) {
-			this.topCreatorsPages.put(page + ":" + limit, data);
+			String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+			this.topCreatorsPages.put(normQ + ":" + page + ":" + limit, data);
 		}
 	}
 
@@ -426,6 +436,7 @@ public final class MarketplaceSessionCache {
 		synchronized (this.feedPages) {
 			this.feedPages.keySet().removeIf(k -> k.tab() == MarketplaceModels.FeedTab.FOLLOWING);
 		}
+		this.topCreatorsPages.clear();
 	}
 
 	/**

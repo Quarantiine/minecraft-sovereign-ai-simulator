@@ -159,8 +159,7 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private boolean isOwnProfile() {
-		UUID viewer = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
-		if (viewer != null && viewer.toString().equalsIgnoreCase(this.creatorUuid)) {
+		if (MarketplaceAuthManager.getInstance().isOwnProfileUuid(this.creatorUuid)) {
 			return true;
 		}
 		return "offline".equalsIgnoreCase(this.creatorUuid);

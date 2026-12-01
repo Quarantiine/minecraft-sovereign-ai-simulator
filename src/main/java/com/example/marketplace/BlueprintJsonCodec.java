@@ -905,6 +905,14 @@ public final class BlueprintJsonCodec {
 	}
 
 	/**
+	 * Returns true if the given world catalog blueprint ID originated from a Marketplace or local-file import
+	 * ({@code sbm_*} prefix).
+	 */
+	public static boolean isMarketplaceImportId(String id) {
+		return id != null && id.trim().toLowerCase(Locale.ROOT).startsWith("sbm_");
+	}
+
+	/**
 	 * Computes the deterministic canonical local catalog ID prefixed with {@code sbm_} for a marketplace or local blueprint.
 	 */
 	public static String canonicalImportId(String rawId) {

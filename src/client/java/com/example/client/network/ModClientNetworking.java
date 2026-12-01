@@ -418,10 +418,7 @@ public class ModClientNetworking {
 	 * @param blueprint The StructureBlueprint to serialize and send.
 	 */
 	public static void sendCreateCustomBlueprint(com.example.blueprint.StructureBlueprint blueprint) {
-		boolean isMarketplaceImport = blueprint != null
-			&& blueprint.getId() != null
-			&& blueprint.getId().trim().toLowerCase(java.util.Locale.ROOT).startsWith("sbm_");
-		sendCreateCustomBlueprint(blueprint, isMarketplaceImport);
+		sendCreateCustomBlueprint(blueprint, false);
 	}
 
 	/**
@@ -433,7 +430,8 @@ public class ModClientNetworking {
 	 */
 	public static void sendCreateCustomBlueprint(com.example.blueprint.StructureBlueprint blueprint, boolean marketplaceImport) {
 		if (blueprint == null) return;
-		if (marketplaceImport || blueprint.getBlockCount() > CHUNKED_UPLOAD_BLOCK_THRESHOLD) {
+		boolean isSbmId = com.example.marketplace.BlueprintJsonCodec.isMarketplaceImportId(blueprint.getId());
+		if (marketplaceImport || isSbmId || blueprint.getBlockCount() > CHUNKED_UPLOAD_BLOCK_THRESHOLD) {
 			try {
 				java.util.List<com.example.network.ChunkedBlueprintUploadPayload> chunks =
 					com.example.network.ChunkedBlueprintUploadPayload.encodeToChunks(blueprint, marketplaceImport);

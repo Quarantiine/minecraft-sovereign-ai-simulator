@@ -264,10 +264,10 @@ public class BlueprintExplorerScreen extends Screen {
 				.build();
 			this.addDrawableChild(this.renameBtn);
 
-			// Export & Publish to SBM buttons positioned cleanly in bottom-right of Specifications Card
-			this.exportBtn = ButtonWidget.builder(Text.literal("§b📤 Export"), b -> exportSelectedBlueprint())
-				.dimensions(vpX + vpW - 110, specY + 34, 50, 14)
-				.tooltip(Tooltip.of(Text.literal("§b📤 Export Blueprint\n§7Save as .blueprint.json in .minecraft/blueprints/")))
+			// Save Local & Publish to SBM buttons positioned cleanly in bottom-right of Specifications Card
+			this.exportBtn = ButtonWidget.builder(Text.literal("§b💾 Save Local"), b -> exportSelectedBlueprint())
+				.dimensions(vpX + vpW - 134, specY + 34, 74, 14)
+				.tooltip(Tooltip.of(Text.literal("§b💾 Save Blueprint Locally\n§7Save as .blueprint.json in .minecraft/blueprints/")))
 				.build();
 			this.addDrawableChild(this.exportBtn);
 
@@ -606,9 +606,16 @@ public class BlueprintExplorerScreen extends Screen {
 			this.exportBtn.visible = !this.isMaximized && hasSelection && hasValidBlocks();
 			this.exportBtn.active = !modalOpen && hasSelection && hasValidBlocks();
 		}
+		boolean isMarketplaceDownload = isCustom
+			&& com.example.marketplace.BlueprintJsonCodec.isMarketplaceImportId(this.selectedBlueprint.getId());
 		if (this.publishBtn != null) {
 			this.publishBtn.visible = !this.isMaximized && hasSelection && isCustom && hasValidBlocks();
-			this.publishBtn.active = !modalOpen && hasSelection && isCustom && hasValidBlocks();
+			this.publishBtn.active = !modalOpen && hasSelection && isCustom && hasValidBlocks() && !isMarketplaceDownload;
+			this.publishBtn.setTooltip(Tooltip.of(Text.literal(
+				isMarketplaceDownload
+					? "§c🚫 Downloaded from Marketplace\n§7Blueprints imported from SBM cannot be re-uploaded as your own."
+					: "§a🚀 Publish to Marketplace (SBM)\n§7Share this custom build with players worldwide."
+			)));
 		}
 		if (this.remapBtn != null) {
 			this.remapBtn.active = !modalOpen && hasSelection && hasValidBlocks();
@@ -701,17 +708,23 @@ public class BlueprintExplorerScreen extends Screen {
 			java.nio.file.Path out = com.example.marketplace.BlueprintFileIO.exportBlueprint(this.selectedBlueprint, dir);
 			this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.2F));
 			if (this.client.player != null) {
-				this.client.player.sendMessage(Text.literal("§a📤 Exported: §fblueprints/" + out.getFileName().toString()), true);
+				this.client.player.sendMessage(Text.literal("§a💾 Saved locally: §fblueprints/" + out.getFileName().toString()), true);
 			}
 		} catch (Exception e) {
 			if (this.client.player != null) {
-				this.client.player.sendMessage(Text.literal("§c⚠ Export failed: " + e.getMessage()), true);
+				this.client.player.sendMessage(Text.literal("§c⚠ Save failed: " + e.getMessage()), true);
 			}
 		}
 	}
 
 	private void publishSelectedBlueprint() {
 		if (this.selectedBlueprint == null || this.client == null) return;
+		if (com.example.marketplace.BlueprintJsonCodec.isMarketplaceImportId(this.selectedBlueprint.getId())) {
+			if (this.client.player != null) {
+				this.client.player.sendMessage(Text.literal("§c🚫 Downloaded Marketplace blueprints cannot be re-published as your own."), true);
+			}
+			return;
+		}
 		this.client.setScreen(new MarketplacePublishModalScreen(this, this.selectedBlueprint));
 	}
 
@@ -786,7 +799,7 @@ public class BlueprintExplorerScreen extends Screen {
 		}
 
 		StructureBlueprint renamed = this.selectedBlueprint.withName(newName);
-		ModClientNetworking.sendCreateCustomBlueprint(renamed);
+		ModClientNetworking.sendCreateCustomBlueprint(renamed, false);
 		BlueprintRegistry.registerCustomBlueprint(renamed, false);
 
 		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
@@ -1161,12 +1174,12 @@ public class BlueprintExplorerScreen extends Screen {
 					" §8| §a" + volume + "m³";
 				context.drawTextWithShadow(this.textRenderer, Text.literal(specRow1), vpX + 6, specY + 18, 0xEEEEEE);
 
-				// Line 3: Description text (leaving space on the bottom-right for Export & Share buttons)
+				// Line 3: Description text (leaving space on the bottom-right for Save Local & Share buttons)
 				String desc = this.selectedBlueprint.getDescription();
 				if (desc == null || desc.isBlank()) {
 					desc = "Standard architectural direction.";
 				}
-				int maxDescW = (this.exportBtn != null && this.exportBtn.visible) ? (vpW - 122) : (vpW - 12);
+				int maxDescW = (this.exportBtn != null && this.exportBtn.visible) ? (vpW - 144) : (vpW - 12);
 				List<OrderedText> wrappedDesc = this.textRenderer.wrapLines(Text.literal("§7" + desc), Math.max(48, maxDescW));
 				if (!wrappedDesc.isEmpty()) {
 					context.drawTextWithShadow(this.textRenderer, wrappedDesc.get(0), vpX + 6, specY + 31, 0xAAAAAA);
