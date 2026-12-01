@@ -5,6 +5,7 @@ import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceCategory;
 import com.example.marketplace.MarketplaceCategoryRegistry;
 import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModCompat;
 import com.example.marketplace.MarketplaceModels;
 import com.example.marketplace.MarketplaceSocialPlatform;
 import com.google.gson.JsonArray;
@@ -22,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -152,8 +154,21 @@ public final class MarketplaceApiClient {
 		int page,
 		int limit
 	) {
+		return fetchBlueprints(tab, MarketplaceModels.ModdedFilter.ALL, categorySlug, searchQuery, authorUuid, page, limit);
+	}
+
+	public CompletableFuture<FeedFetchResult> fetchBlueprints(
+		MarketplaceModels.FeedTab tab,
+		MarketplaceModels.ModdedFilter moddedFilter,
+		String categorySlug,
+		String searchQuery,
+		String authorUuid,
+		int page,
+		int limit
+	) {
+		MarketplaceModels.ModdedFilter effectiveModded = moddedFilter != null ? moddedFilter : MarketplaceModels.ModdedFilter.ALL;
 		MarketplaceSessionCache.FeedQueryKey key = new MarketplaceSessionCache.FeedQueryKey(
-			tab, categorySlug, searchQuery, authorUuid, page, limit
+			tab, effectiveModded, categorySlug, searchQuery, authorUuid, page, limit
 		);
 		MarketplaceModels.PagedBlueprints cached = this.cache.getFeedPage(key);
 		if (cached != null) {
@@ -173,6 +188,9 @@ public final class MarketplaceApiClient {
 					.append("&mcVersion=").append(enc(MarketplaceConfig.MC_VERSION))
 					.append("&page=").append(page)
 					.append("&limit=").append(limit);
+				if (effectiveModded != MarketplaceModels.ModdedFilter.ALL) {
+					url.append("&modded=").append(enc(effectiveModded.getApiParam()));
+				}
 				if (categorySlug != null && !categorySlug.isBlank()) {
 					url.append("&category=").append(enc(categorySlug));
 				}
@@ -208,10 +226,14 @@ public final class MarketplaceApiClient {
 	}
 
 	public CompletableFuture<StructureBlueprint> fetchBlueprintPayload(MarketplaceModels.BlueprintSummary summary) {
+		return fetchBlueprintPayloadWithReport(summary).thenApply(BlueprintJsonCodec.DecodedBlueprintResult::blueprint);
+	}
+
+	public CompletableFuture<BlueprintJsonCodec.DecodedBlueprintResult> fetchBlueprintPayloadWithReport(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) {
 			return CompletableFuture.failedFuture(new IllegalArgumentException("Summary cannot be null"));
 		}
-		StructureBlueprint cached = this.cache.getCachedPayload(summary.id(), summary);
+		BlueprintJsonCodec.DecodedBlueprintResult cached = this.cache.getCachedPayloadResult(summary.id(), summary);
 		if (cached != null) {
 			return CompletableFuture.completedFuture(cached);
 		}
@@ -226,8 +248,10 @@ public final class MarketplaceApiClient {
 				JsonObject payloadObj = obj.has("payload") && obj.get("payload").isJsonObject()
 					? obj.getAsJsonObject("payload")
 					: obj;
-				StructureBlueprint decoded = BlueprintJsonCodec.decodeBlueprint(payloadObj, summary.id(), summary.title(), summary.description());
-				this.cache.putCachedPayload(summary.id(), payloadObj, decoded);
+				BlueprintJsonCodec.DecodedBlueprintResult decoded = BlueprintJsonCodec.decodeBlueprintWithReport(
+					payloadObj, summary.id(), summary.title(), summary.description()
+				);
+				this.cache.putCachedPayloadResult(summary.id(), payloadObj, decoded);
 				return decoded;
 			} catch (Exception e) {
 				throw new RuntimeException(formatFetchErrorMessage(e), e);
@@ -369,6 +393,19 @@ public final class MarketplaceApiClient {
 					palSumArr.add(po);
 				}
 				body.add("paletteSummary", palSumArr);
+
+				BlueprintJsonCodec.PublishValidationResult modScan = BlueprintJsonCodec.validateForPublish(blueprint);
+				body.addProperty("isModded", modScan.hasModdedBlocks());
+				body.addProperty("moddedBlockCount", modScan.moddedBlockCount());
+				JsonArray reqModsArr = new JsonArray();
+				for (MarketplaceModels.RequiredMod rm : modScan.requiredMods()) {
+					JsonObject rmo = new JsonObject();
+					rmo.addProperty("modId", rm.modId());
+					rmo.addProperty("displayName", rm.displayName());
+					reqModsArr.add(rmo);
+				}
+				body.add("requiredMods", reqModsArr);
+
 				JsonObject payloadObj = BlueprintJsonCodec.encodePayloadObject(blueprint);
 				body.add("payload", payloadObj);
 
@@ -377,7 +414,10 @@ public final class MarketplaceApiClient {
 				JsonObject itemObj = resObj.has("blueprint") && resObj.get("blueprint").isJsonObject()
 					? resObj.getAsJsonObject("blueprint") : resObj;
 				MarketplaceModels.BlueprintSummary created = parseBlueprintSummary(itemObj);
-				this.cache.putCachedPayload(created.id(), payloadObj, blueprint);
+				BlueprintJsonCodec.DecodedBlueprintResult fullRes = new BlueprintJsonCodec.DecodedBlueprintResult(
+					blueprint, blueprint.getBlockCount(), 0, List.of(), List.of(), Map.of(), List.of()
+				);
+				this.cache.putCachedPayloadResult(created.id(), payloadObj, fullRes);
 				this.cache.onOwnBlueprintPublished(created);
 				return created;
 			} catch (MarketplaceAuthManager.OfflineAccountException e) {
@@ -701,6 +741,40 @@ public final class MarketplaceApiClient {
 				pal.add(new MarketplaceModels.PaletteEntry(str(po, "id", str(po, "blockId", "")), num(po, "count", 0)));
 			}
 		}
+		Map<String, MarketplaceModels.RequiredMod> reqModsMap = new LinkedHashMap<>();
+		JsonElement modsEl = o.has("requiredMods") ? o.get("requiredMods") : o.get("required_mods");
+		if (modsEl != null && modsEl.isJsonArray()) {
+			for (JsonElement me : modsEl.getAsJsonArray()) {
+				if (me.isJsonPrimitive()) {
+					String ns = MarketplaceModCompat.sanitizeModId(me.getAsString());
+					if (!MarketplaceModCompat.isOwnOrVanillaNamespace(ns)) {
+						reqModsMap.putIfAbsent(ns, new MarketplaceModels.RequiredMod(
+							ns, MarketplaceModCompat.resolveInstalledModDisplayName(ns), ""
+						));
+					}
+				} else if (me.isJsonObject()) {
+					JsonObject mo = me.getAsJsonObject();
+					String ns = MarketplaceModCompat.sanitizeModId(str(mo, "modId", str(mo, "mod_id", str(mo, "id", ""))));
+					if (!MarketplaceModCompat.isOwnOrVanillaNamespace(ns)) {
+						String dName = str(mo, "displayName", str(mo, "display_name", str(mo, "name", "")));
+						String dUrl = str(mo, "downloadUrl", str(mo, "download_url", str(mo, "modrinthUrl", str(mo, "modrinth_url", ""))));
+						reqModsMap.putIfAbsent(ns, new MarketplaceModels.RequiredMod(ns, dName, dUrl));
+					}
+				}
+			}
+		}
+		if (reqModsMap.isEmpty()) {
+			for (MarketplaceModels.PaletteEntry pe : pal) {
+				String ns = MarketplaceModCompat.extractNamespaceFromStateSpec(pe.blockId());
+				if (!MarketplaceModCompat.isOwnOrVanillaNamespace(ns)) {
+					reqModsMap.putIfAbsent(ns, new MarketplaceModels.RequiredMod(
+						ns, MarketplaceModCompat.resolveInstalledModDisplayName(ns), ""
+					));
+				}
+			}
+		}
+		int moddedBlockCount = num(o, "moddedBlockCount", num(o, "modded_block_count", 0));
+		boolean isModded = bool(o, "isModded", bool(o, "is_modded", bool(o, "modded", !reqModsMap.isEmpty() || moddedBlockCount > 0)));
 		return new MarketplaceModels.BlueprintSummary(
 			str(o, "id", ""),
 			str(o, "title", "Untitled"),
@@ -720,7 +794,10 @@ public final class MarketplaceApiClient {
 			bool(o, "authorOfficial", bool(o, "is_official", false)),
 			bool(o, "authorFounder", bool(o, "is_founder", false)),
 			str(o, "createdAt", str(o, "created_at", "")),
-			null
+			null,
+			isModded,
+			List.copyOf(reqModsMap.values()),
+			moddedBlockCount
 		);
 	}
 

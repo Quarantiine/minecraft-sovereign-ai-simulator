@@ -9,6 +9,7 @@ import com.example.client.gui.MarketplacePublishModalScreen;
 import com.example.client.gui.MarketplaceReportModalScreen;
 import com.example.client.gui.MarketplaceScreen;
 import com.example.client.gui.NotificationDetailScreen;
+import com.example.client.gui.RequiredModsModalScreen;
 import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.network.BlueprintChunkReassembler;
@@ -294,7 +295,7 @@ public class SovereignMarketplaceTest {
 		assertTrue(codecSrc.contains("Registries.BLOCK.containsId"));
 		assertTrue(codecSrc.contains("MarketplaceConfig.MIN_PUBLISH_BLOCKS"));
 		assertTrue(codecSrc.contains("MarketplaceConfig.MAX_BLOCKS"));
-		assertTrue(codecSrc.contains("!\"minecraft\".equals(id.getNamespace())"));
+		assertTrue(codecSrc.contains("MarketplaceModCompat.isOwnOrVanillaNamespace(id.getNamespace())"));
 		assertTrue(codecSrc.contains("BlueprintBlock.isSurvivalPlaceableBlock"));
 	}
 
@@ -397,7 +398,8 @@ public class SovereignMarketplaceTest {
 			CreatorProfileScreen.class,
 			CreatorProfileEditScreen.class,
 			MarketplacePublishModalScreen.class,
-			MarketplaceReportModalScreen.class
+			MarketplaceReportModalScreen.class,
+			RequiredModsModalScreen.class
 		};
 		for (Class<?> screenClass : sbmScreens) {
 			Method method = screenClass.getDeclaredMethod("applyBlur", float.class);
@@ -874,5 +876,149 @@ public class SovereignMarketplaceTest {
 				"CreatorProfileScreen must handle offline UUID locally without querying /api/v1/creators/offline");
 
 		assertNotNull(auth);
+	}
+
+	@Test
+	@DisplayName("15. Auto-modded publish validation, paletteColors, decode missing-block report, safe mod URLs, and ModdedFilter caching")
+	void testAutoModdedBlueprintsAndCompatibilityGating(@TempDir Path tempDir) throws IOException {
+		BlockState stoneToken = allocateDummyBlockState();
+		BlockState createToken = allocateDummyBlockState();
+		BlockState ownModToken = allocateDummyBlockState();
+		BlockState barrierToken = allocateDummyBlockState();
+
+		StructureBlueprint.Builder moddedBuilder = StructureBlueprint.builder("modded_factory", "Create Factory");
+		for (int i = 0; i < 12; i++) {
+			moddedBuilder.addBlock(new BlockPos(i % 4, 0, i / 4), stoneToken);
+		}
+		for (int i = 0; i < 6; i++) {
+			moddedBuilder.addBlock(new BlockPos(i % 3, 1, i / 3), createToken);
+		}
+		moddedBuilder.addBlock(new BlockPos(3, 1, 0), ownModToken);
+		moddedBuilder.addBlock(new BlockPos(3, 1, 1), barrierToken);
+		StructureBlueprint mixedModded = moddedBuilder.build();
+
+		java.util.function.Predicate<BlockState> isAirFn = s -> false;
+		java.util.function.Predicate<BlockState> survivalFn = s -> s != barrierToken;
+		Function<BlockState, net.minecraft.util.Identifier> idFn = s -> {
+			if (s == createToken) return net.minecraft.util.Identifier.of("create", "brass_casing");
+			if (s == ownModToken) return net.minecraft.util.Identifier.of(com.example.ExampleMod.MOD_ID, "custom_marker");
+			if (s == barrierToken) return net.minecraft.util.Identifier.of("minecraft", "barrier");
+			return net.minecraft.util.Identifier.of("minecraft", "stone_bricks");
+		};
+		Function<BlockState, String> labelFn = s -> idFn.apply(s).toString();
+
+		// Restricted block blocks publish, while modded blocks + own mod blocks are detected cleanly
+		BlueprintJsonCodec.PublishValidationResult badRes = BlueprintJsonCodec.validateForPublish(
+			mixedModded, isAirFn, survivalFn, idFn, labelFn, s -> s == createToken, MarketplaceModCompat::formatFallbackModName
+		);
+		assertFalse(badRes.valid());
+		assertTrue(badRes.hasRestrictedBlocks());
+		assertTrue(badRes.hasStrippableBlocks());
+		assertTrue(badRes.hasModdedBlocks());
+		assertTrue(badRes.hasModdedBlockEntities());
+		assertEquals(6, badRes.moddedBlockCount());
+		assertEquals(1, badRes.requiredMods().size(), "Own mod namespace must be excluded from requiredMods");
+		assertEquals("create", badRes.requiredMods().get(0).modId());
+
+		// stripRestrictedBlocks removes ONLY barrier while preserving modded Create + own mod blocks
+		StructureBlueprint cleanModded = BlueprintJsonCodec.stripRestrictedBlocks(mixedModded, isAirFn, survivalFn, idFn);
+		assertEquals(19, cleanModded.getBlockCount());
+		BlueprintJsonCodec.PublishValidationResult okRes = BlueprintJsonCodec.validateForPublish(
+			cleanModded, isAirFn, survivalFn, idFn, labelFn, s -> s == createToken, MarketplaceModCompat::formatFallbackModName
+		);
+		assertTrue(okRes.valid(), "Valid modded blueprint must pass publish validation without stripping modded blocks");
+		assertFalse(okRes.hasStrippableBlocks());
+		assertTrue(okRes.hasModdedBlocks());
+		assertEquals(6, okRes.moddedBlockCount());
+		assertEquals("Create", okRes.requiredMods().get(0).displayName());
+
+		// Encode with paletteColors and decode in an environment lacking 'create'
+		JsonObject encoded = BlueprintJsonCodec.encodePayloadObject(
+			cleanModded,
+			s -> idFn.apply(s).toString(),
+			s -> s == createToken ? "#C89B3C" : "#888888"
+		);
+		assertEquals(encoded.getAsJsonArray("palette").size(), encoded.getAsJsonArray("paletteColors").size());
+
+		Function<String, BlockState> vanillaOnlyDecoder = spec -> {
+			if ("minecraft:stone_bricks".equals(spec)) return stoneToken;
+			if ((com.example.ExampleMod.MOD_ID + ":custom_marker").equals(spec)) return ownModToken;
+			return null;
+		};
+		BlueprintJsonCodec.DecodedBlueprintResult decodeReport = BlueprintJsonCodec.decodeBlueprintWithReport(
+			encoded, "modded_factory", "Create Factory", "", vanillaOnlyDecoder, s -> s != null
+		);
+		assertTrue(decodeReport.hasMissingBlocks());
+		assertEquals(6, decodeReport.missingBlockCount());
+		assertEquals(19, decodeReport.totalSourceBlocks());
+		assertEquals(List.of("create"), decodeReport.missingNamespaces());
+		assertEquals(6, decodeReport.missingNamespaceCounts().get("create"));
+		assertTrue(decodeReport.missingBlockIds().contains("create:brass_casing"));
+
+		// 100%-missing modded blueprint returns 0 blocks cleanly without throwing bounds errors
+		JsonObject allModded = new JsonObject();
+		JsonArray pal = new JsonArray();
+		pal.add("create:brass_casing");
+		allModded.add("palette", pal);
+		JsonArray blks = new JsonArray();
+		JsonArray t = new JsonArray();
+		t.add(0); t.add(0); t.add(0); t.add(0);
+		blks.add(t);
+		allModded.add("blocks", blks);
+		allModded.addProperty("name", "Pure Create Build");
+		BlueprintJsonCodec.DecodedBlueprintResult allMissing = BlueprintJsonCodec.decodeBlueprintWithReport(
+			allModded, "pure_create", "Pure Create Build", "", s -> null, s -> s != null
+		);
+		assertEquals(0, allMissing.blueprint().getBlockCount());
+		assertEquals(1, allMissing.missingBlockCount());
+		assertEquals(List.of("create"), allMissing.missingNamespaces());
+
+		// Local scanner keeps 100%-modded .blueprint.json files and tags them modded
+		Files.writeString(tempDir.resolve("pure_create.blueprint.json"), BlueprintJsonCodec.COMPACT_GSON.toJson(allModded), StandardCharsets.UTF_8);
+		List<MarketplaceModels.BlueprintSummary> localScanned = BlueprintFileIO.scanLocalBlueprints(tempDir);
+		assertEquals(1, localScanned.size());
+		assertTrue(localScanned.get(0).modded());
+		assertEquals("create", localScanned.get(0).requiredMods().get(0).modId());
+
+		// Safe mod download URL validation & query URLs
+		assertTrue(MarketplaceModCompat.isAllowedModDownloadUrl("https://modrinth.com/mod/create"));
+		assertTrue(MarketplaceModCompat.isAllowedModDownloadUrl("https://www.curseforge.com/minecraft/mc-mods/create"));
+		assertFalse(MarketplaceModCompat.isAllowedModDownloadUrl("https://evil.example.com/create.jar"));
+		assertFalse(MarketplaceModCompat.isAllowedModDownloadUrl("http://modrinth.com/mod/create"));
+		assertFalse(MarketplaceModCompat.isAllowedModDownloadUrl("https://user@modrinth.com/mod/create"));
+		assertTrue(MarketplaceModCompat.isKnownNonDownloadableNamespace("kubejs"));
+		assertFalse(MarketplaceModCompat.isKnownNonDownloadableNamespace("create"));
+		assertEquals("Biomes O Plenty", MarketplaceModCompat.formatFallbackModName("biomes_o_plenty"));
+
+		MarketplaceModels.RequiredMod mrMod = new MarketplaceModels.RequiredMod("create", "Create", "https://evil.example.com/bad");
+		assertEquals("", mrMod.downloadUrl(), "Disallowed download URLs must be stripped");
+		assertTrue(MarketplaceModCompat.buildModrinthUrl(mrMod).startsWith("https://modrinth.com/mods?q=Create"));
+		assertTrue(MarketplaceModCompat.buildCurseForgeUrl(mrMod).startsWith("https://www.curseforge.com/minecraft/search?"));
+
+		// ModdedFilter matching & cache key separation
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		MarketplaceSessionCache.FeedQueryKey allKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, MarketplaceModels.ModdedFilter.ALL, "", "", "", 0, 5);
+		MarketplaceSessionCache.FeedQueryKey vanillaKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, MarketplaceModels.ModdedFilter.VANILLA, "", "", "", 0, 5);
+		MarketplaceSessionCache.FeedQueryKey moddedKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, MarketplaceModels.ModdedFilter.MODDED, "", "", "", 0, 5);
+		cache.putFeedPage(allKey, MarketplaceModels.PagedBlueprints.empty(0, 5));
+		cache.putFeedPage(vanillaKey, MarketplaceModels.PagedBlueprints.empty(0, 5));
+		cache.putFeedPage(moddedKey, MarketplaceModels.PagedBlueprints.empty(0, 5));
+
+		MarketplaceModels.BlueprintSummary moddedPub = new MarketplaceModels.BlueprintSummary(
+			"bp_mod_1", "Create Mill", "desc", "redstone", List.of(),
+			4, 4, 4, 20, List.of(), 0, "1.21", false, "u1", "Builder", false, false, "2026-12-01",
+			null, true, List.of(mrMod), 6
+		);
+		cache.onOwnBlueprintPublished(moddedPub);
+		assertEquals(1, cache.getFeedPage(allKey).items().size());
+		assertEquals(0, cache.getFeedPage(vanillaKey).items().size(), "Modded publish must not enter VANILLA feed cache");
+		assertEquals(1, cache.getFeedPage(moddedKey).items().size());
+
+		// ModNetworking rejects 0-block sanitized payloads
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
+		assertTrue(netSrc.contains("if (safeBlocks.isEmpty())"));
 	}
 }

@@ -12,10 +12,12 @@ import com.example.marketplace.BlueprintFileIO;
 import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceCategoryRegistry;
 import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModCompat;
 import com.example.marketplace.MarketplaceModels;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -65,6 +67,7 @@ public class MarketplaceScreen extends Screen {
 	private final Screen parentScreen;
 
 	private MarketplaceModels.FeedTab activeTab = MarketplaceModels.FeedTab.TRENDING;
+	private MarketplaceModels.ModdedFilter moddedFilter = MarketplaceModels.ModdedFilter.ALL;
 	private String selectedCategorySlug = "";
 	private String searchQuery = "";
 	private int page = 0;
@@ -77,6 +80,7 @@ public class MarketplaceScreen extends Screen {
 	private boolean creatorsHasMore = false;
 
 	private MarketplaceModels.BlueprintSummary selectedSummary = null;
+	private BlueprintJsonCodec.DecodedBlueprintResult loadedDecodeResult = null;
 	private StructureBlueprint loadedPreviewBlueprint = null;
 	private long previewRequestSeqId = 0L;
 	private boolean loadingFeed = false;
@@ -106,6 +110,7 @@ public class MarketplaceScreen extends Screen {
 	private final List<ButtonWidget> creatorRowButtons = new ArrayList<>();
 	private ButtonWidget notificationsBtn;
 	private ButtonWidget myProfileBtn;
+	private ButtonWidget moddedFilterBtn;
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
 	private ButtonWidget feedbackBtn;
@@ -120,6 +125,7 @@ public class MarketplaceScreen extends Screen {
 	private ButtonWidget authorBtn;
 	private ButtonWidget bomBtn;
 	private ButtonWidget reportBtn;
+	private ButtonWidget modsBtn;
 	private ButtonWidget importBtn;
 
 	public MarketplaceScreen(ItemStack scepterStack, Screen parentScreen) {
@@ -180,14 +186,14 @@ public class MarketplaceScreen extends Screen {
 		});
 		this.addDrawableChild(this.searchField);
 
-		// Row 2: Feed Dropdown + Searchable Curated Category Dropdown
+		// Row 2: Feed Dropdown + Searchable Curated Category Dropdown + Vanilla/Modded Filter
 		this.feedDropdown = new FeedTabDropdownWidget(
 				winX + 10, winY + 29, 156, 17,
 				this.activeTab,
 				this::switchTab);
 
 		this.categoryDropdown = new CategoryDropdownWidget(
-				winX + 174, winY + 29, 258, 17,
+				winX + 174, winY + 29, 184, 17,
 				true,
 				"🏷 ",
 				this.selectedCategorySlug,
@@ -197,6 +203,12 @@ public class MarketplaceScreen extends Screen {
 					loadActiveView();
 				});
 		this.categoryDropdown.initSearchField(this.textRenderer);
+
+		this.moddedFilterBtn = ButtonWidget.builder(getModdedFilterButtonText(), b -> cycleModdedFilter())
+				.dimensions(winX + 362, winY + 29, 70, 17)
+				.tooltip(getModdedFilterTooltip())
+				.build();
+		this.addDrawableChild(this.moddedFilterBtn);
 
 		// Blueprint Mode: Left 5 Cards
 		int listX = winX + 10;
@@ -274,6 +286,12 @@ public class MarketplaceScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.reportBtn);
 
+		this.modsBtn = ButtonWidget.builder(Text.literal("§d📦 Mods"), b -> openRequiredModsModal())
+				.dimensions(vpX + 80, detailY + 29, 52, 17)
+				.tooltip(Tooltip.of(Text.literal("Inspect required mods & download links")))
+				.build();
+		this.addDrawableChild(this.modsBtn);
+
 		this.importBtn = ButtonWidget.builder(Text.literal("§a📥 Add to My World"), b -> importSelectedToWorld())
 				.dimensions(vpX + 80, detailY + 29, 174, 17)
 				.tooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")))
@@ -340,8 +358,34 @@ public class MarketplaceScreen extends Screen {
 				|| this.activeTab == MarketplaceModels.FeedTab.LOCAL) {
 			this.activeTab = MarketplaceModels.FeedTab.TRENDING;
 		}
+		if (!this.moddedFilter.matches(summary.modded())) {
+			this.moddedFilter = MarketplaceModels.ModdedFilter.ALL;
+		}
 		selectSummary(summary);
 		updateWidgetVisibility();
+	}
+
+	private void cycleModdedFilter() {
+		this.moddedFilter = this.moddedFilter.next();
+		this.page = 0;
+		this.showBomOverlay = false;
+		loadActiveView();
+	}
+
+	private Text getModdedFilterButtonText() {
+		return switch (this.moddedFilter) {
+			case ALL -> Text.literal("§7⚙ All");
+			case VANILLA -> Text.literal("§a✔ Vanilla");
+			case MODDED -> Text.literal("§d⚙ Modded");
+		};
+	}
+
+	private Tooltip getModdedFilterTooltip() {
+		return switch (this.moddedFilter) {
+			case ALL -> Tooltip.of(Text.literal("§7Showing: §fAll Blueprints (Vanilla & Modded)\n§8Click to show Vanilla only."));
+			case VANILLA -> Tooltip.of(Text.literal("§aShowing: §fVanilla Blueprints Only\n§8Click to show Modded only."));
+			case MODDED -> Tooltip.of(Text.literal("§dShowing: §fModded Blueprints Only\n§8Click to show All blueprints."));
+		};
 	}
 
 	private void switchTab(MarketplaceModels.FeedTab tab) {
@@ -394,6 +438,7 @@ public class MarketplaceScreen extends Screen {
 		this.statusNotice = "Loading Marketplace...";
 		MarketplaceApiClient.getInstance().fetchBlueprints(
 				this.activeTab,
+				this.moddedFilter,
 				this.selectedCategorySlug,
 				this.searchQuery,
 				"",
@@ -442,6 +487,9 @@ public class MarketplaceScreen extends Screen {
 		List<MarketplaceModels.BlueprintSummary> filtered = new ArrayList<>();
 		String q = this.searchQuery != null ? this.searchQuery.trim().toLowerCase() : "";
 		for (MarketplaceModels.BlueprintSummary b : all) {
+			if (!this.moddedFilter.matches(b.modded())) {
+				continue;
+			}
 			if (!q.isEmpty() && !b.title().toLowerCase().contains(q) && !b.id().toLowerCase().contains(q)) {
 				continue;
 			}
@@ -454,11 +502,18 @@ public class MarketplaceScreen extends Screen {
 		this.hasMore = end < filtered.size();
 		this.loadingFeed = false;
 		this.offlineBanner = false;
-		this.statusNotice = filtered.isEmpty() ? "No .blueprint.json files in .minecraft/blueprints/" : "";
+		if (all.isEmpty()) {
+			this.statusNotice = "No .blueprint.json files in .minecraft/blueprints/";
+		} else if (filtered.isEmpty()) {
+			this.statusNotice = "No matching " + this.moddedFilter.getLabel().toLowerCase(Locale.ROOT) + " local blueprints";
+		} else {
+			this.statusNotice = "";
+		}
 		if (!this.currentItems.isEmpty()) {
 			selectSummary(this.currentItems.get(0));
 		} else {
 			this.selectedSummary = null;
+			this.loadedDecodeResult = null;
 			this.loadedPreviewBlueprint = null;
 			this.previewWidget.clearMesh();
 		}
@@ -471,30 +526,30 @@ public class MarketplaceScreen extends Screen {
 		this.bomScrollOffset = 0;
 		this.bomScrollbarDragging = false;
 		this.cachedBomEntries = List.of();
+		this.loadedDecodeResult = null;
 		loadPreviewForSelection(summary);
 		updateWidgetVisibility();
 	}
 
 	private void loadPreviewForSelection(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) {
+			this.loadedDecodeResult = null;
 			this.loadedPreviewBlueprint = null;
 			this.cachedBomEntries = List.of();
 			this.previewWidget.clearMesh();
 			return;
 		}
 		final long seqId = ++this.previewRequestSeqId;
+		this.loadedDecodeResult = null;
 		this.loadedPreviewBlueprint = null;
 		this.cachedBomEntries = List.of();
 		this.previewWidget.setBlueprint(null, "§7⏳ Loading 3D Preview...");
 
 		if (summary.isLocalFile()) {
 			try {
-				StructureBlueprint bp = BlueprintFileIO.loadLocalBlueprint(summary.localFilePath(), summary.id());
+				BlueprintJsonCodec.DecodedBlueprintResult res = BlueprintFileIO.loadLocalBlueprintWithReport(summary.localFilePath(), summary.id());
 				if (seqId == this.previewRequestSeqId) {
-					this.loadedPreviewBlueprint = bp;
-					this.cachedBomEntries = BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE);
-					this.bomScrollOffset = 0;
-					this.previewWidget.setBlueprint(bp, null);
+					applyDecodedPreviewResult(res, summary);
 				}
 			} catch (Exception e) {
 				this.previewWidget.setBlueprint(null, "§cFailed to read local file");
@@ -502,7 +557,7 @@ public class MarketplaceScreen extends Screen {
 			return;
 		}
 
-		MarketplaceApiClient.getInstance().fetchBlueprintPayload(summary).whenComplete((bp, err) -> {
+		MarketplaceApiClient.getInstance().fetchBlueprintPayloadWithReport(summary).whenComplete((res, err) -> {
 			if (this.client == null)
 				return;
 			this.client.execute(() -> {
@@ -511,20 +566,93 @@ public class MarketplaceScreen extends Screen {
 				if (seqId != this.previewRequestSeqId) {
 					return;
 				}
-				if (err != null || bp == null) {
+				if (err != null || res == null) {
+					this.loadedDecodeResult = null;
 					this.loadedPreviewBlueprint = null;
 					this.cachedBomEntries = List.of();
 					String msg = err != null ? MarketplaceApiClient.formatFetchErrorMessage(err) : "3D preview unavailable";
 					this.previewWidget.setBlueprint(null, "§c" + msg);
 				} else {
-					this.loadedPreviewBlueprint = bp;
-					this.cachedBomEntries = BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE);
-					this.bomScrollOffset = 0;
-					this.previewWidget.setBlueprint(bp, null);
+					applyDecodedPreviewResult(res, summary);
 				}
 				updateWidgetVisibility();
 			});
 		});
+	}
+
+	private void applyDecodedPreviewResult(
+			BlueprintJsonCodec.DecodedBlueprintResult res,
+			MarketplaceModels.BlueprintSummary summary
+	) {
+		this.loadedDecodeResult = res;
+		StructureBlueprint bp = res != null ? res.blueprint() : null;
+		this.loadedPreviewBlueprint = bp;
+		this.cachedBomEntries = (bp != null && bp.getBlockCount() > 0)
+				? BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE)
+				: List.of();
+		this.bomScrollOffset = 0;
+
+		if (bp != null && bp.getBlockCount() > 0) {
+			this.previewWidget.setBlueprint(bp, null);
+		} else if (res != null && res.hasMissingBlocks()) {
+			List<String> names = getMissingModDisplayNames(summary, res);
+			String modList = names.isEmpty() ? (res.missingBlockCount() + " block(s)") : String.join(", ", names);
+			this.previewWidget.setBlueprint(null, "§d⚙ Modded Blueprint\n§7Missing: §f" + modList + "\n§8Click [📦 Mods] to download");
+		} else {
+			this.previewWidget.setBlueprint(null, "§8[ No 3D Structure Data ]");
+		}
+	}
+
+	private List<String> getMissingModDisplayNames(
+			MarketplaceModels.BlueprintSummary summary,
+			BlueprintJsonCodec.DecodedBlueprintResult res
+	) {
+		Set<String> ids = new LinkedHashSet<>();
+		List<String> names = new ArrayList<>();
+		if (summary != null && summary.requiredMods() != null) {
+			for (MarketplaceModels.RequiredMod rm : summary.requiredMods()) {
+				if (rm == null || MarketplaceModCompat.isOwnOrVanillaNamespace(rm.modId())) continue;
+				boolean loaded = MarketplaceModCompat.isModLoaded(rm.modId());
+				int missingBlocks = res != null ? res.missingNamespaceCounts().getOrDefault(rm.modId(), 0) : 0;
+				if ((!loaded || missingBlocks > 0) && ids.add(rm.modId())) {
+					names.add(rm.displayName());
+				}
+			}
+		}
+		if (res != null && res.missingNamespaces() != null) {
+			for (String ns : res.missingNamespaces()) {
+				if (!MarketplaceModCompat.isOwnOrVanillaNamespace(ns) && ids.add(ns)) {
+					names.add(MarketplaceModCompat.resolveInstalledModDisplayName(ns));
+				}
+			}
+		}
+		if (names.isEmpty() && res != null && res.hasMissingBlocks()) {
+			String mcVer = summary != null && !summary.mcVersion().isBlank() ? summary.mcVersion() : "newer";
+			names.add("Minecraft " + mcVer);
+		}
+		return names;
+	}
+
+	private boolean hasSelectedMissingRequirements() {
+		if (this.selectedSummary == null) {
+			return false;
+		}
+		if (this.selectedSummary.requiredMods() != null) {
+			for (MarketplaceModels.RequiredMod rm : this.selectedSummary.requiredMods()) {
+				if (rm != null && !MarketplaceModCompat.isOwnOrVanillaNamespace(rm.modId())
+						&& !MarketplaceModCompat.isModLoaded(rm.modId())) {
+					return true;
+				}
+			}
+		}
+		return this.loadedDecodeResult != null && this.loadedDecodeResult.hasMissingBlocks();
+	}
+
+	private void openRequiredModsModal() {
+		if (this.client != null && this.selectedSummary != null) {
+			this.showNotifDropdown = false;
+			this.client.setScreen(new RequiredModsModalScreen(this, this.selectedSummary, this.loadedDecodeResult));
+		}
 	}
 
 	private String getSelectedCanonicalImportId() {
@@ -551,6 +679,13 @@ public class MarketplaceScreen extends Screen {
 
 	private void importSelectedToWorld() {
 		if (this.selectedSummary == null || this.loadedPreviewBlueprint == null || this.client == null) {
+			return;
+		}
+		if (hasSelectedMissingRequirements() || this.loadedPreviewBlueprint.getBlockCount() == 0) {
+			if (this.client.player != null) {
+				this.client.player.sendMessage(Text.literal("§c🔒 Missing required mod(s). Install them & relaunch Minecraft first!"), true);
+			}
+			openRequiredModsModal();
 			return;
 		}
 		String canonicalId = getSelectedCanonicalImportId();
@@ -688,10 +823,38 @@ public class MarketplaceScreen extends Screen {
 			}
 			this.authorBtn.setMessage(Text.literal(label));
 		}
-		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null;
+		if (this.moddedFilterBtn != null) {
+			this.moddedFilterBtn.visible = !isCreatorsTab;
+			this.moddedFilterBtn.active = !isCreatorsTab;
+			this.moddedFilterBtn.setMessage(getModdedFilterButtonText());
+			this.moddedFilterBtn.setTooltip(getModdedFilterTooltip());
+		}
+
+		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null && this.loadedPreviewBlueprint.getBlockCount() > 0;
 		this.bomBtn.setMessage(Text.literal(bomOpen ? "§e✕ BOM" : "§e📋 BOM"));
 		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null && !this.selectedSummary.isLocalFile();
+
+		boolean missingReqs = showPreviewPane && hasSelectedMissingRequirements();
+		boolean showModsBtn = showPreviewPane && this.selectedSummary != null
+				&& (this.selectedSummary.modded() || missingReqs);
+		if (this.modsBtn != null) {
+			this.modsBtn.visible = showModsBtn;
+			this.modsBtn.active = showModsBtn;
+			if (missingReqs) {
+				this.modsBtn.setMessage(Text.literal("§c📦 Mods"));
+				this.modsBtn.setTooltip(Tooltip.of(Text.literal("§cMissing required mod(s)!\n§7Click to view & open Modrinth / CurseForge links.")));
+			} else {
+				this.modsBtn.setMessage(Text.literal("§d📦 Mods"));
+				this.modsBtn.setTooltip(Tooltip.of(Text.literal("§dAll required mods installed!\n§7Click to view mod dependencies.")));
+			}
+		}
+
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int vpX = winX + 174;
 		this.importBtn.visible = showPreviewPane && this.selectedSummary != null;
+		this.importBtn.setX(showModsBtn ? vpX + 135 : vpX + 80);
+		this.importBtn.setWidth(showModsBtn ? 119 : 174);
+
 		boolean alreadyInWorld = this.importBtn.visible && isSelectedAlreadyInWorld();
 		boolean importPending = this.importBtn.visible && !alreadyInWorld && isSelectedImportPending();
 		if (alreadyInWorld) {
@@ -702,10 +865,19 @@ public class MarketplaceScreen extends Screen {
 			this.importBtn.setMessage(Text.literal("§7⏳ Importing..."));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Sending blueprint to server...")));
 			this.importBtn.active = false;
+		} else if (missingReqs) {
+			List<String> missingNames = getMissingModDisplayNames(this.selectedSummary, this.loadedDecodeResult);
+			String btnLabel = missingNames.size() == 1 ? "§c🔒 Need Mod" : "§c🔒 Missing Mods";
+			this.importBtn.setMessage(Text.literal(btnLabel));
+			String tipMods = missingNames.isEmpty() ? "missing mod blocks" : String.join(", ", missingNames);
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("§c🔒 Import Locked — Missing: §f" + tipMods + "\n§7Click [📦 Mods] to download & relaunch Minecraft.")));
+			this.importBtn.active = false;
 		} else {
-			this.importBtn.setMessage(Text.literal("§a📥 Add to My World"));
+			this.importBtn.setMessage(Text.literal(showModsBtn ? "§a📥 Add to World" : "§a📥 Add to My World"));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")));
-			this.importBtn.active = this.importBtn.visible && this.loadedPreviewBlueprint != null;
+			this.importBtn.active = this.importBtn.visible
+					&& this.loadedPreviewBlueprint != null
+					&& this.loadedPreviewBlueprint.getBlockCount() > 0;
 		}
 
 		this.refreshLocalBtn.visible = isLocalTab;
@@ -1102,7 +1274,8 @@ public class MarketplaceScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), listX + cardW - badgeW - 5, cy + 5, 0x55FFFF);
 
 				String offTag = item.authorFounder() ? " §6♛" : (item.authorOfficial() ? " §a✔" : "");
-				String sub = "§7" + item.authorName() + offTag + " §8• §e" + item.width() + "×" + item.height() + "×"
+				String modBadge = item.modded() ? " §d[Mod]" : "";
+				String sub = "§7" + item.authorName() + offTag + modBadge + " §8• §e" + item.width() + "×" + item.height() + "×"
 						+ item.length();
 				if (this.textRenderer.getWidth(sub) > cardW - 10) {
 					sub = this.textRenderer.trimToWidth(sub, cardW - 16) + "…";
@@ -1142,9 +1315,12 @@ public class MarketplaceScreen extends Screen {
 					vpX + vpW - this.textRenderer.getWidth(dlStat) - 6, detailY + 6, 0x55FFFF);
 
 			String catName = MarketplaceCategoryRegistry.getInstance().getDisplayName(this.selectedSummary.categorySlug());
+			String modTag = this.selectedSummary.modded()
+					? (hasSelectedMissingRequirements() ? " §8| §c⚠ Missing Mods" : " §8| §d⚙ Modded")
+					: "";
 			String dims = "§e" + this.selectedSummary.width() + "×" + this.selectedSummary.height() + "×"
 					+ this.selectedSummary.length()
-					+ " §8| §b" + this.selectedSummary.totalBlocks() + "b §8| §d" + catName;
+					+ " §8| §b" + this.selectedSummary.totalBlocks() + "b §8| §d" + catName + modTag;
 			if (!this.selectedSummary.tagSlugs().isEmpty()) {
 				dims += " §8(" + String.join(", ",
 						this.selectedSummary.tagSlugs().stream().map(MarketplaceCategoryRegistry.getInstance()::getDisplayName).toList())

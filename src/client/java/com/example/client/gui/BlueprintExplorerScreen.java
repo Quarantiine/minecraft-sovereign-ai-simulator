@@ -2043,6 +2043,12 @@ public class BlueprintExplorerScreen extends Screen {
 		if (id.contains("andesite")) return 0xFF858585;
 		if (id.contains("stone")) return 0xFF888888;
 
+		try {
+			int mapRgb = block.getDefaultMapColor().color & 0xFFFFFF;
+			if (mapRgb != 0) {
+				return 0xFF000000 | mapRgb;
+			}
+		} catch (Throwable ignored) {}
 		return 0xFF7F8C8D;
 	}
 

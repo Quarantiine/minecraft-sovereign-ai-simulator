@@ -37,6 +37,7 @@ public final class MarketplaceSessionCache {
 
 	public record FeedQueryKey(
 		MarketplaceModels.FeedTab tab,
+		MarketplaceModels.ModdedFilter moddedFilter,
 		String categorySlug,
 		String searchQuery,
 		String authorUuid,
@@ -44,9 +45,21 @@ public final class MarketplaceSessionCache {
 		int limit
 	) {
 		public FeedQueryKey {
+			moddedFilter = moddedFilter != null ? moddedFilter : MarketplaceModels.ModdedFilter.ALL;
 			categorySlug = categorySlug != null ? categorySlug.trim().toLowerCase(Locale.ROOT) : "";
 			searchQuery = searchQuery != null ? searchQuery.trim().toLowerCase(Locale.ROOT) : "";
 			authorUuid = authorUuid != null ? authorUuid.trim().toLowerCase(Locale.ROOT) : "";
+		}
+
+		public FeedQueryKey(
+			MarketplaceModels.FeedTab tab,
+			String categorySlug,
+			String searchQuery,
+			String authorUuid,
+			int page,
+			int limit
+		) {
+			this(tab, MarketplaceModels.ModdedFilter.ALL, categorySlug, searchQuery, authorUuid, page, limit);
 		}
 	}
 
@@ -55,7 +68,7 @@ public final class MarketplaceSessionCache {
 	private final Map<FeedQueryKey, MarketplaceModels.PagedBlueprints> feedPages = createLruMap(MarketplaceConfig.MAX_RAM_FEED_PAGES);
 	private final Map<String, MarketplaceModels.PagedCreators> topCreatorsPages = createLruMap(MarketplaceConfig.MAX_RAM_CREATOR_PAGES);
 	private final Map<String, MarketplaceModels.CreatorProfile> creatorProfiles = createLruMap(MarketplaceConfig.MAX_RAM_PROFILES);
-	private final Map<String, StructureBlueprint> payloadRamCache = createLruMap(MarketplaceConfig.MAX_RAM_PAYLOADS);
+	private final Map<String, BlueprintJsonCodec.DecodedBlueprintResult> payloadRamCache = createLruMap(MarketplaceConfig.MAX_RAM_PAYLOADS);
 	private final Set<String> installedIdsThisSession = ConcurrentHashMap.newKeySet();
 
 	private volatile boolean categoriesFetchedThisSession = false;
@@ -141,10 +154,18 @@ public final class MarketplaceSessionCache {
 	 * Reads a blueprint payload from the small RAM LRU cache, or falls back to the disk cache if present.
 	 */
 	public StructureBlueprint getCachedPayload(String blueprintId, MarketplaceModels.BlueprintSummary summaryHint) {
+		BlueprintJsonCodec.DecodedBlueprintResult res = getCachedPayloadResult(blueprintId, summaryHint);
+		return res != null ? res.blueprint() : null;
+	}
+
+	/**
+	 * Reads a decoded blueprint + missing-block compatibility report from RAM or disk cache.
+	 */
+	public BlueprintJsonCodec.DecodedBlueprintResult getCachedPayloadResult(String blueprintId, MarketplaceModels.BlueprintSummary summaryHint) {
 		if (blueprintId == null || blueprintId.isBlank()) {
 			return null;
 		}
-		StructureBlueprint ram = this.payloadRamCache.get(blueprintId);
+		BlueprintJsonCodec.DecodedBlueprintResult ram = this.payloadRamCache.get(blueprintId);
 		if (ram != null) {
 			return ram;
 		}
@@ -157,7 +178,7 @@ public final class MarketplaceSessionCache {
 					JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 					String title = summaryHint != null ? summaryHint.title() : null;
 					String desc = summaryHint != null ? summaryHint.description() : null;
-					StructureBlueprint loaded = BlueprintJsonCodec.decodeBlueprint(obj, blueprintId, title, desc);
+					BlueprintJsonCodec.DecodedBlueprintResult loaded = BlueprintJsonCodec.decodeBlueprintWithReport(obj, blueprintId, title, desc);
 					this.payloadRamCache.put(blueprintId, loaded);
 					return loaded;
 				} catch (Exception ignored) {
@@ -174,11 +195,21 @@ public final class MarketplaceSessionCache {
 	 * Caches a downloaded blueprint payload in RAM LRU (max 5) and persists raw JSON to the bounded disk cache.
 	 */
 	public void putCachedPayload(String blueprintId, JsonObject rawPayloadObj, StructureBlueprint decoded) {
+		BlueprintJsonCodec.DecodedBlueprintResult wrapped = decoded != null
+			? new BlueprintJsonCodec.DecodedBlueprintResult(decoded, decoded.getBlockCount(), 0, List.of(), List.of(), Map.of(), List.of())
+			: null;
+		putCachedPayloadResult(blueprintId, rawPayloadObj, wrapped);
+	}
+
+	/**
+	 * Caches a decoded blueprint + compatibility report in RAM LRU (max 5) and raw JSON on disk.
+	 */
+	public void putCachedPayloadResult(String blueprintId, JsonObject rawPayloadObj, BlueprintJsonCodec.DecodedBlueprintResult result) {
 		if (blueprintId == null || blueprintId.isBlank()) {
 			return;
 		}
-		if (decoded != null) {
-			this.payloadRamCache.put(blueprintId, decoded);
+		if (result != null) {
+			this.payloadRamCache.put(blueprintId, result);
 		}
 		Path dir = this.diskCacheDir;
 		if (dir != null && rawPayloadObj != null) {
@@ -255,6 +286,7 @@ public final class MarketplaceSessionCache {
 			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
 				FeedQueryKey fk = entry.getKey();
 				if (fk.page() == 0 && fk.searchQuery().isEmpty()
+					&& fk.moddedFilter().matches(summary.modded())
 					&& (fk.tab() == MarketplaceModels.FeedTab.NEWEST || fk.tab() == MarketplaceModels.FeedTab.TRENDING)
 					&& (fk.categorySlug().isEmpty() || fk.categorySlug().equals(summary.categorySlug()) || summary.tagSlugs().contains(fk.categorySlug()))) {
 					List<MarketplaceModels.BlueprintSummary> list = new ArrayList<>();
@@ -430,7 +462,8 @@ public final class MarketplaceSessionCache {
 			b.id(), b.title(), b.description(), b.categorySlug(), b.tagSlugs(),
 			b.width(), b.height(), b.length(), b.totalBlocks(), b.paletteSummary(),
 			downloads, b.mcVersion(), b.featured(), b.authorUuid(), b.authorName(),
-			b.authorOfficial(), b.authorFounder(), b.createdAt(), b.localFilePath()
+			b.authorOfficial(), b.authorFounder(), b.createdAt(), b.localFilePath(),
+			b.modded(), b.requiredMods(), b.moddedBlockCount()
 		);
 	}
 

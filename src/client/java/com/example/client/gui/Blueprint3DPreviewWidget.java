@@ -480,6 +480,12 @@ public class Blueprint3DPreviewWidget {
 		if (id.contains("blue")) return 0xFF3C44AA;
 		if (id.contains("green")) return 0xFF5E7C16;
 		if (id.contains("white")) return 0xFFF9F9F9;
+		try {
+			int mapRgb = block.getDefaultMapColor().color & 0xFFFFFF;
+			if (mapRgb != 0) {
+				return 0xFF000000 | mapRgb;
+			}
+		} catch (Throwable ignored) {}
 		return 0xFF7F8C8D;
 	}
 

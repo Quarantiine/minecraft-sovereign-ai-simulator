@@ -66,10 +66,26 @@ public final class BlueprintFileIO {
 					if (Files.size(file) > MarketplaceConfig.MAX_PAYLOAD_BYTES * 2L) continue;
 					String raw = Files.readString(file, StandardCharsets.UTF_8);
 					JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
-					StructureBlueprint decoded = BlueprintJsonCodec.decodeBlueprint(obj, null, null, null);
-					if (decoded.getBlockCount() == 0) continue;
+					BlueprintJsonCodec.DecodedBlueprintResult report = BlueprintJsonCodec.decodeBlueprintWithReport(obj, null, null, null);
+					if (report.totalSourceBlocks() == 0) continue;
+					StructureBlueprint decoded = report.blueprint();
+					BlueprintJsonCodec.ModInspection modInfo = BlueprintJsonCodec.inspectRawPayloadMods(obj);
 
-					BlockBox box = decoded.getBoundingBox();
+					int dimX = 1, dimY = 1, dimZ = 1;
+					if (obj.has("dimensions") && obj.get("dimensions").isJsonObject()) {
+						JsonObject dims = obj.getAsJsonObject("dimensions");
+						dimX = dims.has("width") ? Math.max(1, dims.get("width").getAsInt()) : 1;
+						dimY = dims.has("height") ? Math.max(1, dims.get("height").getAsInt()) : 1;
+						dimZ = dims.has("length") ? Math.max(1, dims.get("length").getAsInt()) : 1;
+					} else if (decoded.getBlockCount() > 0) {
+						BlockBox box = decoded.getBoundingBox();
+						dimX = Math.max(1, box.getBlockCountX());
+						dimY = Math.max(1, box.getBlockCountY());
+						dimZ = Math.max(1, box.getBlockCountZ());
+					}
+					int totalBlocks = obj.has("totalBlocks")
+						? Math.max(report.totalSourceBlocks(), obj.get("totalBlocks").getAsInt())
+						: report.totalSourceBlocks();
 					String category = obj.has("categorySlug") ? obj.get("categorySlug").getAsString() : "castle";
 					List<MarketplaceModels.PaletteEntry> paletteSum = new ArrayList<>();
 					if (obj.has("paletteSummary") && obj.get("paletteSummary").isJsonArray()) {
@@ -83,7 +99,7 @@ public final class BlueprintFileIO {
 							}
 						}
 					}
-					if (paletteSum.isEmpty()) {
+					if (paletteSum.isEmpty() && decoded.getBlockCount() > 0) {
 						paletteSum = BlueprintJsonCodec.computePaletteSummary(decoded, 5);
 					}
 					results.add(new MarketplaceModels.BlueprintSummary(
@@ -92,10 +108,10 @@ public final class BlueprintFileIO {
 						decoded.getDescription(),
 						category,
 						Collections.emptyList(),
-						Math.max(1, box.getBlockCountX()),
-						Math.max(1, box.getBlockCountY()),
-						Math.max(1, box.getBlockCountZ()),
-						decoded.getBlockCount(),
+						dimX,
+						dimY,
+						dimZ,
+						totalBlocks,
 						paletteSum,
 						0,
 						obj.has("mcVersion") ? obj.get("mcVersion").getAsString() : MarketplaceConfig.MC_VERSION,
@@ -105,7 +121,10 @@ public final class BlueprintFileIO {
 						false,
 						false,
 						"",
-						file
+						file,
+						modInfo.modded(),
+						modInfo.requiredMods(),
+						modInfo.moddedBlockCount()
 					));
 				} catch (Exception ignored) {
 					// Skip malformed/corrupt local blueprint files cleanly
@@ -119,9 +138,16 @@ public final class BlueprintFileIO {
 	 * Loads a full {@link StructureBlueprint} from a {@code .blueprint.json} file with an optional ID override.
 	 */
 	public static StructureBlueprint loadLocalBlueprint(Path file, String overrideId) throws IOException {
+		return loadLocalBlueprintWithReport(file, overrideId).blueprint();
+	}
+
+	/**
+	 * Loads a {@link StructureBlueprint} and its missing-block compatibility report from a {@code .blueprint.json} file.
+	 */
+	public static BlueprintJsonCodec.DecodedBlueprintResult loadLocalBlueprintWithReport(Path file, String overrideId) throws IOException {
 		String raw = Files.readString(file, StandardCharsets.UTF_8);
 		JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
-		return BlueprintJsonCodec.decodeBlueprint(obj, overrideId, null, null);
+		return BlueprintJsonCodec.decodeBlueprintWithReport(obj, overrideId, null, null);
 	}
 
 	static String sanitizeFilename(String name) {

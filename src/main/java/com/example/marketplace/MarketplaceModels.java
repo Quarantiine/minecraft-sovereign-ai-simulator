@@ -46,7 +46,55 @@ public final class MarketplaceModels {
 		}
 	}
 
+	public enum ModdedFilter {
+		ALL("all", "All"),
+		VANILLA("vanilla", "Vanilla"),
+		MODDED("modded", "Modded");
+
+		private final String apiParam;
+		private final String label;
+
+		ModdedFilter(String apiParam, String label) {
+			this.apiParam = apiParam;
+			this.label = label;
+		}
+
+		public String getApiParam() {
+			return this.apiParam;
+		}
+
+		public String getLabel() {
+			return this.label;
+		}
+
+		public ModdedFilter next() {
+			ModdedFilter[] vals = values();
+			return vals[(this.ordinal() + 1) % vals.length];
+		}
+
+		public boolean matches(boolean isModded) {
+			return switch (this) {
+				case ALL -> true;
+				case VANILLA -> !isModded;
+				case MODDED -> isModded;
+			};
+		}
+	}
+
 	public record PaletteEntry(String blockId, int count) {}
+
+	public record RequiredMod(
+		String modId,
+		String displayName,
+		String downloadUrl
+	) {
+		public RequiredMod {
+			String cleanId = MarketplaceModCompat.sanitizeModId(modId);
+			modId = cleanId.isEmpty() && modId != null ? modId.trim().toLowerCase(Locale.ROOT) : cleanId;
+			displayName = MarketplaceModCompat.sanitizeDisplayName(displayName, modId);
+			downloadUrl = MarketplaceModCompat.isAllowedModDownloadUrl(downloadUrl) ? downloadUrl.trim() : "";
+		}
+	}
 
 	public record BlueprintSummary(
 		String id,
@@ -67,8 +115,49 @@ public final class MarketplaceModels {
 		boolean authorOfficial,
 		boolean authorFounder,
 		String createdAt,
-		Path localFilePath
+		Path localFilePath,
+		boolean modded,
+		List<RequiredMod> requiredMods,
+		int moddedBlockCount
 	) {
+		public BlueprintSummary {
+			tagSlugs = tagSlugs != null ? List.copyOf(tagSlugs) : List.of();
+			paletteSummary = paletteSummary != null ? List.copyOf(paletteSummary) : List.of();
+			requiredMods = requiredMods != null ? List.copyOf(requiredMods) : List.of();
+			modded = modded || !requiredMods.isEmpty() || moddedBlockCount > 0;
+			moddedBlockCount = Math.max(0, moddedBlockCount);
+		}
+
+		public BlueprintSummary(
+			String id,
+			String title,
+			String description,
+			String categorySlug,
+			List<String> tagSlugs,
+			int width,
+			int height,
+			int length,
+			int totalBlocks,
+			List<PaletteEntry> paletteSummary,
+			int downloads,
+			String mcVersion,
+			boolean featured,
+			String authorUuid,
+			String authorName,
+			boolean authorOfficial,
+			boolean authorFounder,
+			String createdAt,
+			Path localFilePath
+		) {
+			this(
+				id, title, description, categorySlug, tagSlugs,
+				width, height, length, totalBlocks, paletteSummary,
+				downloads, mcVersion, featured, authorUuid, authorName,
+				authorOfficial, authorFounder, createdAt, localFilePath,
+				false, List.of(), 0
+			);
+		}
+
 		public boolean isLocalFile() {
 			return this.localFilePath != null;
 		}

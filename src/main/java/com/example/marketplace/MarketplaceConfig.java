@@ -16,13 +16,14 @@ public final class MarketplaceConfig {
 	 */
 	public static final String DEFAULT_API_BASE_URL = "https://sovereign-simulator.vercel.app";
 
-	public static final String CLIENT_VERSION = "1.2.2";
+	public static final String CLIENT_VERSION = "2.0.0";
 	public static final String MC_VERSION = "1.21";
 	public static final int MC_COMPAT_TIER = 12100;
 
 	public static final int MAX_DIM = 64;
 	public static final int MIN_PUBLISH_BLOCKS = 15;
 	public static final int MAX_BLOCKS = 25000;
+	public static final int MAX_REQUIRED_MODS = 32;
 	public static final int MAX_SECONDARY_TAGS = 4;
 	public static final int MAX_PINNED_BUILDS = 3;
 	public static final int MAX_TITLE_LEN = 100;

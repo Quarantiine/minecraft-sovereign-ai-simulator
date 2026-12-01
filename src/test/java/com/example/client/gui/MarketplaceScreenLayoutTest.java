@@ -36,6 +36,9 @@ public class MarketplaceScreenLayoutTest {
 	private static final Path REPORT_MODAL_SCREEN_PATH = Path.of(
 		"src/client/java/com/example/client/gui/MarketplaceReportModalScreen.java"
 	);
+	private static final Path REQUIRED_MODS_MODAL_SCREEN_PATH = Path.of(
+		"src/client/java/com/example/client/gui/RequiredModsModalScreen.java"
+	);
 
 	@Test
 	@DisplayName("FeedTabDropdownWidget handles toggle, outside click, ESC, hover bounds, and row selection")
@@ -201,13 +204,55 @@ public class MarketplaceScreenLayoutTest {
 		);
 		Assertions.assertTrue(
 			publishSrc.contains("this.textRenderer.wrapLines(Text.literal(this.statusText), statusW)")
-				&& publishSrc.contains("context.enableScissor(statusX, winY + 215"),
+				&& publishSrc.contains("context.enableScissor(statusX, winY + 225"),
 			"MarketplacePublishModalScreen must wrap and scissor statusText"
 		);
 		Assertions.assertTrue(
 			reportSrc.contains("this.textRenderer.wrapLines(Text.literal(this.statusText), statusW)")
 				&& reportSrc.contains("context.enableScissor(statusX, winY + 121"),
 			"MarketplaceReportModalScreen must wrap and scissor statusText"
+		);
+	}
+
+	@Test
+	@DisplayName("Marketplace modded filter defaults to All, gates missing-mod imports, and provides RequiredModsModalScreen")
+	void testModdedFilterDefaultsGatingAndRequiredModsModal() throws IOException {
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String publishSrc = Files.readString(PUBLISH_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+		String modsModalSrc = Files.readString(REQUIRED_MODS_MODAL_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			screenSrc.contains("private MarketplaceModels.ModdedFilter moddedFilter = MarketplaceModels.ModdedFilter.ALL;"),
+			"MarketplaceScreen must default moddedFilter to ALL"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("winX + 174, winY + 29, 184, 17")
+				&& screenSrc.contains("winX + 362, winY + 29, 70, 17"),
+			"CategoryDropdown and ModdedFilter button must sit cleanly side-by-side on Row 2 without overlap"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("hasSelectedMissingRequirements()")
+				&& screenSrc.contains("this.importBtn.active = false;")
+				&& screenSrc.contains("openRequiredModsModal()"),
+			"MarketplaceScreen must lock importBtn when required mods/blocks are missing and open RequiredModsModalScreen"
+		);
+
+		Assertions.assertTrue(
+			publishSrc.contains("BlueprintJsonCodec.stripRestrictedBlocks(this.blueprint)")
+				&& !publishSrc.contains("stripNonVanillaBlocks"),
+			"MarketplacePublishModalScreen must strip only restricted blocks and never strip modded blocks"
+		);
+		Assertions.assertTrue(
+			publishSrc.contains("Auto-Modded:") && publishSrc.contains("hasModdedBlockEntities()"),
+			"MarketplacePublishModalScreen must display automatic modded detection banner"
+		);
+
+		Assertions.assertTrue(
+			modsModalSrc.contains("ConfirmLinkScreen.open(")
+				&& modsModalSrc.contains("MarketplaceModCompat.buildModrinthUrl(")
+				&& modsModalSrc.contains("MarketplaceModCompat.buildCurseForgeUrl(")
+				&& modsModalSrc.contains("isKnownNonDownloadableNamespace("),
+			"RequiredModsModalScreen must open safe Modrinth/CurseForge URLs via ConfirmLinkScreen and guard script namespaces"
 		);
 	}
 }

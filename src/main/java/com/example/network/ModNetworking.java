@@ -874,6 +874,10 @@ public class ModNetworking {
 				safeBlocks.add(block);
 			}
 		}
+		if (safeBlocks.isEmpty()) {
+			rejectCustomBlueprint(player, "§c⚠ Blueprint rejected: no valid survival-placeable blocks found.");
+			return;
+		}
 
 		com.example.network.CreateCustomBlueprintPayload sanitizedPayload = new com.example.network.CreateCustomBlueprintPayload(
 			payload.id(),

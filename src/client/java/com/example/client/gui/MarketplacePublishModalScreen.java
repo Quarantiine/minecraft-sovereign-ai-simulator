@@ -25,7 +25,7 @@ import org.lwjgl.glfw.GLFW;
 public class MarketplacePublishModalScreen extends Screen {
 
 	private static final int WINDOW_WIDTH = 340;
-	private static final int WINDOW_HEIGHT = 276;
+	private static final int WINDOW_HEIGHT = 292;
 
 	private final Screen parentScreen;
 	private final boolean editMode;
@@ -39,7 +39,7 @@ public class MarketplacePublishModalScreen extends Screen {
 	private CategoryDropdownWidget addTagDropdown;
 	private final List<String> extraTags = new ArrayList<>();
 	private final List<ButtonWidget> tagPillButtons = new ArrayList<>();
-	private ButtonWidget stripModdedBtn;
+	private ButtonWidget stripRestrictedBtn;
 	private ButtonWidget confirmSafeBtn;
 	private ButtonWidget submitBtn;
 
@@ -97,26 +97,26 @@ public class MarketplacePublishModalScreen extends Screen {
 			: (this.blueprint != null ? this.blueprint.getDescription() : "");
 		String initCat = this.editMode && this.existingSummary != null ? this.existingSummary.categorySlug() : "castle";
 
-		this.titleField = new TextFieldWidget(this.textRenderer, winX + 76, winY + 52, WINDOW_WIDTH - 88, 16, Text.literal("Title"));
+		this.titleField = new TextFieldWidget(this.textRenderer, winX + 76, winY + 62, WINDOW_WIDTH - 88, 16, Text.literal("Title"));
 		this.titleField.setMaxLength(MarketplaceConfig.MAX_TITLE_LEN);
 		this.titleField.setText(initTitle);
 		this.addDrawableChild(this.titleField);
 
 		this.primaryCategoryDropdown = new CategoryDropdownWidget(
-			winX + 76, winY + 74, WINDOW_WIDTH - 88, 17, false, "", initCat,
+			winX + 76, winY + 84, WINDOW_WIDTH - 88, 17, false, "", initCat,
 			slug -> this.extraTags.removeIf(t -> t.equals(slug))
 		);
 		this.primaryCategoryDropdown.initSearchField(this.textRenderer);
 
 		this.addTagDropdown = new CategoryDropdownWidget(
-			winX + 76, winY + 96, WINDOW_WIDTH - 88, 17, false, "+ Tag: ", "",
+			winX + 76, winY + 106, WINDOW_WIDTH - 88, 17, false, "+ Tag: ", "",
 			slug -> addExtraTag(slug)
 		);
 		this.addTagDropdown.initSearchField(this.textRenderer);
 
 		rebuildTagPills(winX, winY);
 
-		this.descField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 148, WINDOW_WIDTH - 24, 20, Text.literal("Description"));
+		this.descField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 157, WINDOW_WIDTH - 24, 20, Text.literal("Description"));
 		this.descField.setMaxLength(MarketplaceConfig.MAX_DESC_LEN);
 		this.descField.setPlaceholder(Text.literal("§8Short description (max 500 chars)..."));
 		this.descField.setText(initDesc);
@@ -124,15 +124,16 @@ public class MarketplacePublishModalScreen extends Screen {
 
 		if (!this.editMode) {
 			this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
-			this.stripModdedBtn = ButtonWidget.builder(Text.literal(resolveStripButtonLabel(this.validationResult)), b -> {
-				this.blueprint = BlueprintJsonCodec.stripNonVanillaBlocks(this.blueprint);
+			this.stripRestrictedBtn = ButtonWidget.builder(Text.literal("§e🧹 Strip Restricted Blocks"), b -> {
+				this.blueprint = BlueprintJsonCodec.stripRestrictedBlocks(this.blueprint);
 				this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
-				b.visible = this.validationResult.hasStrippableBlocks();
-				b.setMessage(Text.literal(resolveStripButtonLabel(this.validationResult)));
-				this.statusText = this.validationResult.valid() ? "§a✔ Ready to publish vanilla-safe!" : "§c" + this.validationResult.errorMessage();
-			}).dimensions(winX + 12, winY + 174, 178, 16).build();
-			this.stripModdedBtn.visible = this.validationResult != null && this.validationResult.hasStrippableBlocks();
-			this.addDrawableChild(this.stripModdedBtn);
+				b.visible = this.validationResult.hasRestrictedBlocks();
+				this.statusText = this.validationResult.valid()
+					? (this.validationResult.hasModdedBlocks() ? "§a✔ Ready to publish modded blueprint!" : "§a✔ Ready to publish vanilla-safe!")
+					: "§c" + this.validationResult.errorMessage();
+			}).dimensions(winX + 12, winY + 183, 178, 16).build();
+			this.stripRestrictedBtn.visible = this.validationResult != null && this.validationResult.hasRestrictedBlocks();
+			this.addDrawableChild(this.stripRestrictedBtn);
 		}
 
 		this.confirmSafeBtn = ButtonWidget.builder(
@@ -141,7 +142,7 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.safeConfirmed = !this.safeConfirmed;
 				b.setMessage(Text.literal(this.safeConfirmed ? "§a[✔] Safe & Appropriate" : "§7[ ] Confirm Safe Content"));
 			}
-		).dimensions(winX + 12, winY + 196, 178, 17).build();
+		).dimensions(winX + 12, winY + 205, 178, 17).build();
 		if (this.editMode) {
 			this.safeConfirmed = true;
 			this.confirmSafeBtn.visible = false;
@@ -169,17 +170,6 @@ public class MarketplacePublishModalScreen extends Screen {
 		}
 	}
 
-	private static String resolveStripButtonLabel(BlueprintJsonCodec.PublishValidationResult res) {
-		if (res == null) return "§e🧹 Strip Blocks";
-		if (res.hasModdedBlocks() && res.hasRestrictedBlocks()) {
-			return "§e🧹 Strip Modded & Restricted";
-		}
-		if (res.hasRestrictedBlocks()) {
-			return "§e🧹 Strip Restricted Blocks";
-		}
-		return "§e🧹 Strip Modded Blocks";
-	}
-
 	private void addExtraTag(String slug) {
 		if (slug == null || slug.isBlank()) return;
 		if (slug.equals(this.primaryCategoryDropdown.getSelectedSlug())) {
@@ -203,7 +193,7 @@ public class MarketplacePublishModalScreen extends Screen {
 		}
 		this.tagPillButtons.clear();
 		int px = winX + 12;
-		int py = winY + 118;
+		int py = winY + 127;
 		int maxRight = winX + WINDOW_WIDTH - 12;
 		int maxPillW = (WINDOW_WIDTH - 24 - (MarketplaceConfig.MAX_SECONDARY_TAGS - 1) * 4) / MarketplaceConfig.MAX_SECONDARY_TAGS;
 		for (String slug : List.copyOf(this.extraTags)) {
@@ -389,27 +379,80 @@ public class MarketplacePublishModalScreen extends Screen {
 		if (this.textRenderer.getWidth(stats) > WINDOW_WIDTH - 24) {
 			stats = this.textRenderer.trimToWidth(stats, WINDOW_WIDTH - 30) + "…";
 		}
-		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + 12, winY + 32, 0xCCCCCC);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Title:"), winX + 12, winY + 56, 0xCCCCCC);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Category:"), winX + 12, winY + 78, 0xCCCCCC);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Extra Tags:"), winX + 12, winY + 100, 0xCCCCCC);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Description:"), winX + 12, winY + 137, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(stats), winX + 12, winY + 30, 0xCCCCCC);
+
+		// Automatic Vanilla vs Modded Compatibility Detection Banner (non-editable)
+		String fullCompatMsg = null;
+		boolean truncatedCompat = false;
+		int compatX = winX + 12;
+		int compatY = winY + 42;
+		int compatW = WINDOW_WIDTH - 24;
+		int compatH = 15;
+		if (!this.editMode && this.validationResult != null) {
+			boolean isModded = this.validationResult.hasModdedBlocks();
+			context.fill(compatX, compatY, compatX + compatW, compatY + compatH, isModded ? 0x332D1B3E : 0x33163022);
+			context.drawBorder(compatX, compatY, compatW, compatH, isModded ? 0xFF9B59B6 : 0xFF2ECC71);
+			if (isModded) {
+				StringBuilder modNames = new StringBuilder();
+				for (int i = 0; i < this.validationResult.requiredMods().size(); i++) {
+					if (i > 0) modNames.append(", ");
+					modNames.append(this.validationResult.requiredMods().get(i).displayName());
+				}
+				fullCompatMsg = "§d⚙ Auto-Modded: §f" + modNames + " §8(" + this.validationResult.moddedBlockCount() + "b)"
+					+ (this.validationResult.hasModdedBlockEntities() ? " §7[No NBT]" : "");
+			} else {
+				fullCompatMsg = "§a✔ Vanilla Blueprint — Works for all players";
+			}
+			String displayCompat = fullCompatMsg;
+			if (this.textRenderer.getWidth(displayCompat) > compatW - 10) {
+				displayCompat = this.textRenderer.trimToWidth(displayCompat, Math.max(16, compatW - 16)) + "…";
+				truncatedCompat = true;
+			}
+			context.enableScissor(compatX + 1, compatY + 1, compatX + compatW - 1, compatY + compatH - 1);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(displayCompat), compatX + 5, compatY + 4, 0xFFFFFF);
+			context.disableScissor();
+		} else if (this.editMode && this.existingSummary != null) {
+			boolean isModded = this.existingSummary.modded();
+			context.fill(compatX, compatY, compatX + compatW, compatY + compatH, isModded ? 0x332D1B3E : 0x33163022);
+			context.drawBorder(compatX, compatY, compatW, compatH, isModded ? 0xFF9B59B6 : 0xFF2ECC71);
+			fullCompatMsg = isModded ? "§d⚙ Modded Blueprint" : "§a✔ Vanilla Blueprint";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(fullCompatMsg), compatX + 5, compatY + 4, 0xFFFFFF);
+		}
+
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Title:"), winX + 12, winY + 66, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Category:"), winX + 12, winY + 88, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Extra Tags:"), winX + 12, winY + 110, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Description:"), winX + 12, winY + 146, 0xCCCCCC);
 
 		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
 		if (this.addTagDropdown != null) this.addTagDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
 
 		if (!this.statusText.isEmpty()) {
 			int statusX = winX + 12;
-			int statusY = winY + 216;
+			int statusY = winY + 226;
 			int statusW = WINDOW_WIDTH - 24;
 			List<OrderedText> statusLines = this.textRenderer.wrapLines(Text.literal(this.statusText), statusW);
-			context.enableScissor(statusX, winY + 215, winX + WINDOW_WIDTH - 12, winY + 242);
+			context.enableScissor(statusX, winY + 225, winX + WINDOW_WIDTH - 12, winY + 256);
 			for (int i = 0; i < Math.min(2, statusLines.size()); i++) {
 				context.drawTextWithShadow(this.textRenderer, statusLines.get(i), statusX, statusY + i * (this.textRenderer.fontHeight + 2), 0xFFFFFF);
 			}
 			context.disableScissor();
 		}
 		super.render(context, mouseX, mouseY, delta);
+
+		boolean anyDropdownOpen = (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isExpanded())
+			|| (this.addTagDropdown != null && this.addTagDropdown.isExpanded());
+		if (!anyDropdownOpen && fullCompatMsg != null
+			&& (truncatedCompat || (!this.editMode && this.validationResult != null && this.validationResult.hasModdedBlockEntities()))
+			&& mouseX >= compatX && mouseX < compatX + compatW
+			&& mouseY >= compatY && mouseY < compatY + compatH) {
+			List<Text> tip = new ArrayList<>();
+			tip.add(Text.literal(fullCompatMsg));
+			if (!this.editMode && this.validationResult != null && this.validationResult.hasModdedBlockEntities()) {
+				tip.add(Text.literal("§7Note: BlockEntity NBT / inventories / framed textures are not saved."));
+			}
+			context.drawTooltip(this.textRenderer, tip, mouseX, mouseY);
+		}
 
 		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
 		if (this.addTagDropdown != null) this.addTagDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
