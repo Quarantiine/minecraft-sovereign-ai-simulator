@@ -1178,6 +1178,80 @@ public final class MarketplaceApiClient {
 		return this.auth.isAccountBanned();
 	}
 
+	public boolean isAccountDeleted() {
+		return this.auth.isAccountDeleted();
+	}
+
+	public String getDeletionCooldownUntil() {
+		return this.auth.getDeletionCooldownUntil();
+	}
+
+	public MarketplaceModels.CreatorDeletionStatus getDeletionStatus() {
+		return this.auth.getDeletionStatus();
+	}
+
+	public CompletableFuture<MarketplaceModels.CreatorDeletionStatus> startThirtyDayDeletionCountdown() {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("action", "START_30D");
+				String raw = sendAuthorized("POST", "/api/v1/creators/me/delete-request", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				MarketplaceModels.CreatorDeletionStatus status = (root.has("deletion") && root.get("deletion").isJsonObject())
+					? parseDeletionStatus(root.getAsJsonObject("deletion"))
+					: null;
+				this.auth.setDeletionStatus(status);
+				this.cache.invalidateNotificationsCache();
+				return status;
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.FinalDeletionLinkResult> mintFinalDeletionLink() {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("action", "GET_FINAL_LINK");
+				String raw = sendAuthorized("POST", "/api/v1/creators/me/delete-request", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				String url = str(root, "url", "");
+				if (url.isBlank()) {
+					throw new IOException("Confirmation link URL was empty.");
+				}
+				return new MarketplaceModels.FinalDeletionLinkResult(
+					url,
+					str(root, "tokenExpiresAt", ""),
+					str(root, "finalExpiresAt", "")
+				);
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> cancelSelfDeletionRequest() {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				sendAuthorized("DELETE", "/api/v1/creators/me/delete-request", null);
+				this.auth.setDeletionStatus(null);
+				this.cache.invalidateNotificationsCache();
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
 	/**
 	 * Fetches notifications according to current session state:
 	 * - Unauthenticated: strictly fetches public global broadcasts (zero player UUID sent) and applies local read state.
@@ -1283,7 +1357,9 @@ public final class MarketplaceApiClient {
 			try {
 				String raw = sendAuthorized("GET", "/api/v1/creators/me/status", null);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
-				return parseCreatorStanding(root);
+				MarketplaceModels.CreatorStanding standing = parseCreatorStanding(root);
+				this.auth.updateLifecycleFromStanding(standing);
+				return standing;
 			} catch (Exception e) {
 				throw wrapFetchException(e);
 			}
@@ -1435,6 +1511,38 @@ public final class MarketplaceApiClient {
 		);
 	}
 
+	public static MarketplaceModels.CreatorDeletionStatus parseDeletionStatus(JsonObject o) {
+		if (o == null) {
+			return null;
+		}
+		String state = str(o, "state", "");
+		if (state.isBlank()) {
+			return null;
+		}
+		return new MarketplaceModels.CreatorDeletionStatus(
+			state,
+			str(o, "requestedAt", str(o, "requested_at", "")),
+			str(o, "confirmExpiresAt", str(o, "confirm_expires_at", "")),
+			str(o, "scheduledFor", str(o, "scheduled_for", "")),
+			str(o, "finalExpiresAt", str(o, "final_expires_at", ""))
+		);
+	}
+
+	private static String parseNestedRestrictionUntil(JsonObject rest, String key, String snakeKey, JsonObject root) {
+		if (rest != null && rest.has(key) && rest.get(key).isJsonObject()) {
+			JsonObject nested = rest.getAsJsonObject(key);
+			boolean active = bool(nested, "active", false);
+			boolean permanent = bool(nested, "permanent", false);
+			if (active) {
+				if (permanent) return "permanent";
+				String until = str(nested, "until", "");
+				if (!until.isBlank()) return until;
+			}
+		}
+		return str(rest, key + "RestrictedUntil", str(rest, snakeKey + "_restricted_until",
+			str(root, key + "RestrictedUntil", str(root, snakeKey + "_restricted_until", ""))));
+	}
+
 	public static MarketplaceModels.CreatorStanding parseCreatorStanding(JsonObject o) {
 		if (o == null) {
 			return new MarketplaceModels.CreatorStanding(0, 0, false, "", "", "", "");
@@ -1444,17 +1552,26 @@ public final class MarketplaceApiClient {
 		int strikeTier = num(src, "strikeTier", num(src, "strike_tier", num(o, "strikeTier", num(o, "strike_tier", 0))));
 		int effectiveTier = num(src, "effectiveTier", num(src, "effective_tier", num(o, "effectiveTier", num(o, "effective_tier", strikeTier))));
 		boolean banned = bool(o, "banned", bool(o, "is_banned", false));
-		String pubUntil = str(rest, "publishRestrictedUntil", str(rest, "publish_restricted_until",
-			str(o, "publishRestrictedUntil", str(o, "publish_restricted_until", ""))));
-		String repUntil = str(rest, "reportRestrictedUntil", str(rest, "report_restricted_until",
-			str(o, "reportRestrictedUntil", str(o, "report_restricted_until", ""))));
-		String profUntil = str(rest, "profileRestrictedUntil", str(rest, "profile_restricted_until",
-			str(o, "profileRestrictedUntil", str(o, "profile_restricted_until", ""))));
+		String banReason = str(o, "banReason", str(o, "ban_reason", ""));
+		String bannedAt = str(o, "bannedAt", str(o, "banned_at", ""));
+		boolean accountDeleted = bool(o, "accountDeleted", bool(o, "account_deleted", false));
+		String cooldownUntil = str(o, "deletionCooldownUntil", str(o, "deletion_cooldown_until", ""));
+		MarketplaceModels.CreatorDeletionStatus deletion = (o.has("deletion") && o.get("deletion").isJsonObject())
+			? parseDeletionStatus(o.getAsJsonObject("deletion"))
+			: null;
+		String pubUntil = parseNestedRestrictionUntil(rest, "publish", "publish", o);
+		String repUntil = parseNestedRestrictionUntil(rest, "report", "report", o);
+		String profUntil = parseNestedRestrictionUntil(rest, "profile", "profile", o);
 		String appealUrl = str(o, "appealUrl", str(o, "appeal_url", ""));
 		return new MarketplaceModels.CreatorStanding(
 			Math.max(0, strikeTier),
 			Math.max(0, effectiveTier),
 			banned,
+			banReason,
+			bannedAt,
+			accountDeleted,
+			cooldownUntil,
+			deletion,
 			pubUntil,
 			repUntil,
 			profUntil,

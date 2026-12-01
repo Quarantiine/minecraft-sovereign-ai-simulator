@@ -900,6 +900,7 @@ public class MarketplaceScreen extends Screen {
 			this.searchField.setPlaceholder(Text.literal(placeholder));
 		}
 		updateNotificationBellButton();
+		updateProfileStatusButton();
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 		int vpX = winX + 174;
@@ -1599,8 +1600,23 @@ public class MarketplaceScreen extends Screen {
 					clampNotifPage();
 				}
 				updateNotificationBellButton();
+				updateProfileStatusButton();
 			});
 		});
+	}
+
+	private void updateProfileStatusButton() {
+		if (this.myProfileBtn == null) return;
+		if (MarketplaceAuthManager.getInstance().isAccountBanned()) {
+			this.myProfileBtn.setMessage(Text.literal("§c⚠ Banned"));
+			this.myProfileBtn.setTooltip(Tooltip.of(Text.literal("§cYour SBM account is banned.\n§7Click to view ban details or submit an appeal.")));
+		} else if (MarketplaceAuthManager.getInstance().isAccountDeleted()) {
+			this.myProfileBtn.setMessage(Text.literal("§e🗑 Deleted"));
+			this.myProfileBtn.setTooltip(Tooltip.of(Text.literal("§eYour SBM account was deleted (7-day re-creation cooldown active).")));
+		} else {
+			this.myProfileBtn.setMessage(Text.literal("§b👤 Profile"));
+			this.myProfileBtn.setTooltip(Tooltip.of(Text.literal("§bView your SBM Creator Profile, Pinned Builds & Social Links")));
+		}
 	}
 
 	private void updateNotificationBellButton() {

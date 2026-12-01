@@ -378,7 +378,7 @@ public final class MarketplaceModels {
 		String expiresAt
 	) {
 		public boolean canDelete() {
-			if (this.global || this.pinned || isModerationKind(this.kind)) {
+			if (this.global || this.pinned || isModerationKind(this.kind) || isAccountDeletionLink()) {
 				return false;
 			}
 			if (this.linkUrl != null) {
@@ -429,6 +429,10 @@ public final class MarketplaceModels {
 				&& this.linkUrl.length() > "sbm://creator/".length();
 		}
 
+		public boolean isAccountDeletionLink() {
+			return hasLink() && this.linkUrl.toLowerCase(Locale.ROOT).startsWith("sbm://account/");
+		}
+
 		public String extractDeepLinkTarget() {
 			if (isBlueprintDeepLink()) {
 				return this.linkUrl.substring("sbm://blueprint/".length()).trim();
@@ -476,15 +480,73 @@ public final class MarketplaceModels {
 		}
 	}
 
+	public record CreatorDeletionStatus(
+		String state,
+		String requestedAt,
+		String confirmExpiresAt,
+		String scheduledFor,
+		String finalExpiresAt
+	) {
+		public boolean active() {
+			return this.state != null && !this.state.isBlank();
+		}
+
+		public boolean isPendingConfirm() {
+			return "PENDING_CONFIRM".equalsIgnoreCase(this.state);
+		}
+
+		public boolean isCountdownActive() {
+			return "COUNTDOWN_ACTIVE".equalsIgnoreCase(this.state);
+		}
+
+		public boolean isFinalWindow() {
+			return "FINAL_WINDOW".equalsIgnoreCase(this.state);
+		}
+
+		public String targetTimestamp() {
+			if (isPendingConfirm()) return this.confirmExpiresAt != null ? this.confirmExpiresAt : "";
+			if (isCountdownActive()) return this.scheduledFor != null ? this.scheduledFor : "";
+			if (isFinalWindow()) return this.finalExpiresAt != null ? this.finalExpiresAt : "";
+			return "";
+		}
+	}
+
+	public record FinalDeletionLinkResult(
+		String url,
+		String tokenExpiresAt,
+		String finalExpiresAt
+	) {}
+
 	public record CreatorStanding(
 		int strikeTier,
 		int effectiveTier,
 		boolean banned,
+		String banReason,
+		String bannedAt,
+		boolean accountDeleted,
+		String deletionCooldownUntil,
+		CreatorDeletionStatus deletion,
 		String publishRestrictedUntil,
 		String reportRestrictedUntil,
 		String profileRestrictedUntil,
 		String appealUrl
 	) {
+		public CreatorStanding(
+			int strikeTier,
+			int effectiveTier,
+			boolean banned,
+			String publishRestrictedUntil,
+			String reportRestrictedUntil,
+			String profileRestrictedUntil,
+			String appealUrl
+		) {
+			this(
+				strikeTier, effectiveTier, banned,
+				"", "", false, "", null,
+				publishRestrictedUntil, reportRestrictedUntil, profileRestrictedUntil, appealUrl
+			);
+		}
+
 		public boolean hasAnyRestriction() {
 			return this.banned
 				|| (this.publishRestrictedUntil != null && !this.publishRestrictedUntil.isBlank())

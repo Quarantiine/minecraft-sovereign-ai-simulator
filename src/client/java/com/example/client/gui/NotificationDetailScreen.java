@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import java.time.Instant;
@@ -39,11 +40,14 @@ public class NotificationDetailScreen extends Screen {
 
 	private ButtonWidget openLinkBtn;
 	private ButtonWidget copyProfileIdBtn;
+	private ButtonWidget cancelDeletionBtn;
 	private ButtonWidget deleteBtn;
 	private int bodyScrollOffset = 0;
 	private int maxBodyScroll = 0;
 	private boolean resolvingLink = false;
 	private boolean deleting = false;
+	private boolean deletionActionDone = false;
+	private MarketplaceModels.CreatorDeletionStatus liveDeletionStatus = null;
 	private long copiedProfileIdUntilMs = 0L;
 	private String linkStatus = "";
 
@@ -83,9 +87,13 @@ public class NotificationDetailScreen extends Screen {
 
 		this.openLinkBtn = null;
 		this.copyProfileIdBtn = null;
+		this.cancelDeletionBtn = null;
 		if (this.notification != null && this.notification.hasLink()) {
 			String ownId = resolveViewerProfileId();
-			if (isAppealNotification() && !ownId.isBlank()) {
+			if (isDeletionNotification()) {
+				rebuildDeletionFooterButtons();
+				refreshDeletionStatusFromServer();
+			} else if (isAppealNotification() && !ownId.isBlank()) {
 				int cardX = winX + 12;
 				int cardW = WINDOW_WIDTH - 24;
 				boolean showingCopied = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
@@ -119,6 +127,165 @@ public class NotificationDetailScreen extends Screen {
 				this.addDrawableChild(this.openLinkBtn);
 			}
 		}
+	}
+
+	private void rebuildDeletionFooterButtons() {
+		if (this.cancelDeletionBtn != null) {
+			this.remove(this.cancelDeletionBtn);
+			this.cancelDeletionBtn = null;
+		}
+		if (this.openLinkBtn != null) {
+			this.remove(this.openLinkBtn);
+			this.openLinkBtn = null;
+		}
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+		int cardX = winX + 12;
+		int cardW = WINDOW_WIDTH - 24;
+
+		this.cancelDeletionBtn = ButtonWidget.builder(
+						Text.literal("§a✔ Cancel Deletion"),
+						b -> handleCancelAccountDeletion())
+				.dimensions(cardX + 8, winY + WINDOW_HEIGHT - 33, 160, 20)
+				.tooltip(Tooltip.of(Text.literal("Cancel account deletion safely — your profile & builds will not be deleted.")))
+				.build();
+		this.cancelDeletionBtn.active = !this.resolvingLink && !this.deletionActionDone;
+		this.addDrawableChild(this.cancelDeletionBtn);
+
+		boolean finalStage = isFinalDeletionStage();
+		String confirmLabel = this.resolvingLink
+				? "§7⏳ Working..."
+				: (finalStage ? "§c🗑 Final Deletion Page" : "§e⏳ Start 30-Day Timer");
+		String confirmTip = finalStage
+				? "Opens the final single-use web confirmation page to delete or cancel immediately."
+				: "Confirms your request and starts the 30-day waiting period (cancellable anytime).";
+		this.openLinkBtn = ButtonWidget.builder(Text.literal(confirmLabel), b -> handleDeletionConfirmAction())
+				.dimensions(cardX + cardW - 168, winY + WINDOW_HEIGHT - 33, 160, 20)
+				.tooltip(Tooltip.of(Text.literal(confirmTip)))
+				.build();
+		this.openLinkBtn.active = !this.resolvingLink && !this.deletionActionDone;
+		this.addDrawableChild(this.openLinkBtn);
+	}
+
+	private void refreshDeletionStatusFromServer() {
+		MarketplaceApiClient.getInstance().fetchOwnCreatorStatus().whenComplete((standing, err) -> {
+			if (err != null || standing == null || this.client == null) {
+				return;
+			}
+			this.client.execute(() -> {
+				if (this.client.currentScreen == this) {
+					this.liveDeletionStatus = standing.deletion();
+					if (standing.accountDeleted()) {
+						this.deletionActionDone = true;
+						MarketplaceSessionCache.getInstance().invalidateNotificationsCache();
+						this.linkStatus = "§cAccount deleted"
+								+ (standing.banned() ? " (Ban permanently retained)." : " (7-day re-creation cooldown active).");
+					} else if (this.liveDeletionStatus == null || !this.liveDeletionStatus.active()) {
+						this.deletionActionDone = true;
+						MarketplaceSessionCache.getInstance().invalidateNotificationsCache();
+						this.linkStatus = "§aThis deletion prompt is no longer active (cancelled or expired safely).";
+					}
+					rebuildDeletionFooterButtons();
+				}
+			});
+		});
+	}
+
+	private boolean isDeletionNotification() {
+		return this.notification != null && this.notification.isAccountDeletionLink();
+	}
+
+	private boolean isFinalDeletionStage() {
+		MarketplaceModels.CreatorDeletionStatus status = this.liveDeletionStatus != null
+				? this.liveDeletionStatus
+				: MarketplaceAuthManager.getInstance().getDeletionStatus();
+		if (status != null && status.active()) {
+			return status.isFinalWindow();
+		}
+		if (this.notification == null) {
+			return false;
+		}
+		String title = this.notification.title().toLowerCase(Locale.ROOT);
+		return title.contains("final");
+	}
+
+	private void handleDeletionConfirmAction() {
+		if (this.resolvingLink || this.deletionActionDone || this.notification == null) {
+			return;
+		}
+		this.resolvingLink = true;
+		this.linkStatus = "§7Contacting Blueprint Marketplace...";
+		rebuildDeletionFooterButtons();
+
+		if (isFinalDeletionStage()) {
+			MarketplaceApiClient.getInstance().mintFinalDeletionLink().whenComplete((res, err) -> {
+				if (this.client == null) return;
+				this.client.execute(() -> {
+					this.resolvingLink = false;
+					if (err != null || res == null) {
+						this.linkStatus = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+						rebuildDeletionFooterButtons();
+					} else {
+						this.linkStatus = "§eOpened final confirmation page in browser.";
+						rebuildDeletionFooterButtons();
+						ConfirmLinkScreen.open(this, res.url(), true);
+					}
+				});
+			});
+		} else {
+			MarketplaceApiClient.getInstance().startThirtyDayDeletionCountdown().whenComplete((nextStatus, err) -> {
+				if (this.client == null) return;
+				this.client.execute(() -> {
+					this.resolvingLink = false;
+					if (err != null) {
+						this.linkStatus = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+					} else {
+						this.liveDeletionStatus = nextStatus;
+						this.deletionActionDone = true;
+						String when = (nextStatus != null && !nextStatus.targetTimestamp().isBlank())
+								? nextStatus.targetTimestamp().substring(0, Math.min(10, nextStatus.targetTimestamp().length()))
+								: "30 days";
+						this.linkStatus = "§a✔ 30-day timer started (finishes " + when + "). You can cancel anytime.";
+						if (this.notification != null) {
+							MarketplaceSessionCache.getInstance().removeNotificationOptimistic(this.notification.id());
+							if (this.parentMarketplace != null) {
+								this.parentMarketplace.onNotificationDeletedFromChild(this.notification.id());
+							}
+						}
+					}
+					rebuildDeletionFooterButtons();
+				});
+			});
+		}
+	}
+
+	private void handleCancelAccountDeletion() {
+		if (this.resolvingLink || this.deletionActionDone || this.notification == null) {
+			return;
+		}
+		this.resolvingLink = true;
+		this.linkStatus = "§7Cancelling deletion request...";
+		rebuildDeletionFooterButtons();
+		MarketplaceApiClient.getInstance().cancelSelfDeletionRequest().whenComplete((ignored, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.resolvingLink = false;
+				if (err != null) {
+					this.linkStatus = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+				} else {
+					this.liveDeletionStatus = null;
+					this.deletionActionDone = true;
+					this.linkStatus = "§a✔ Account deletion cancelled. Your profile & builds are safe.";
+					if (this.notification != null) {
+						MarketplaceSessionCache.getInstance().removeNotificationOptimistic(this.notification.id());
+						if (this.parentMarketplace != null) {
+							this.parentMarketplace.onNotificationDeletedFromChild(this.notification.id());
+						}
+					}
+				}
+				rebuildDeletionFooterButtons();
+			});
+		});
 	}
 
 	public static boolean isAppealNotificationUrl(String url) {
@@ -329,14 +496,15 @@ public class NotificationDetailScreen extends Screen {
 						winX + WINDOW_WIDTH - tw - 14, winY + 47, 0x888888);
 			}
 
-			// Body box (shrinks cleanly to leave room for standard link card or Appeal + Copy Profile ID card)
+			// Body box (shrinks cleanly to leave room for standard link card, Deletion card, or Appeal + Copy Profile ID card)
 			boolean hasLink = this.notification.hasLink();
 			String ownId = resolveViewerProfileId();
-			boolean showAppealFooter = hasLink && isAppealNotification() && !ownId.isBlank();
+			boolean showDeletionFooter = isDeletionNotification();
+			boolean showAppealFooter = !showDeletionFooter && hasLink && isAppealNotification() && !ownId.isBlank();
 			int bodyX = winX + 12;
 			int bodyY = winY + 62;
 			int bodyW = WINDOW_WIDTH - 24;
-			int bodyH = showAppealFooter ? 104 : (hasLink ? 124 : 162);
+			int bodyH = (showAppealFooter || showDeletionFooter) ? 104 : (hasLink ? 124 : 162);
 
 			context.fill(bodyX, bodyY, bodyX + bodyW, bodyY + bodyH, 0x880B111A);
 			context.drawBorder(bodyX, bodyY, bodyW, bodyH, 0xFF253548);
@@ -368,8 +536,28 @@ public class NotificationDetailScreen extends Screen {
 				context.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, 0xFF00C4E0);
 			}
 
-			// Attached Link Card or Moderation Appeal Footer Card
-			if (showAppealFooter) {
+			// Attached Link Card, Account Deletion Card, or Moderation Appeal Footer Card
+			if (showDeletionFooter) {
+				int cardX = winX + 12;
+				int cardY = winY + WINDOW_HEIGHT - 64;
+				int cardW = WINDOW_WIDTH - 24;
+				int cardH = 56;
+				context.fill(cardX, cardY, cardX + cardW, cardY + cardH, 0xAA261218);
+				context.drawBorder(cardX, cardY, cardW, cardH, 0xFFAA4455);
+
+				String stageLine = isFinalDeletionStage()
+						? "§c⚠ Stage 2 (3-Day Window): Final confirmation ready"
+						: "§e⏳ Stage 1 (3-Day Window): Start 30-day deletion countdown";
+				context.drawTextWithShadow(this.textRenderer, Text.literal(stageLine), cardX + 8, cardY + 6, 0xFFEEEE);
+
+				String hintLine = !this.linkStatus.isEmpty()
+						? this.linkStatus
+						: "§7Cancelling clears all timers & links cleanly (zero deletion risk).";
+				if (this.textRenderer.getWidth(hintLine) > cardW - 16) {
+					hintLine = this.textRenderer.trimToWidth(hintLine, Math.max(20, cardW - 22)) + "…";
+				}
+				context.drawTextWithShadow(this.textRenderer, Text.literal(hintLine), cardX + 8, cardY + 18, 0xCCCCCC);
+			} else if (showAppealFooter) {
 				int cardX = winX + 12;
 				int cardY = winY + WINDOW_HEIGHT - 64;
 				int cardW = WINDOW_WIDTH - 24;
@@ -418,7 +606,7 @@ public class NotificationDetailScreen extends Screen {
 		}
 
 		super.render(context, mouseX, mouseY, delta);
-		if (!this.linkStatus.isEmpty() && (this.notification == null || !this.notification.hasLink() || isAppealNotification())) {
+		if (!this.linkStatus.isEmpty() && !isDeletionNotification() && (this.notification == null || !this.notification.hasLink() || isAppealNotification())) {
 			int maxStatW = WINDOW_WIDTH - 28;
 			String msg = this.linkStatus;
 			if (this.textRenderer.getWidth(msg) > maxStatW) {

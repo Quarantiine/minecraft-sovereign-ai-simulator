@@ -45,13 +45,18 @@ public class CreatorProfileScreen extends Screen {
 	private MarketplaceModels.CreatorStanding ownStanding = null;
 	private boolean loading = true;
 	private boolean profileSuspended = false;
+	private boolean accountDeletedState = false;
+	private String deletionCooldownUntil = "";
+	private boolean cancellingDeletion = false;
 	private boolean followInFlight = false;
 	private int buildPage = 0;
 	private String statusText = "";
 	private long copiedProfileIdUntilMs = 0L;
+	private long nextRealtimeSyncMs = 0L;
 
 	private ButtonWidget copyProfileIdBtn;
 	private ButtonWidget appealBtn;
+	private ButtonWidget cancelDeletionBtn;
 	private ButtonWidget manageFoldersBtn;
 	private ButtonWidget followBtn;
 	private ButtonWidget editProfileBtn;
@@ -96,14 +101,19 @@ public class CreatorProfileScreen extends Screen {
 				&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null) {
 			if (MarketplaceApiClient.getInstance().hasActiveSession()
 					|| MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession()) {
+				this.accountDeletedState = MarketplaceAuthManager.getInstance().isAccountDeleted();
+				this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
+				this.profileSuspended = MarketplaceAuthManager.getInstance().isAccountBanned();
 				refreshOwnStanding();
 			} else {
 				MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
 					if (err == null && this.client != null) {
 						this.client.execute(() -> {
 							if (this.client.currentScreen == this) {
-								if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.profile == null) {
-									this.profileSuspended = true;
+								this.accountDeletedState = MarketplaceAuthManager.getInstance().isAccountDeleted();
+								this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
+								this.profileSuspended = MarketplaceAuthManager.getInstance().isAccountBanned();
+								if ((this.profileSuspended || this.accountDeletedState) && this.profile == null) {
 									rebuildWidgets();
 								} else {
 									refreshProfileData();
@@ -115,7 +125,25 @@ public class CreatorProfileScreen extends Screen {
 				});
 			}
 		}
+		this.nextRealtimeSyncMs = System.currentTimeMillis() + 5000L;
 		rebuildWidgets();
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		if (!isOwnProfile() || MarketplaceConfig.isPlaceholderUrl()) {
+			return;
+		}
+		boolean shouldLivePoll = (this.ownStanding != null && this.ownStanding.deletion() != null && this.ownStanding.deletion().active())
+				|| this.accountDeletedState
+				|| MarketplaceAuthManager.getInstance().isAccountBanned();
+		if (shouldLivePoll && System.currentTimeMillis() >= this.nextRealtimeSyncMs) {
+			this.nextRealtimeSyncMs = System.currentTimeMillis() + 5000L;
+			if (MarketplaceApiClient.getInstance().hasActiveSession()) {
+				refreshOwnStanding();
+			}
+		}
 	}
 
 	private void refreshOwnStanding() {
@@ -125,9 +153,21 @@ public class CreatorProfileScreen extends Screen {
 			}
 			this.client.execute(() -> {
 				if (this.client.currentScreen == this) {
+					boolean wasDeleted = this.accountDeletedState;
+					boolean wasBanned = this.profileSuspended;
 					this.ownStanding = standing;
-					if (standing.banned() && this.profile == null) {
-						this.profileSuspended = true;
+					this.accountDeletedState = standing.accountDeleted();
+					this.deletionCooldownUntil = standing.deletionCooldownUntil() != null ? standing.deletionCooldownUntil() : "";
+					this.profileSuspended = standing.banned();
+					if (standing.accountDeleted()) {
+						this.profile = null;
+						this.loading = false;
+						rebuildWidgets();
+					} else if (wasDeleted && !standing.accountDeleted() && !standing.banned()) {
+						refreshProfileData();
+					} else if ((standing.banned() || wasBanned != standing.banned()) && this.profile == null) {
+						rebuildWidgets();
+					} else {
 						rebuildWidgets();
 					}
 				}
@@ -151,8 +191,13 @@ public class CreatorProfileScreen extends Screen {
 				this.loading = false;
 				if (err != null) {
 					String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
-					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
-					if (isOwnProfile() && !this.profileSuspended
+					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend")
+							|| (isOwnProfile() && MarketplaceAuthManager.getInstance().isAccountBanned());
+					if (isOwnProfile() && MarketplaceAuthManager.getInstance().isAccountDeleted()) {
+						this.accountDeletedState = true;
+						this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
+					}
+					if (isOwnProfile() && !this.profileSuspended && !this.accountDeletedState
 							&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() != null) {
 						this.statusText = "§e" + MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
 					} else {
@@ -281,6 +326,36 @@ public class CreatorProfileScreen extends Screen {
 				&& (this.profileSuspended || MarketplaceAuthManager.getInstance().isAccountBanned());
 	}
 
+	private boolean isDeletedCooldownOwnProfile() {
+		return isOwnProfile() && this.profile == null && !this.loading
+				&& !isSuspendedOwnProfile()
+				&& (this.accountDeletedState || MarketplaceAuthManager.getInstance().isAccountDeleted());
+	}
+
+	private void handleCancelDeletionFromProfile() {
+		if (this.cancellingDeletion) {
+			return;
+		}
+		this.cancellingDeletion = true;
+		this.statusText = "§7Cancelling scheduled deletion...";
+		if (this.cancelDeletionBtn != null) {
+			this.cancelDeletionBtn.active = false;
+		}
+		MarketplaceApiClient.getInstance().cancelSelfDeletionRequest().whenComplete((ignored, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.cancellingDeletion = false;
+				if (err != null) {
+					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+				} else {
+					this.statusText = "§a✔ Account deletion cancelled cleanly. Your profile is safe.";
+					refreshOwnStanding();
+				}
+				rebuildWidgets();
+			});
+		});
+	}
+
 	public static String buildAppealUrl(String profileId, String restriction) {
 		StringBuilder sb = new StringBuilder(MarketplaceConfig.getApiBaseUrl());
 		sb.append("/feedback?type=APPEAL");
@@ -320,6 +395,7 @@ public class CreatorProfileScreen extends Screen {
 		this.clearChildren();
 		this.copyProfileIdBtn = null;
 		this.appealBtn = null;
+		this.cancelDeletionBtn = null;
 		this.manageFoldersBtn = null;
 		this.bundleFilterDropdown = null;
 		this.socialButtons.clear();
@@ -336,10 +412,11 @@ public class CreatorProfileScreen extends Screen {
 
 		boolean isSelf = isOwnProfile();
 		boolean suspended = isSuspendedOwnProfile();
+		boolean deletedCooldown = isDeletedCooldownOwnProfile();
 		if (isSelf) {
 			String ownId = resolveOwnProfileId();
 			boolean showingCopied = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
-			if (!suspended) {
+			if (!suspended && !deletedCooldown) {
 				if (canManageOwnBuilds()) {
 					this.manageFoldersBtn = ButtonWidget.builder(Text.literal("§6📁 Folders"), b -> {
 						if (this.client != null) {
@@ -379,7 +456,17 @@ public class CreatorProfileScreen extends Screen {
 				}).dimensions(winX + WINDOW_WIDTH - 96, winY + 5, 86, 17).build();
 				this.editProfileBtn.active = this.profile != null;
 				this.addDrawableChild(this.editProfileBtn);
-			} else {
+				if (this.ownStanding != null && this.ownStanding.deletion() != null && this.ownStanding.deletion().active()) {
+					this.cancelDeletionBtn = ButtonWidget.builder(
+									Text.literal("§a✖ Cancel Delete"),
+									b -> handleCancelDeletionFromProfile())
+							.dimensions(winX + WINDOW_WIDTH - 110, winY + WINDOW_HEIGHT - 22, 98, 16)
+							.tooltip(Tooltip.of(Text.literal("Immediately cancel your active account deletion request.")))
+							.build();
+					this.cancelDeletionBtn.active = !this.cancellingDeletion;
+					this.addDrawableChild(this.cancelDeletionBtn);
+				}
+			} else if (suspended) {
 				if (!ownId.isBlank()) {
 					this.copyProfileIdBtn = ButtonWidget.builder(
 									Text.literal(showingCopied ? "§a✔ Copied ID!" : "§e📋 Copy Profile ID"),
@@ -501,7 +588,7 @@ public class CreatorProfileScreen extends Screen {
 			}
 		}
 
-		if (!suspended) {
+		if (!suspended && !deletedCooldown) {
 			this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
 				if (this.buildPage > 0) {
 					this.buildPage--;
@@ -651,27 +738,56 @@ public class CreatorProfileScreen extends Screen {
 		if (this.profile == null) {
 			if (isSuspendedOwnProfile()) {
 				String ownId = resolveOwnProfileId();
-				int cardX = winX + 28;
-				int cardY = winY + 46;
-				int cardW = WINDOW_WIDTH - 56;
-				int cardH = 144;
+				String reason = (this.ownStanding != null && !this.ownStanding.banReason().isBlank())
+						? this.ownStanding.banReason()
+						: MarketplaceAuthManager.getInstance().getBanReason();
+				int cardX = winX + 24;
+				int cardY = winY + 42;
+				int cardW = WINDOW_WIDTH - 48;
+				int cardH = 152;
 				context.fill(cardX, cardY, cardX + cardW, cardY + cardH, 0x881A0E14);
 				context.drawBorder(cardX, cardY, cardW, cardH, 0xFFAA3344);
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚠ Account Suspended"),
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚠ Account Banned"),
 						winX + WINDOW_WIDTH / 2, cardY + 12, 0xFF6677);
-				String suspendedBody = "§7Your Blueprint Marketplace profile is currently suspended. "
-						+ "Copy your Profile ID below or open the Moderation Appeal form (also available in your 🔔 inbox).";
+				String suspendedBody = "§7Your Blueprint Marketplace account is banned"
+						+ ((this.accountDeletedState || MarketplaceAuthManager.getInstance().isAccountDeleted())
+								? " §8(creative data wiped, UUID permanently banned)" : "")
+						+ "§7. You can still use offline mod tools and browse/download community blueprints, while DB uploads & writes remain blocked."
+						+ (!reason.isBlank() ? "\n§eReason: §f" + reason : "");
 				drawWrappedCenteredText(context, this.textRenderer, suspendedBody,
-						cardX + 10, cardY + 26, cardW - 20, 44, 0xDDDDDD);
+						cardX + 10, cardY + 26, cardW - 20, 52, 0xDDDDDD);
 				if (!ownId.isBlank()) {
 					context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8Profile ID: §f" + ownId),
-							winX + WINDOW_WIDTH / 2, cardY + 78, 0xEEEEEE);
+							winX + WINDOW_WIDTH / 2, cardY + 84, 0xEEEEEE);
 				}
 				if (System.currentTimeMillis() <= this.copiedProfileIdUntilMs) {
 					context.drawCenteredTextWithShadow(this.textRenderer,
 							Text.literal("§a✔ Copied Profile ID to clipboard!"),
-							winX + WINDOW_WIDTH / 2, cardY + 131, 0x55FF55);
+							winX + WINDOW_WIDTH / 2, cardY + 137, 0x55FF55);
 				}
+				super.render(context, mouseX, mouseY, delta);
+				return;
+			}
+			if (isDeletedCooldownOwnProfile()) {
+				String cooldownIso = !this.deletionCooldownUntil.isBlank()
+						? this.deletionCooldownUntil
+						: MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
+				int cardX = winX + 24;
+				int cardY = winY + 46;
+				int cardW = WINDOW_WIDTH - 48;
+				int cardH = 136;
+				context.fill(cardX, cardY, cardX + cardW, cardY + cardH, 0x88141A22);
+				context.drawBorder(cardX, cardY, cardW, cardH, 0xFFCC9933);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§e🗑 Account Deleted"),
+						winX + WINDOW_WIDTH / 2, cardY + 14, 0xFFDD55);
+				String cdLabel = !cooldownIso.isBlank()
+						? cooldownIso.substring(0, Math.min(10, cooldownIso.length()))
+						: "7 days";
+				String deletedBody = "§7Your creator profile, blueprints, folders, and connected data have been permanently deleted.\n\n"
+						+ "§fA 7-day cooldown is active before opening Profile can create a new account (eligible after §e"
+						+ cdLabel + "§f).\n§8Offline mod tools and blueprint browsing/downloading remain usable.";
+				drawWrappedCenteredText(context, this.textRenderer, deletedBody,
+						cardX + 10, cardY + 32, cardW - 20, 88, 0xDDDDDD);
 				super.render(context, mouseX, mouseY, delta);
 				return;
 			}
@@ -823,14 +939,24 @@ public class CreatorProfileScreen extends Screen {
 		boolean truncatedStatus = false;
 		int statusX = winX + 134;
 		int statusY = winY + WINDOW_HEIGHT - 18;
-		int maxStatusW = WINDOW_WIDTH - 146;
-		if (!this.statusText.isEmpty()) {
-			String displayStatus = this.statusText;
+		int maxStatusW = (this.cancelDeletionBtn != null) ? (WINDOW_WIDTH - 252) : (WINDOW_WIDTH - 146);
+		String resolvedStatus = this.statusText;
+		if (resolvedStatus.isEmpty() && this.ownStanding != null && this.ownStanding.deletion() != null && this.ownStanding.deletion().active()) {
+			MarketplaceModels.CreatorDeletionStatus del = this.ownStanding.deletion();
+			String datePart = del.targetTimestamp().length() >= 10 ? del.targetTimestamp().substring(0, 10) : del.targetTimestamp();
+			resolvedStatus = del.isPendingConfirm()
+					? "§e⚠ Deletion confirm pending in 🔔 (exp " + datePart + ")"
+					: del.isCountdownActive()
+						? "§e⏳ Account deletes after " + datePart
+						: "§c⚠ Final deletion confirm in 🔔 (exp " + datePart + ")";
+		}
+		if (!resolvedStatus.isEmpty()) {
+			String displayStatus = resolvedStatus;
 			if (this.textRenderer.getWidth(displayStatus) > maxStatusW) {
 				displayStatus = this.textRenderer.trimToWidth(displayStatus, Math.max(16, maxStatusW - 6)) + "…";
 				truncatedStatus = true;
 			}
-			context.enableScissor(statusX, winY + WINDOW_HEIGHT - 22, winX + WINDOW_WIDTH - 10, winY + WINDOW_HEIGHT - 4);
+			context.enableScissor(statusX, winY + WINDOW_HEIGHT - 22, statusX + maxStatusW, winY + WINDOW_HEIGHT - 4);
 			context.drawTextWithShadow(this.textRenderer, Text.literal(displayStatus), statusX, statusY, 0xFF7777);
 			context.disableScissor();
 		}

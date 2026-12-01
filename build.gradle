@@ -1,3 +1,6 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
 plugins {
 	id 'fabric-loom' version '1.15-SNAPSHOT'
 	id 'maven-publish'
@@ -95,4 +98,54 @@ publishing {
 	repositories {
 		// Repositories for publishing artifacts
 	}
+}
+
+def launcherModsDirPath = findProperty('mcModsDir')?.toString()?.trim()
+	?: System.getenv('MC_MODS_DIR')?.trim()
+	?: new File(System.getProperty('user.home'), "Library/Application Support/minecraft/instances/${project.minecraft_version}/mods").absolutePath
+def skipLauncherInstallFlag = findProperty('skipLauncherInstall')?.toString()?.equalsIgnoreCase('true') ?: false
+def modArchiveBaseName = project.archives_base_name.toString()
+
+def installToLauncherTask = tasks.register('installToLauncher') {
+	group = 'distribution'
+	description = 'Copies the built remapped mod JAR into the local Minecraft launcher mods/ folder when present.'
+	dependsOn tasks.named('remapJar')
+
+	def remapJarTask = tasks.named('remapJar')
+	def targetDir = file(launcherModsDirPath)
+	def hasCustomModsDir = project.hasProperty('mcModsDir') || (System.getenv('MC_MODS_DIR')?.trim() ?: '') != ''
+
+	onlyIf {
+		!skipLauncherInstallFlag && System.getenv('CI') == null && (hasCustomModsDir || targetDir.isDirectory())
+	}
+
+	inputs.file(remapJarTask.flatMap { it.archiveFile })
+	outputs.file(remapJarTask.flatMap { task ->
+		project.layout.file(project.provider { new File(targetDir, task.archiveFile.get().asFile.name) })
+	})
+
+	doLast {
+		File src = remapJarTask.get().archiveFile.get().asFile
+		if (!src.isFile()) {
+			throw new GradleException("Built mod JAR not found: ${src.absolutePath}")
+		}
+		if (!targetDir.exists() && !targetDir.mkdirs()) {
+			throw new GradleException("Unable to create target mods directory: ${targetDir.absolutePath}")
+		}
+		File[] existing = targetDir.listFiles()
+		if (existing != null) {
+			for (File f : existing) {
+				if (f.isFile() && f.name.startsWith("${modArchiveBaseName}-") && f.name.endsWith('.jar') && f.name != src.name) {
+					f.delete()
+				}
+			}
+		}
+		File dst = new File(targetDir, src.name)
+		Files.copy(src.toPath(), dst.toPath(), StandardCopyOption.REPLACE_EXISTING)
+		logger.lifecycle("Installed ${src.name} (${dst.length()} bytes) -> ${targetDir.absolutePath}")
+	}
+}
+
+tasks.named('remapJar').configure {
+	finalizedBy(installToLauncherTask)
 }

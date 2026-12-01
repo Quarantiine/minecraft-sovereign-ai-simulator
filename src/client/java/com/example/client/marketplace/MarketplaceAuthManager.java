@@ -2,6 +2,7 @@ package com.example.client.marketplace;
 
 import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceModels;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.mojang.authlib.exceptions.AuthenticationException;
@@ -50,6 +51,11 @@ public final class MarketplaceAuthManager {
 	private volatile UUID verifiedUuid = null;
 	private volatile String verifiedUsername = "";
 	private volatile boolean accountBanned = false;
+	private volatile String banReason = "";
+	private volatile String bannedAt = "";
+	private volatile boolean accountDeleted = false;
+	private volatile String deletionCooldownUntil = "";
+	private volatile MarketplaceModels.CreatorDeletionStatus deletionStatus = null;
 
 	private MarketplaceAuthManager() {}
 
@@ -71,6 +77,11 @@ public final class MarketplaceAuthManager {
 		this.verifiedUuid = null;
 		this.verifiedUsername = "";
 		this.accountBanned = false;
+		this.banReason = "";
+		this.bannedAt = "";
+		this.accountDeleted = false;
+		this.deletionCooldownUntil = "";
+		this.deletionStatus = null;
 	}
 
 	/**
@@ -98,12 +109,48 @@ public final class MarketplaceAuthManager {
 		return this.accountBanned;
 	}
 
+	public String getBanReason() {
+		return this.banReason != null ? this.banReason : "";
+	}
+
+	public String getBannedAt() {
+		return this.bannedAt != null ? this.bannedAt : "";
+	}
+
+	public boolean isAccountDeleted() {
+		return this.accountDeleted;
+	}
+
+	public String getDeletionCooldownUntil() {
+		return this.deletionCooldownUntil != null ? this.deletionCooldownUntil : "";
+	}
+
+	public MarketplaceModels.CreatorDeletionStatus getDeletionStatus() {
+		return this.deletionStatus;
+	}
+
+	public synchronized void setDeletionStatus(MarketplaceModels.CreatorDeletionStatus status) {
+		this.deletionStatus = status;
+	}
+
+	public synchronized void updateLifecycleFromStanding(MarketplaceModels.CreatorStanding standing) {
+		if (standing == null) {
+			return;
+		}
+		this.accountBanned = standing.banned();
+		this.banReason = standing.banReason() != null ? standing.banReason() : "";
+		this.bannedAt = standing.bannedAt() != null ? standing.bannedAt() : "";
+		this.accountDeleted = standing.accountDeleted();
+		this.deletionCooldownUntil = standing.deletionCooldownUntil() != null ? standing.deletionCooldownUntil() : "";
+		this.deletionStatus = standing.deletion();
+	}
+
 	/**
 	 * Forces the next authenticated call to re-verify {@code /api/v1/auth/verify} when the session was previously
-	 * flagged as banned, allowing unbanned players to recover in real time without restarting Minecraft.
+	 * flagged as banned or in post-deletion cooldown, allowing unbanned or cooldown-elapsed players to recover in real time.
 	 */
 	public void refreshBanStatusOnWriteRetry() {
-		if (this.accountBanned) {
+		if (this.accountBanned || this.accountDeleted) {
 			invalidateToken();
 		}
 	}
@@ -296,6 +343,19 @@ public final class MarketplaceAuthManager {
 			? resJson.get("username").getAsString()
 			: (fallbackUsername != null ? fallbackUsername : "Player");
 		this.accountBanned = resJson.has("banned") && !resJson.get("banned").isJsonNull() && resJson.get("banned").getAsBoolean();
+		this.banReason = (resJson.has("banReason") && !resJson.get("banReason").isJsonNull())
+			? resJson.get("banReason").getAsString()
+			: "";
+		this.bannedAt = (resJson.has("bannedAt") && !resJson.get("bannedAt").isJsonNull())
+			? resJson.get("bannedAt").getAsString()
+			: "";
+		this.accountDeleted = resJson.has("accountDeleted") && !resJson.get("accountDeleted").isJsonNull() && resJson.get("accountDeleted").getAsBoolean();
+		this.deletionCooldownUntil = (resJson.has("deletionCooldownUntil") && !resJson.get("deletionCooldownUntil").isJsonNull())
+			? resJson.get("deletionCooldownUntil").getAsString()
+			: "";
+		this.deletionStatus = (resJson.has("deletionStatus") && resJson.get("deletionStatus").isJsonObject())
+			? MarketplaceApiClient.parseDeletionStatus(resJson.getAsJsonObject("deletionStatus"))
+			: null;
 		if (uuid != null) {
 			int serverDisclaimerVer = 0;
 			if (resJson.has("disclaimerAcceptedVersion") && !resJson.get("disclaimerAcceptedVersion").isJsonNull()) {

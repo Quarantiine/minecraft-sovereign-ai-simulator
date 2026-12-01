@@ -1481,6 +1481,95 @@ public class SovereignMarketplaceTest {
 		assertTrue(apiSrc.contains("/api/v1/creators/me/disclaimer"));
 	}
 
+	@Test
+	@DisplayName("20. Account deletion lifecycle, 3-day sbm://account notifications, banned tombstone, and 7-day cooldown auth/standing sync")
+	void testAccountDeletionLifecycleBanTombstoneAndCooldownSync() throws Exception {
+		var auth = com.example.client.marketplace.MarketplaceAuthManager.getInstance();
+		auth.clearSessionForTest();
+		try {
+			java.util.UUID testUuid = java.util.UUID.fromString("11112222-3333-4444-8555-666677778888");
+
+			// 1. Account deletion notifications cannot be dismissed via regular inbox delete
+			JsonObject delNotifJson = new JsonObject();
+			delNotifJson.addProperty("id", 501L);
+			delNotifJson.addProperty("kind", "ADMIN_MESSAGE");
+			delNotifJson.addProperty("senderLabel", "Sovereign Account Safety");
+			delNotifJson.addProperty("senderBadge", "SYSTEM");
+			delNotifJson.addProperty("title", "Final Step: Confirm Account Deletion");
+			delNotifJson.addProperty("body", "Confirm or cancel within 3 days.");
+			delNotifJson.addProperty("linkUrl", "sbm://account/delete-confirm");
+			delNotifJson.addProperty("linkLabel", "Confirm or Cancel Deletion");
+			delNotifJson.addProperty("global", false);
+			delNotifJson.addProperty("pinned", true);
+			delNotifJson.addProperty("read", false);
+			MarketplaceModels.NotificationItem delNotif = MarketplaceApiClient.parseNotificationItem(delNotifJson);
+			assertTrue(delNotif.isAccountDeletionLink());
+			assertFalse(delNotif.canDelete(), "Deletion lifecycle prompts must stay protected from generic DELETE /notifications");
+
+			// 2. /auth/verify hydrates banned tombstone & active 30-day deletion status
+			JsonObject verifyPending = new JsonObject();
+			verifyPending.addProperty("token", "jwt-pending");
+			verifyPending.addProperty("expiresInSeconds", 1800);
+			verifyPending.addProperty("username", "BuilderDel");
+			verifyPending.addProperty("banned", false);
+			verifyPending.addProperty("accountDeleted", false);
+			JsonObject deletionObj = new JsonObject();
+			deletionObj.addProperty("state", "FINAL_WINDOW");
+			deletionObj.addProperty("scheduledFor", "2026-12-31T00:00:00Z");
+			deletionObj.addProperty("finalExpiresAt", "2027-01-03T00:00:00Z");
+			verifyPending.add("deletionStatus", deletionObj);
+			auth.applyVerifyResponseJson(verifyPending, testUuid, "BuilderDel");
+			assertFalse(auth.isAccountBanned());
+			assertFalse(auth.isAccountDeleted());
+			assertNotNull(auth.getDeletionStatus());
+			assertTrue(auth.getDeletionStatus().isFinalWindow());
+			assertEquals("2027-01-03T00:00:00Z", auth.getDeletionStatus().targetTimestamp());
+
+			// 3. Purged clean account -> /auth/verify returns accountDeleted=true + 7-day cooldown
+			JsonObject verifyCooldown = new JsonObject();
+			verifyCooldown.addProperty("token", "jwt-cd");
+			verifyCooldown.addProperty("expiresInSeconds", 1800);
+			verifyCooldown.addProperty("username", "BuilderDel");
+			verifyCooldown.addProperty("banned", false);
+			verifyCooldown.addProperty("accountDeleted", true);
+			verifyCooldown.addProperty("deletionCooldownUntil", "2026-12-08T12:00:00Z");
+			auth.applyVerifyResponseJson(verifyCooldown, testUuid, "BuilderDel");
+			assertTrue(auth.isAccountDeleted());
+			assertFalse(auth.isAccountBanned());
+			assertEquals("2026-12-08T12:00:00Z", auth.getDeletionCooldownUntil());
+
+			// Refresh clears cached JWT on cooldown retry so expiry takes effect without restarting Minecraft
+			auth.refreshBanStatusOnWriteRetry();
+			assertFalse(auth.hasActiveSession());
+
+			// 4. Purged banned tombstone + nested /api/v1/creators/me/status parsing
+			JsonObject statusJson = com.google.gson.JsonParser.parseString(
+				"{\"banned\":true,\"banReason\":\"Persistent evasion\",\"bannedAt\":\"2026-12-01T10:00:00Z\",\"accountDeleted\":true,\"deletionCooldownUntil\":null,\"strikeTier\":5,\"effectiveTier\":5,\"restrictions\":{\"publish\":{\"active\":true,\"permanent\":true,\"until\":null},\"report\":{\"active\":true,\"permanent\":false,\"until\":\"2026-12-10T00:00:00Z\"},\"profile\":{\"active\":false,\"permanent\":false,\"until\":null}}}"
+			).getAsJsonObject();
+			MarketplaceModels.CreatorStanding parsedStanding = MarketplaceApiClient.parseCreatorStanding(statusJson);
+			assertTrue(parsedStanding.banned());
+			assertTrue(parsedStanding.accountDeleted());
+			assertEquals("Persistent evasion", parsedStanding.banReason());
+			assertEquals("permanent", parsedStanding.publishRestrictedUntil());
+			assertEquals("2026-12-10T00:00:00Z", parsedStanding.reportRestrictedUntil());
+
+			auth.updateLifecycleFromStanding(parsedStanding);
+			assertTrue(auth.isAccountBanned());
+			assertTrue(auth.isAccountDeleted());
+			assertEquals("Persistent evasion", auth.getBanReason());
+
+			// 5. Verify UI wiring & endpoints in mod sources
+			String notifDetailSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/NotificationDetailScreen.java"), StandardCharsets.UTF_8);
+			String profileSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorProfileScreen.java"), StandardCharsets.UTF_8);
+			String apiSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
+			assertTrue(notifDetailSrc.contains("startThirtyDayDeletionCountdown") && notifDetailSrc.contains("mintFinalDeletionLink") && notifDetailSrc.contains("cancelSelfDeletionRequest"));
+			assertTrue(profileSrc.contains("Account Banned") && profileSrc.contains("Account Deleted") && profileSrc.contains("handleCancelDeletionFromProfile"));
+			assertTrue(apiSrc.contains("/api/v1/creators/me/delete-request"));
+		} finally {
+			auth.clearSessionForTest();
+		}
+	}
+
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
 		return new java.net.http.HttpResponse<>() {
 			@Override public int statusCode() { return statusCode; }
