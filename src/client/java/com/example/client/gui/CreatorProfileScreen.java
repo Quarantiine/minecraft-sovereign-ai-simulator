@@ -163,8 +163,16 @@ public class CreatorProfileScreen extends Screen {
 						this.profile = null;
 						this.loading = false;
 						rebuildWidgets();
-					} else if (wasDeleted && !standing.accountDeleted() && !standing.banned()) {
-						refreshProfileData();
+					} else if ((wasDeleted || wasBanned) && !standing.accountDeleted() && !standing.banned()) {
+						MarketplaceAuthManager.getInstance().invalidateToken();
+						MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((ignored, authErr) -> {
+							if (this.client == null) return;
+							this.client.execute(() -> {
+								if (this.client.currentScreen == this) {
+									refreshProfileData();
+								}
+							});
+						});
 					} else if ((standing.banned() || wasBanned != standing.banned()) && this.profile == null) {
 						rebuildWidgets();
 					} else {
