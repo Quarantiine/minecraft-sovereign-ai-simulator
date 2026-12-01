@@ -346,7 +346,7 @@ public final class MarketplaceApiClient {
 				this.cache.putCreatorProfile(profile);
 				return profile;
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -420,10 +420,8 @@ public final class MarketplaceApiClient {
 				this.cache.putCachedPayloadResult(created.id(), payloadObj, fullRes);
 				this.cache.onOwnBlueprintPublished(created);
 				return created;
-			} catch (MarketplaceAuthManager.OfflineAccountException e) {
-				throw new RuntimeException(e.getMessage(), e);
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -457,7 +455,7 @@ public final class MarketplaceApiClient {
 				this.cache.onOwnBlueprintUpdated(updated);
 				return updated;
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -469,7 +467,7 @@ public final class MarketplaceApiClient {
 				sendAuthorized("DELETE", url, null);
 				this.cache.onOwnBlueprintDeleted(blueprintId, authorUuid);
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -508,7 +506,7 @@ public final class MarketplaceApiClient {
 				this.cache.onOwnProfileUpdated(updated);
 				return updated;
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -526,7 +524,7 @@ public final class MarketplaceApiClient {
 				}
 				this.cache.onFollowToggled(targetCreatorUuid, follow, followerCount);
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -539,7 +537,7 @@ public final class MarketplaceApiClient {
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId) + "/report";
 				sendAuthorized("POST", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -552,7 +550,7 @@ public final class MarketplaceApiClient {
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/" + enc(creatorUuid) + "/report";
 				sendAuthorized("POST", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
 			} catch (Exception e) {
-				throw new RuntimeException(compactError(e), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -694,7 +692,7 @@ public final class MarketplaceApiClient {
 		throw new IOException("Authorization failed");
 	}
 
-	private static String extractServerError(HttpResponse<String> res) {
+	static String extractServerError(HttpResponse<String> res) {
 		try {
 			JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
 			if (obj.has("error") && !obj.get("error").isJsonNull()) {
@@ -990,7 +988,7 @@ public final class MarketplaceApiClient {
 				this.cache.putNotifications(feed);
 				return feed;
 			} catch (Exception e) {
-				throw new RuntimeException(e.getMessage(), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -1061,7 +1059,7 @@ public final class MarketplaceApiClient {
 				}
 				return summary;
 			} catch (Exception e) {
-				throw new RuntimeException(e.getMessage(), e);
+				throw wrapFetchException(e);
 			}
 		}, this.executor);
 	}
@@ -1139,17 +1137,24 @@ public final class MarketplaceApiClient {
 		return URLEncoder.encode(val != null ? val : "", StandardCharsets.UTF_8);
 	}
 
+	private static RuntimeException wrapFetchException(Exception e) {
+		return new RuntimeException(formatFetchErrorMessage(e), e);
+	}
+
 	public static String formatFetchErrorMessage(Throwable t) {
 		if (t == null) return "Request failed";
 		Throwable cur = t;
 		while (cur.getCause() != null
 			&& !(cur instanceof ApiStatusException)
 			&& !(cur instanceof MarketplaceAuthManager.OfflineAccountException)
+			&& !(cur instanceof IllegalStateException)
+			&& !(cur instanceof IllegalArgumentException)
 			&& cur.getCause() != cur) {
 			cur = cur.getCause();
 		}
 		if (cur instanceof MarketplaceAuthManager.OfflineAccountException) {
-			return compactError(cur);
+			String msg = cur.getMessage();
+			return (msg != null && !msg.isBlank()) ? msg : MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE;
 		}
 		if (cur instanceof ApiStatusException apiEx) {
 			int code = apiEx.getStatusCode();
@@ -1159,10 +1164,17 @@ public final class MarketplaceApiClient {
 			if (code == 502 || code == 503 || code == 504) {
 				return "SBM server waking up or unavailable (" + compactError(apiEx) + ")";
 			}
-			if (code == 404) {
-				return compactError(apiEx);
+			if (code >= 400 && code < 500) {
+				String msg = apiEx.getMessage();
+				if (msg == null || msg.isBlank()) {
+					return "HTTP " + code;
+				}
+				return msg.length() > 160 ? msg.substring(0, 157) + "..." : msg;
 			}
 			return "Server error (" + compactError(apiEx) + ")";
+		}
+		if (cur instanceof IllegalStateException || cur instanceof IllegalArgumentException) {
+			return compactError(cur);
 		}
 		return "Offline / Network unreachable (" + compactError(cur) + ")";
 	}

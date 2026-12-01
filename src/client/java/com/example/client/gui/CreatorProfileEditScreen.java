@@ -170,8 +170,7 @@ public class CreatorProfileEditScreen extends Screen {
 				this.saving = false;
 				this.saveBtn.active = true;
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 				} else {
 					this.parentScreen.onProfileUpdatedFromChild(updated);
 					closeScreen();

@@ -209,7 +209,7 @@ public final class MarketplaceAuthManager {
 			.build();
 		HttpResponse<String> challengeRes = http.send(challengeReq, HttpResponse.BodyHandlers.ofString());
 		if (challengeRes.statusCode() < 200 || challengeRes.statusCode() >= 300) {
-			throw new IOException("Auth challenge failed (HTTP " + challengeRes.statusCode() + ")");
+			throw statusException("Auth challenge failed", challengeRes);
 		}
 		JsonObject challengeJson = JsonParser.parseString(challengeRes.body()).getAsJsonObject();
 		String serverId = challengeJson.get("serverId").getAsString();
@@ -238,7 +238,7 @@ public final class MarketplaceAuthManager {
 			.build();
 		HttpResponse<String> verifyRes = http.send(verifyReq, HttpResponse.BodyHandlers.ofString());
 		if (verifyRes.statusCode() < 200 || verifyRes.statusCode() >= 300) {
-			throw new IOException("Mojang session verification failed (HTTP " + verifyRes.statusCode() + ")");
+			throw statusException("Mojang session verification failed", verifyRes);
 		}
 
 		JsonObject resJson = JsonParser.parseString(verifyRes.body()).getAsJsonObject();
@@ -261,5 +261,15 @@ public final class MarketplaceAuthManager {
 			: (fallbackUsername != null ? fallbackUsername : "Player");
 		this.accountBanned = resJson.has("banned") && !resJson.get("banned").isJsonNull() && resJson.get("banned").getAsBoolean();
 		return this.sessionJwt;
+	}
+
+	/**
+	 * Builds an {@link MarketplaceApiClient.ApiStatusException} from an auth HTTP failure while preserving
+	 * any JSON {@code error}/{@code message} returned by the server.
+	 */
+	public static MarketplaceApiClient.ApiStatusException statusException(String fallbackPrefix, HttpResponse<String> res) {
+		String serverDetail = MarketplaceApiClient.extractServerError(res);
+		String message = serverDetail.startsWith("HTTP ") ? (fallbackPrefix + " (" + serverDetail + ")") : serverDetail;
+		return new MarketplaceApiClient.ApiStatusException(res.statusCode(), message);
 	}
 }

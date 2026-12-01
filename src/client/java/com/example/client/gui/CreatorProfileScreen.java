@@ -118,8 +118,7 @@ public class CreatorProfileScreen extends Screen {
 			this.client.execute(() -> {
 				this.loading = false;
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					String errMsg = root.getMessage() != null ? root.getMessage() : "Unable to load profile.";
+					String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
 					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
 					if (isOwnProfile() && !this.profileSuspended
 							&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() != null) {
@@ -391,8 +390,7 @@ public class CreatorProfileScreen extends Screen {
 			this.client.execute(() -> {
 				this.followInFlight = false;
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 					rebuildWidgets();
 				} else {
 					refreshProfileData();
@@ -409,8 +407,7 @@ public class CreatorProfileScreen extends Screen {
 				return;
 			this.client.execute(() -> {
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					String errMsg = root.getMessage() != null ? root.getMessage() : "Unable to load profile.";
+					String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
 					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
 					this.statusText = "§c" + errMsg;
 				} else {

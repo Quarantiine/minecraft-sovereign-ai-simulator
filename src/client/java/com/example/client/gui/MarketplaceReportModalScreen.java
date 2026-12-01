@@ -109,8 +109,7 @@ public class MarketplaceReportModalScreen extends Screen {
 				this.submitting = false;
 				this.submitBtn.active = true;
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 				} else {
 					if (this.client.player != null) {
 						this.client.player.sendMessage(Text.literal("§a✔ Report submitted to SBM moderation queue. Thank you!"), true);

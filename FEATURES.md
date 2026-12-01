@@ -112,10 +112,11 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [36.4 Tag- & Component-Based Modded Gear, Weapons & Tools](#364-tag---component-based-modded-gear-weapons--tools)
 35. [Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-blueprint-marketplace-sbm--local-blueprint-sharing)
     - [37.1 Marketplace Entry Points & 3D Preview Browser](#371-marketplace-entry-points--3d-preview-browser)
-    - [37.2 Curated Category Taxonomy & Searchable Dropdown](#372-curated-category-taxonomy--searchable-dropdown)
+    - [37.2 Curated Category Taxonomy, Feed Filters & Searchable Dropdown](#372-curated-category-taxonomy-feed-filters--searchable-dropdown)
     - [37.3 Lossless Blueprint JSON Codec & Local .blueprint.json Exchange](#373-lossless-blueprint-json-codec--local-blueprintjson-exchange)
-    - [37.4 Text-Only Creator Profiles, Allowlisted Handles & Top 3 Pins](#374-text-only-creator-profiles-allowlisted-handles--top-3-pins)
-    - [37.5 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance](#375-bounded-hybrid-caching-real-time-writes--privacy-compliance)
+    - [37.4 Text-Only Creator Profiles, Badges, Allowlisted Handles & Top 3 Pins](#374-text-only-creator-profiles-badges-allowlisted-handles--top-3-pins)
+    - [37.5 In-Game 🔔 Notifications, Milestones & Deep Links](#375-in-game--notifications-milestones--deep-links)
+    - [37.6 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance](#376-bounded-hybrid-caching-real-time-writes--privacy-compliance)
 
 ---
 
@@ -2132,7 +2133,7 @@ Deficient items (`delta < 0`) are dynamically tagged using `MinionHarvestingHelp
   - 🪵 **Timber & Wood**: Logs, Planks, Wooden Stairs, Slabs, Doors, Fences.
   - 🪟 **Glass & Details**: Glass blocks, Glass Panes, Lanterns, Torches.
   - 🌿 **Organic & Misc**: Wool, Bone Meal, Mob materials, Furnishings.
-- **Paginated Breakdown Table**: Displays 4 material entries per page with interactive hover tooltips, rendered item stack icons, exact requirement counts, player inventory counts, minion backpack tallies, and delta badges.
+- **Paginated Breakdown Table**: Displays 4 material entries per page with interactive hover tooltips, rendered item stack icons, exact requirement counts, player inventory counts (vanilla inventories + Fabric Transfer API modded storage), minion backpack tallies, delta badges, and a centered `Page X/Y` indicator cleanly aligned between `◀` and `▶`.
 - **Action Controls**:
   - `[ 🏗 Select & Ready ]`: Sets the blueprint on the Command Scepter and returns to the battlefield.
   - `[ ↻ Rescan Live ]`: Dispatches an instant server-side rescan with sound feedback.
@@ -2890,6 +2891,6 @@ Sovereign AI Simulator includes an integrated **Blueprint Marketplace (`Marketpl
 ### 37.6 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance
 
 - **Bounded Session RAM LRU & Disk Cache (`MarketplaceSessionCache`)**: Caches up to `100` feed pages, `20` creator leaderboard pages, `40` creator profiles, and `5` decoded 3D payloads in RAM per launch (with a persistent 200-file / 50 MB disk cache in `cache/marketplace/`), alongside real-time optimistic patchers so user writes (`publish`, `patch`, `delete`, `profile edit`, `follow`, `install`) appear immediately without restarting. A heads-up banner informs players that global feeds refresh on game restart.
-- **Zero-Login On-Demand Session Auth (`MarketplaceAuthManager`)**: Uses Minecraft's native `MinecraftSessionService.joinServer` challenge flow strictly on-demand when authenticated cloud actions are triggered, obtaining an in-RAM 30-minute JWT (`expiresAt`) without ever transmitting the player's Mojang `accessToken`.
-- **Production API URL, Cold-Start Resilience & CurseForge / Modrinth Compliance**: `MarketplaceConfig.DEFAULT_API_BASE_URL` points to `"https://sovereign-simulator.vercel.app"` (overridable via `-Dsbm.apiUrl=...`). When offline or unreachable, SBM operates gracefully in Local/Offline mode, and transient `502`/`503`/`504` responses use jittered `850–1,600ms` retries for Neon scale-to-zero wake-ups. Zero network or `SessionService` calls ever run during mod startup (`ExampleMod`, `ExampleModClient`) or world load.
+- **Zero-Login On-Demand Session Auth & Unified Error Formatting (`MarketplaceAuthManager`, `MarketplaceApiClient`)**: Uses Minecraft's native `MinecraftSessionService.joinServer` challenge flow strictly on-demand when authenticated cloud actions are triggered, obtaining an in-RAM 30-minute JWT (`expiresAt`) without ever transmitting the player's Mojang `accessToken`. Upfront `getOnlineSessionIssue()` checks gate Publish/Report/Edit/Own-Profile actions before block checks, `MarketplaceAuthManager.statusException(...)` extracts server JSON `"error"` messages on `/challenge` and `/verify` HTTP failures, and `MarketplaceApiClient.formatFetchErrorMessage(...)` distinguishes HTTP `429` rate limits, `502–504` wake-ups, `4xx` validation/ban responses, and network timeouts across all read/write/notification/profile screens.
+- **Production API URL, Cold-Start Resilience & CurseForge / Modrinth Compliance**: `MarketplaceConfig.CLIENT_VERSION` (`2.0.0`) and `MarketplaceConfig.DEFAULT_API_BASE_URL` (`"https://sovereign-simulator.vercel.app"`, overridable via `-Dsbm.apiUrl=...`) ship production-ready out of the box. When offline or unreachable, SBM operates gracefully in Local/Offline mode, and transient `502`/`503`/`504` responses use jittered `850–1,600ms` retries for Neon scale-to-zero wake-ups. Zero network or `SessionService` calls ever run during mod startup (`ExampleMod`, `ExampleModClient`) or world load.
 - **Chunked GZIP C2S/S2C Networking & Server Admin Kill Switches (`ChunkedBlueprintUploadPayload`, `SyncCustomBlueprintsChunkPayload`, `MarketplaceServerConfig`)**: All Marketplace imports and blueprints `> 1,200` blocks stream C2S in `<= 20 KB` GZIP chunks (staying beneath Minecraft 1.21's `32,767`-byte C2S Netty limit with a `1 MB` zip-bomb cap), and world catalogs `> 30,000` total blocks stream S2C in `<= 200 KB` GZIP chunks (staying beneath the `1 MB` S2C limit). Server administrators can configure `allowCloudMarketplaceImports`, `maxServerImportBlocks`, and `importCooldownSeconds` in `config/sovereign-sim/marketplace_server.json`. For the full end-to-end specification, see [`MARKETPLACE_ARCHITECTURE.md`](MARKETPLACE_ARCHITECTURE.md).

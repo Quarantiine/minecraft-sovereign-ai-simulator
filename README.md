@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-833%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-839%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -184,7 +184,7 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - **Dynamic `RecipeManager` Auto-Crafting (`ModRecipeCraftHelper`)**: Builders fall back to an $O(1)$ output-indexed `RecipeManager` cache (auto-invalidated on `/reload` and server stop) across `CRAFTING`, `STONECUTTING`, and `SMELTING` with 2-step chaining, cycle protection, recipe remainder preservation, and enchanted/damaged gear protection to craft modded blocks and scavenge modded ingredients from containers.
   - **Modded Gear, Weapons, Tools & Boss Safety (`ModEquipmentCompat`, `CommandScepterItem`)**: Recognizes custom modded weapons, drills, paxels, shields, and wearable armor via Minecraft 1.21 data components (`DataComponentTypes.TOOL`, `DataComponentTypes.ATTRIBUTE_MODIFIERS`), `UseAction.BLOCK`, `Equipment`, vanilla `ItemTags`, and Fabric conventional `c:` tags while protecting modded gear from creative discard or mining offload, and blocking recruitment of vanilla bosses and `#c:bosses` modded bosses in `RECRUIT` mode.
 - **Blueprint Marketplace (SBM) & `.blueprint.json` Sharing**:
-  - **In-Game Browser, Notifications & Local File Exchange (`[ 🛒 Market ]`, `[ 🔔 ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`) with 51 curated categories, real-time 3D isometric previews, scrollable full BOM resource checks, top-bar `🔔` notifications (7/page paginated dropdown + `NotificationDetailScreen` supporting external `https://` & in-game `sbm://` deep links, download/follower milestones, and moderation notices with 1-click `[ 📋 Copy Profile ID ]`), text-only creator profiles (gold `[♛ Mod Founder]` & green `[✔ Official]` badges, Bio, 7 allowlisted handles including `BuyMeACoffee`, Top 3 Pinned builds, 1-click `[ 📋 Copy Profile ID ]`, and a dedicated **Account Suspended** screen with `[ 🔗 Submit Appeal ]`), and 1-click collision-safe `sbm_` world imports.
+  - **In-Game Browser, Mod Compatibility & Notifications (`[ 🛒 Market ]`, `[ 📦 Mods ]`, `[ 🔔 ]`, `[ 📤 Export ]`, `[ 🚀 Share ]`)**: Browse local `<gameDir>/blueprints/*.blueprint.json` files offline or query cloud feeds (`Trending`, `Newest`, `Most DL`, `Following`, `Featured`, `Top Creators`, `Local`) via `FeedTabDropdownWidget`, 51 curated categories (`CategoryDropdownWidget`), and an **`All` / `Vanilla` / `Modded`** filter (defaulting to **`All`**). Real-time 3D isometric previews render vanilla and installed modded blocks (`getDefaultMapColor()` fallback), while a zero-login 2-step check (`FabricLoader.isModLoaded` + `Registries.BLOCK`) locks `[ 📥 Add to My World ]` whenever mods/blocks are missing and opens `RequiredModsModalScreen` (`[ 📦 Mods ]`) with `Installed` / `Update Needed` / `Missing` badges and safe Modrinth/CurseForge links (`ConfirmLinkScreen`). Includes scrollable full BOM checks, top-bar `🔔` notifications (`All` | `Announcements` | `Personal`, external `https://` & `sbm://` deep links), text-only creator profiles (`[♛ Mod Founder]` / `[✔ Official]`, Bio, 7 allowlisted handles incl. `BuyMeACoffee`, Top 3 Pinned builds, `[ 📋 Copy Profile ID ]`, **Account Suspended** + `[ 🔗 Submit Appeal ]`), and 1-click collision-safe `sbm_` world imports.
   - **Network Privacy, Moderation & CurseForge/Modrinth Compliance**: Makes **zero** background HTTP or Mojang `SessionService` calls on game launch or world join. Network requests and on-demand `joinServer` session verification trigger strictly when opening/using Marketplace screens (with global-broadcast-only `🔔` access prior to sign-in, read-only banned `🔔` inbox access for viewing pinned notices & submitting Profile ID-prefilled `/feedback` Moderation Appeals, non-destructive bans/profile locks, and a 5-tier escalating strike ladder with 30-day clean decay). Mojang `accessToken` secrets are never transmitted, and the live backend (`https://sovereign-simulator.vercel.app`, overridable via `-Dsbm.apiUrl=...`) degrades cleanly into offline/local mode when unreachable.
 
 ---
@@ -232,13 +232,13 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 
 #### 📐 3D Architectural Blueprint Explorer
 
-| Key / Action                         | Context        | Tactical Function                                                                                                                        |
-| :----------------------------------- | :------------- | :--------------------------------------------------------------------------------------------------------------------------------------- |
-| **`[ 🛒 Market ]`**                  | In Command Hub | Opens the **Blueprint Marketplace** (`MarketplaceScreen`) to browse, 3D preview, check BOMs, and import local or cloud builds. |
-| **`Tab` / `F` Key**                  | In 3D Explorer | **Maximize Viewport**: Toggles full-width $404 \times 194$ px 3D inspection view.                                                        |
-| **Right-Click Drag**                 | In 3D Explorer | **Camera Pan**: Translates 3D model horizontally and vertically.                                                                         |
-| **`▲` / `▼` Slicer**                 | In 3D Explorer | **Architectural Floor Slicer**: Steps through floors to inspect interior room layouts.                                                   |
-| **`[ 📤 Export ]` / `[ 🚀 Share ]`** | In 3D Explorer | Exports standalone `.blueprint.json` to `<gameDir>/blueprints/` or publishes vanilla-safe builds to SBM cloud.                           |
+| Key / Action                         | Context        | Tactical Function                                                                                                                                      |
+| :----------------------------------- | :------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **`[ 🛒 Market ]`**                  | In Command Hub | Opens the **Blueprint Marketplace** (`MarketplaceScreen`) to browse, 3D preview, check BOMs, and import local or cloud builds.                         |
+| **`Tab` / `F` Key**                  | In 3D Explorer | **Maximize Viewport**: Toggles full-width $404 \times 194$ px 3D inspection view.                                                                      |
+| **Right-Click Drag**                 | In 3D Explorer | **Camera Pan**: Translates 3D model horizontally and vertically.                                                                                       |
+| **`▲` / `▼` Slicer**                 | In 3D Explorer | **Architectural Floor Slicer**: Steps through floors to inspect interior room layouts.                                                                 |
+| **`[ 📤 Export ]` / `[ 🚀 Share ]`** | In 3D Explorer | Exports standalone `.blueprint.json` to `<gameDir>/blueprints/` or publishes vanilla/modded survival-safe builds (`<= 32` required mods) to SBM cloud. |
 
 > 📖 For the exhaustive controls manual, see [**COMMANDS.md**](COMMANDS.md).
 
@@ -326,7 +326,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 # Launch a standalone dedicated server for network/multiplayer debugging
 ./gradlew runServer
 
-# Run the complete automated test suite (833 tests)
+# Run the complete automated test suite (839 tests)
 ./gradlew test
 
 # Compile and package the production mod JAR (outputs to build/libs/)
@@ -340,7 +340,7 @@ All builds and runtime tasks are managed via the included Gradle wrapper (`./gra
 To bump the version, commit, build, and publish a GitHub release with the compiled mod `.jar` in a single command:
 
 ```bash
-VERSION="1.2.1"
+VERSION="2.0.0"
 TITLE="v${VERSION} - Title"
 NOTES="Description here..."
 
@@ -375,11 +375,11 @@ We maintain an extensive automated unit and invariant test suite located in `src
 - **Logistics & Harvesting**: `MinionLogisticsAndHarvestingTest`, `MinionAntiJitterAndLevitationSafetyTest`
 - **Construction & Dismantling**: `StructureDismantlingTest`, `MiningChainingEgressTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`
 - **Sovereign Barriers & Defense**: `BarrierZoneTest`
-- **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `GuiBlurRemovalTest`
+- **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `BlueprintResourceEstimatorModalScreenTest`, `GuiBlurRemovalTest`
 - **Ordnance & Physics**: `FrostGrenadeTest`
 - **Recipes & Multi-Version Compatibility**: `ModRecipeJsonValidationTest`, `CommandScepterTooltipAndComponentsTest`, `FabricVersionPredicateTest`
 - **Modpack & Cross-Mod Compatibility**: `ModpackCompatibilityTest` (registry-safe blueprints, Fabric Transfer API storage, `RecipeManager` auto-crafting, modded gear/tools)
-- **Blueprint Marketplace & Sharing**: `SovereignMarketplaceTest` (curated categories, allowlisted social regexes, lossless JSON codec & `sbm_` IDs, local file I/O, bounded LRU & real-time writes, screen blur & startup privacy compliance)
+- **Blueprint Marketplace & Sharing**: `SovereignMarketplaceTest`, `MarketplaceScreenLayoutTest` (curated categories, allowlisted social regexes, lossless JSON codec, automatic modded dependency detection & `RequiredModsModalScreen` URL safety, `sbm_` IDs, local file I/O, bounded LRU & real-time writes, `FeedTabDropdownWidget` & dropdown isolation, unified error formatting, screen blur & startup privacy compliance)
 
 Always verify that the entire suite passes cleanly before submitting contributions:
 

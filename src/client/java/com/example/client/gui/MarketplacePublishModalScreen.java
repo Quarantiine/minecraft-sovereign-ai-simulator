@@ -263,8 +263,7 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.submitting = false;
 				this.submitBtn.active = true;
 				if (err != null) {
-					Throwable root = err.getCause() != null ? err.getCause() : err;
-					this.statusText = "§c" + root.getMessage();
+					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 				} else {
 					if (this.onSuccessCallback != null) {
 						this.onSuccessCallback.accept(result);

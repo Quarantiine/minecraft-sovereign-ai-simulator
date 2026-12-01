@@ -1021,4 +1021,76 @@ public class SovereignMarketplaceTest {
 		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
 		assertTrue(netSrc.contains("if (safeBlocks.isEmpty())"));
 	}
+
+	@Test
+	@DisplayName("16. Auth status exceptions, multi-cause unwrapping, and unified GUI write error paths")
+	void testUnifiedMarketplaceErrorFormattingAndGuards() throws Exception {
+		// Auth HTTP errors parse JSON "error" fields and fall back to prefix + status on non-JSON
+		var auth429 = com.example.client.marketplace.MarketplaceAuthManager.statusException(
+				"Auth challenge failed",
+				mockHttpResponse(429, "{\"error\":\"Too many auth challenges\"}"));
+		assertEquals(429, auth429.getStatusCode());
+		assertEquals("Too many auth challenges", auth429.getMessage());
+		assertTrue(MarketplaceApiClient.formatFetchErrorMessage(auth429).contains("Rate limited"));
+
+		var auth502 = com.example.client.marketplace.MarketplaceAuthManager.statusException(
+				"Mojang session verification failed",
+				mockHttpResponse(502, "<html>Bad Gateway</html>"));
+		assertEquals(502, auth502.getStatusCode());
+		assertEquals("Mojang session verification failed (HTTP 502)", auth502.getMessage());
+		assertTrue(MarketplaceApiClient.formatFetchErrorMessage(auth502).contains("waking up or unavailable"));
+
+		// Deeply nested causes unwrap cleanly through CompletionException / RuntimeException
+		Throwable nestedTimeout = new java.util.concurrent.CompletionException(
+				new RuntimeException("outer", new java.net.http.HttpTimeoutException("request timed out")));
+		String formattedTimeout = MarketplaceApiClient.formatFetchErrorMessage(nestedTimeout);
+		assertTrue(formattedTimeout.contains("Offline / Network unreachable"));
+		assertTrue(formattedTimeout.contains("request timed out"));
+
+		Throwable nested403 = new java.util.concurrent.CompletionException(
+				new RuntimeException(new MarketplaceApiClient.ApiStatusException(403, "Your SBM account is suspended.")));
+		assertEquals("Your SBM account is suspended.", MarketplaceApiClient.formatFetchErrorMessage(nested403));
+
+		// OfflineAccountException preserves full notice without 70-char truncation
+		String offlineNotice = com.example.client.marketplace.MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE;
+		assertEquals(offlineNotice, MarketplaceApiClient.formatFetchErrorMessage(
+				new java.util.concurrent.CompletionException(
+						new com.example.client.marketplace.MarketplaceAuthManager.OfflineAccountException(offlineNotice))));
+
+		// Placeholder IllegalStateException stays clear instead of claiming "Offline / Network unreachable"
+		assertEquals("Not configured", MarketplaceApiClient.formatFetchErrorMessage(
+				new java.util.concurrent.CompletionException(new IllegalStateException("Not configured"))));
+
+		// Source invariants across API client & GUIs
+		String apiSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"),
+				StandardCharsets.UTF_8);
+		assertFalse(apiSrc.contains("throw new RuntimeException(compactError(e), e);"),
+				"Write/profile futures must wrap errors via formatFetchErrorMessage instead of compactError");
+
+		String marketSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/gui/MarketplaceScreen.java"),
+				StandardCharsets.UTF_8);
+		assertFalse(marketSrc.contains("statusNotice = \"Offline Mode\""),
+				"MarketplaceScreen.loadActiveView must route failures through formatFetchErrorMessage");
+
+		String profileSrc = Files.readString(
+				Path.of("src/client/java/com/example/client/gui/CreatorProfileScreen.java"),
+				StandardCharsets.UTF_8);
+		assertFalse(profileSrc.contains("\"Unable to load profile.\""),
+				"CreatorProfileScreen error handlers must use MarketplaceApiClient.formatFetchErrorMessage");
+	}
+
+	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
+		return new java.net.http.HttpResponse<>() {
+			@Override public int statusCode() { return statusCode; }
+			@Override public java.net.http.HttpRequest request() { return null; }
+			@Override public java.util.Optional<java.net.http.HttpResponse<String>> previousResponse() { return java.util.Optional.empty(); }
+			@Override public java.net.http.HttpHeaders headers() { return java.net.http.HttpHeaders.of(Map.of(), (a, b) -> true); }
+			@Override public String body() { return body; }
+			@Override public java.util.Optional<javax.net.ssl.SSLSession> sslSession() { return java.util.Optional.empty(); }
+			@Override public java.net.URI uri() { return java.net.URI.create("https://sovereign-simulator.vercel.app"); }
+			@Override public java.net.http.HttpClient.Version version() { return java.net.http.HttpClient.Version.HTTP_1_1; }
+		};
+	}
 }

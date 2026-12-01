@@ -418,7 +418,7 @@ public class MarketplaceScreen extends Screen {
 					if (err != null) {
 						this.currentCreators = List.of();
 						this.offlineBanner = true;
-						this.statusNotice = "Offline Mode";
+						this.statusNotice = MarketplaceApiClient.formatFetchErrorMessage(err);
 					} else {
 						this.currentCreators = filterCreatorsBySearch(res.data().items());
 						this.creatorsTotalCount = this.searchQuery != null && !this.searchQuery.isBlank()
@@ -451,7 +451,7 @@ public class MarketplaceScreen extends Screen {
 						if (err != null) {
 							this.currentItems = List.of();
 							this.offlineBanner = true;
-							this.statusNotice = "Offline Mode";
+							this.statusNotice = MarketplaceApiClient.formatFetchErrorMessage(err);
 						} else {
 							this.currentItems = res.data().items();
 							this.totalCount = res.data().totalCount();
@@ -1438,8 +1438,9 @@ public class MarketplaceScreen extends Screen {
 			this.client.execute(() -> {
 				this.signingInForNotifs = false;
 				if (err != null || feed == null) {
-					Throwable root = (err != null && err.getCause() != null) ? err.getCause() : err;
-					String msg = root != null && root.getMessage() != null ? root.getMessage() : "Sign-in unavailable";
+					String msg = err != null
+							? MarketplaceApiClient.formatFetchErrorMessage(err)
+							: "Sign-in unavailable";
 					this.notifStatusMsg = "§c" + msg;
 				} else {
 					this.notifFeed = feed;
