@@ -41,6 +41,7 @@ public class CreatorProfileScreen extends Screen {
 	private final String creatorUuid;
 
 	private MarketplaceModels.CreatorProfile profile;
+	private MarketplaceModels.CreatorStanding ownStanding = null;
 	private boolean loading = true;
 	private boolean profileSuspended = false;
 	private boolean followInFlight = false;
@@ -83,24 +84,46 @@ public class CreatorProfileScreen extends Screen {
 		// Opening your own profile triggers a silent background Mojang session check so your
 		// verified creator record syncs immediately and personal notifications unlock for this session.
 		if (isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl()
-				&& !MarketplaceApiClient.getInstance().hasActiveSession()
 				&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null) {
-			MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
-				if (err == null && this.client != null) {
-					this.client.execute(() -> {
-						if (this.client.currentScreen == this) {
-							if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.profile == null) {
-								this.profileSuspended = true;
-								rebuildWidgets();
-							} else {
-								refreshProfileData();
+			if (MarketplaceApiClient.getInstance().hasActiveSession()
+					|| MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession()) {
+				refreshOwnStanding();
+			} else {
+				MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
+					if (err == null && this.client != null) {
+						this.client.execute(() -> {
+							if (this.client.currentScreen == this) {
+								if (MarketplaceAuthManager.getInstance().isAccountBanned() && this.profile == null) {
+									this.profileSuspended = true;
+									rebuildWidgets();
+								} else {
+									refreshProfileData();
+								}
+								refreshOwnStanding();
 							}
-						}
-					});
-				}
-			});
+						});
+					}
+				});
+			}
 		}
 		rebuildWidgets();
+	}
+
+	private void refreshOwnStanding() {
+		MarketplaceApiClient.getInstance().fetchOwnCreatorStatus().whenComplete((standing, err) -> {
+			if (err != null || standing == null || this.client == null) {
+				return;
+			}
+			this.client.execute(() -> {
+				if (this.client.currentScreen == this) {
+					this.ownStanding = standing;
+					if (standing.banned() && this.profile == null) {
+						this.profileSuspended = true;
+						rebuildWidgets();
+					}
+				}
+			});
+		});
 	}
 
 	private void refreshProfileData() {
@@ -571,6 +594,17 @@ public class CreatorProfileScreen extends Screen {
 		// All Builds
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§bAll Builds by Builder:"), winX + 12, winY + 142,
 				0x55FFFF);
+		int standingX = -1;
+		int standingW = 0;
+		if (isOwnProfile() && this.ownStanding != null) {
+			String standingStr = (this.ownStanding.effectiveTier() <= 0 && !this.ownStanding.hasAnyRestriction())
+					? "§7Standing: §a✔ Good (0/5)"
+					: "§e⚠ Strikes: " + this.ownStanding.effectiveTier() + "/5"
+							+ (this.ownStanding.hasAnyRestriction() ? " §c(Muted)" : "");
+			standingW = this.textRenderer.getWidth(standingStr);
+			standingX = winX + WINDOW_WIDTH - standingW - 12;
+			context.drawTextWithShadow(this.textRenderer, Text.literal(standingStr), standingX, winY + 142, 0xCCCCCC);
+		}
 		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
 		if (all.isEmpty()) {
 			int emptyX = winX + 12;
@@ -630,6 +664,25 @@ public class CreatorProfileScreen extends Screen {
 				&& mouseX >= statusX && mouseX < winX + WINDOW_WIDTH - 10
 				&& mouseY >= winY + WINDOW_HEIGHT - 22 && mouseY < winY + WINDOW_HEIGHT - 4) {
 			context.drawTooltip(this.textRenderer, Text.literal(this.statusText), mouseX, mouseY);
+		} else if (standingX >= 0 && this.ownStanding != null
+				&& mouseX >= standingX && mouseX <= winX + WINDOW_WIDTH - 10
+				&& mouseY >= winY + 140 && mouseY <= winY + 151) {
+			List<Text> tip = new ArrayList<>();
+			tip.add(Text.literal("§eSBM Account Standing: §fTier " + this.ownStanding.effectiveTier() + "/5"));
+			if (!this.ownStanding.publishRestrictedUntil().isBlank()) {
+				tip.add(Text.literal("§cPublish Mute until: §7" + this.ownStanding.publishRestrictedUntil()));
+			}
+			if (!this.ownStanding.reportRestrictedUntil().isBlank()) {
+				tip.add(Text.literal("§cReport Mute until: §7" + this.ownStanding.reportRestrictedUntil()));
+			}
+			if (!this.ownStanding.profileRestrictedUntil().isBlank()) {
+				tip.add(Text.literal("§cProfile Lock until: §7" + this.ownStanding.profileRestrictedUntil()));
+			}
+			if (!this.ownStanding.hasAnyRestriction()) {
+				tip.add(Text.literal("§aNo active restrictions."));
+			}
+			tip.add(Text.literal("§8Standing steps down 1 tier per 30 clean days."));
+			context.drawTooltip(this.textRenderer, tip, mouseX, mouseY);
 		}
 	}
 

@@ -38,6 +38,7 @@ public final class MarketplaceConfig {
 	public static final int MAX_RAM_CREATOR_PAGES = 20;
 	public static final int MAX_RAM_PROFILES = 40;
 	public static final int MAX_RAM_PAYLOADS = 5;
+	public static final long FEED_CACHE_TTL_MS = 60L * 60L * 1000L;
 	public static final int MAX_DISK_CACHE_FILES = 200;
 	public static final long MAX_DISK_CACHE_BYTES = 50L * 1024L * 1024L;
 	public static final long HTTP_TIMEOUT_SECONDS = 8L;

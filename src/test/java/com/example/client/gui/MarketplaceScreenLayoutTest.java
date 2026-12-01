@@ -226,9 +226,9 @@ public class MarketplaceScreenLayoutTest {
 			"MarketplaceScreen must default moddedFilter to ALL"
 		);
 		Assertions.assertTrue(
-			screenSrc.contains("winX + 174, winY + 29, 184, 17")
-				&& screenSrc.contains("winX + 362, winY + 29, 70, 17"),
-			"CategoryDropdown and ModdedFilter button must sit cleanly side-by-side on Row 2 without overlap"
+			screenSrc.contains("winX + 174, winY + 29, 258, 17")
+				&& screenSrc.contains("winX + 10, winY + 69, 156, 15"),
+			"CategoryDropdown (Row 2 right) and ModdedFilter button (under Search) must sit cleanly without overlap"
 		);
 		Assertions.assertTrue(
 			screenSrc.contains("hasSelectedMissingRequirements()")
@@ -292,5 +292,35 @@ public class MarketplaceScreenLayoutTest {
 		Assertions.assertTrue(explorerSrc.contains("💾 Save Local") && !explorerSrc.contains("📤 Export"));
 		Assertions.assertTrue(explorerSrc.contains("isMarketplaceImportId(") && publishSrc.contains("isMarketplaceImportId("));
 		Assertions.assertTrue(saveChoiceSrc.contains("\"sbm_remix_\""));
+	}
+
+	@Test
+	@DisplayName("3D block hover tooltip, auto-select #1 feed reset, standing meter, and notification delete contracts")
+	void testHoverTooltipsAutoSelectStandingAndNotifDelete() throws IOException {
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
+		String profileSrc = Files.readString(CREATOR_PROFILE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String detailSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/NotificationDetailScreen.java"), StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			screenSrc.contains("pickHoveredBlockState(") && screenSrc.contains("buildBlockHoverTooltip("),
+			"MarketplaceScreen must display block hover tooltips inside the 3D preview"
+		);
+		Assertions.assertTrue(
+			explorerSrc.contains("pickHoveredQuad(") && explorerSrc.contains("buildBlockHoverTooltip("),
+			"BlueprintExplorerScreen must display block hover tooltips inside the 3D preview"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("applyFeedSelectionAfterLoad()") && screenSrc.contains("feedRequestSeqId"),
+			"MarketplaceScreen must auto-select #1 build on filter/feed/search updates with sequence guarding"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("refreshOwnStanding()") && profileSrc.contains("this.ownStanding"),
+			"CreatorProfileScreen must display own account standing/strike tier"
+		);
+		Assertions.assertTrue(
+			detailSrc.contains("this.notification.canDelete()") && detailSrc.contains("deleteNotification("),
+			"NotificationDetailScreen must gate personal notification deletion with canDelete()"
+		);
 	}
 }

@@ -23,6 +23,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.block.Block;
+import net.minecraft.block.BlockState;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.ConfirmLinkScreen;
@@ -83,6 +84,8 @@ public class MarketplaceScreen extends Screen {
 	private BlueprintJsonCodec.DecodedBlueprintResult loadedDecodeResult = null;
 	private StructureBlueprint loadedPreviewBlueprint = null;
 	private long previewRequestSeqId = 0L;
+	private long feedRequestSeqId = 0L;
+	private boolean preserveCurrentSelectionOnce = false;
 	private boolean loadingFeed = false;
 	private boolean offlineBanner = false;
 	private String statusNotice = "";
@@ -139,6 +142,7 @@ public class MarketplaceScreen extends Screen {
 		this.scepterStack = scepterStack;
 		this.parentScreen = parentScreen;
 		this.selectedSummary = initialFocus;
+		this.preserveCurrentSelectionOnce = initialFocus != null;
 	}
 
 	@Override
@@ -146,6 +150,9 @@ public class MarketplaceScreen extends Screen {
 		super.init();
 		this.cardButtons.clear();
 		this.creatorRowButtons.clear();
+		if (this.selectedSummary != null) {
+			this.preserveCurrentSelectionOnce = true;
+		}
 
 		if (this.client != null && this.client.runDirectory != null) {
 			MarketplaceSessionCache.getInstance().setDiskCacheDir(
@@ -182,43 +189,46 @@ public class MarketplaceScreen extends Screen {
 			if (!clean.equals(this.searchQuery)) {
 				this.searchQuery = clean;
 				this.page = 0;
+				this.preserveCurrentSelectionOnce = false;
 				loadActiveView();
 			}
 		});
 		this.addDrawableChild(this.searchField);
 
-		// Row 2: Feed Dropdown + Searchable Curated Category Dropdown + Vanilla/Modded Filter
+		// Row 2: Feed Dropdown + Full-Width Curated Category Dropdown
 		this.feedDropdown = new FeedTabDropdownWidget(
 				winX + 10, winY + 29, 156, 17,
 				this.activeTab,
 				this::switchTab);
 
 		this.categoryDropdown = new CategoryDropdownWidget(
-				winX + 174, winY + 29, 184, 17,
+				winX + 174, winY + 29, 258, 17,
 				true,
 				"🏷 ",
 				this.selectedCategorySlug,
 				slug -> {
 					this.selectedCategorySlug = slug;
 					this.page = 0;
+					this.preserveCurrentSelectionOnce = false;
 					loadActiveView();
 				});
 		this.categoryDropdown.initSearchField(this.textRenderer);
 
+		// Directly below Search: All / Vanilla / Modded filter
 		this.moddedFilterBtn = ButtonWidget.builder(getModdedFilterButtonText(), b -> cycleModdedFilter())
-				.dimensions(winX + 362, winY + 29, 70, 17)
+				.dimensions(winX + 10, winY + 69, 156, 15)
 				.tooltip(getModdedFilterTooltip())
 				.build();
 		this.addDrawableChild(this.moddedFilterBtn);
 
 		// Blueprint Mode: Left 5 Cards
 		int listX = winX + 10;
-		int listY = winY + 72;
+		int listY = winY + 87;
 		int cardW = 156;
-		int cardH = 32;
+		int cardH = 29;
 		for (int i = 0; i < FEED_PAGE_SIZE; i++) {
 			final int slot = i;
-			ButtonWidget cb = new BlankCardButton(listX, listY + i * (cardH + 3), cardW, cardH, b -> {
+			ButtonWidget cb = new BlankCardButton(listX, listY + i * (cardH + 2), cardW, cardH, b -> {
 				if (slot >= 0 && slot < this.currentItems.size()) {
 					selectSummary(this.currentItems.get(slot));
 				}
@@ -304,6 +314,7 @@ public class MarketplaceScreen extends Screen {
 		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
 			if (this.page > 0) {
 				this.page--;
+				this.preserveCurrentSelectionOnce = false;
 				loadActiveView();
 			}
 		}).dimensions(winX + 10, botY, 22, 18).build();
@@ -311,13 +322,17 @@ public class MarketplaceScreen extends Screen {
 			if ((this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS && this.creatorsHasMore)
 					|| (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.hasMore)) {
 				this.page++;
+				this.preserveCurrentSelectionOnce = false;
 				loadActiveView();
 			}
 		}).dimensions(winX + 144, botY, 22, 18).build();
 		this.addDrawableChild(this.prevPageBtn);
 		this.addDrawableChild(this.nextPageBtn);
 
-		this.refreshLocalBtn = ButtonWidget.builder(Text.literal("§e🔄 Refresh Local"), b -> loadActiveView())
+		this.refreshLocalBtn = ButtonWidget.builder(Text.literal("§e🔄 Refresh Local"), b -> {
+					this.preserveCurrentSelectionOnce = false;
+					loadActiveView();
+				})
 				.dimensions(winX + 174, botY, 92, 18)
 				.tooltip(Tooltip.of(Text.literal("Rescan .minecraft/blueprints/*.blueprint.json")))
 				.build();
@@ -354,7 +369,9 @@ public class MarketplaceScreen extends Screen {
 	public void focusExternalBlueprint(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) return;
 		this.showNotifDropdown = false;
+		this.notifFilterMenuOpen = false;
 		this.showBomOverlay = false;
+		this.preserveCurrentSelectionOnce = true;
 		if (this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS
 				|| this.activeTab == MarketplaceModels.FeedTab.LOCAL) {
 			this.activeTab = MarketplaceModels.FeedTab.TRENDING;
@@ -366,18 +383,28 @@ public class MarketplaceScreen extends Screen {
 		updateWidgetVisibility();
 	}
 
+	public void onNotificationDeletedFromChild(long notificationId) {
+		MarketplaceModels.NotificationFeed snap = MarketplaceSessionCache.getInstance().getCachedNotificationsSnapshot();
+		if (snap != null) {
+			this.notifFeed = snap;
+			clampNotifPage();
+		}
+		updateNotificationBellButton();
+	}
+
 	private void cycleModdedFilter() {
 		this.moddedFilter = this.moddedFilter.next();
 		this.page = 0;
 		this.showBomOverlay = false;
+		this.preserveCurrentSelectionOnce = false;
 		loadActiveView();
 	}
 
 	private Text getModdedFilterButtonText() {
 		return switch (this.moddedFilter) {
-			case ALL -> Text.literal("§7⚙ All");
-			case VANILLA -> Text.literal("§a✔ Vanilla");
-			case MODDED -> Text.literal("§d⚙ Modded");
+			case ALL -> Text.literal("§7Filter: §fAll §8(Vanilla & Mod)");
+			case VANILLA -> Text.literal("§aFilter: §fVanilla Only");
+			case MODDED -> Text.literal("§dFilter: §fModded Only");
 		};
 	}
 
@@ -393,6 +420,7 @@ public class MarketplaceScreen extends Screen {
 		this.activeTab = tab;
 		this.page = 0;
 		this.showBomOverlay = false;
+		this.preserveCurrentSelectionOnce = false;
 		if (this.feedDropdown != null) {
 			this.feedDropdown.setSelectedTab(tab);
 		}
@@ -403,6 +431,7 @@ public class MarketplaceScreen extends Screen {
 	}
 
 	private void loadActiveView() {
+		final long reqSeq = ++this.feedRequestSeqId;
 		updateWidgetVisibility();
 		if (this.activeTab == MarketplaceModels.FeedTab.LOCAL) {
 			loadLocalFilesView();
@@ -415,6 +444,7 @@ public class MarketplaceScreen extends Screen {
 				if (this.client == null)
 					return;
 				this.client.execute(() -> {
+					if (reqSeq != this.feedRequestSeqId) return;
 					this.loadingFeed = false;
 					if (err != null) {
 						this.currentCreators = List.of();
@@ -450,6 +480,7 @@ public class MarketplaceScreen extends Screen {
 					if (this.client == null)
 						return;
 					this.client.execute(() -> {
+						if (reqSeq != this.feedRequestSeqId) return;
 						this.loadingFeed = false;
 						if (err != null) {
 							this.currentItems = List.of();
@@ -462,26 +493,37 @@ public class MarketplaceScreen extends Screen {
 							this.offlineBanner = res.offlineFallback();
 							this.statusNotice = res.statusMessage();
 						}
-						if (this.selectedSummary == null && !this.currentItems.isEmpty()) {
-							selectSummary(this.currentItems.get(0));
-						} else if (this.selectedSummary != null) {
-							// Refresh selectedSummary reference if updated in list
-							for (MarketplaceModels.BlueprintSummary item : this.currentItems) {
-								if (item.id().equals(this.selectedSummary.id())) {
-									this.selectedSummary = item;
-									break;
-								}
-							}
-							if (this.loadedPreviewBlueprint == null) {
-								loadPreviewForSelection(this.selectedSummary);
-							} else if (this.previewWidget.getBlueprint() != this.loadedPreviewBlueprint) {
-								// Restore mesh after returning from a child screen (removed() clears meshCache)
-								this.previewWidget.setBlueprint(this.loadedPreviewBlueprint, null);
-							}
-						}
+						applyFeedSelectionAfterLoad();
 						updateWidgetVisibility();
 					});
 				});
+	}
+
+	private void applyFeedSelectionAfterLoad() {
+		boolean preserve = this.preserveCurrentSelectionOnce;
+		this.preserveCurrentSelectionOnce = false;
+		if (preserve && this.selectedSummary != null) {
+			for (MarketplaceModels.BlueprintSummary item : this.currentItems) {
+				if (item.id().equals(this.selectedSummary.id())) {
+					this.selectedSummary = item;
+					break;
+				}
+			}
+			if (this.loadedPreviewBlueprint == null) {
+				loadPreviewForSelection(this.selectedSummary);
+			} else if (this.previewWidget.getBlueprint() != this.loadedPreviewBlueprint) {
+				this.previewWidget.setBlueprint(this.loadedPreviewBlueprint, null);
+			}
+			return;
+		}
+		if (!this.currentItems.isEmpty()) {
+			selectSummary(this.currentItems.get(0));
+		} else {
+			this.selectedSummary = null;
+			this.loadedDecodeResult = null;
+			this.loadedPreviewBlueprint = null;
+			this.previewWidget.clearMesh();
+		}
 	}
 
 	private void loadLocalFilesView() {
@@ -513,14 +555,7 @@ public class MarketplaceScreen extends Screen {
 		} else {
 			this.statusNotice = "";
 		}
-		if (!this.currentItems.isEmpty()) {
-			selectSummary(this.currentItems.get(0));
-		} else {
-			this.selectedSummary = null;
-			this.loadedDecodeResult = null;
-			this.loadedPreviewBlueprint = null;
-			this.previewWidget.clearMesh();
-		}
+		applyFeedSelectionAfterLoad();
 		updateWidgetVisibility();
 	}
 
@@ -1212,7 +1247,7 @@ public class MarketplaceScreen extends Screen {
 
 		String headsUp = showAlertBanner
 				? "§e⚠ " + this.statusNotice
-				: "§7ℹ Marketplace feeds refresh on game restart.";
+				: "§7ℹ Marketplace feeds refresh every hour.";
 		int bannerMaxW = bannerW - 12;
 		String displayHeadsUp = headsUp;
 		boolean truncatedHeadsUp = false;
@@ -1253,6 +1288,14 @@ public class MarketplaceScreen extends Screen {
 				&& mouseX >= bannerX && mouseX < bannerX + bannerW
 				&& mouseY >= bannerY && mouseY < bannerY + bannerH) {
 			context.drawTooltip(this.textRenderer, Text.literal(headsUp), mouseX, mouseY);
+		} else if (!anyDropdownOpen && !this.showBomOverlay
+				&& this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS
+				&& this.loadedPreviewBlueprint != null) {
+			BlockState hoveredState = this.previewWidget.pickHoveredBlockState(mouseX, mouseY);
+			List<Text> blockTip = Blueprint3DPreviewWidget.buildBlockHoverTooltip(hoveredState);
+			if (!blockTip.isEmpty()) {
+				context.drawTooltip(this.textRenderer, blockTip, mouseX, mouseY);
+			}
 		}
 
 		// Dropdown expanded overlays rendered on top Z-layer
@@ -1271,10 +1314,10 @@ public class MarketplaceScreen extends Screen {
 
 	private void renderBlueprintBrowser(DrawContext context, int winX, int winY, int mouseX, int mouseY) {
 		int listX = winX + 10;
-		int listY = winY + 72;
+		int listY = winY + 87;
 		int cardW = 156;
-		int cardH = 32;
-		int listH = FEED_PAGE_SIZE * cardH + (FEED_PAGE_SIZE - 1) * 3;
+		int cardH = 29;
+		int listH = FEED_PAGE_SIZE * cardH + (FEED_PAGE_SIZE - 1) * 2;
 
 		if (this.currentItems.isEmpty()) {
 			context.fill(listX, listY, listX + cardW, listY + listH, 0x880D141F);
@@ -1285,7 +1328,7 @@ public class MarketplaceScreen extends Screen {
 		} else {
 			for (int i = 0; i < FEED_PAGE_SIZE && i < this.currentItems.size(); i++) {
 				MarketplaceModels.BlueprintSummary item = this.currentItems.get(i);
-				int cy = listY + i * (cardH + 3);
+				int cy = listY + i * (cardH + 2);
 				boolean sel = this.selectedSummary != null && item.id().equals(this.selectedSummary.id());
 				boolean hov = mouseX >= listX && mouseX < listX + cardW && mouseY >= cy && mouseY < cy + cardH;
 				context.fill(listX, cy, listX + cardW, cy + cardH, sel ? 0x662979FF : (hov ? 0x551E2D3E : 0x44141E28));
@@ -1298,8 +1341,8 @@ public class MarketplaceScreen extends Screen {
 				if (this.textRenderer.getWidth(title) > maxTW) {
 					title = this.textRenderer.trimToWidth(title, Math.max(12, maxTW - 6)) + "…";
 				}
-				context.drawTextWithShadow(this.textRenderer, Text.literal(title), listX + 5, cy + 5, 0xFFFFFF);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), listX + cardW - badgeW - 5, cy + 5, 0x55FFFF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(title), listX + 5, cy + 4, 0xFFFFFF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), listX + cardW - badgeW - 5, cy + 4, 0x55FFFF);
 
 				String offTag = item.authorFounder() ? " §6♛" : (item.authorOfficial() ? " §a✔" : "");
 				String modBadge = item.modded() ? " §d[Mod]" : "";
@@ -1308,7 +1351,7 @@ public class MarketplaceScreen extends Screen {
 				if (this.textRenderer.getWidth(sub) > cardW - 10) {
 					sub = this.textRenderer.trimToWidth(sub, cardW - 16) + "…";
 				}
-				context.drawTextWithShadow(this.textRenderer, Text.literal(sub), listX + 5, cy + 18, 0xAAAAAA);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(sub), listX + 5, cy + 16, 0xAAAAAA);
 			}
 		}
 

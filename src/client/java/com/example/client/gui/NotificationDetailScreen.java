@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -38,9 +39,11 @@ public class NotificationDetailScreen extends Screen {
 
 	private ButtonWidget openLinkBtn;
 	private ButtonWidget copyProfileIdBtn;
+	private ButtonWidget deleteBtn;
 	private int bodyScrollOffset = 0;
 	private int maxBodyScroll = 0;
 	private boolean resolvingLink = false;
+	private boolean deleting = false;
 	private long copiedProfileIdUntilMs = 0L;
 	private String linkStatus = "";
 
@@ -67,6 +70,16 @@ public class NotificationDetailScreen extends Screen {
 				.dimensions(winX + WINDOW_WIDTH - 24, winY + 5, 18, 17)
 				.tooltip(Tooltip.of(Text.literal("Close (Esc)")))
 				.build());
+
+		this.deleteBtn = null;
+		if (this.notification != null && this.notification.canDelete() && !MarketplaceConfig.isPlaceholderUrl()) {
+			this.deleteBtn = ButtonWidget.builder(Text.literal("§c🗑 Delete"), b -> handleDeleteNotification())
+					.dimensions(winX + WINDOW_WIDTH - 86, winY + 5, 58, 17)
+					.tooltip(Tooltip.of(Text.literal("§cDelete this personal message\n§8Announcements & moderation notices cannot be deleted.")))
+					.build();
+			this.deleteBtn.active = !this.deleting;
+			this.addDrawableChild(this.deleteBtn);
+		}
 
 		this.openLinkBtn = null;
 		this.copyProfileIdBtn = null;
@@ -201,6 +214,37 @@ public class NotificationDetailScreen extends Screen {
 				});
 			});
 		}
+	}
+
+	private void handleDeleteNotification() {
+		if (this.deleting || this.notification == null || !this.notification.canDelete()) {
+			return;
+		}
+		this.deleting = true;
+		this.linkStatus = "§7Deleting notification...";
+		if (this.deleteBtn != null) {
+			this.deleteBtn.active = false;
+			this.deleteBtn.setMessage(Text.literal("§7..."));
+		}
+		final long targetId = this.notification.id();
+		MarketplaceApiClient.getInstance().deleteNotification(targetId).whenComplete((ignored, err) -> {
+			if (this.client == null) return;
+			this.client.execute(() -> {
+				this.deleting = false;
+				if (err != null) {
+					this.linkStatus = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+					if (this.deleteBtn != null) {
+						this.deleteBtn.active = true;
+						this.deleteBtn.setMessage(Text.literal("§c🗑 Delete"));
+					}
+				} else {
+					if (this.parentMarketplace != null) {
+						this.parentMarketplace.onNotificationDeletedFromChild(targetId);
+					}
+					closeScreen();
+				}
+			});
+		});
 	}
 
 	private void closeScreen() {
@@ -374,6 +418,14 @@ public class NotificationDetailScreen extends Screen {
 		}
 
 		super.render(context, mouseX, mouseY, delta);
+		if (!this.linkStatus.isEmpty() && (this.notification == null || !this.notification.hasLink() || isAppealNotification())) {
+			int maxStatW = WINDOW_WIDTH - 28;
+			String msg = this.linkStatus;
+			if (this.textRenderer.getWidth(msg) > maxStatW) {
+				msg = this.textRenderer.trimToWidth(msg, Math.max(16, maxStatW - 6)) + "…";
+			}
+			context.drawTextWithShadow(this.textRenderer, Text.literal(msg), winX + 14, winY + WINDOW_HEIGHT - 12, 0xFFAAAA);
+		}
 	}
 
 	private String describeLinkDestination() {

@@ -250,6 +250,32 @@ public final class MarketplaceModels {
 		String createdAt,
 		String expiresAt
 	) {
+		public boolean canDelete() {
+			if (this.global || this.pinned || isModerationKind(this.kind)) {
+				return false;
+			}
+			if (this.linkUrl != null) {
+				String upper = this.linkUrl.toUpperCase(Locale.ROOT);
+				if (upper.contains("/FEEDBACK") && upper.contains("TYPE=APPEAL")) {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		public static boolean isModerationKind(String kind) {
+			if (kind == null || kind.isBlank()) return false;
+			String upper = kind.trim().toUpperCase(Locale.ROOT);
+			return upper.contains("MODERATION")
+				|| upper.contains("STRIKE")
+				|| upper.contains("WARN")
+				|| upper.contains("BAN")
+				|| upper.contains("MUTE")
+				|| upper.contains("LOCK")
+				|| upper.contains("DELETE")
+				|| upper.contains("SUSPEND");
+		}
+
 		public NotificationItem withRead(boolean nextRead) {
 			return new NotificationItem(
 				this.id, this.kind, this.senderLabel, this.senderBadge,
@@ -320,6 +346,23 @@ public final class MarketplaceModels {
 	) {
 		public static NotificationFeed empty(boolean authenticated) {
 			return new NotificationFeed(List.of(), 0, authenticated);
+		}
+	}
+
+	public record CreatorStanding(
+		int strikeTier,
+		int effectiveTier,
+		boolean banned,
+		String publishRestrictedUntil,
+		String reportRestrictedUntil,
+		String profileRestrictedUntil,
+		String appealUrl
+	) {
+		public boolean hasAnyRestriction() {
+			return this.banned
+				|| (this.publishRestrictedUntil != null && !this.publishRestrictedUntil.isBlank())
+				|| (this.reportRestrictedUntil != null && !this.reportRestrictedUntil.isBlank())
+				|| (this.profileRestrictedUntil != null && !this.profileRestrictedUntil.isBlank());
 		}
 	}
 

@@ -56,6 +56,7 @@ public class SovereignMarketplaceTest {
 
 	@AfterEach
 	void resetSingletons() {
+		MarketplaceSessionCache.getInstance().resetClockForTest();
 		MarketplaceSessionCache.getInstance().clearAll();
 		MarketplaceSessionCache.getInstance().setDiskCacheDir(null);
 		MarketplaceCategoryRegistry.getInstance().loadBundledDefaults();
@@ -1105,6 +1106,159 @@ public class SovereignMarketplaceTest {
 		assertEquals(1, cache.getTopCreatorsPage(0, 15, "alex").items().size());
 		cache.onFollowToggled("550e8400-e29b-41d4-a716-446655440000", true, 3);
 		assertNull(cache.getTopCreatorsPage(0, 15, "alex"));
+
+		// 3D quad hit-testing picks front-most visible block face across CW/CCW windings
+		BlockState backState = allocateDummyBlockState();
+		BlockState frontState = allocateDummyBlockState();
+		long[] sortBuf = {
+			(((long) Float.floatToIntBits(1.0F)) << 32) | 0L,
+			(((long) Float.floatToIntBits(5.0F)) << 32) | 1L
+		};
+		float[] qx = {
+			10, 30, 30, 10,
+			20, 20, 40, 40 // reversed winding
+		};
+		float[] qy = {
+			10, 10, 30, 30,
+			10, 30, 30, 10
+		};
+		BlockState[] states = { backState, frontState };
+		assertSame(frontState, com.example.client.gui.Blueprint3DPreviewWidget.pickHoveredQuad(25, 20, sortBuf, 2, qx, qy, states));
+		assertSame(backState, com.example.client.gui.Blueprint3DPreviewWidget.pickHoveredQuad(15, 20, sortBuf, 2, qx, qy, states));
+		assertNull(com.example.client.gui.Blueprint3DPreviewWidget.pickHoveredQuad(5, 5, sortBuf, 2, qx, qy, states));
+
+		// Personal notification delete guard & optimistic cache removal
+		MarketplaceModels.NotificationItem milestone = new MarketplaceModels.NotificationItem(
+			10L, "MILESTONE", "SBM", "SYSTEM", "25 Downloads", "Congrats", null, null, false, false, false, "2026-12-01T00:00:00Z", "");
+		MarketplaceModels.NotificationItem announcement = new MarketplaceModels.NotificationItem(
+			11L, "ANNOUNCEMENT", "Admin", "ADMIN", "News", "Body", null, null, true, false, false, "2026-12-01T00:00:00Z", "");
+		MarketplaceModels.NotificationItem pinnedWarn = new MarketplaceModels.NotificationItem(
+			12L, "ADMIN_MESSAGE", "Admin", "ADMIN", "Mute", "Muted", "https://sovereign-simulator.vercel.app/feedback?type=APPEAL", "Appeal", false, true, false, "2026-12-01T00:00:00Z", "");
+		MarketplaceModels.NotificationItem strikeNotice = new MarketplaceModels.NotificationItem(
+			13L, "MODERATION_STRIKE", "System", "SYSTEM", "Strike", "Warning", null, null, false, false, false, "2026-12-01T00:00:00Z", "");
+		assertTrue(milestone.canDelete());
+		assertFalse(announcement.canDelete());
+		assertFalse(pinnedWarn.canDelete());
+		assertFalse(strikeNotice.canDelete());
+
+		cache.putNotifications(new MarketplaceModels.NotificationFeed(List.of(milestone, announcement), 2, true));
+		cache.removeNotificationOptimistic(10L);
+		assertEquals(1, cache.getCachedNotificationsSnapshot().items().size());
+		assertEquals(1, cache.getCachedNotificationsSnapshot().unreadCount());
+
+		// Standing parser (/api/v1/creators/me/status)
+		JsonObject stJson = com.google.gson.JsonParser.parseString(
+			"{\"strikeTier\":2,\"effectiveTier\":1,\"banned\":false,\"publishRestrictedUntil\":\"2026-12-08T00:00:00Z\"}"
+		).getAsJsonObject();
+		MarketplaceModels.CreatorStanding st = MarketplaceApiClient.parseCreatorStanding(stJson);
+		assertEquals(2, st.strikeTier());
+		assertEquals(1, st.effectiveTier());
+		assertFalse(st.banned());
+		assertTrue(st.hasAnyRestriction());
+	}
+
+	@Test
+	@DisplayName("17. Lazy 1-hour TTL expires feeds, top creators, profiles, and categories with edge-case guards")
+	void testHourlyLazyCacheTtlAndEdgeCases() throws Exception {
+		assertEquals(3_600_000L, MarketplaceConfig.FEED_CACHE_TTL_MS);
+
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		java.util.concurrent.atomic.AtomicLong fakeNow = new java.util.concurrent.atomic.AtomicLong(1_000_000_000L);
+		cache.setClockForTest(fakeNow::get);
+		cache.clearAll();
+
+		MarketplaceSessionCache.FeedQueryKey page0Key = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, "", "", "", 0, 5);
+		MarketplaceSessionCache.FeedQueryKey page1Key = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, "", "", "", 1, 5);
+		MarketplaceSessionCache.FeedQueryKey followingKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.FOLLOWING, "", "", "", 0, 5);
+
+		String authorA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+		String authorB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+		MarketplaceModels.BlueprintSummary build1 = sampleSummary("bp_1", "Build One", authorA, 3);
+		MarketplaceModels.PagedBlueprints page0Data = new MarketplaceModels.PagedBlueprints(List.of(build1), 0, 5, 6, true);
+		MarketplaceModels.PagedBlueprints page1Data = new MarketplaceModels.PagedBlueprints(List.of(sampleSummary("bp_2", "Build Two", authorB, 1)), 1, 5, 6, false);
+
+		cache.putFeedPage(page0Key, page0Data);
+		cache.putTopCreatorsPage(0, 15, "", new MarketplaceModels.PagedCreators(
+			List.of(new MarketplaceModels.CreatorSummary(authorA, "Alpha", 5, false, false, 1, 3)), 0, 15, 1, false));
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorA, "Alpha", "Bio A", false, Map.of(), List.of(), 5, 3, 1, false, false, false, List.of(build1)));
+		cache.markCategoriesFetched();
+
+		// At +50 minutes, page1 joins the same feed epoch while profile B gets its own later timestamp
+		fakeNow.addAndGet(50L * 60L * 1000L);
+		cache.putFeedPage(page1Key, page1Data);
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorB, "Beta", "Bio B", false, Map.of(), List.of(), 2, 1, 1, false, false, false, List.of()));
+
+		// Optimistic install patch at +55m works immediately without extending the 1-hour feed epoch
+		fakeNow.addAndGet(5L * 60L * 1000L);
+		cache.onBlueprintInstalled("bp_1", 10);
+		assertEquals(10, cache.getFeedPage(page0Key).items().get(0).downloads());
+		assertNotNull(cache.getTopCreatorsPage(0, 15, ""));
+		assertNotNull(cache.getCreatorProfile(authorA));
+		assertTrue(cache.isCategoriesFetchedThisSession());
+
+		// Just before 1 hour (59m 59.999s): everything cached at t=0 is still fresh
+		fakeNow.set(1_000_000_000L + MarketplaceConfig.FEED_CACHE_TTL_MS - 1L);
+		assertNotNull(cache.getFeedPage(page0Key));
+		assertNotNull(cache.getFeedPage(page1Key));
+		assertNotNull(cache.getTopCreatorsPage(0, 15, ""));
+		assertNotNull(cache.getCreatorProfile(authorA));
+		assertTrue(cache.isCategoriesFetchedThisSession());
+
+		// At exact 1-hour mark (60m 00s): feed epoch, top creators, profile A, and categories expire;
+		// profile B (only 10m old) stays fresh; stale fallback still holds old pages until replaced.
+		fakeNow.set(1_000_000_000L + MarketplaceConfig.FEED_CACHE_TTL_MS);
+		assertNull(cache.getFeedPage(page0Key));
+		assertNull(cache.getFeedPage(page1Key));
+		assertNotNull(cache.getStaleFeedPage(page0Key), "Transient offline fallback should retain stale page until next fresh epoch");
+		assertNull(cache.getTopCreatorsPage(0, 15, ""));
+		assertNotNull(cache.getStaleTopCreatorsPage(0, 15, ""));
+		assertNull(cache.getCreatorProfile(authorA));
+		assertNotNull(cache.getCreatorProfile(authorB), "Per-profile TTL should keep newer profile B fresh");
+		assertFalse(cache.isCategoriesFetchedThisSession());
+
+		// Writing a fresh page in the new hour evicts old-epoch page1 so pagination stays consistent
+		MarketplaceModels.PagedBlueprints freshPage0 = new MarketplaceModels.PagedBlueprints(
+			List.of(sampleSummary("bp_3", "Fresh Build", authorB, 0)), 0, 5, 7, true);
+		cache.putFeedPage(page0Key, freshPage0);
+		assertEquals("bp_3", cache.getFeedPage(page0Key).items().get(0).id());
+		assertNull(cache.getFeedPage(page1Key));
+		assertNull(cache.getStaleFeedPage(page1Key));
+
+		// Clock moving backward (NTP jump) safely expires entries instead of sticking forever
+		fakeNow.set(1_000_000_000L);
+		assertNull(cache.getFeedPage(page0Key));
+		assertNull(cache.getCreatorProfile(authorB));
+
+		// In-flight async guards: stale generation after clearAll() & stale followingEpoch after follow toggle
+		long genBeforeClear = cache.getCacheGeneration();
+		long followBeforeToggle = cache.getFollowingEpoch();
+		fakeNow.set(2_000_000_000L);
+		cache.clearAll();
+		cache.putFeedPageIfCurrent(page0Key, freshPage0, fakeNow.get(), genBeforeClear, followBeforeToggle);
+		assertNull(cache.getFeedPage(page0Key), "Stale fetch from before clearAll() must not repopulate cache");
+
+		long genNow = cache.getCacheGeneration();
+		long followNow = cache.getFollowingEpoch();
+		cache.onFollowToggled(authorA, true, 6);
+		cache.putFeedPageIfCurrent(followingKey, freshPage0, fakeNow.get(), genNow, followNow);
+		assertNull(cache.getFeedPage(followingKey), "Stale FOLLOWING fetch from before follow toggle must be dropped");
+
+		// Optimistic publish after feed expiry clears stale epoch instead of mutating expired data
+		cache.putFeedPage(page0Key, page0Data);
+		fakeNow.addAndGet(MarketplaceConfig.FEED_CACHE_TTL_MS + 1_000L);
+		cache.onOwnBlueprintPublished(sampleSummary("bp_new", "Late Publish", authorA, 0));
+		assertNull(cache.getFeedPage(page0Key));
+		assertNull(cache.getStaleFeedPage(page0Key));
+
+		// MarketplaceScreen banner copy reflects hourly refresh
+		String screenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceScreen.java"), StandardCharsets.UTF_8);
+		assertTrue(screenSrc.contains("Marketplace feeds refresh every hour."));
+		assertFalse(screenSrc.contains("Marketplace feeds refresh on game restart."));
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {

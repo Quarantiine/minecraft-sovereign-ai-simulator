@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.StructureBlueprint;
+import com.example.marketplace.MarketplaceModCompat;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -17,6 +18,8 @@ import net.minecraft.client.render.VertexConsumer;
 import net.minecraft.registry.Registries;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.MathHelper;
 import org.joml.Matrix4f;
@@ -39,6 +42,12 @@ public class Blueprint3DPreviewWidget {
 	private float[] projQuadX = new float[2048 * 4];
 	private float[] projQuadY = new float[2048 * 4];
 	private int[] projColor = new int[2048];
+	private BlockState[] survivorStates = new BlockState[2048];
+	private int lastSurvivorCount = 0;
+	private int lastVpX = 0;
+	private int lastVpY = 0;
+	private int lastVpW = 0;
+	private int lastVpH = 0;
 
 	private float yaw = 0.785F;
 	private float pitch = 0.45F;
@@ -73,6 +82,90 @@ public class Blueprint3DPreviewWidget {
 	public void clearMesh() {
 		this.blueprint = null;
 		this.meshCache = null;
+		this.lastSurvivorCount = 0;
+	}
+
+	/**
+	 * Picks the front-most rendered block face under {@code (mouseX, mouseY)} inside the 3D viewport.
+	 */
+	public BlockState pickHoveredBlockState(double mouseX, double mouseY) {
+		if (this.dragging || this.panning || this.lastSurvivorCount <= 0) {
+			return null;
+		}
+		if (mouseX < this.lastVpX + 1 || mouseX >= this.lastVpX + this.lastVpW - 1
+				|| mouseY < this.lastVpY + 21 || mouseY >= this.lastVpY + this.lastVpH - 1) {
+			return null;
+		}
+		return pickHoveredQuad(mouseX, mouseY, this.sortBuffer, this.lastSurvivorCount,
+				this.projQuadX, this.projQuadY, this.survivorStates);
+	}
+
+	/**
+	 * Walks a depth-sorted quad buffer front-to-back and returns the first {@link BlockState} under the cursor.
+	 */
+	public static BlockState pickHoveredQuad(
+		double mouseX, double mouseY,
+		long[] sortBuffer, int survivorCount,
+		float[] projQuadX, float[] projQuadY,
+		BlockState[] survivorStates
+	) {
+		if (sortBuffer == null || projQuadX == null || projQuadY == null || survivorStates == null) {
+			return null;
+		}
+		for (int i = survivorCount - 1; i >= 0; i--) {
+			int sIdx = (int) (sortBuffer[i] & 0xFFFFFFFFL);
+			int bv = sIdx * 4;
+			if (isPointInQuad(
+					mouseX, mouseY,
+					projQuadX[bv], projQuadY[bv],
+					projQuadX[bv + 1], projQuadY[bv + 1],
+					projQuadX[bv + 2], projQuadY[bv + 2],
+					projQuadX[bv + 3], projQuadY[bv + 3])) {
+				return survivorStates[sIdx];
+			}
+		}
+		return null;
+	}
+
+	public static boolean isPointInQuad(
+		double px, double py,
+		float x0, float y0, float x1, float y1,
+		float x2, float y2, float x3, float y3
+	) {
+		float minX = Math.min(Math.min(x0, x1), Math.min(x2, x3));
+		float maxX = Math.max(Math.max(x0, x1), Math.max(x2, x3));
+		float minY = Math.min(Math.min(y0, y1), Math.min(y2, y3));
+		float maxY = Math.max(Math.max(y0, y1), Math.max(y2, y3));
+		if (px < minX || px > maxX || py < minY || py > maxY) {
+			return false;
+		}
+		if ((maxX - minX) < 0.25F || (maxY - minY) < 0.25F) {
+			return false;
+		}
+		double c0 = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+		double c1 = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+		double c2 = (x3 - x2) * (py - y2) - (y3 - y2) * (px - x2);
+		double c3 = (x0 - x3) * (py - y3) - (y0 - y3) * (px - x3);
+		boolean allNonNeg = c0 >= -1e-3 && c1 >= -1e-3 && c2 >= -1e-3 && c3 >= -1e-3;
+		boolean allNonPos = c0 <= 1e-3 && c1 <= 1e-3 && c2 <= 1e-3 && c3 <= 1e-3;
+		return allNonNeg || allNonPos;
+	}
+
+	public static List<Text> buildBlockHoverTooltip(BlockState state) {
+		if (state == null || state.isAir()) {
+			return List.of();
+		}
+		Block block = state.getBlock();
+		Identifier id = Registries.BLOCK.getId(block);
+		List<Text> lines = new ArrayList<>(2);
+		lines.add(block.getName().copy().formatted(Formatting.WHITE));
+		if (id != null && !MarketplaceModCompat.isOwnOrVanillaNamespace(id.getNamespace())) {
+			String modName = MarketplaceModCompat.resolveInstalledModDisplayName(id.getNamespace());
+			lines.add(Text.literal("§7Mod: §d" + modName + " §8(" + id + ")"));
+		} else if (id != null) {
+			lines.add(Text.literal("§8" + id));
+		}
+		return lines;
 	}
 
 	public void resetCamera() {
@@ -192,6 +285,7 @@ public class Blueprint3DPreviewWidget {
 		context.drawTextWithShadow(textRenderer, Text.literal("§b3D Preview"), vpX + 6, vpY + 5, 0x55FFFF);
 
 		if (this.blueprint == null || this.blueprint.getBlocks().isEmpty() || this.meshCache == null || this.meshCache.faces.length == 0) {
+			this.lastSurvivorCount = 0;
 			int textBoxY = vpY + 22;
 			int textBoxH = Math.max(16, vpH - 26);
 			int maxTextW = Math.max(24, vpW - 16);
@@ -252,6 +346,7 @@ public class Blueprint3DPreviewWidget {
 			projectVertex(bv + 2, face.c2x, face.c2y, face.c2z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
 			projectVertex(bv + 3, face.c3x, face.c3y, face.c3z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
 			projColor[survivorCount] = shadedColor;
+			survivorStates[survivorCount] = face.state;
 
 			double cz1 = face.fcX * sinYaw + face.fcZ * cosYaw;
 			float depth = (float) (face.fcY * sinPitch + cz1 * cosPitch);
@@ -260,6 +355,11 @@ public class Blueprint3DPreviewWidget {
 		}
 
 		Arrays.sort(this.sortBuffer, 0, survivorCount);
+		this.lastSurvivorCount = survivorCount;
+		this.lastVpX = vpX;
+		this.lastVpY = vpY;
+		this.lastVpW = vpW;
+		this.lastVpH = vpH;
 		context.enableScissor(vpX + 1, vpY + 1, vpX + vpW - 1, vpY + vpH - 1);
 
 		renderGroundPedestal(context, mesh, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
@@ -347,10 +447,12 @@ public class Blueprint3DPreviewWidget {
 			this.projQuadX = new float[newCap * 4];
 			this.projQuadY = new float[newCap * 4];
 			this.projColor = new int[newCap];
+			this.survivorStates = new BlockState[newCap];
 		}
 	}
 
 	private static class CachedFace {
+		final BlockState state;
 		final byte faceIndex;
 		final int blockY;
 		final boolean occludedUnlessSliced;
@@ -359,11 +461,13 @@ public class Blueprint3DPreviewWidget {
 		final float c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z, c3x, c3y, c3z;
 
 		CachedFace(
+			BlockState state,
 			byte faceIndex, int blockY, boolean occludedUnlessSliced, int baseColor,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z, float c1x, float c1y, float c1z,
 			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z
 		) {
+			this.state = state;
 			this.faceIndex = faceIndex;
 			this.blockY = blockY;
 			this.occludedUnlessSliced = occludedUnlessSliced;
@@ -418,6 +522,7 @@ public class Blueprint3DPreviewWidget {
 					int color = getBlockColor(b.state(), f);
 					double[][] c = getFaceCorners(f);
 					faceList.add(new CachedFace(
+						b.state(),
 						(byte) f, p.getY(), occludedUnlessSliced, color,
 						(float) (relX + norm[0] * 0.02), (float) (relY + norm[1] * 0.02), (float) (relZ + norm[2] * 0.02),
 						(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),

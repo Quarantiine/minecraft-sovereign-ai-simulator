@@ -23,17 +23,22 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
 /**
- * Bounded per-game-session RAM cache + disk cache + real-time optimistic patcher for SBM.
+ * Bounded RAM cache + disk cache + real-time optimistic patcher for SBM.
  *
- * <p>Global feeds ({@code Trending}, {@code Newest}, {@code Most Downloaded}, {@code Top Creators}, etc.)
- * are fetched once per Minecraft launch so re-opening SBM is instantaneous, while write mutations
- * ({@code publish}, {@code patch}, {@code delete}, {@code edit profile}, {@code follow}, {@code install})
- * patch RAM state immediately in real time without waiting for a restart.
+ * <p>Global feeds ({@code Trending}, {@code Newest}, {@code Most Downloaded}, {@code Top Creators}, etc.),
+ * creator profiles, and category taxonomy use a lazy 1-hour TTL ({@link MarketplaceConfig#FEED_CACHE_TTL_MS})
+ * so long-running game sessions pick up new community blueprints without background polling, while write
+ * mutations ({@code publish}, {@code patch}, {@code delete}, {@code edit profile}, {@code follow},
+ * {@code install}) patch fresh RAM state immediately in real time.
  */
 public final class MarketplaceSessionCache {
+
+	private record CachedCreatorProfile(MarketplaceModels.CreatorProfile profile, long cachedAtMs) {}
 
 	public record FeedQueryKey(
 		MarketplaceModels.FeedTab tab,
@@ -67,11 +72,16 @@ public final class MarketplaceSessionCache {
 
 	private final Map<FeedQueryKey, MarketplaceModels.PagedBlueprints> feedPages = createLruMap(MarketplaceConfig.MAX_RAM_FEED_PAGES);
 	private final Map<String, MarketplaceModels.PagedCreators> topCreatorsPages = createLruMap(MarketplaceConfig.MAX_RAM_CREATOR_PAGES);
-	private final Map<String, MarketplaceModels.CreatorProfile> creatorProfiles = createLruMap(MarketplaceConfig.MAX_RAM_PROFILES);
+	private final Map<String, CachedCreatorProfile> creatorProfiles = createLruMap(MarketplaceConfig.MAX_RAM_PROFILES);
 	private final Map<String, BlueprintJsonCodec.DecodedBlueprintResult> payloadRamCache = createLruMap(MarketplaceConfig.MAX_RAM_PAYLOADS);
 	private final Set<String> installedIdsThisSession = ConcurrentHashMap.newKeySet();
 
-	private volatile boolean categoriesFetchedThisSession = false;
+	private volatile long feedCacheEpochStartedAtMs = 0L;
+	private volatile long topCreatorsEpochStartedAtMs = 0L;
+	private volatile long categoriesFetchedAtMs = 0L;
+	private final AtomicLong cacheGeneration = new AtomicLong(0L);
+	private final AtomicLong followingEpoch = new AtomicLong(0L);
+	private volatile LongSupplier clockMillis = System::currentTimeMillis;
 	private volatile Path diskCacheDir = null;
 
 	private static final long NOTIFICATION_CACHE_TTL_MS = 60_000L;
@@ -107,20 +117,99 @@ public final class MarketplaceSessionCache {
 		return this.diskCacheDir;
 	}
 
+	public long currentTimeMillis() {
+		return this.clockMillis.getAsLong();
+	}
+
+	public void setClockForTest(LongSupplier clock) {
+		this.clockMillis = clock != null ? clock : System::currentTimeMillis;
+	}
+
+	public void resetClockForTest() {
+		this.clockMillis = System::currentTimeMillis;
+	}
+
+	public long getCacheGeneration() {
+		return this.cacheGeneration.get();
+	}
+
+	public long getFollowingEpoch() {
+		return this.followingEpoch.get();
+	}
+
+	private static boolean isExpired(long cachedAtMs, long nowMs, long ttlMs) {
+		return cachedAtMs <= 0L || nowMs < cachedAtMs || (nowMs - cachedAtMs) >= ttlMs;
+	}
+
+	private static long resolveEpochTimestamp(long fetchStartedAtMs, long nowMs, long ttlMs) {
+		if (fetchStartedAtMs > 0L && fetchStartedAtMs <= nowMs && !isExpired(fetchStartedAtMs, nowMs, ttlMs)) {
+			return fetchStartedAtMs;
+		}
+		return nowMs;
+	}
+
 	public boolean isCategoriesFetchedThisSession() {
-		return this.categoriesFetchedThisSession;
+		long fetchedAt = this.categoriesFetchedAtMs;
+		return fetchedAt > 0L && !isExpired(fetchedAt, currentTimeMillis(), MarketplaceConfig.FEED_CACHE_TTL_MS);
 	}
 
 	public void markCategoriesFetched() {
-		this.categoriesFetchedThisSession = true;
+		this.categoriesFetchedAtMs = currentTimeMillis();
+	}
+
+	public void markCategoriesFetchedIfGeneration(long expectedGeneration) {
+		if (expectedGeneration == this.cacheGeneration.get()) {
+			this.categoriesFetchedAtMs = currentTimeMillis();
+		}
 	}
 
 	public MarketplaceModels.PagedBlueprints getFeedPage(FeedQueryKey key) {
-		return this.feedPages.get(key);
+		if (key == null) return null;
+		long now = currentTimeMillis();
+		synchronized (this.feedPages) {
+			if (this.feedPages.isEmpty() || isExpired(this.feedCacheEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+				return null;
+			}
+			return this.feedPages.get(key);
+		}
+	}
+
+	/**
+	 * Returns a previously cached feed page even if its 1-hour TTL has elapsed (for transient offline fallback).
+	 */
+	public MarketplaceModels.PagedBlueprints getStaleFeedPage(FeedQueryKey key) {
+		if (key == null) return null;
+		synchronized (this.feedPages) {
+			return this.feedPages.get(key);
+		}
 	}
 
 	public void putFeedPage(FeedQueryKey key, MarketplaceModels.PagedBlueprints page) {
-		if (key != null && page != null) {
+		putFeedPageIfCurrent(key, page, currentTimeMillis(), -1L, -1L);
+	}
+
+	public void putFeedPageIfCurrent(
+		FeedQueryKey key,
+		MarketplaceModels.PagedBlueprints page,
+		long fetchStartedAtMs,
+		long expectedGeneration,
+		long expectedFollowingEpoch
+	) {
+		if (key == null || page == null) return;
+		synchronized (this.feedPages) {
+			if (expectedGeneration >= 0L && expectedGeneration != this.cacheGeneration.get()) {
+				return;
+			}
+			if (key.tab() == MarketplaceModels.FeedTab.FOLLOWING
+				&& expectedFollowingEpoch >= 0L
+				&& expectedFollowingEpoch != this.followingEpoch.get()) {
+				return;
+			}
+			long now = currentTimeMillis();
+			if (this.feedCacheEpochStartedAtMs <= 0L || isExpired(this.feedCacheEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+				this.feedPages.clear();
+				this.feedCacheEpochStartedAtMs = resolveEpochTimestamp(fetchStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS);
+			}
 			this.feedPages.put(key, page);
 		}
 	}
@@ -131,7 +220,23 @@ public final class MarketplaceSessionCache {
 
 	public MarketplaceModels.PagedCreators getTopCreatorsPage(int page, int limit, String searchQuery) {
 		String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
-		return this.topCreatorsPages.get(normQ + ":" + page + ":" + limit);
+		long now = currentTimeMillis();
+		synchronized (this.topCreatorsPages) {
+			if (this.topCreatorsPages.isEmpty() || isExpired(this.topCreatorsEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+				return null;
+			}
+			return this.topCreatorsPages.get(normQ + ":" + page + ":" + limit);
+		}
+	}
+
+	/**
+	 * Returns a previously cached top-creators page even if its 1-hour TTL has elapsed (for transient offline fallback).
+	 */
+	public MarketplaceModels.PagedCreators getStaleTopCreatorsPage(int page, int limit, String searchQuery) {
+		String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+		synchronized (this.topCreatorsPages) {
+			return this.topCreatorsPages.get(normQ + ":" + page + ":" + limit);
+		}
 	}
 
 	public void putTopCreatorsPage(int page, int limit, MarketplaceModels.PagedCreators data) {
@@ -139,21 +244,82 @@ public final class MarketplaceSessionCache {
 	}
 
 	public void putTopCreatorsPage(int page, int limit, String searchQuery, MarketplaceModels.PagedCreators data) {
-		if (data != null) {
-			String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+		putTopCreatorsPageIfCurrent(page, limit, searchQuery, data, currentTimeMillis(), -1L);
+	}
+
+	public void putTopCreatorsPageIfCurrent(
+		int page,
+		int limit,
+		String searchQuery,
+		MarketplaceModels.PagedCreators data,
+		long fetchStartedAtMs,
+		long expectedGeneration
+	) {
+		if (data == null) return;
+		String normQ = searchQuery == null ? "" : searchQuery.trim().toLowerCase(Locale.ROOT);
+		synchronized (this.topCreatorsPages) {
+			if (expectedGeneration >= 0L && expectedGeneration != this.cacheGeneration.get()) {
+				return;
+			}
+			long now = currentTimeMillis();
+			if (this.topCreatorsEpochStartedAtMs <= 0L || isExpired(this.topCreatorsEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+				this.topCreatorsPages.clear();
+				this.topCreatorsEpochStartedAtMs = resolveEpochTimestamp(fetchStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS);
+			}
 			this.topCreatorsPages.put(normQ + ":" + page + ":" + limit, data);
 		}
 	}
 
 	public MarketplaceModels.CreatorProfile getCreatorProfile(String uuid) {
 		if (uuid == null || uuid.isBlank()) return null;
-		return this.creatorProfiles.get(uuid.trim().toLowerCase(Locale.ROOT));
+		String key = uuid.trim().toLowerCase(Locale.ROOT);
+		long now = currentTimeMillis();
+		synchronized (this.creatorProfiles) {
+			CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+			return entry != null ? entry.profile() : null;
+		}
 	}
 
 	public void putCreatorProfile(MarketplaceModels.CreatorProfile profile) {
-		if (profile != null && profile.uuid() != null && !profile.uuid().isBlank()) {
-			this.creatorProfiles.put(profile.uuid().trim().toLowerCase(Locale.ROOT), profile);
+		putCreatorProfileIfCurrent(profile, currentTimeMillis(), -1L);
+	}
+
+	public void putCreatorProfileIfCurrent(
+		MarketplaceModels.CreatorProfile profile,
+		long fetchStartedAtMs,
+		long expectedGeneration
+	) {
+		if (profile == null || profile.uuid() == null || profile.uuid().isBlank()) return;
+		String key = profile.uuid().trim().toLowerCase(Locale.ROOT);
+		synchronized (this.creatorProfiles) {
+			if (expectedGeneration >= 0L && expectedGeneration != this.cacheGeneration.get()) {
+				return;
+			}
+			long now = currentTimeMillis();
+			long stampedAt = resolveEpochTimestamp(fetchStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS);
+			this.creatorProfiles.put(key, new CachedCreatorProfile(profile, stampedAt));
 		}
+	}
+
+	private CachedCreatorProfile getFreshCreatorProfileLocked(String key, long now) {
+		CachedCreatorProfile entry = this.creatorProfiles.get(key);
+		if (entry == null) {
+			return null;
+		}
+		if (isExpired(entry.cachedAtMs(), now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+			this.creatorProfiles.remove(key);
+			return null;
+		}
+		return entry;
+	}
+
+	private boolean clearFeedPagesIfExpiredLocked(long now) {
+		if (this.feedCacheEpochStartedAtMs <= 0L || isExpired(this.feedCacheEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
+			this.feedPages.clear();
+			this.feedCacheEpochStartedAtMs = 0L;
+			return true;
+		}
+		return false;
 	}
 
 	public boolean hasInstalledThisSession(String blueprintId) {
@@ -272,27 +438,34 @@ public final class MarketplaceSessionCache {
 	 */
 	public void onOwnBlueprintPublished(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) return;
+		long now = currentTimeMillis();
 		if (summary.authorUuid() != null && !summary.authorUuid().isBlank()) {
 			String key = summary.authorUuid().trim().toLowerCase(Locale.ROOT);
-			MarketplaceModels.CreatorProfile existing = this.creatorProfiles.get(key);
-			if (existing != null) {
-				List<MarketplaceModels.BlueprintSummary> updatedBuilds = new ArrayList<>();
-				updatedBuilds.add(summary);
-				for (MarketplaceModels.BlueprintSummary b : existing.builds()) {
-					if (!b.id().equals(summary.id())) {
-						updatedBuilds.add(b);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile existing = entry.profile();
+					List<MarketplaceModels.BlueprintSummary> updatedBuilds = new ArrayList<>();
+					updatedBuilds.add(summary);
+					for (MarketplaceModels.BlueprintSummary b : existing.builds()) {
+						if (!b.id().equals(summary.id())) {
+							updatedBuilds.add(b);
+						}
 					}
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						existing.uuid(), existing.username(), existing.bio(), existing.bioHiddenPendingReview(),
+						existing.socialHandles(), existing.pinnedBlueprintIds(),
+						existing.followerCount(), existing.totalDownloads(), updatedBuilds.size(),
+						existing.official(), existing.founder(), existing.viewerFollowing(), List.copyOf(updatedBuilds)
+					), entry.cachedAtMs()));
 				}
-				this.creatorProfiles.put(key, new MarketplaceModels.CreatorProfile(
-					existing.uuid(), existing.username(), existing.bio(), existing.bioHiddenPendingReview(),
-					existing.socialHandles(), existing.pinnedBlueprintIds(),
-					existing.followerCount(), existing.totalDownloads(), updatedBuilds.size(),
-					existing.official(), existing.founder(), existing.viewerFollowing(), List.copyOf(updatedBuilds)
-				));
 			}
 		}
 		// Prepend on page 0 of empty-filter NEWEST and TRENDING caches so the creator sees it immediately
 		synchronized (this.feedPages) {
+			if (clearFeedPagesIfExpiredLocked(now)) {
+				return;
+			}
 			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
 				FeedQueryKey fk = entry.getKey();
 				if (fk.page() == 0 && fk.searchQuery().isEmpty()
@@ -320,40 +493,46 @@ public final class MarketplaceSessionCache {
 	 */
 	public void onOwnBlueprintUpdated(MarketplaceModels.BlueprintSummary updated) {
 		if (updated == null) return;
+		long now = currentTimeMillis();
 		synchronized (this.feedPages) {
-			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-				MarketplaceModels.PagedBlueprints page = entry.getValue();
-				List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(page.items().size());
-				boolean changed = false;
-				for (MarketplaceModels.BlueprintSummary item : page.items()) {
-					if (item.id().equals(updated.id())) {
-						items.add(updated);
-						changed = true;
-					} else {
-						items.add(item);
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					MarketplaceModels.PagedBlueprints page = entry.getValue();
+					List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(page.items().size());
+					boolean changed = false;
+					for (MarketplaceModels.BlueprintSummary item : page.items()) {
+						if (item.id().equals(updated.id())) {
+							items.add(updated);
+							changed = true;
+						} else {
+							items.add(item);
+						}
 					}
-				}
-				if (changed) {
-					entry.setValue(new MarketplaceModels.PagedBlueprints(
-						List.copyOf(items), page.page(), page.limit(), page.totalCount(), page.hasMore()
-					));
+					if (changed) {
+						entry.setValue(new MarketplaceModels.PagedBlueprints(
+							List.copyOf(items), page.page(), page.limit(), page.totalCount(), page.hasMore()
+						));
+					}
 				}
 			}
 		}
 		if (updated.authorUuid() != null) {
 			String key = updated.authorUuid().trim().toLowerCase(Locale.ROOT);
-			MarketplaceModels.CreatorProfile profile = this.creatorProfiles.get(key);
-			if (profile != null) {
-				List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(profile.builds().size());
-				for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
-					items.add(item.id().equals(updated.id()) ? updated : item);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile profile = entry.profile();
+					List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(profile.builds().size());
+					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
+						items.add(item.id().equals(updated.id()) ? updated : item);
+					}
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+						profile.socialHandles(), profile.pinnedBlueprintIds(),
+						profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
+						profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(items)
+					), entry.cachedAtMs()));
 				}
-				this.creatorProfiles.put(key, new MarketplaceModels.CreatorProfile(
-					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
-					profile.socialHandles(), profile.pinnedBlueprintIds(),
-					profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
-					profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(items)
-				));
 			}
 		}
 	}
@@ -363,47 +542,53 @@ public final class MarketplaceSessionCache {
 	 */
 	public void onOwnBlueprintDeleted(String blueprintId, String authorUuid) {
 		if (blueprintId == null || blueprintId.isBlank()) return;
+		long now = currentTimeMillis();
 		this.payloadRamCache.remove(blueprintId);
 		synchronized (this.feedPages) {
-			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-				MarketplaceModels.PagedBlueprints page = entry.getValue();
-				List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
-				boolean removed = false;
-				for (MarketplaceModels.BlueprintSummary item : page.items()) {
-					if (item.id().equals(blueprintId)) {
-						removed = true;
-					} else {
-						kept.add(item);
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					MarketplaceModels.PagedBlueprints page = entry.getValue();
+					List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
+					boolean removed = false;
+					for (MarketplaceModels.BlueprintSummary item : page.items()) {
+						if (item.id().equals(blueprintId)) {
+							removed = true;
+						} else {
+							kept.add(item);
+						}
 					}
-				}
-				if (removed) {
-					entry.setValue(new MarketplaceModels.PagedBlueprints(
-						List.copyOf(kept), page.page(), page.limit(), Math.max(0, page.totalCount() - 1), page.hasMore()
-					));
+					if (removed) {
+						entry.setValue(new MarketplaceModels.PagedBlueprints(
+							List.copyOf(kept), page.page(), page.limit(), Math.max(0, page.totalCount() - 1), page.hasMore()
+						));
+					}
 				}
 			}
 		}
 		if (authorUuid != null && !authorUuid.isBlank()) {
 			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
-			MarketplaceModels.CreatorProfile profile = this.creatorProfiles.get(key);
-			if (profile != null) {
-				int lostDownloads = 0;
-				List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>();
-				for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
-					if (item.id().equals(blueprintId)) {
-						lostDownloads = item.downloads();
-					} else {
-						kept.add(item);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile profile = entry.profile();
+					int lostDownloads = 0;
+					List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>();
+					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
+						if (item.id().equals(blueprintId)) {
+							lostDownloads = item.downloads();
+						} else {
+							kept.add(item);
+						}
 					}
+					List<String> newPins = new ArrayList<>(profile.pinnedBlueprintIds());
+					newPins.removeIf(p -> p.equals(blueprintId));
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+						profile.socialHandles(), List.copyOf(newPins),
+						profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
+						kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(kept)
+					), entry.cachedAtMs()));
 				}
-				List<String> newPins = new ArrayList<>(profile.pinnedBlueprintIds());
-				newPins.removeIf(p -> p.equals(blueprintId));
-				this.creatorProfiles.put(key, new MarketplaceModels.CreatorProfile(
-					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
-					profile.socialHandles(), List.copyOf(newPins),
-					profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
-					kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(kept)
-				));
 			}
 		}
 	}
@@ -420,23 +605,36 @@ public final class MarketplaceSessionCache {
 	 */
 	public void onFollowToggled(String creatorUuid, boolean nowFollowing, int authoritativeFollowerCount) {
 		if (creatorUuid == null || creatorUuid.isBlank()) return;
+		long now = currentTimeMillis();
 		String key = creatorUuid.trim().toLowerCase(Locale.ROOT);
-		MarketplaceModels.CreatorProfile profile = this.creatorProfiles.get(key);
-		if (profile != null) {
-			int nextCount = authoritativeFollowerCount >= 0 ? authoritativeFollowerCount
-				: Math.max(0, profile.followerCount() + (nowFollowing && !profile.viewerFollowing() ? 1 : (!nowFollowing && profile.viewerFollowing() ? -1 : 0)));
-			this.creatorProfiles.put(key, new MarketplaceModels.CreatorProfile(
-				profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
-				profile.socialHandles(), profile.pinnedBlueprintIds(),
-				nextCount, profile.totalDownloads(), profile.blueprintCount(),
-				profile.official(), profile.founder(), nowFollowing, profile.builds()
-			));
+		synchronized (this.creatorProfiles) {
+			CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+			if (entry != null) {
+				MarketplaceModels.CreatorProfile profile = entry.profile();
+				int nextCount = authoritativeFollowerCount >= 0 ? authoritativeFollowerCount
+					: Math.max(0, profile.followerCount() + (nowFollowing && !profile.viewerFollowing() ? 1 : (!nowFollowing && profile.viewerFollowing() ? -1 : 0)));
+				this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+					profile.socialHandles(), profile.pinnedBlueprintIds(),
+					nextCount, profile.totalDownloads(), profile.blueprintCount(),
+					profile.official(), profile.founder(), nowFollowing, profile.builds()
+				), entry.cachedAtMs()));
+			}
 		}
 		// Invalidate cached FOLLOWING feed pages so toggling Follow reflects immediately there too
+		this.followingEpoch.incrementAndGet();
 		synchronized (this.feedPages) {
-			this.feedPages.keySet().removeIf(k -> k.tab() == MarketplaceModels.FeedTab.FOLLOWING);
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				this.feedPages.keySet().removeIf(k -> k.tab() == MarketplaceModels.FeedTab.FOLLOWING);
+				if (this.feedPages.isEmpty()) {
+					this.feedCacheEpochStartedAtMs = 0L;
+				}
+			}
 		}
-		this.topCreatorsPages.clear();
+		synchronized (this.topCreatorsPages) {
+			this.topCreatorsPages.clear();
+			this.topCreatorsEpochStartedAtMs = 0L;
+		}
 	}
 
 	/**
@@ -445,7 +643,11 @@ public final class MarketplaceSessionCache {
 	public void onBlueprintInstalled(String blueprintId, int authoritativeDownloads) {
 		if (blueprintId == null || blueprintId.isBlank()) return;
 		this.installedIdsThisSession.add(blueprintId);
+		long now = currentTimeMillis();
 		synchronized (this.feedPages) {
+			if (clearFeedPagesIfExpiredLocked(now)) {
+				return;
+			}
 			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
 				MarketplaceModels.PagedBlueprints page = entry.getValue();
 				List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(page.items().size());
@@ -482,7 +684,7 @@ public final class MarketplaceSessionCache {
 		MarketplaceModels.NotificationFeed feed = this.cachedNotifications;
 		if (feed == null) return null;
 		if (requireAuthenticated && !feed.authenticated()) return null;
-		if ((System.currentTimeMillis() - this.cachedNotificationsAtMs) > NOTIFICATION_CACHE_TTL_MS) {
+		if (isExpired(this.cachedNotificationsAtMs, currentTimeMillis(), NOTIFICATION_CACHE_TTL_MS)) {
 			return null;
 		}
 		return feed;
@@ -495,7 +697,7 @@ public final class MarketplaceSessionCache {
 	public void putNotifications(MarketplaceModels.NotificationFeed feed) {
 		if (feed != null) {
 			this.cachedNotifications = feed;
-			this.cachedNotificationsAtMs = System.currentTimeMillis();
+			this.cachedNotificationsAtMs = currentTimeMillis();
 		}
 	}
 
@@ -579,6 +781,21 @@ public final class MarketplaceSessionCache {
 		this.cachedNotifications = new MarketplaceModels.NotificationFeed(List.copyOf(next), 0, cur.authenticated());
 	}
 
+	public synchronized void removeNotificationOptimistic(long notificationId) {
+		MarketplaceModels.NotificationFeed cur = this.cachedNotifications;
+		if (cur == null || cur.items().isEmpty()) return;
+		List<MarketplaceModels.NotificationItem> next = new ArrayList<>(cur.items().size());
+		int unread = 0;
+		for (MarketplaceModels.NotificationItem item : cur.items()) {
+			if (item.id() == notificationId) {
+				continue;
+			}
+			if (!item.read()) unread++;
+			next.add(item);
+		}
+		this.cachedNotifications = new MarketplaceModels.NotificationFeed(List.copyOf(next), unread, cur.authenticated());
+	}
+
 	private void loadLocalReadBroadcastIdsFromDisk() {
 		this.localReadBroadcastsLoaded = true;
 		Path dir = this.diskCacheDir;
@@ -617,12 +834,22 @@ public final class MarketplaceSessionCache {
 	}
 
 	public void clearAll() {
-		this.feedPages.clear();
-		this.topCreatorsPages.clear();
-		this.creatorProfiles.clear();
+		this.cacheGeneration.incrementAndGet();
+		this.followingEpoch.incrementAndGet();
+		synchronized (this.feedPages) {
+			this.feedPages.clear();
+			this.feedCacheEpochStartedAtMs = 0L;
+		}
+		synchronized (this.topCreatorsPages) {
+			this.topCreatorsPages.clear();
+			this.topCreatorsEpochStartedAtMs = 0L;
+		}
+		synchronized (this.creatorProfiles) {
+			this.creatorProfiles.clear();
+		}
 		this.payloadRamCache.clear();
 		this.installedIdsThisSession.clear();
-		this.categoriesFetchedThisSession = false;
+		this.categoriesFetchedAtMs = 0L;
 		this.cachedNotifications = null;
 		this.cachedNotificationsAtMs = 0L;
 		this.localReadBroadcastIds.clear();

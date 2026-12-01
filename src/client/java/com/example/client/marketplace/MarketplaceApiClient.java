@@ -119,6 +119,7 @@ public final class MarketplaceApiClient {
 			this.cache.markCategoriesFetched();
 			return CompletableFuture.completedFuture(null);
 		}
+		final long expectedGeneration = this.cache.getCacheGeneration();
 		return CompletableFuture.runAsync(() -> {
 			try {
 				String body = getWithRetry(MarketplaceConfig.getApiBaseUrl() + "/api/v1/categories", null);
@@ -139,7 +140,7 @@ public final class MarketplaceApiClient {
 					}
 					MarketplaceCategoryRegistry.getInstance().setRemoteCategories(list);
 				}
-				this.cache.markCategoriesFetched();
+				this.cache.markCategoriesFetchedIfGeneration(expectedGeneration);
 			} catch (Exception ignored) {
 				// Keep bundled offline taxonomy gracefully on error
 			}
@@ -181,6 +182,9 @@ public final class MarketplaceApiClient {
 				"Vercel Base URL not configured yet (Offline / Local Mode)"
 			));
 		}
+		final long expectedGeneration = this.cache.getCacheGeneration();
+		final long expectedFollowingEpoch = this.cache.getFollowingEpoch();
+		final long fetchStartedAtMs = this.cache.currentTimeMillis();
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
@@ -213,11 +217,12 @@ public final class MarketplaceApiClient {
 				String raw = getWithRetry(url.toString(), bearer);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.PagedBlueprints paged = parsePagedBlueprints(root, page, limit);
-				this.cache.putFeedPage(key, paged);
+				this.cache.putFeedPageIfCurrent(key, paged, fetchStartedAtMs, expectedGeneration, expectedFollowingEpoch);
 				return new FeedFetchResult(paged, false, "");
 			} catch (Exception e) {
+				MarketplaceModels.PagedBlueprints stale = isTransientFetchFailure(e) ? this.cache.getStaleFeedPage(key) : null;
 				return new FeedFetchResult(
-					MarketplaceModels.PagedBlueprints.empty(page, limit),
+					stale != null ? stale : MarketplaceModels.PagedBlueprints.empty(page, limit),
 					true,
 					formatFetchErrorMessage(e)
 				);
@@ -308,6 +313,8 @@ public final class MarketplaceApiClient {
 				"Vercel Base URL not configured yet (Offline Mode)"
 			));
 		}
+		final long expectedGeneration = this.cache.getCacheGeneration();
+		final long fetchStartedAtMs = this.cache.currentTimeMillis();
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
@@ -319,11 +326,12 @@ public final class MarketplaceApiClient {
 				String raw = getWithRetry(url.toString(), null);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.PagedCreators paged = parsePagedCreators(root, page, limit);
-				this.cache.putTopCreatorsPage(page, limit, q, paged);
+				this.cache.putTopCreatorsPageIfCurrent(page, limit, q, paged, fetchStartedAtMs, expectedGeneration);
 				return new CreatorsFetchResult(paged, false, "");
 			} catch (Exception e) {
+				MarketplaceModels.PagedCreators stale = isTransientFetchFailure(e) ? this.cache.getStaleTopCreatorsPage(page, limit, q) : null;
 				return new CreatorsFetchResult(
-					MarketplaceModels.PagedCreators.empty(page, limit),
+					stale != null ? stale : MarketplaceModels.PagedCreators.empty(page, limit),
 					true,
 					formatFetchErrorMessage(e)
 				);
@@ -342,6 +350,8 @@ public final class MarketplaceApiClient {
 		if (MarketplaceConfig.isPlaceholderUrl()) {
 			return CompletableFuture.completedFuture(buildEmptyLocalProfile(uuid, this.auth.getCurrentUsername()));
 		}
+		final long expectedGeneration = this.cache.getCacheGeneration();
+		final long fetchStartedAtMs = this.cache.currentTimeMillis();
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				UUID viewer = this.auth.getCurrentSessionUuidOrNull();
@@ -353,7 +363,7 @@ public final class MarketplaceApiClient {
 				String raw = getWithRetry(url.toString(), null);
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.CreatorProfile profile = parseCreatorProfile(obj);
-				this.cache.putCreatorProfile(profile);
+				this.cache.putCreatorProfileIfCurrent(profile, fetchStartedAtMs, expectedGeneration);
 				return profile;
 			} catch (Exception e) {
 				throw wrapFetchException(e);
@@ -1003,6 +1013,38 @@ public final class MarketplaceApiClient {
 		}, this.executor);
 	}
 
+	public CompletableFuture<MarketplaceModels.CreatorStanding> fetchOwnCreatorStatus() {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				String raw = sendAuthorized("GET", "/api/v1/creators/me/status", null);
+				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
+				return parseCreatorStanding(root);
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> deleteNotification(long notificationId) {
+		if (notificationId <= 0) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Invalid notification ID"));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IOException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.runAsync(() -> {
+			try {
+				sendAuthorized("DELETE", "/api/v1/notifications/" + notificationId, null);
+				this.cache.removeNotificationOptimistic(notificationId);
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
 	public CompletableFuture<Void> markNotificationRead(MarketplaceModels.NotificationItem item) {
 		if (item == null || item.id() <= 0) {
 			return CompletableFuture.completedFuture(null);
@@ -1131,6 +1173,33 @@ public final class MarketplaceApiClient {
 		);
 	}
 
+	public static MarketplaceModels.CreatorStanding parseCreatorStanding(JsonObject o) {
+		if (o == null) {
+			return new MarketplaceModels.CreatorStanding(0, 0, false, "", "", "", "");
+		}
+		JsonObject src = (o.has("standing") && o.get("standing").isJsonObject()) ? o.getAsJsonObject("standing") : o;
+		JsonObject rest = (o.has("restrictions") && o.get("restrictions").isJsonObject()) ? o.getAsJsonObject("restrictions") : o;
+		int strikeTier = num(src, "strikeTier", num(src, "strike_tier", num(o, "strikeTier", num(o, "strike_tier", 0))));
+		int effectiveTier = num(src, "effectiveTier", num(src, "effective_tier", num(o, "effectiveTier", num(o, "effective_tier", strikeTier))));
+		boolean banned = bool(o, "banned", bool(o, "is_banned", false));
+		String pubUntil = str(rest, "publishRestrictedUntil", str(rest, "publish_restricted_until",
+			str(o, "publishRestrictedUntil", str(o, "publish_restricted_until", ""))));
+		String repUntil = str(rest, "reportRestrictedUntil", str(rest, "report_restricted_until",
+			str(o, "reportRestrictedUntil", str(o, "report_restricted_until", ""))));
+		String profUntil = str(rest, "profileRestrictedUntil", str(rest, "profile_restricted_until",
+			str(o, "profileRestrictedUntil", str(o, "profile_restricted_until", ""))));
+		String appealUrl = str(o, "appealUrl", str(o, "appeal_url", ""));
+		return new MarketplaceModels.CreatorStanding(
+			Math.max(0, strikeTier),
+			Math.max(0, effectiveTier),
+			banned,
+			pubUntil,
+			repUntil,
+			profUntil,
+			appealUrl
+		);
+	}
+
 	private static String str(JsonObject o, String key, String def) {
 		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsString() : def;
 	}
@@ -1151,8 +1220,8 @@ public final class MarketplaceApiClient {
 		return new RuntimeException(formatFetchErrorMessage(e), e);
 	}
 
-	public static String formatFetchErrorMessage(Throwable t) {
-		if (t == null) return "Request failed";
+	private static Throwable unwrapFetchCause(Throwable t) {
+		if (t == null) return null;
 		Throwable cur = t;
 		while (cur.getCause() != null
 			&& !(cur instanceof ApiStatusException)
@@ -1162,6 +1231,27 @@ public final class MarketplaceApiClient {
 			&& cur.getCause() != cur) {
 			cur = cur.getCause();
 		}
+		return cur;
+	}
+
+	private static boolean isTransientFetchFailure(Throwable t) {
+		Throwable cur = unwrapFetchCause(t);
+		if (cur == null
+			|| cur instanceof MarketplaceAuthManager.OfflineAccountException
+			|| cur instanceof IllegalStateException
+			|| cur instanceof IllegalArgumentException) {
+			return false;
+		}
+		if (cur instanceof ApiStatusException apiEx) {
+			int code = apiEx.getStatusCode();
+			return code == 429 || code >= 500;
+		}
+		return true;
+	}
+
+	public static String formatFetchErrorMessage(Throwable t) {
+		if (t == null) return "Request failed";
+		Throwable cur = unwrapFetchCause(t);
 		if (cur instanceof MarketplaceAuthManager.OfflineAccountException) {
 			String msg = cur.getMessage();
 			return (msg != null && !msg.isBlank()) ? msg : MarketplaceAuthManager.OFFLINE_SESSION_REQUIRED_NOTICE;

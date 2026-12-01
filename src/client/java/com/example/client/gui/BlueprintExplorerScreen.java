@@ -101,6 +101,12 @@ public class BlueprintExplorerScreen extends Screen {
 	private float[] projQuadX = new float[2048 * 4];
 	private float[] projQuadY = new float[2048 * 4];
 	private int[] projColor = new int[2048];
+	private BlockState[] survivorStates = new BlockState[2048];
+	private int lastSurvivorCount = 0;
+	private int lastVpX = 0;
+	private int lastVpY = 0;
+	private int lastVpW = 0;
+	private int lastVpH = 0;
 
 	// 3D Orbital & Pan Camera Parameters
 	private float yaw = 0.785F; // 45 degrees
@@ -1279,6 +1285,26 @@ public class BlueprintExplorerScreen extends Screen {
 
 			context.getMatrices().pop();
 		}
+
+		// 8. 3D Block Hover Tooltip (when no modal/button overlaps the viewport)
+		if (this.pendingDeleteBlueprint == null && !this.isRenaming
+				&& !this.dragging && !this.panning && this.lastSurvivorCount > 0) {
+			boolean overSpecPill = this.isMaximized && this.selectedBlueprint != null
+					&& mouseX >= vpX + 6 && mouseX <= vpX + vpW - 6
+					&& mouseY >= vpY + vpH - 18 && mouseY <= vpY + vpH - 4;
+			if (!overSpecPill
+					&& mouseX >= this.lastVpX + 1 && mouseX < this.lastVpX + this.lastVpW - 1
+					&& mouseY >= this.lastVpY + 22 && mouseY < this.lastVpY + this.lastVpH - 1) {
+				BlockState hoveredState = Blueprint3DPreviewWidget.pickHoveredQuad(
+					mouseX, mouseY, this.sortBuffer, this.lastSurvivorCount,
+					this.projQuadX, this.projQuadY, this.survivorStates
+				);
+				List<Text> blockTip = Blueprint3DPreviewWidget.buildBlockHoverTooltip(hoveredState);
+				if (!blockTip.isEmpty()) {
+					context.drawTooltip(this.textRenderer, blockTip, mouseX, mouseY);
+				}
+			}
+		}
 	}
 
 	/**
@@ -1300,6 +1326,7 @@ public class BlueprintExplorerScreen extends Screen {
 	 * Pre-cached surface face representation (ProjectedFace) for high-performance 3D rendering.
 	 */
 	private static class CachedFace {
+		final BlockState state;
 		final byte faceIndex;
 		final int blockY;
 		final boolean occludedUnlessSliced;
@@ -1311,6 +1338,7 @@ public class BlueprintExplorerScreen extends Screen {
 		final float c3x, c3y, c3z;
 
 		CachedFace(
+			BlockState state,
 			byte faceIndex, int blockY, boolean occludedUnlessSliced, int baseColor,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z,
@@ -1318,6 +1346,7 @@ public class BlueprintExplorerScreen extends Screen {
 			float c2x, float c2y, float c2z,
 			float c3x, float c3y, float c3z
 		) {
+			this.state = state;
 			this.faceIndex = faceIndex;
 			this.blockY = blockY;
 			this.occludedUnlessSliced = occludedUnlessSliced;
@@ -1434,6 +1463,7 @@ public class BlueprintExplorerScreen extends Screen {
 					float fcZ = (float) (relZ + (zMin + zMax) * 0.5 + nz * 0.02);
 
 					faceList.add(new CachedFace(
+						b.state(),
 						(byte) f, by, occludedUnlessSliced, baseColor,
 						fcX, fcY, fcZ,
 						(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
@@ -1460,6 +1490,7 @@ public class BlueprintExplorerScreen extends Screen {
 			this.projQuadX = new float[newCap * 4];
 			this.projQuadY = new float[newCap * 4];
 			this.projColor = new int[newCap];
+			this.survivorStates = new BlockState[newCap];
 		}
 	}
 
@@ -1469,6 +1500,7 @@ public class BlueprintExplorerScreen extends Screen {
 	 */
 	private void render3DBlueprint(DrawContext context, int vpX, int vpY, int vpW, int vpH) {
 		if (!hasValidBlocks()) {
+			this.lastSurvivorCount = 0;
 			String placeholder = this.selectedBlueprint == null ? "§8[ No Matching Blueprints ]" : "§8[ No 3D Structure Data ]";
 			context.drawCenteredTextWithShadow(
 				this.textRenderer,
@@ -1485,6 +1517,7 @@ public class BlueprintExplorerScreen extends Screen {
 		}
 		BlueprintMeshCache mesh = this.meshCache;
 		if (mesh == null || mesh.faces.length == 0) {
+			this.lastSurvivorCount = 0;
 			return;
 		}
 
@@ -1574,6 +1607,7 @@ public class BlueprintExplorerScreen extends Screen {
 			projQuadY[baseVertex + 3] = (float) (centerY - y1_3 * baseScale);
 
 			projColor[survivorCount] = shadedColor;
+			survivorStates[survivorCount] = face.state;
 
 			// Face center depth for Painter's algorithm
 			double cz1 = face.fcX * sinYaw + face.fcZ * cosYaw;
@@ -1585,6 +1619,11 @@ public class BlueprintExplorerScreen extends Screen {
 
 		// Painter's Algorithm: Sort faces by depth ascending (furthest first, closest on top)
 		Arrays.sort(this.sortBuffer, 0, survivorCount);
+		this.lastSurvivorCount = survivorCount;
+		this.lastVpX = vpX;
+		this.lastVpY = vpY;
+		this.lastVpW = vpW;
+		this.lastVpH = vpH;
 
 		// Hardware-accelerated viewport scissor clipping
 		context.enableScissor(vpX + 1, vpY + 1, vpX + vpW - 1, vpY + vpH - 1);
