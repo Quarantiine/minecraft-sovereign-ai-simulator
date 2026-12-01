@@ -96,6 +96,43 @@ public final class MarketplaceModels {
 		}
 	}
 
+	public record CreatorBundle(
+		String id,
+		String name,
+		int buildCount,
+		String createdAt
+	) {
+		public CreatorBundle {
+			id = id != null ? id.trim() : "";
+			name = name != null ? name.trim() : "";
+			buildCount = Math.max(0, buildCount);
+			createdAt = createdAt != null ? createdAt : "";
+		}
+
+		public CreatorBundle withBuildCount(int nextBuildCount) {
+			return new CreatorBundle(this.id, this.name, nextBuildCount, this.createdAt);
+		}
+
+		public CreatorBundle withName(String nextName) {
+			return new CreatorBundle(this.id, nextName, this.buildCount, this.createdAt);
+		}
+	}
+
+	public enum BundleDeleteMode {
+		UNGROUP("ungroup"),
+		DELETE_BLUEPRINTS("delete_blueprints");
+
+		private final String apiValue;
+
+		BundleDeleteMode(String apiValue) {
+			this.apiValue = apiValue;
+		}
+
+		public String getApiValue() {
+			return this.apiValue;
+		}
+	}
+
 	public record BlueprintSummary(
 		String id,
 		String title,
@@ -118,7 +155,9 @@ public final class MarketplaceModels {
 		Path localFilePath,
 		boolean modded,
 		List<RequiredMod> requiredMods,
-		int moddedBlockCount
+		int moddedBlockCount,
+		String bundleId,
+		String bundleName
 	) {
 		public BlueprintSummary {
 			tagSlugs = tagSlugs != null ? List.copyOf(tagSlugs) : List.of();
@@ -126,6 +165,41 @@ public final class MarketplaceModels {
 			requiredMods = requiredMods != null ? List.copyOf(requiredMods) : List.of();
 			modded = modded || !requiredMods.isEmpty() || moddedBlockCount > 0;
 			moddedBlockCount = Math.max(0, moddedBlockCount);
+			bundleId = bundleId != null ? bundleId.trim() : "";
+			bundleName = bundleName != null ? bundleName.trim() : "";
+		}
+
+		public BlueprintSummary(
+			String id,
+			String title,
+			String description,
+			String categorySlug,
+			List<String> tagSlugs,
+			int width,
+			int height,
+			int length,
+			int totalBlocks,
+			List<PaletteEntry> paletteSummary,
+			int downloads,
+			String mcVersion,
+			boolean featured,
+			String authorUuid,
+			String authorName,
+			boolean authorOfficial,
+			boolean authorFounder,
+			String createdAt,
+			Path localFilePath,
+			boolean modded,
+			List<RequiredMod> requiredMods,
+			int moddedBlockCount
+		) {
+			this(
+				id, title, description, categorySlug, tagSlugs,
+				width, height, length, totalBlocks, paletteSummary,
+				downloads, mcVersion, featured, authorUuid, authorName,
+				authorOfficial, authorFounder, createdAt, localFilePath,
+				modded, requiredMods, moddedBlockCount, "", ""
+			);
 		}
 
 		public BlueprintSummary(
@@ -154,12 +228,36 @@ public final class MarketplaceModels {
 				width, height, length, totalBlocks, paletteSummary,
 				downloads, mcVersion, featured, authorUuid, authorName,
 				authorOfficial, authorFounder, createdAt, localFilePath,
-				false, List.of(), 0
+				false, List.of(), 0, "", ""
 			);
 		}
 
 		public boolean isLocalFile() {
 			return this.localFilePath != null;
+		}
+
+		public boolean hasBundle() {
+			return !this.bundleId.isBlank() || !this.bundleName.isBlank();
+		}
+
+		public BlueprintSummary withBundle(String nextBundleId, String nextBundleName) {
+			return new BlueprintSummary(
+				this.id, this.title, this.description, this.categorySlug, this.tagSlugs,
+				this.width, this.height, this.length, this.totalBlocks, this.paletteSummary,
+				this.downloads, this.mcVersion, this.featured, this.authorUuid, this.authorName,
+				this.authorOfficial, this.authorFounder, this.createdAt, this.localFilePath,
+				this.modded, this.requiredMods, this.moddedBlockCount, nextBundleId, nextBundleName
+			);
+		}
+
+		public BlueprintSummary withDownloads(int nextDownloads) {
+			return new BlueprintSummary(
+				this.id, this.title, this.description, this.categorySlug, this.tagSlugs,
+				this.width, this.height, this.length, this.totalBlocks, this.paletteSummary,
+				nextDownloads, this.mcVersion, this.featured, this.authorUuid, this.authorName,
+				this.authorOfficial, this.authorFounder, this.createdAt, this.localFilePath,
+				this.modded, this.requiredMods, this.moddedBlockCount, this.bundleId, this.bundleName
+			);
 		}
 	}
 
@@ -210,8 +308,37 @@ public final class MarketplaceModels {
 		boolean official,
 		boolean founder,
 		boolean viewerFollowing,
-		List<BlueprintSummary> builds
-	) {}
+		List<BlueprintSummary> builds,
+		List<CreatorBundle> bundles
+	) {
+		public CreatorProfile {
+			pinnedBlueprintIds = pinnedBlueprintIds != null ? List.copyOf(pinnedBlueprintIds) : List.of();
+			builds = builds != null ? List.copyOf(builds) : List.of();
+			bundles = bundles != null ? List.copyOf(bundles) : List.of();
+		}
+
+		public CreatorProfile(
+			String uuid,
+			String username,
+			String bio,
+			boolean bioHiddenPendingReview,
+			Map<MarketplaceSocialPlatform, String> socialHandles,
+			List<String> pinnedBlueprintIds,
+			int followerCount,
+			int totalDownloads,
+			int blueprintCount,
+			boolean official,
+			boolean founder,
+			boolean viewerFollowing,
+			List<BlueprintSummary> builds
+		) {
+			this(
+				uuid, username, bio, bioHiddenPendingReview, socialHandles, pinnedBlueprintIds,
+				followerCount, totalDownloads, blueprintCount, official, founder, viewerFollowing,
+				builds, List.of()
+			);
+		}
+	}
 
 	public enum NotificationFilter {
 		ALL("all", "All"),

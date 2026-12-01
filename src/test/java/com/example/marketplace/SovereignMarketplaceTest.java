@@ -1261,6 +1261,141 @@ public class SovereignMarketplaceTest {
 		assertFalse(screenSrc.contains("Marketplace feeds refresh on game restart."));
 	}
 
+	@Test
+	@DisplayName("18. Creator folder/bundle config validation, JSON parsing, cache lifecycle, and dual-mode delete phrase")
+	void testCreatorBundlesConfigParsingCacheAndContracts() throws Exception {
+		// Config bundle name normalization & length guards (2..60 chars, no per-creator folder count cap)
+		assertEquals("Medieval Town", MarketplaceConfig.normalizeBundleName("  Medieval   Town  "));
+		assertNotNull(MarketplaceConfig.validateBundleName("A"));
+		assertNull(MarketplaceConfig.validateBundleName("AB"));
+		assertNull(MarketplaceConfig.validateBundleName("X".repeat(MarketplaceConfig.MAX_BUNDLE_NAME_LEN)));
+		assertNotNull(MarketplaceConfig.validateBundleName("X".repeat(MarketplaceConfig.MAX_BUNDLE_NAME_LEN + 1)));
+
+		// Destructive delete typed confirmation phrase (singular/plural + strict count check)
+		assertEquals("I am deleting this folder and 0 blueprints", MarketplaceConfig.buildBundleDeleteConfirmPhrase(0));
+		assertEquals("I am deleting this folder and 1 blueprint", MarketplaceConfig.buildBundleDeleteConfirmPhrase(1));
+		assertEquals("I am deleting this folder and 4 blueprints", MarketplaceConfig.buildBundleDeleteConfirmPhrase(4));
+		assertTrue(MarketplaceConfig.matchesBundleDeleteConfirm("  I am deleting   this folder and 1 blueprint  ", 1));
+		assertFalse(MarketplaceConfig.matchesBundleDeleteConfirm("I am deleting this folder and 1 blueprints", 1));
+		assertFalse(MarketplaceConfig.matchesBundleDeleteConfirm("I am deleting this folder and 3 blueprints", 4));
+		assertTrue(MarketplaceConfig.matchesBundleDeleteConfirm("I am deleting this folder and 4 blueprints", 4));
+
+		// JSON parsing for BlueprintSummary (top-level & nested bundle object) and CreatorProfile (bundles + backfill)
+		JsonObject bpJson = new JsonObject();
+		bpJson.addProperty("id", "bp_keep");
+		bpJson.addProperty("title", "Keep");
+		bpJson.addProperty("bundleId", "bun_1");
+		bpJson.addProperty("bundleName", "Castle Series");
+		MarketplaceModels.BlueprintSummary parsedDirect = MarketplaceApiClient.parseBlueprintSummary(bpJson);
+		assertEquals("bun_1", parsedDirect.bundleId());
+		assertEquals("Castle Series", parsedDirect.bundleName());
+		assertTrue(parsedDirect.hasBundle());
+
+		JsonObject bpNestedJson = new JsonObject();
+		bpNestedJson.addProperty("id", "bp_gate");
+		bpNestedJson.addProperty("title", "Gatehouse");
+		JsonObject nestedBundle = new JsonObject();
+		nestedBundle.addProperty("id", "bun_1");
+		nestedBundle.addProperty("name", "Castle Series");
+		bpNestedJson.add("bundle", nestedBundle);
+		MarketplaceModels.BlueprintSummary parsedNested = MarketplaceApiClient.parseBlueprintSummary(bpNestedJson);
+		assertEquals("bun_1", parsedNested.bundleId());
+		assertEquals("Castle Series", parsedNested.bundleName());
+
+		String authorUuid = "11111111-2222-3333-4444-555555555555";
+		JsonObject profJson = new JsonObject();
+		profJson.addProperty("uuid", authorUuid);
+		profJson.addProperty("username", "Castellan");
+		JsonArray bundlesArr = new JsonArray();
+		JsonObject bObj = new JsonObject();
+		bObj.addProperty("id", "bun_1");
+		bObj.addProperty("name", "Castle Series");
+		bundlesArr.add(bObj);
+		profJson.add("bundles", bundlesArr);
+		JsonArray buildsArr = new JsonArray();
+		JsonObject bWithoutName = new JsonObject();
+		bWithoutName.addProperty("id", "bp_wall");
+		bWithoutName.addProperty("title", "Curtain Wall");
+		bWithoutName.addProperty("authorUuid", authorUuid);
+		bWithoutName.addProperty("downloads", 12);
+		bWithoutName.addProperty("bundleId", "bun_1");
+		buildsArr.add(bWithoutName);
+		profJson.add("builds", buildsArr);
+
+		MarketplaceModels.CreatorProfile parsedProfile = MarketplaceApiClient.parseCreatorProfile(profJson);
+		assertEquals(1, parsedProfile.bundles().size());
+		assertEquals(1, parsedProfile.bundles().get(0).buildCount());
+		assertEquals("Castle Series", parsedProfile.builds().get(0).bundleName(), "Should backfill bundleName from creator bundles list");
+
+		// Session cache bundle create -> rename -> ungroup -> cascade delete lifecycle
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.clearAll();
+		MarketplaceModels.BlueprintSummary groupedA = sampleSummary("bp_a", "Tower A", authorUuid, 5).withBundle("bun_1", "Castle Series");
+		MarketplaceModels.BlueprintSummary groupedB = sampleSummary("bp_b", "Tower B", authorUuid, 7).withBundle("bun_1", "Castle Series");
+		MarketplaceModels.BlueprintSummary ungroupedC = sampleSummary("bp_c", "Cottage", authorUuid, 2);
+		MarketplaceSessionCache.FeedQueryKey feedKey = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, "", "", "", 0, 15);
+		cache.putFeedPage(feedKey, new MarketplaceModels.PagedBlueprints(List.of(groupedA, groupedB, ungroupedC), 0, 15, 3, false));
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorUuid, "Castellan", "", false, Map.of(), List.of("bp_a", "bp_c"),
+			3, 14, 3, false, false, false,
+			List.of(groupedA, groupedB, ungroupedC),
+			List.of(new MarketplaceModels.CreatorBundle("bun_1", "Castle Series", 2, ""))
+		));
+		cache.putCachedPayload("bp_a", new JsonObject(), null);
+
+		// Create another folder & rename existing folder
+		cache.onOwnBundleCreated(authorUuid, new MarketplaceModels.CreatorBundle("bun_2", "Docks", 0, ""));
+		assertEquals(2, cache.getCreatorProfile(authorUuid).bundles().size());
+		cache.onOwnBundleRenamed(authorUuid, "bun_1", "Fortress Pack");
+		assertEquals("Fortress Pack", cache.getCreatorProfile(authorUuid).builds().get(0).bundleName());
+		assertEquals("Fortress Pack", cache.getFeedPage(feedKey).items().get(0).bundleName());
+
+		// Ungroup delete: removes folder only, keeps all builds ungrouped
+		cache.onOwnBundleDeleted("bun_2", authorUuid, MarketplaceModels.BundleDeleteMode.UNGROUP);
+		assertEquals(1, cache.getCreatorProfile(authorUuid).bundles().size());
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorUuid, "Castellan", "", false, Map.of(), List.of("bp_a", "bp_c"),
+			3, 14, 3, false, false, false,
+			List.of(groupedA, groupedB, ungroupedC),
+			List.of(new MarketplaceModels.CreatorBundle("bun_1", "Fortress Pack", 2, ""))
+		));
+		cache.onOwnBundleDeleted("bun_1", authorUuid, MarketplaceModels.BundleDeleteMode.UNGROUP);
+		assertTrue(cache.getCreatorProfile(authorUuid).bundles().isEmpty());
+		assertEquals(3, cache.getCreatorProfile(authorUuid).builds().size());
+		assertFalse(cache.getCreatorProfile(authorUuid).builds().get(0).hasBundle());
+		assertFalse(cache.getFeedPage(feedKey).items().get(0).hasBundle());
+
+		// Cascade delete: deletes folder AND all builds inside it, unpins deleted pins, updates totals
+		MarketplaceModels.BlueprintSummary g1 = groupedA.withBundle("bun_9", "Keepers");
+		MarketplaceModels.BlueprintSummary g2 = groupedB.withBundle("bun_9", "Keepers");
+		cache.putFeedPage(feedKey, new MarketplaceModels.PagedBlueprints(List.of(g1, g2, ungroupedC), 0, 15, 3, false));
+		cache.putCreatorProfile(new MarketplaceModels.CreatorProfile(
+			authorUuid, "Castellan", "", false, Map.of(), List.of("bp_a", "bp_c"),
+			3, 14, 3, false, false, false,
+			List.of(g1, g2, ungroupedC),
+			List.of(new MarketplaceModels.CreatorBundle("bun_9", "Keepers", 2, ""))
+		));
+		cache.onOwnBundleDeleted("bun_9", authorUuid, MarketplaceModels.BundleDeleteMode.DELETE_BLUEPRINTS);
+		MarketplaceModels.CreatorProfile afterWipe = cache.getCreatorProfile(authorUuid);
+		assertTrue(afterWipe.bundles().isEmpty());
+		assertEquals(1, afterWipe.builds().size());
+		assertEquals("bp_c", afterWipe.builds().get(0).id());
+		assertEquals(List.of("bp_c"), afterWipe.pinnedBlueprintIds());
+		assertEquals(2, afterWipe.totalDownloads());
+		assertEquals(1, afterWipe.blueprintCount());
+		assertEquals(1, cache.getFeedPage(feedKey).items().size());
+		assertEquals(1, cache.getFeedPage(feedKey).totalCount());
+
+		// UI & API contracts sanity check
+		assertNotNull(Class.forName("com.example.client.gui.BundleDropdownWidget"));
+		assertNotNull(Class.forName("com.example.client.gui.CreatorFoldersModalScreen"));
+		assertNotNull(Class.forName("com.example.client.gui.CreatorFolderDeleteModalScreen"));
+		String apiSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
+		assertTrue(apiSrc.contains("/api/v1/creators/me/bundles"));
+		assertTrue(apiSrc.contains("confirmText"));
+	}
+
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
 		return new java.net.http.HttpResponse<>() {
 			@Override public int statusCode() { return statusCode; }

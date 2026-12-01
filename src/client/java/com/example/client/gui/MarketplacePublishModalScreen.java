@@ -3,15 +3,18 @@ package com.example.client.gui;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceCategoryRegistry;
 import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.OrderedText;
@@ -25,7 +28,7 @@ import org.lwjgl.glfw.GLFW;
 public class MarketplacePublishModalScreen extends Screen {
 
 	private static final int WINDOW_WIDTH = 340;
-	private static final int WINDOW_HEIGHT = 292;
+	private static final int WINDOW_HEIGHT = 314;
 
 	private final Screen parentScreen;
 	private final boolean editMode;
@@ -37,12 +40,19 @@ public class MarketplacePublishModalScreen extends Screen {
 	private TextFieldWidget descField;
 	private CategoryDropdownWidget primaryCategoryDropdown;
 	private CategoryDropdownWidget addTagDropdown;
+	private BundleDropdownWidget folderDropdown;
+	private ButtonWidget manageFoldersBtn;
 	private final List<String> extraTags = new ArrayList<>();
 	private final List<ButtonWidget> tagPillButtons = new ArrayList<>();
 	private ButtonWidget stripRestrictedBtn;
 	private ButtonWidget confirmSafeBtn;
 	private ButtonWidget submitBtn;
 
+	private String draftTitle;
+	private String draftDesc;
+	private String draftCat;
+	private String selectedBundleId = "";
+	private boolean initializedDraft = false;
 	private boolean safeConfirmed = false;
 	private BlueprintJsonCodec.PublishValidationResult validationResult;
 	private String statusText = "";
@@ -74,10 +84,13 @@ public class MarketplacePublishModalScreen extends Screen {
 		this.blueprint = null;
 		this.existingSummary = existingSummary;
 		this.onSuccessCallback = onSuccessCallback;
-		if (existingSummary != null && existingSummary.tagSlugs() != null) {
-			for (String slug : existingSummary.tagSlugs()) {
-				if (this.extraTags.size() < MarketplaceConfig.MAX_SECONDARY_TAGS && !slug.equals(existingSummary.categorySlug())) {
-					this.extraTags.add(slug);
+		if (existingSummary != null) {
+			this.selectedBundleId = existingSummary.bundleId();
+			if (existingSummary.tagSlugs() != null) {
+				for (String slug : existingSummary.tagSlugs()) {
+					if (this.extraTags.size() < MarketplaceConfig.MAX_SECONDARY_TAGS && !slug.equals(existingSummary.categorySlug())) {
+						this.extraTags.add(slug);
+					}
 				}
 			}
 		}
@@ -85,26 +98,41 @@ public class MarketplacePublishModalScreen extends Screen {
 
 	@Override
 	protected void init() {
+		if (this.titleField != null) this.draftTitle = this.titleField.getText();
+		if (this.descField != null) this.draftDesc = this.descField.getText();
+		if (this.primaryCategoryDropdown != null) this.draftCat = this.primaryCategoryDropdown.getSelectedSlug();
+		if (this.folderDropdown != null) this.selectedBundleId = this.folderDropdown.getSelectedId();
+
 		super.init();
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
-		String initTitle = this.editMode && this.existingSummary != null
-			? this.existingSummary.title()
-			: (this.blueprint != null ? this.blueprint.getName() : "");
-		String initDesc = this.editMode && this.existingSummary != null
-			? this.existingSummary.description()
-			: (this.blueprint != null ? this.blueprint.getDescription() : "");
-		String initCat = this.editMode && this.existingSummary != null ? this.existingSummary.categorySlug() : "castle";
+		if (!this.initializedDraft) {
+			this.initializedDraft = true;
+			this.draftTitle = this.editMode && this.existingSummary != null
+				? this.existingSummary.title()
+				: (this.blueprint != null ? this.blueprint.getName() : "");
+			this.draftDesc = this.editMode && this.existingSummary != null
+				? this.existingSummary.description()
+				: (this.blueprint != null ? this.blueprint.getDescription() : "");
+			this.draftCat = this.editMode && this.existingSummary != null ? this.existingSummary.categorySlug() : "castle";
+		}
+		String initTitle = this.draftTitle != null ? this.draftTitle : "";
+		String initDesc = this.draftDesc != null ? this.draftDesc : "";
+		String initCat = this.draftCat != null ? this.draftCat : "castle";
 
 		this.titleField = new TextFieldWidget(this.textRenderer, winX + 76, winY + 62, WINDOW_WIDTH - 88, 16, Text.literal("Title"));
 		this.titleField.setMaxLength(MarketplaceConfig.MAX_TITLE_LEN);
 		this.titleField.setText(initTitle);
+		this.titleField.setChangedListener(s -> this.draftTitle = s != null ? s : "");
 		this.addDrawableChild(this.titleField);
 
 		this.primaryCategoryDropdown = new CategoryDropdownWidget(
 			winX + 76, winY + 84, WINDOW_WIDTH - 88, 17, false, "", initCat,
-			slug -> this.extraTags.removeIf(t -> t.equals(slug))
+			slug -> {
+				this.draftCat = slug;
+				this.extraTags.removeIf(t -> t.equals(slug));
+			}
 		);
 		this.primaryCategoryDropdown.initSearchField(this.textRenderer);
 
@@ -116,14 +144,34 @@ public class MarketplacePublishModalScreen extends Screen {
 
 		rebuildTagPills(winX, winY);
 
-		this.descField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 157, WINDOW_WIDTH - 24, 20, Text.literal("Description"));
+		this.folderDropdown = new BundleDropdownWidget(
+			winX + 76, winY + 145, WINDOW_WIDTH - 110, 17, false, "📁 ", "(None)",
+			this.selectedBundleId,
+			picked -> this.selectedBundleId = picked != null ? picked : ""
+		);
+		this.folderDropdown.initSearchField(this.textRenderer);
+
+		this.manageFoldersBtn = ButtonWidget.builder(Text.literal("§6📁"), b -> openFolderManager())
+			.dimensions(winX + WINDOW_WIDTH - 30, winY + 145, 18, 17)
+			.tooltip(Tooltip.of(Text.literal("Create, rename, or delete folders")))
+			.build();
+		this.manageFoldersBtn.active = !MarketplaceConfig.isPlaceholderUrl()
+			&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null;
+		this.addDrawableChild(this.manageFoldersBtn);
+
+		syncBundlesFromCacheOrFetch();
+
+		this.descField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 178, WINDOW_WIDTH - 24, 20, Text.literal("Description"));
 		this.descField.setMaxLength(MarketplaceConfig.MAX_DESC_LEN);
 		this.descField.setPlaceholder(Text.literal("§8Short description (max 500 chars)..."));
 		this.descField.setText(initDesc);
+		this.descField.setChangedListener(s -> this.draftDesc = s != null ? s : "");
 		this.addDrawableChild(this.descField);
 
 		if (!this.editMode) {
-			this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
+			if (this.validationResult == null) {
+				this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
+			}
 			this.stripRestrictedBtn = ButtonWidget.builder(Text.literal("§e🧹 Strip Restricted Blocks"), b -> {
 				this.blueprint = BlueprintJsonCodec.stripRestrictedBlocks(this.blueprint);
 				this.validationResult = BlueprintJsonCodec.validateForPublish(this.blueprint);
@@ -131,7 +179,7 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.statusText = this.validationResult.valid()
 					? (this.validationResult.hasModdedBlocks() ? "§a✔ Ready to publish modded blueprint!" : "§a✔ Ready to publish vanilla-safe!")
 					: "§c" + this.validationResult.errorMessage();
-			}).dimensions(winX + 12, winY + 183, 178, 16).build();
+			}).dimensions(winX + 12, winY + 204, 178, 16).build();
 			this.stripRestrictedBtn.visible = this.validationResult != null && this.validationResult.hasRestrictedBlocks();
 			this.addDrawableChild(this.stripRestrictedBtn);
 		}
@@ -142,7 +190,7 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.safeConfirmed = !this.safeConfirmed;
 				b.setMessage(Text.literal(this.safeConfirmed ? "§a[✔] Safe & Appropriate" : "§7[ ] Confirm Safe Content"));
 			}
-		).dimensions(winX + 12, winY + 205, 178, 17).build();
+		).dimensions(winX + 12, winY + 226, 178, 17).build();
 		if (this.editMode) {
 			this.safeConfirmed = true;
 			this.confirmSafeBtn.visible = false;
@@ -218,6 +266,61 @@ public class MarketplacePublishModalScreen extends Screen {
 		}
 	}
 
+	private void syncBundlesFromCacheOrFetch() {
+		UUID own = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		if (own == null) {
+			return;
+		}
+		String uuidStr = own.toString();
+		MarketplaceModels.CreatorProfile cached = MarketplaceSessionCache.getInstance().getCreatorProfile(uuidStr);
+		if (cached != null) {
+			applyBundlesToDropdown(cached);
+			return;
+		}
+		if (MarketplaceConfig.isPlaceholderUrl() || MarketplaceAuthManager.getInstance().getOnlineSessionIssue() != null) {
+			return;
+		}
+		MarketplaceApiClient.getInstance().fetchCreatorProfile(uuidStr).whenComplete((loaded, err) -> {
+			if (err == null && loaded != null && this.client != null) {
+				this.client.execute(() -> {
+					if (this.client.currentScreen == this && this.folderDropdown != null) {
+						applyBundlesToDropdown(loaded);
+					}
+				});
+			}
+		});
+	}
+
+	private void applyBundlesToDropdown(MarketplaceModels.CreatorProfile profile) {
+		if (this.folderDropdown == null || profile == null) {
+			return;
+		}
+		this.folderDropdown.setBundles(profile.bundles(), profile.builds().size(), 0);
+		if (!this.selectedBundleId.isBlank()) {
+			boolean exists = false;
+			for (MarketplaceModels.CreatorBundle b : profile.bundles()) {
+				if (this.selectedBundleId.equals(b.id())) {
+					exists = true;
+					break;
+				}
+			}
+			if (!exists) {
+				this.selectedBundleId = "";
+				this.folderDropdown.setSelectedId("");
+			}
+		}
+	}
+
+	private void openFolderManager() {
+		if (this.client == null) return;
+		UUID own = MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull();
+		if (own == null) return;
+		MarketplaceModels.CreatorProfile cached = MarketplaceSessionCache.getInstance().getCreatorProfile(own.toString());
+		this.client.setScreen(new CreatorFoldersModalScreen(
+			this, cached, null, this::syncBundlesFromCacheOrFetch
+		));
+	}
+
 	private void submit() {
 		if (this.submitting) return;
 		if (!this.editMode && this.blueprint != null && BlueprintJsonCodec.isMarketplaceImportId(this.blueprint.getId())) {
@@ -262,9 +365,12 @@ public class MarketplacePublishModalScreen extends Screen {
 		this.statusText = "§7Verifying Mojang session & uploading...";
 		MarketplaceAuthManager.getInstance().refreshBanStatusOnWriteRetry();
 
+		String bundleParam = (this.selectedBundleId != null && !this.selectedBundleId.isBlank())
+			? this.selectedBundleId.trim()
+			: null;
 		var future = this.editMode
-			? MarketplaceApiClient.getInstance().updateBlueprintMetadata(this.existingSummary.id(), title, desc, cat, List.copyOf(this.extraTags))
-			: MarketplaceApiClient.getInstance().publishBlueprint(this.blueprint, title, desc, cat, List.copyOf(this.extraTags));
+			? MarketplaceApiClient.getInstance().updateBlueprintMetadata(this.existingSummary.id(), title, desc, cat, List.copyOf(this.extraTags), bundleParam, true)
+			: MarketplaceApiClient.getInstance().publishBlueprint(this.blueprint, title, desc, cat, List.copyOf(this.extraTags), bundleParam);
 
 		future.whenComplete((result, err) -> {
 			if (this.client == null) return;
@@ -300,6 +406,11 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
 				return true;
 			}
+			if (this.folderDropdown != null && this.folderDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.primaryCategoryDropdown.close();
+				this.folderDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
+			}
 			if (this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
 				return true;
 			}
@@ -310,20 +421,43 @@ public class MarketplacePublishModalScreen extends Screen {
 				this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
 				return true;
 			}
+			if (this.folderDropdown != null && this.folderDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.addTagDropdown.close();
+				this.folderDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
+			}
 			if (this.addTagDropdown.mouseClicked(mouseX, mouseY, button)) {
 				return true;
 			}
 		}
-		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
-			if (this.addTagDropdown != null) {
-				this.addTagDropdown.close();
+		if (this.folderDropdown != null && this.folderDropdown.isExpanded()) {
+			if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.folderDropdown.close();
+				this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
 			}
+			if (this.addTagDropdown != null && this.addTagDropdown.isButtonHovered(mouseX, mouseY)) {
+				this.folderDropdown.close();
+				this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
+				return true;
+			}
+			if (this.folderDropdown.mouseClicked(mouseX, mouseY, button)) {
+				return true;
+			}
+		}
+		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
+			if (this.addTagDropdown != null) this.addTagDropdown.close();
+			if (this.folderDropdown != null) this.folderDropdown.close();
 			return true;
 		}
 		if (this.addTagDropdown != null && this.addTagDropdown.mouseClicked(mouseX, mouseY, button)) {
-			if (this.primaryCategoryDropdown != null) {
-				this.primaryCategoryDropdown.close();
-			}
+			if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.close();
+			if (this.folderDropdown != null) this.folderDropdown.close();
+			return true;
+		}
+		if (this.folderDropdown != null && this.folderDropdown.mouseClicked(mouseX, mouseY, button)) {
+			if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.close();
+			if (this.addTagDropdown != null) this.addTagDropdown.close();
 			return true;
 		}
 		return super.mouseClicked(mouseX, mouseY, button);
@@ -333,6 +467,7 @@ public class MarketplacePublishModalScreen extends Screen {
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
 		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
 		if (this.addTagDropdown != null && this.addTagDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
+		if (this.folderDropdown != null && this.folderDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) return true;
 		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
 	}
 
@@ -340,6 +475,7 @@ public class MarketplacePublishModalScreen extends Screen {
 	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
 		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.keyPressed(keyCode, scanCode, modifiers)) return true;
 		if (this.addTagDropdown != null && this.addTagDropdown.keyPressed(keyCode, scanCode, modifiers)) return true;
+		if (this.folderDropdown != null && this.folderDropdown.keyPressed(keyCode, scanCode, modifiers)) return true;
 		if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 			closeScreen();
 			return true;
@@ -351,6 +487,7 @@ public class MarketplacePublishModalScreen extends Screen {
 	public boolean charTyped(char chr, int modifiers) {
 		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.charTyped(chr, modifiers)) return true;
 		if (this.addTagDropdown != null && this.addTagDropdown.charTyped(chr, modifiers)) return true;
+		if (this.folderDropdown != null && this.folderDropdown.charTyped(chr, modifiers)) return true;
 		return super.charTyped(chr, modifiers);
 	}
 
@@ -430,17 +567,19 @@ public class MarketplacePublishModalScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Title:"), winX + 12, winY + 66, 0xCCCCCC);
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Category:"), winX + 12, winY + 88, 0xCCCCCC);
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Extra Tags:"), winX + 12, winY + 110, 0xCCCCCC);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Description:"), winX + 12, winY + 146, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Folder:"), winX + 12, winY + 149, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§7Description:"), winX + 12, winY + 167, 0xCCCCCC);
 
 		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
 		if (this.addTagDropdown != null) this.addTagDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
+		if (this.folderDropdown != null) this.folderDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
 
 		if (!this.statusText.isEmpty()) {
 			int statusX = winX + 12;
-			int statusY = winY + 226;
+			int statusY = winY + 247;
 			int statusW = WINDOW_WIDTH - 24;
 			List<OrderedText> statusLines = this.textRenderer.wrapLines(Text.literal(this.statusText), statusW);
-			context.enableScissor(statusX, winY + 225, winX + WINDOW_WIDTH - 12, winY + 256);
+			context.enableScissor(statusX, winY + 246, winX + WINDOW_WIDTH - 12, winY + 278);
 			for (int i = 0; i < Math.min(2, statusLines.size()); i++) {
 				context.drawTextWithShadow(this.textRenderer, statusLines.get(i), statusX, statusY + i * (this.textRenderer.fontHeight + 2), 0xFFFFFF);
 			}
@@ -449,7 +588,8 @@ public class MarketplacePublishModalScreen extends Screen {
 		super.render(context, mouseX, mouseY, delta);
 
 		boolean anyDropdownOpen = (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isExpanded())
-			|| (this.addTagDropdown != null && this.addTagDropdown.isExpanded());
+			|| (this.addTagDropdown != null && this.addTagDropdown.isExpanded())
+			|| (this.folderDropdown != null && this.folderDropdown.isExpanded());
 		if (!anyDropdownOpen && fullCompatMsg != null
 			&& (truncatedCompat || (!this.editMode && this.validationResult != null && this.validationResult.hasModdedBlockEntities()))
 			&& mouseX >= compatX && mouseX < compatX + compatW
@@ -464,5 +604,6 @@ public class MarketplacePublishModalScreen extends Screen {
 
 		if (this.primaryCategoryDropdown != null) this.primaryCategoryDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
 		if (this.addTagDropdown != null) this.addTagDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
+		if (this.folderDropdown != null) this.folderDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
 	}
 }

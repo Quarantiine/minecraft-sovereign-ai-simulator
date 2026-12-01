@@ -26,6 +26,8 @@ public final class MarketplaceConfig {
 	public static final int MAX_REQUIRED_MODS = 32;
 	public static final int MAX_SECONDARY_TAGS = 4;
 	public static final int MAX_PINNED_BUILDS = 3;
+	public static final int MIN_BUNDLE_NAME_LEN = 2;
+	public static final int MAX_BUNDLE_NAME_LEN = 60;
 	public static final int MAX_TITLE_LEN = 100;
 	public static final int MAX_DESC_LEN = 500;
 	public static final int MAX_BIO_LEN = 240;
@@ -108,5 +110,48 @@ public final class MarketplaceConfig {
 		} catch (Exception ignored) {
 			return fallback;
 		}
+	}
+
+	/**
+	 * Normalizes user-entered folder/bundle names by trimming edges and collapsing internal whitespace.
+	 */
+	public static String normalizeBundleName(String raw) {
+		if (raw == null) {
+			return "";
+		}
+		return raw.trim().replaceAll("\\s+", " ");
+	}
+
+	/**
+	 * Returns null when a normalized folder name satisfies length constraints, or an actionable error message.
+	 */
+	public static String validateBundleName(String raw) {
+		String clean = normalizeBundleName(raw);
+		if (clean.length() < MIN_BUNDLE_NAME_LEN) {
+			return "Folder name must be at least " + MIN_BUNDLE_NAME_LEN + " characters.";
+		}
+		if (clean.length() > MAX_BUNDLE_NAME_LEN) {
+			return "Folder name cannot exceed " + MAX_BUNDLE_NAME_LEN + " characters.";
+		}
+		return null;
+	}
+
+	/**
+	 * Builds the exact typed confirmation phrase required before deleting a folder together with its blueprints.
+	 */
+	public static String buildBundleDeleteConfirmPhrase(int blueprintCount) {
+		int safe = Math.max(0, blueprintCount);
+		return "I am deleting this folder and " + safe + (safe == 1 ? " blueprint" : " blueprints");
+	}
+
+	/**
+	 * Returns true if the typed confirmation matches the expected destructive folder-delete phrase for {@code blueprintCount}.
+	 */
+	public static boolean matchesBundleDeleteConfirm(String typed, int blueprintCount) {
+		if (typed == null || blueprintCount < 0) {
+			return false;
+		}
+		String normalized = typed.trim().replaceAll("\\s+", " ");
+		return normalized.equals(buildBundleDeleteConfirmPhrase(blueprintCount));
 	}
 }

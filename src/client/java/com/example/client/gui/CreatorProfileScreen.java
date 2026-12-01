@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceAuthManager;
+import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.marketplace.MarketplaceConfig;
 import com.example.marketplace.MarketplaceModels;
 import com.example.marketplace.MarketplaceSocialPlatform;
@@ -51,9 +52,12 @@ public class CreatorProfileScreen extends Screen {
 
 	private ButtonWidget copyProfileIdBtn;
 	private ButtonWidget appealBtn;
+	private ButtonWidget manageFoldersBtn;
 	private ButtonWidget followBtn;
 	private ButtonWidget editProfileBtn;
 	private ButtonWidget reportProfileBtn;
+	private BundleDropdownWidget bundleFilterDropdown;
+	private String selectedBundleId = "";
 	private final List<ButtonWidget> socialButtons = new ArrayList<>();
 	private final List<ButtonWidget> pinCardButtons = new ArrayList<>();
 	private final List<ButtonWidget> buildCardButtons = new ArrayList<>();
@@ -63,10 +67,15 @@ public class CreatorProfileScreen extends Screen {
 	private ButtonWidget nextPageBtn;
 
 	public CreatorProfileScreen(Screen parentScreen, ItemStack scepterStack, String creatorUuid) {
+		this(parentScreen, scepterStack, creatorUuid, "");
+	}
+
+	public CreatorProfileScreen(Screen parentScreen, ItemStack scepterStack, String creatorUuid, String initialBundleId) {
 		super(Text.literal("Creator Profile"));
 		this.parentScreen = parentScreen;
 		this.scepterStack = scepterStack;
 		this.creatorUuid = creatorUuid != null ? creatorUuid : "";
+		this.selectedBundleId = initialBundleId != null ? initialBundleId.trim() : "";
 	}
 
 	@Override
@@ -170,15 +179,83 @@ public class CreatorProfileScreen extends Screen {
 									resolved.official(),
 									resolved.founder(),
 									resolved.viewerFollowing(),
-									resolved.builds());
+									resolved.builds(),
+									resolved.bundles());
 						}
 					}
 					this.profile = resolved;
 					this.statusText = "";
+					if (!this.selectedBundleId.isBlank()
+							&& !BundleDropdownWidget.UNGROUPED_FILTER_ID.equals(this.selectedBundleId)
+							&& !profileHasBundleId(resolved, this.selectedBundleId)) {
+						this.selectedBundleId = "";
+						this.statusText = "§eThat folder no longer exists — showing all builds.";
+					}
 				}
 				rebuildWidgets();
 			});
 		});
+	}
+
+	private static boolean profileHasBundleId(MarketplaceModels.CreatorProfile p, String bundleId) {
+		if (p == null || bundleId == null || bundleId.isBlank()) {
+			return false;
+		}
+		for (MarketplaceModels.CreatorBundle b : p.bundles()) {
+			if (bundleId.equals(b.id())) {
+				return true;
+			}
+		}
+		for (MarketplaceModels.BlueprintSummary bs : p.builds()) {
+			if (bundleId.equals(bs.bundleId())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private void syncProfileFromCacheIfPresent() {
+		String lookup = this.creatorUuid;
+		if ((lookup == null || lookup.isBlank() || "offline".equalsIgnoreCase(lookup)) && isOwnProfile()) {
+			lookup = resolveOwnProfileId();
+		}
+		if (lookup == null || lookup.isBlank()) {
+			return;
+		}
+		MarketplaceModels.CreatorProfile cached = MarketplaceSessionCache.getInstance().getCreatorProfile(lookup);
+		if (cached != null) {
+			this.profile = cached;
+			if (!this.selectedBundleId.isBlank()
+					&& !BundleDropdownWidget.UNGROUPED_FILTER_ID.equals(this.selectedBundleId)
+					&& !profileHasBundleId(cached, this.selectedBundleId)) {
+				this.selectedBundleId = "";
+			}
+		}
+	}
+
+	private List<MarketplaceModels.BlueprintSummary> getFilteredBuilds() {
+		if (this.profile == null) {
+			return List.of();
+		}
+		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
+		if (this.selectedBundleId == null || this.selectedBundleId.isBlank()) {
+			return all;
+		}
+		List<MarketplaceModels.BlueprintSummary> out = new ArrayList<>();
+		if (BundleDropdownWidget.UNGROUPED_FILTER_ID.equals(this.selectedBundleId)) {
+			for (MarketplaceModels.BlueprintSummary b : all) {
+				if (!b.hasBundle()) {
+					out.add(b);
+				}
+			}
+			return out;
+		}
+		for (MarketplaceModels.BlueprintSummary b : all) {
+			if (this.selectedBundleId.equals(b.bundleId())) {
+				out.add(b);
+			}
+		}
+		return out;
 	}
 
 	private boolean isOwnProfile() {
@@ -243,6 +320,8 @@ public class CreatorProfileScreen extends Screen {
 		this.clearChildren();
 		this.copyProfileIdBtn = null;
 		this.appealBtn = null;
+		this.manageFoldersBtn = null;
+		this.bundleFilterDropdown = null;
 		this.socialButtons.clear();
 		this.pinCardButtons.clear();
 		this.buildCardButtons.clear();
@@ -261,6 +340,29 @@ public class CreatorProfileScreen extends Screen {
 			String ownId = resolveOwnProfileId();
 			boolean showingCopied = System.currentTimeMillis() <= this.copiedProfileIdUntilMs;
 			if (!suspended) {
+				if (canManageOwnBuilds()) {
+					this.manageFoldersBtn = ButtonWidget.builder(Text.literal("§6📁 Folders"), b -> {
+						if (this.client != null) {
+							this.client.setScreen(new CreatorFoldersModalScreen(
+									this,
+									this.profile,
+									pickedBundleId -> {
+										this.selectedBundleId = pickedBundleId != null ? pickedBundleId : "";
+										this.buildPage = 0;
+										syncProfileFromCacheIfPresent();
+										rebuildWidgets();
+									},
+									() -> {
+										syncProfileFromCacheIfPresent();
+										rebuildWidgets();
+									}));
+						}
+					}).dimensions(winX + WINDOW_WIDTH - 294, winY + 5, 80, 17)
+							.tooltip(Tooltip.of(Text.literal("Create, rename, or delete blueprint folders")))
+							.build();
+					this.manageFoldersBtn.active = this.profile != null;
+					this.addDrawableChild(this.manageFoldersBtn);
+				}
 				if (!ownId.isBlank()) {
 					this.copyProfileIdBtn = ButtonWidget.builder(
 									Text.literal(showingCopied ? "§a✔ Copied ID!" : "§e📋 Copy Profile ID"),
@@ -344,8 +446,29 @@ public class CreatorProfileScreen extends Screen {
 			this.addDrawableChild(pBtn);
 		}
 
+		// Optional Folder Filter Dropdown (shown whenever the creator has at least 1 folder or an active filter)
+		if (this.profile != null && (!this.profile.bundles().isEmpty() || !this.selectedBundleId.isBlank())) {
+			int totalCount = this.profile.builds().size();
+			int ungroupedCount = 0;
+			for (MarketplaceModels.BlueprintSummary b : this.profile.builds()) {
+				if (!b.hasBundle()) {
+					ungroupedCount++;
+				}
+			}
+			this.bundleFilterDropdown = new BundleDropdownWidget(
+					winX + 54, winY + 139, 154, 13, true, "§6📁 ", "All Builds",
+					this.selectedBundleId,
+					picked -> {
+						this.selectedBundleId = picked != null ? picked : "";
+						this.buildPage = 0;
+						rebuildWidgets();
+					});
+			this.bundleFilterDropdown.setBundles(this.profile.bundles(), totalCount, ungroupedCount);
+			this.bundleFilterDropdown.initSearchField(this.textRenderer);
+		}
+
 		// Paginated All Builds List
-		List<MarketplaceModels.BlueprintSummary> all = this.profile != null ? this.profile.builds() : List.of();
+		List<MarketplaceModels.BlueprintSummary> all = getFilteredBuilds();
 		int maxPage = Math.max(0, (all.size() + LIST_PAGE_SIZE - 1) / LIST_PAGE_SIZE - 1);
 		if (this.buildPage > maxPage) {
 			this.buildPage = maxPage;
@@ -469,7 +592,34 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (this.bundleFilterDropdown != null && this.bundleFilterDropdown.mouseClicked(mouseX, mouseY, button)) {
+			return true;
+		}
+		return super.mouseClicked(mouseX, mouseY, button);
+	}
+
+	@Override
+	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (this.bundleFilterDropdown != null && this.bundleFilterDropdown.mouseScrolled(mouseX, mouseY, verticalAmount)) {
+			return true;
+		}
+		return super.mouseScrolled(mouseX, mouseY, horizontalAmount, verticalAmount);
+	}
+
+	@Override
+	public boolean charTyped(char chr, int modifiers) {
+		if (this.bundleFilterDropdown != null && this.bundleFilterDropdown.charTyped(chr, modifiers)) {
+			return true;
+		}
+		return super.charTyped(chr, modifiers);
+	}
+
+	@Override
 	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (this.bundleFilterDropdown != null && this.bundleFilterDropdown.keyPressed(keyCode, scanCode, modifiers)) {
+			return true;
+		}
 		if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 			closeScreen();
 			return true;
@@ -592,8 +742,12 @@ public class CreatorProfileScreen extends Screen {
 		}
 
 		// All Builds
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§bAll Builds by Builder:"), winX + 12, winY + 142,
+		String buildsHeader = this.bundleFilterDropdown != null ? "§bBuilds:" : "§bAll Builds by Builder:";
+		context.drawTextWithShadow(this.textRenderer, Text.literal(buildsHeader), winX + 12, winY + 142,
 				0x55FFFF);
+		if (this.bundleFilterDropdown != null) {
+			this.bundleFilterDropdown.renderButton(context, this.textRenderer, mouseX, mouseY);
+		}
 		int standingX = -1;
 		int standingW = 0;
 		if (isOwnProfile() && this.ownStanding != null) {
@@ -605,7 +759,7 @@ public class CreatorProfileScreen extends Screen {
 			standingX = winX + WINDOW_WIDTH - standingW - 12;
 			context.drawTextWithShadow(this.textRenderer, Text.literal(standingStr), standingX, winY + 142, 0xCCCCCC);
 		}
-		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
+		List<MarketplaceModels.BlueprintSummary> all = getFilteredBuilds();
 		if (all.isEmpty()) {
 			int emptyX = winX + 12;
 			int emptyY = winY + 154;
@@ -613,12 +767,20 @@ public class CreatorProfileScreen extends Screen {
 			int emptyH = 82;
 			context.fill(emptyX, emptyY, emptyX + emptyW, emptyY + emptyH, 0x550D141F);
 			context.drawBorder(emptyX, emptyY, emptyW, emptyH, 0xFF1E2D3E);
-			String emptyMsg = isOwnProfile()
-					? "§8[ No published builds yet — Share a build from 3D Explorer ]"
-					: "§8[ No published builds yet ]";
+			String emptyMsg;
+			if (!this.selectedBundleId.isBlank()) {
+				emptyMsg = BundleDropdownWidget.UNGROUPED_FILTER_ID.equals(this.selectedBundleId)
+						? "§8[ No ungrouped builds ]"
+						: "§8[ No builds inside this folder yet ]";
+			} else {
+				emptyMsg = isOwnProfile()
+						? "§8[ No published builds yet — Share a build from 3D Explorer ]"
+						: "§8[ No published builds yet ]";
+			}
 			drawWrappedCenteredText(context, this.textRenderer, emptyMsg, emptyX, emptyY, emptyW, emptyH, 0x888888);
 		} else {
 			boolean showManage = canManageOwnBuilds();
+			boolean showFolderTag = this.selectedBundleId.isBlank();
 			int start = this.buildPage * LIST_PAGE_SIZE;
 			for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
 				MarketplaceModels.BlueprintSummary b = all.get(start + i);
@@ -632,8 +794,21 @@ public class CreatorProfileScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), winX + 12 + rowW - rightStatW - 6, rowY + 5,
 						0xCCCCCC);
 
+				int rightReserved = rightStatW + 18;
+				if (showFolderTag && b.hasBundle()) {
+					String fTag = "§6📁 " + b.bundleName();
+					int maxTagW = Math.max(44, (rowW - rightStatW) / 3);
+					if (this.textRenderer.getWidth(fTag) > maxTagW) {
+						fTag = this.textRenderer.trimToWidth(fTag, Math.max(16, maxTagW - 6)) + "…";
+					}
+					int fTagW = this.textRenderer.getWidth(fTag);
+					context.drawTextWithShadow(this.textRenderer, Text.literal(fTag),
+							winX + 12 + rowW - rightStatW - fTagW - 14, rowY + 5, 0xFFCC44);
+					rightReserved += fTagW + 10;
+				}
+
 				String rowTitle = "§f" + b.title();
-				int maxTitleW = Math.max(40, rowW - rightStatW - 18);
+				int maxTitleW = Math.max(40, rowW - rightReserved);
 				if (this.textRenderer.getWidth(rowTitle) > maxTitleW) {
 					rowTitle = this.textRenderer.trimToWidth(rowTitle, Math.max(16, maxTitleW - 6)) + "…";
 				}
@@ -659,12 +834,13 @@ public class CreatorProfileScreen extends Screen {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(displayStatus), statusX, statusY, 0xFF7777);
 			context.disableScissor();
 		}
-		super.render(context, mouseX, mouseY, delta);
-		if (truncatedStatus
+		boolean dropdownOpen = this.bundleFilterDropdown != null && this.bundleFilterDropdown.isExpanded();
+		super.render(context, dropdownOpen ? -1 : mouseX, dropdownOpen ? -1 : mouseY, delta);
+		if (!dropdownOpen && truncatedStatus
 				&& mouseX >= statusX && mouseX < winX + WINDOW_WIDTH - 10
 				&& mouseY >= winY + WINDOW_HEIGHT - 22 && mouseY < winY + WINDOW_HEIGHT - 4) {
 			context.drawTooltip(this.textRenderer, Text.literal(this.statusText), mouseX, mouseY);
-		} else if (standingX >= 0 && this.ownStanding != null
+		} else if (!dropdownOpen && standingX >= 0 && this.ownStanding != null
 				&& mouseX >= standingX && mouseX <= winX + WINDOW_WIDTH - 10
 				&& mouseY >= winY + 140 && mouseY <= winY + 151) {
 			List<Text> tip = new ArrayList<>();
@@ -683,6 +859,9 @@ public class CreatorProfileScreen extends Screen {
 			}
 			tip.add(Text.literal("§8Standing steps down 1 tier per 30 clean days."));
 			context.drawTooltip(this.textRenderer, tip, mouseX, mouseY);
+		}
+		if (this.bundleFilterDropdown != null) {
+			this.bundleFilterDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);
 		}
 	}
 

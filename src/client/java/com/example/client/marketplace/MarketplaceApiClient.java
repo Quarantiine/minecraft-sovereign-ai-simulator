@@ -10,6 +10,7 @@ import com.example.marketplace.MarketplaceModels;
 import com.example.marketplace.MarketplaceSocialPlatform;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
+import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.io.IOException;
@@ -378,6 +379,17 @@ public final class MarketplaceApiClient {
 		String categorySlug,
 		List<String> tagSlugs
 	) {
+		return publishBlueprint(blueprint, title, description, categorySlug, tagSlugs, null);
+	}
+
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> publishBlueprint(
+		StructureBlueprint blueprint,
+		String title,
+		String description,
+		String categorySlug,
+		List<String> tagSlugs,
+		String bundleId
+	) {
 		if (MarketplaceConfig.isPlaceholderUrl()) {
 			return CompletableFuture.failedFuture(new IllegalStateException(
 				"Cannot publish yet: set MarketplaceConfig.DEFAULT_API_BASE_URL (or -Dsbm.apiUrl) to your live Vercel URL."
@@ -396,6 +408,9 @@ public final class MarketplaceApiClient {
 					}
 				}
 				body.add("tagSlugs", tagsArr);
+				if (bundleId != null && !bundleId.isBlank()) {
+					body.addProperty("bundleId", bundleId.trim());
+				}
 				var box = blueprint.getBoundingBox();
 				body.addProperty("width", Math.max(1, box.getBlockCountX()));
 				body.addProperty("height", Math.max(1, box.getBlockCountY()));
@@ -453,6 +468,18 @@ public final class MarketplaceApiClient {
 		String categorySlug,
 		List<String> tagSlugs
 	) {
+		return updateBlueprintMetadata(blueprintId, title, description, categorySlug, tagSlugs, null, false);
+	}
+
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> updateBlueprintMetadata(
+		String blueprintId,
+		String title,
+		String description,
+		String categorySlug,
+		List<String> tagSlugs,
+		String bundleId,
+		boolean updateBundle
+	) {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				JsonObject body = new JsonObject();
@@ -466,6 +493,13 @@ public final class MarketplaceApiClient {
 					}
 				}
 				body.add("tagSlugs", tagsArr);
+				if (updateBundle) {
+					if (bundleId != null && !bundleId.isBlank()) {
+						body.addProperty("bundleId", bundleId.trim());
+					} else {
+						body.add("bundleId", JsonNull.INSTANCE);
+					}
+				}
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId);
 				String raw = sendAuthorized("PATCH", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
 				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
@@ -478,6 +512,109 @@ public final class MarketplaceApiClient {
 				throw wrapFetchException(e);
 			}
 		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.CreatorBundle> createBundle(String authorUuid, String name) {
+		String validationError = MarketplaceConfig.validateBundleName(name);
+		if (validationError != null) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException(validationError));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IllegalStateException("Offline / Placeholder API mode"));
+		}
+		String cleanName = MarketplaceConfig.normalizeBundleName(name);
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("name", cleanName);
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/me/bundles";
+				String raw = sendAuthorized("POST", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject bObj = resObj.has("bundle") && resObj.get("bundle").isJsonObject()
+					? resObj.getAsJsonObject("bundle") : resObj;
+				MarketplaceModels.CreatorBundle created = parseCreatorBundle(bObj);
+				String resolvedUuid = resolveAuthorUuidForCache(authorUuid);
+				this.cache.onOwnBundleCreated(resolvedUuid, created);
+				return created;
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<MarketplaceModels.CreatorBundle> renameBundle(String authorUuid, String bundleId, String newName) {
+		if (bundleId == null || bundleId.isBlank()) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Folder ID is required."));
+		}
+		String validationError = MarketplaceConfig.validateBundleName(newName);
+		if (validationError != null) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException(validationError));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IllegalStateException("Offline / Placeholder API mode"));
+		}
+		String cleanId = bundleId.trim();
+		String cleanName = MarketplaceConfig.normalizeBundleName(newName);
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("name", cleanName);
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/me/bundles/" + enc(cleanId);
+				String raw = sendAuthorized("PATCH", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject bObj = resObj.has("bundle") && resObj.get("bundle").isJsonObject()
+					? resObj.getAsJsonObject("bundle") : resObj;
+				MarketplaceModels.CreatorBundle updated = parseCreatorBundle(bObj);
+				String resolvedUuid = resolveAuthorUuidForCache(authorUuid);
+				this.cache.onOwnBundleRenamed(resolvedUuid, cleanId, updated.name());
+				return updated;
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	public CompletableFuture<Void> deleteBundle(
+		String bundleId,
+		String authorUuid,
+		MarketplaceModels.BundleDeleteMode mode,
+		String confirmText
+	) {
+		if (bundleId == null || bundleId.isBlank()) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Folder ID is required."));
+		}
+		MarketplaceModels.BundleDeleteMode resolvedMode = mode != null ? mode : MarketplaceModels.BundleDeleteMode.UNGROUP;
+		if (resolvedMode == MarketplaceModels.BundleDeleteMode.DELETE_BLUEPRINTS
+			&& (confirmText == null || confirmText.isBlank())) {
+			return CompletableFuture.failedFuture(new IllegalArgumentException("Confirmation text is required."));
+		}
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IllegalStateException("Offline / Placeholder API mode"));
+		}
+		String cleanId = bundleId.trim();
+		return CompletableFuture.runAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("mode", resolvedMode.getApiValue());
+				if (resolvedMode == MarketplaceModels.BundleDeleteMode.DELETE_BLUEPRINTS) {
+					body.addProperty("confirmText", confirmText.trim().replaceAll("\\s+", " "));
+				}
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/creators/me/bundles/" + enc(cleanId);
+				sendAuthorized("DELETE", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				String resolvedUuid = resolveAuthorUuidForCache(authorUuid);
+				this.cache.onOwnBundleDeleted(cleanId, resolvedUuid, resolvedMode);
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
+	private String resolveAuthorUuidForCache(String authorUuid) {
+		if (authorUuid != null && !authorUuid.isBlank()) {
+			return authorUuid.trim();
+		}
+		UUID current = this.auth.getCurrentSessionUuidOrNull();
+		return current != null ? current.toString() : "";
 	}
 
 	public CompletableFuture<Void> deleteBlueprint(String blueprintId, String authorUuid) {
@@ -742,7 +879,7 @@ public final class MarketplaceApiClient {
 		return new MarketplaceModels.PagedBlueprints(List.copyOf(list), page, limit, total, hasMore);
 	}
 
-	private static MarketplaceModels.BlueprintSummary parseBlueprintSummary(JsonObject o) {
+	public static MarketplaceModels.BlueprintSummary parseBlueprintSummary(JsonObject o) {
 		List<String> tags = new ArrayList<>();
 		JsonElement tagEl = o.has("tagSlugs") ? o.get("tagSlugs") : o.get("tag_slugs");
 		if (tagEl != null && tagEl.isJsonArray()) {
@@ -793,6 +930,14 @@ public final class MarketplaceApiClient {
 		}
 		int moddedBlockCount = num(o, "moddedBlockCount", num(o, "modded_block_count", 0));
 		boolean isModded = bool(o, "isModded", bool(o, "is_modded", bool(o, "modded", !reqModsMap.isEmpty() || moddedBlockCount > 0)));
+		String bundleId = str(o, "bundleId", str(o, "bundle_id", ""));
+		String bundleName = str(o, "bundleName", str(o, "bundle_name", ""));
+		JsonElement bundleEl = o.get("bundle");
+		if (bundleEl != null && bundleEl.isJsonObject()) {
+			JsonObject bo = bundleEl.getAsJsonObject();
+			if (bundleId.isBlank()) bundleId = str(bo, "id", "");
+			if (bundleName.isBlank()) bundleName = str(bo, "name", "");
+		}
 		return new MarketplaceModels.BlueprintSummary(
 			str(o, "id", ""),
 			str(o, "title", "Untitled"),
@@ -815,7 +960,9 @@ public final class MarketplaceApiClient {
 			null,
 			isModded,
 			List.copyOf(reqModsMap.values()),
-			moddedBlockCount
+			moddedBlockCount,
+			bundleId,
+			bundleName
 		);
 	}
 
@@ -842,7 +989,16 @@ public final class MarketplaceApiClient {
 		return new MarketplaceModels.PagedCreators(List.copyOf(list), page, limit, total, hasMore);
 	}
 
-	private static MarketplaceModels.CreatorProfile parseCreatorProfile(JsonObject o) {
+	public static MarketplaceModels.CreatorBundle parseCreatorBundle(JsonObject bo) {
+		return new MarketplaceModels.CreatorBundle(
+			str(bo, "id", ""),
+			str(bo, "name", ""),
+			num(bo, "buildCount", num(bo, "build_count", 0)),
+			str(bo, "createdAt", str(bo, "created_at", ""))
+		);
+	}
+
+	public static MarketplaceModels.CreatorProfile parseCreatorProfile(JsonObject o) {
 		Map<MarketplaceSocialPlatform, String> socials = new EnumMap<>(MarketplaceSocialPlatform.class);
 		JsonElement socEl = o.has("socialHandles") ? o.get("socialHandles") : o.get("social_handles");
 		if (socEl != null && socEl.isJsonObject()) {
@@ -865,13 +1021,44 @@ public final class MarketplaceApiClient {
 				}
 			}
 		}
+		List<MarketplaceModels.CreatorBundle> bundles = new ArrayList<>();
+		Map<String, String> bundleNamesById = new LinkedHashMap<>();
+		if (o.has("bundles") && o.get("bundles").isJsonArray()) {
+			for (JsonElement bde : o.getAsJsonArray("bundles")) {
+				if (!bde.isJsonObject()) continue;
+				MarketplaceModels.CreatorBundle bundle = parseCreatorBundle(bde.getAsJsonObject());
+				if (!bundle.id().isBlank() && !bundle.name().isBlank()) {
+					bundles.add(bundle);
+					bundleNamesById.put(bundle.id(), bundle.name());
+				}
+			}
+		}
 		List<MarketplaceModels.BlueprintSummary> builds = new ArrayList<>();
+		Map<String, Integer> liveCounts = new LinkedHashMap<>();
 		if (o.has("builds") && o.get("builds").isJsonArray()) {
 			for (JsonElement be : o.getAsJsonArray("builds")) {
 				if (be.isJsonObject()) {
-					builds.add(parseBlueprintSummary(be.getAsJsonObject()));
+					MarketplaceModels.BlueprintSummary parsed = parseBlueprintSummary(be.getAsJsonObject());
+					if (!parsed.bundleId().isBlank()) {
+						liveCounts.merge(parsed.bundleId(), 1, Integer::sum);
+						if (parsed.bundleName().isBlank()) {
+							String resolvedName = bundleNamesById.get(parsed.bundleId());
+							if (resolvedName != null && !resolvedName.isBlank()) {
+								parsed = parsed.withBundle(parsed.bundleId(), resolvedName);
+							}
+						}
+					}
+					builds.add(parsed);
 				}
 			}
+		}
+		if (!bundles.isEmpty() && !builds.isEmpty()) {
+			List<MarketplaceModels.CreatorBundle> normalizedBundles = new ArrayList<>(bundles.size());
+			for (MarketplaceModels.CreatorBundle b : bundles) {
+				int live = liveCounts.getOrDefault(b.id(), b.buildCount());
+				normalizedBundles.add(b.buildCount() > 0 ? b : b.withBuildCount(live));
+			}
+			bundles = normalizedBundles;
 		}
 		return new MarketplaceModels.CreatorProfile(
 			str(o, "uuid", ""),
@@ -886,7 +1073,8 @@ public final class MarketplaceApiClient {
 			bool(o, "official", bool(o, "is_official", false)),
 			bool(o, "founder", bool(o, "is_founder", false)),
 			bool(o, "viewerFollowing", bool(o, "viewer_following", false)),
-			List.copyOf(builds)
+			List.copyOf(builds),
+			List.copyOf(bundles)
 		);
 	}
 
@@ -900,6 +1088,7 @@ public final class MarketplaceApiClient {
 			List.of(),
 			0, 0, 0,
 			false, false, false,
+			List.of(),
 			List.of()
 		);
 	}

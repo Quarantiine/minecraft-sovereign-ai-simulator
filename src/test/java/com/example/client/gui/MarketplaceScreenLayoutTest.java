@@ -159,7 +159,7 @@ public class MarketplaceScreenLayoutTest {
 		);
 		Assertions.assertTrue(
 			profileSrc.contains("int maxHeaderW = Math.max(40, (WINDOW_WIDTH - 32) - statsW);")
-				&& profileSrc.contains("int maxTitleW = Math.max(40, rowW - rightStatW - 18);"),
+				&& profileSrc.contains("int maxTitleW = Math.max(40, rowW - rightReserved);"),
 			"CreatorProfileScreen must trim username and build titles so they never overlap stats"
 		);
 		String compactProfileSrc = profileSrc.replaceAll("\\s+", " ");
@@ -204,7 +204,7 @@ public class MarketplaceScreenLayoutTest {
 		);
 		Assertions.assertTrue(
 			publishSrc.contains("this.textRenderer.wrapLines(Text.literal(this.statusText), statusW)")
-				&& publishSrc.contains("context.enableScissor(statusX, winY + 225"),
+				&& publishSrc.contains("context.enableScissor(statusX, winY + 246"),
 			"MarketplacePublishModalScreen must wrap and scissor statusText"
 		);
 		Assertions.assertTrue(

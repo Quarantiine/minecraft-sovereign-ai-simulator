@@ -456,7 +456,9 @@ public final class MarketplaceSessionCache {
 						existing.uuid(), existing.username(), existing.bio(), existing.bioHiddenPendingReview(),
 						existing.socialHandles(), existing.pinnedBlueprintIds(),
 						existing.followerCount(), existing.totalDownloads(), updatedBuilds.size(),
-						existing.official(), existing.founder(), existing.viewerFollowing(), List.copyOf(updatedBuilds)
+						existing.official(), existing.founder(), existing.viewerFollowing(),
+						List.copyOf(updatedBuilds),
+						syncBundleCountsFromBuilds(existing.bundles(), updatedBuilds)
 					), entry.cachedAtMs()));
 				}
 			}
@@ -530,7 +532,9 @@ public final class MarketplaceSessionCache {
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 						profile.socialHandles(), profile.pinnedBlueprintIds(),
 						profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
-						profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(items)
+						profile.official(), profile.founder(), profile.viewerFollowing(),
+						List.copyOf(items),
+						syncBundleCountsFromBuilds(profile.bundles(), items)
 					), entry.cachedAtMs()));
 				}
 			}
@@ -586,7 +590,9 @@ public final class MarketplaceSessionCache {
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 						profile.socialHandles(), List.copyOf(newPins),
 						profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
-						kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(), List.copyOf(kept)
+						kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						List.copyOf(kept),
+						syncBundleCountsFromBuilds(profile.bundles(), kept)
 					), entry.cachedAtMs()));
 				}
 			}
@@ -617,7 +623,7 @@ public final class MarketplaceSessionCache {
 					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 					profile.socialHandles(), profile.pinnedBlueprintIds(),
 					nextCount, profile.totalDownloads(), profile.blueprintCount(),
-					profile.official(), profile.founder(), nowFollowing, profile.builds()
+					profile.official(), profile.founder(), nowFollowing, profile.builds(), profile.bundles()
 				), entry.cachedAtMs()));
 			}
 		}
@@ -670,14 +676,202 @@ public final class MarketplaceSessionCache {
 		}
 	}
 
+	public void onOwnBundleCreated(String authorUuid, MarketplaceModels.CreatorBundle bundle) {
+		if (authorUuid == null || authorUuid.isBlank() || bundle == null || bundle.id().isBlank()) return;
+		long now = currentTimeMillis();
+		String key = authorUuid.trim().toLowerCase(Locale.ROOT);
+		synchronized (this.creatorProfiles) {
+			CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+			if (entry != null) {
+				MarketplaceModels.CreatorProfile profile = entry.profile();
+				List<MarketplaceModels.CreatorBundle> next = new ArrayList<>(profile.bundles().size() + 1);
+				boolean replaced = false;
+				for (MarketplaceModels.CreatorBundle existing : profile.bundles()) {
+					if (existing.id().equals(bundle.id())) {
+						next.add(bundle);
+						replaced = true;
+					} else {
+						next.add(existing);
+					}
+				}
+				if (!replaced) {
+					next.add(bundle);
+				}
+				this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+					profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+					profile.socialHandles(), profile.pinnedBlueprintIds(),
+					profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
+					profile.official(), profile.founder(), profile.viewerFollowing(), profile.builds(),
+					List.copyOf(next)
+				), entry.cachedAtMs()));
+			}
+		}
+	}
+
+	public void onOwnBundleRenamed(String authorUuid, String bundleId, String newName) {
+		if (bundleId == null || bundleId.isBlank() || newName == null || newName.isBlank()) return;
+		long now = currentTimeMillis();
+		String cleanName = newName.trim();
+		synchronized (this.feedPages) {
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					MarketplaceModels.PagedBlueprints page = entry.getValue();
+					List<MarketplaceModels.BlueprintSummary> updated = new ArrayList<>(page.items().size());
+					boolean changed = false;
+					for (MarketplaceModels.BlueprintSummary item : page.items()) {
+						if (bundleId.equals(item.bundleId())) {
+							updated.add(item.withBundle(bundleId, cleanName));
+							changed = true;
+						} else {
+							updated.add(item);
+						}
+					}
+					if (changed) {
+						entry.setValue(new MarketplaceModels.PagedBlueprints(
+							List.copyOf(updated), page.page(), page.limit(), page.totalCount(), page.hasMore()
+						));
+					}
+				}
+			}
+		}
+		if (authorUuid != null && !authorUuid.isBlank()) {
+			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile profile = entry.profile();
+					List<MarketplaceModels.CreatorBundle> nextBundles = new ArrayList<>(profile.bundles().size());
+					for (MarketplaceModels.CreatorBundle b : profile.bundles()) {
+						nextBundles.add(b.id().equals(bundleId) ? b.withName(cleanName) : b);
+					}
+					List<MarketplaceModels.BlueprintSummary> nextBuilds = new ArrayList<>(profile.builds().size());
+					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
+						nextBuilds.add(bundleId.equals(item.bundleId()) ? item.withBundle(bundleId, cleanName) : item);
+					}
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+						profile.socialHandles(), profile.pinnedBlueprintIds(),
+						profile.followerCount(), profile.totalDownloads(), profile.blueprintCount(),
+						profile.official(), profile.founder(), profile.viewerFollowing(),
+						List.copyOf(nextBuilds), List.copyOf(nextBundles)
+					), entry.cachedAtMs()));
+				}
+			}
+		}
+	}
+
+	public void onOwnBundleDeleted(String bundleId, String authorUuid, MarketplaceModels.BundleDeleteMode mode) {
+		if (bundleId == null || bundleId.isBlank()) return;
+		long now = currentTimeMillis();
+		boolean deleteBuilds = mode == MarketplaceModels.BundleDeleteMode.DELETE_BLUEPRINTS;
+		Set<String> removedIds = new LinkedHashSet<>();
+
+		synchronized (this.feedPages) {
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					MarketplaceModels.PagedBlueprints page = entry.getValue();
+					List<MarketplaceModels.BlueprintSummary> next = new ArrayList<>(page.items().size());
+					int removedCount = 0;
+					boolean changed = false;
+					for (MarketplaceModels.BlueprintSummary item : page.items()) {
+						if (bundleId.equals(item.bundleId())) {
+							changed = true;
+							if (deleteBuilds) {
+								removedIds.add(item.id());
+								removedCount++;
+							} else {
+								next.add(item.withBundle("", ""));
+							}
+						} else {
+							next.add(item);
+						}
+					}
+					if (changed) {
+						entry.setValue(new MarketplaceModels.PagedBlueprints(
+							List.copyOf(next), page.page(), page.limit(),
+							Math.max(0, page.totalCount() - removedCount), page.hasMore()
+						));
+					}
+				}
+			}
+		}
+
+		if (authorUuid != null && !authorUuid.isBlank()) {
+			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile profile = entry.profile();
+					List<MarketplaceModels.CreatorBundle> nextBundles = new ArrayList<>(profile.bundles().size());
+					for (MarketplaceModels.CreatorBundle b : profile.bundles()) {
+						if (!b.id().equals(bundleId)) {
+							nextBundles.add(b);
+						}
+					}
+					List<MarketplaceModels.BlueprintSummary> nextBuilds = new ArrayList<>(profile.builds().size());
+					int lostDownloads = 0;
+					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
+						if (bundleId.equals(item.bundleId())) {
+							if (deleteBuilds) {
+								removedIds.add(item.id());
+								lostDownloads += item.downloads();
+							} else {
+								nextBuilds.add(item.withBundle("", ""));
+							}
+						} else {
+							nextBuilds.add(item);
+						}
+					}
+					List<String> nextPins = new ArrayList<>(profile.pinnedBlueprintIds());
+					if (deleteBuilds && !removedIds.isEmpty()) {
+						nextPins.removeIf(removedIds::contains);
+					}
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+						profile.socialHandles(), List.copyOf(nextPins),
+						profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
+						nextBuilds.size(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						List.copyOf(nextBuilds), List.copyOf(nextBundles)
+					), entry.cachedAtMs()));
+				}
+			}
+		}
+
+		if (deleteBuilds) {
+			for (String id : removedIds) {
+				this.payloadRamCache.remove(id);
+			}
+			synchronized (this.topCreatorsPages) {
+				this.topCreatorsPages.clear();
+				this.topCreatorsEpochStartedAtMs = 0L;
+			}
+		}
+	}
+
+	private static List<MarketplaceModels.CreatorBundle> syncBundleCountsFromBuilds(
+		List<MarketplaceModels.CreatorBundle> bundles,
+		List<MarketplaceModels.BlueprintSummary> builds
+	) {
+		if (bundles == null || bundles.isEmpty()) {
+			return List.of();
+		}
+		Map<String, Integer> counts = new LinkedHashMap<>();
+		if (builds != null) {
+			for (MarketplaceModels.BlueprintSummary b : builds) {
+				if (b != null && !b.bundleId().isBlank()) {
+					counts.merge(b.bundleId(), 1, Integer::sum);
+				}
+			}
+		}
+		List<MarketplaceModels.CreatorBundle> out = new ArrayList<>(bundles.size());
+		for (MarketplaceModels.CreatorBundle b : bundles) {
+			out.add(b.withBuildCount(counts.getOrDefault(b.id(), 0)));
+		}
+		return List.copyOf(out);
+	}
+
 	private static MarketplaceModels.BlueprintSummary withDownloads(MarketplaceModels.BlueprintSummary b, int downloads) {
-		return new MarketplaceModels.BlueprintSummary(
-			b.id(), b.title(), b.description(), b.categorySlug(), b.tagSlugs(),
-			b.width(), b.height(), b.length(), b.totalBlocks(), b.paletteSummary(),
-			downloads, b.mcVersion(), b.featured(), b.authorUuid(), b.authorName(),
-			b.authorOfficial(), b.authorFounder(), b.createdAt(), b.localFilePath(),
-			b.modded(), b.requiredMods(), b.moddedBlockCount()
-		);
+		return b.withDownloads(downloads);
 	}
 
 	public MarketplaceModels.NotificationFeed getCachedNotificationsIfFresh(boolean requireAuthenticated) {
