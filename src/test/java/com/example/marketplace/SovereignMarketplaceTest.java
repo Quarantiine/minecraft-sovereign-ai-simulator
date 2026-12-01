@@ -1403,7 +1403,7 @@ public class SovereignMarketplaceTest {
 	}
 
 	@Test
-	@DisplayName("19. Marketplace pre-access Community Disclaimer persists acceptance version and gates entry points")
+	@DisplayName("19. Marketplace pre-access Community Disclaimer persists per-UUID, syncs to backend account, and gates entry points")
 	void testMarketplaceCommunityDisclaimerPersistenceAndGating(@TempDir Path tempRunDir) throws Exception {
 		assertTrue(MarketplaceConfig.DISCLAIMER_VERSION >= 1);
 		assertEquals("https://sovereign-simulator.vercel.app/terms-of-service", MarketplaceConfig.getTermsUrl());
@@ -1423,23 +1423,62 @@ public class SovereignMarketplaceTest {
 		cache.setDiskCacheDir(tempRunDir.resolve("cache").resolve("marketplace"));
 		assertFalse(cache.hasAcceptedMarketplaceDisclaimer(), "Stale acceptedVersion < DISCLAIMER_VERSION must re-prompt");
 
-		// Accepting persists across clearAll() / game restart reloads
+		// Accepting persists across clearAll() / game restart reloads (both anonymous and per-UUID)
 		cache.acceptMarketplaceDisclaimer();
 		assertTrue(cache.hasAcceptedMarketplaceDisclaimer());
 		assertTrue(Files.isRegularFile(ackFile));
 
+		java.util.UUID accountA = java.util.UUID.fromString("aaaaaaaa-1111-2222-3333-444444444444");
+		java.util.UUID accountB = java.util.UUID.fromString("bbbbbbbb-1111-2222-3333-444444444444");
+		assertFalse(cache.hasAcceptedMarketplaceDisclaimer(accountA), "Account A should require its own acceptance");
+		assertFalse(cache.needsBackendDisclaimerSync(accountA));
+
+		cache.acceptMarketplaceDisclaimer(accountA);
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(accountA));
+		assertFalse(cache.hasAcceptedMarketplaceDisclaimer(accountB), "Account A acceptance must not apply to Account B");
+		assertTrue(cache.needsBackendDisclaimerSync(accountA), "Account A must be flagged for backend audit sync");
+
+		// /api/v1/auth/verify attaches unsynced local proof and updates sync state from server response
+		JsonObject verifyReq = com.example.client.marketplace.MarketplaceAuthManager.buildVerifyRequestJson(
+			"BuilderA", "srv1", "tok1", accountA
+		);
+		assertEquals(MarketplaceConfig.DISCLAIMER_VERSION, verifyReq.get("disclaimerAcceptedVersion").getAsInt());
+		assertTrue(verifyReq.get("disclaimerAcceptedAtMs").getAsLong() > 0L);
+
+		JsonObject verifyResA = new JsonObject();
+		verifyResA.addProperty("token", "jwt-a");
+		verifyResA.addProperty("expiresInSeconds", 1800);
+		verifyResA.addProperty("username", "BuilderA");
+		verifyResA.addProperty("disclaimerAcceptedVersion", MarketplaceConfig.DISCLAIMER_VERSION);
+		com.example.client.marketplace.MarketplaceAuthManager.getInstance().applyVerifyResponseJson(verifyResA, accountA, "BuilderA");
+		assertFalse(cache.needsBackendDisclaimerSync(accountA), "Server ack in /auth/verify must clear pending sync");
+
+		// Account B previously accepted on another PC gets hydrated locally from /auth/verify response
+		JsonObject verifyResB = new JsonObject();
+		verifyResB.addProperty("token", "jwt-b");
+		verifyResB.addProperty("expiresInSeconds", 1800);
+		verifyResB.addProperty("username", "BuilderB");
+		verifyResB.addProperty("disclaimerAcceptedVersion", MarketplaceConfig.DISCLAIMER_VERSION);
+		com.example.client.marketplace.MarketplaceAuthManager.getInstance().applyVerifyResponseJson(verifyResB, accountB, "BuilderB");
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(accountB));
+		assertFalse(cache.needsBackendDisclaimerSync(accountB));
+
 		cache.clearAll();
 		cache.setDiskCacheDir(tempRunDir.resolve("cache").resolve("marketplace"));
-		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(), "Accepted disclaimer version must persist across restarts");
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(), "Anonymous acceptance must persist across restarts");
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(accountA), "Per-UUID acceptance must persist across restarts");
+		assertFalse(cache.needsBackendDisclaimerSync(accountA), "Synced state must persist across restarts");
 
-		// Entry points and modal contracts
+		// Entry points and modal/API contracts
 		String scepterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"), StandardCharsets.UTF_8);
 		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
 		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceDisclaimerModalScreen.java"), StandardCharsets.UTF_8);
+		String apiSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
 		assertTrue(scepterSrc.contains("hasAcceptedMarketplaceDisclaimer()") && scepterSrc.contains("MarketplaceDisclaimerModalScreen"));
 		assertTrue(explorerSrc.contains("hasAcceptedMarketplaceDisclaimer()") && explorerSrc.contains("MarketplaceDisclaimerModalScreen"));
 		assertTrue(modalSrc.contains("ConfirmLinkScreen.open") && modalSrc.contains("MarketplaceConfig.getTermsUrl()") && modalSrc.contains("MarketplaceConfig.getPrivacyPolicyUrl()"));
 		assertTrue(modalSrc.contains("this.continueBtn.active = this.acknowledged;"));
+		assertTrue(apiSrc.contains("/api/v1/creators/me/disclaimer"));
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {

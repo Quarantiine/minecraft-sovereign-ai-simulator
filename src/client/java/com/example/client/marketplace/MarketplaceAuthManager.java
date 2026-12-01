@@ -240,11 +240,8 @@ public final class MarketplaceAuthManager {
 			throw new OfflineAccountException("Could not verify Mojang session (" + e.getMessage() + "). Make sure you are logged into an online Microsoft/Minecraft account.");
 		}
 
-		// 3. Exchange serverId proof for a 30-minute SBM Session JWT
-		JsonObject verifyBody = new JsonObject();
-		verifyBody.addProperty("username", username);
-		verifyBody.addProperty("serverId", serverId);
-		verifyBody.addProperty("challengeToken", challengeToken);
+		// 3. Exchange serverId proof for a 30-minute SBM Session JWT (including local disclaimer proof if accepted)
+		JsonObject verifyBody = buildVerifyRequestJson(username, serverId, challengeToken, uuid);
 
 		HttpRequest verifyReq = HttpRequest.newBuilder()
 			.uri(URI.create(baseUrl + "/api/v1/auth/verify"))
@@ -264,8 +261,29 @@ public final class MarketplaceAuthManager {
 	}
 
 	/**
+	 * Builds the {@code /api/v1/auth/verify} request body and attaches any unsynced local disclaimer
+	 * acknowledgment for {@code uuid} so the backend can audit it immediately during session verification.
+	 */
+	public static JsonObject buildVerifyRequestJson(String username, String serverId, String challengeToken, UUID uuid) {
+		JsonObject verifyBody = new JsonObject();
+		verifyBody.addProperty("username", username);
+		verifyBody.addProperty("serverId", serverId);
+		verifyBody.addProperty("challengeToken", challengeToken);
+		if (uuid != null) {
+			MarketplaceSessionCache.DisclaimerRecord rec = MarketplaceSessionCache.getInstance().getDisclaimerRecord(uuid);
+			if (rec != null && rec.acceptedVersion() >= MarketplaceConfig.DISCLAIMER_VERSION) {
+				verifyBody.addProperty("disclaimerAcceptedVersion", rec.acceptedVersion());
+				if (rec.acceptedAtMs() > 0L) {
+					verifyBody.addProperty("disclaimerAcceptedAtMs", rec.acceptedAtMs());
+				}
+			}
+		}
+		return verifyBody;
+	}
+
+	/**
 	 * Parses a {@code 200 OK} response from {@code /api/v1/auth/verify} ({@code token}, {@code expiresInSeconds},
-	 * {@code username}, {@code banned}) and updates in-memory session state.
+	 * {@code username}, {@code banned}, optional {@code disclaimerAcceptedVersion}) and updates in-memory + disclaimer sync state.
 	 */
 	public synchronized String applyVerifyResponseJson(JsonObject resJson, UUID uuid, String fallbackUsername) {
 		this.sessionJwt = resJson.get("token").getAsString();
@@ -278,6 +296,23 @@ public final class MarketplaceAuthManager {
 			? resJson.get("username").getAsString()
 			: (fallbackUsername != null ? fallbackUsername : "Player");
 		this.accountBanned = resJson.has("banned") && !resJson.get("banned").isJsonNull() && resJson.get("banned").getAsBoolean();
+		if (uuid != null) {
+			int serverDisclaimerVer = 0;
+			if (resJson.has("disclaimerAcceptedVersion") && !resJson.get("disclaimerAcceptedVersion").isJsonNull()) {
+				serverDisclaimerVer = resJson.get("disclaimerAcceptedVersion").getAsInt();
+			} else if (resJson.has("disclaimer_accepted_version") && !resJson.get("disclaimer_accepted_version").isJsonNull()) {
+				serverDisclaimerVer = resJson.get("disclaimer_accepted_version").getAsInt();
+			}
+			long serverAcceptedAtMs = 0L;
+			if (resJson.has("disclaimerAcceptedAtMs") && !resJson.get("disclaimerAcceptedAtMs").isJsonNull()) {
+				serverAcceptedAtMs = resJson.get("disclaimerAcceptedAtMs").getAsLong();
+			} else if (resJson.has("disclaimer_accepted_at_ms") && !resJson.get("disclaimer_accepted_at_ms").isJsonNull()) {
+				serverAcceptedAtMs = resJson.get("disclaimer_accepted_at_ms").getAsLong();
+			}
+			if (serverDisclaimerVer > 0) {
+				MarketplaceSessionCache.getInstance().markDisclaimerSyncedWithBackend(uuid, serverDisclaimerVer, serverAcceptedAtMs);
+			}
+		}
 		return this.sessionJwt;
 	}
 

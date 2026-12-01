@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
@@ -88,9 +89,13 @@ public final class MarketplaceSessionCache {
 	private static final int MAX_LOCAL_READ_BROADCAST_IDS = 100;
 	private volatile MarketplaceModels.NotificationFeed cachedNotifications = null;
 	private volatile long cachedNotificationsAtMs = 0L;
+	public record DisclaimerRecord(int acceptedVersion, long acceptedAtMs, int syncedVersion, long syncedAtMs) {}
+
+	private static final String ANONYMOUS_DISCLAIMER_KEY = "_anonymous";
 	private final Set<Long> localReadBroadcastIds = Collections.synchronizedSet(new LinkedHashSet<>());
 	private volatile boolean localReadBroadcastsLoaded = false;
-	private volatile boolean disclaimerAccepted = false;
+	private final Object disclaimerLock = new Object();
+	private final Map<String, DisclaimerRecord> disclaimerRecords = new LinkedHashMap<>();
 	private volatile boolean disclaimerLoaded = false;
 
 	private MarketplaceSessionCache() {}
@@ -113,8 +118,10 @@ public final class MarketplaceSessionCache {
 		if (dir != null && !this.localReadBroadcastsLoaded) {
 			loadLocalReadBroadcastIdsFromDisk();
 		}
-		if (dir != null && !this.disclaimerLoaded) {
-			loadDisclaimerStateFromDisk();
+		synchronized (this.disclaimerLock) {
+			if (dir != null && !this.disclaimerLoaded) {
+				loadDisclaimerStateFromDiskLocked();
+			}
 		}
 	}
 
@@ -127,17 +134,89 @@ public final class MarketplaceSessionCache {
 		}
 	}
 
+	private static String resolveDisclaimerKey(UUID accountUuid) {
+		return accountUuid != null ? accountUuid.toString().toLowerCase(Locale.ROOT) : ANONYMOUS_DISCLAIMER_KEY;
+	}
+
 	public boolean hasAcceptedMarketplaceDisclaimer() {
-		if (!this.disclaimerLoaded && this.diskCacheDir != null) {
-			loadDisclaimerStateFromDisk();
+		return hasAcceptedMarketplaceDisclaimer(MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull());
+	}
+
+	public boolean hasAcceptedMarketplaceDisclaimer(UUID accountUuid) {
+		String key = resolveDisclaimerKey(accountUuid);
+		synchronized (this.disclaimerLock) {
+			if (!this.disclaimerLoaded && this.diskCacheDir != null) {
+				loadDisclaimerStateFromDiskLocked();
+			}
+			DisclaimerRecord rec = this.disclaimerRecords.get(key);
+			return rec != null && rec.acceptedVersion() >= MarketplaceConfig.DISCLAIMER_VERSION;
 		}
-		return this.disclaimerAccepted;
 	}
 
 	public void acceptMarketplaceDisclaimer() {
-		this.disclaimerAccepted = true;
-		this.disclaimerLoaded = true;
-		saveDisclaimerStateToDisk();
+		acceptMarketplaceDisclaimer(MarketplaceAuthManager.getInstance().getCurrentSessionUuidOrNull());
+	}
+
+	public void acceptMarketplaceDisclaimer(UUID accountUuid) {
+		String key = resolveDisclaimerKey(accountUuid);
+		long now = currentTimeMillis();
+		synchronized (this.disclaimerLock) {
+			if (!this.disclaimerLoaded && this.diskCacheDir != null) {
+				loadDisclaimerStateFromDiskLocked();
+			}
+			DisclaimerRecord prev = this.disclaimerRecords.get(key);
+			int syncedVer = prev != null ? prev.syncedVersion() : 0;
+			long syncedAt = prev != null ? prev.syncedAtMs() : 0L;
+			int nextVer = prev != null ? Math.max(prev.acceptedVersion(), MarketplaceConfig.DISCLAIMER_VERSION) : MarketplaceConfig.DISCLAIMER_VERSION;
+			long nextAcceptedAt = (prev != null && prev.acceptedVersion() >= MarketplaceConfig.DISCLAIMER_VERSION && prev.acceptedAtMs() > 0L)
+				? prev.acceptedAtMs()
+				: now;
+			this.disclaimerRecords.put(key, new DisclaimerRecord(nextVer, nextAcceptedAt, syncedVer, syncedAt));
+			this.disclaimerLoaded = true;
+			saveDisclaimerStateToDiskLocked();
+		}
+	}
+
+	public DisclaimerRecord getDisclaimerRecord(UUID accountUuid) {
+		if (accountUuid == null) return null;
+		String key = resolveDisclaimerKey(accountUuid);
+		synchronized (this.disclaimerLock) {
+			if (!this.disclaimerLoaded && this.diskCacheDir != null) {
+				loadDisclaimerStateFromDiskLocked();
+			}
+			return this.disclaimerRecords.get(key);
+		}
+	}
+
+	public boolean needsBackendDisclaimerSync(UUID accountUuid) {
+		if (accountUuid == null) return false;
+		DisclaimerRecord rec = getDisclaimerRecord(accountUuid);
+		return rec != null
+			&& rec.acceptedVersion() >= MarketplaceConfig.DISCLAIMER_VERSION
+			&& rec.syncedVersion() < rec.acceptedVersion();
+	}
+
+	public void markDisclaimerSyncedWithBackend(UUID accountUuid, int serverAcceptedVersion, long serverAcceptedAtMs) {
+		if (accountUuid == null || serverAcceptedVersion <= 0) return;
+		String key = resolveDisclaimerKey(accountUuid);
+		long now = currentTimeMillis();
+		synchronized (this.disclaimerLock) {
+			if (!this.disclaimerLoaded && this.diskCacheDir != null) {
+				loadDisclaimerStateFromDiskLocked();
+			}
+			DisclaimerRecord prev = this.disclaimerRecords.get(key);
+			int nextAcceptedVer = prev != null ? Math.max(prev.acceptedVersion(), serverAcceptedVersion) : serverAcceptedVersion;
+			long nextAcceptedAt = (prev != null && prev.acceptedAtMs() > 0L)
+				? prev.acceptedAtMs()
+				: (serverAcceptedAtMs > 0L ? serverAcceptedAtMs : now);
+			int nextSyncedVer = prev != null ? Math.max(prev.syncedVersion(), serverAcceptedVersion) : serverAcceptedVersion;
+			long nextSyncedAt = (prev != null && prev.syncedAtMs() > 0L && prev.syncedVersion() >= serverAcceptedVersion)
+				? prev.syncedAtMs()
+				: now;
+			this.disclaimerRecords.put(key, new DisclaimerRecord(nextAcceptedVer, nextAcceptedAt, nextSyncedVer, nextSyncedAt));
+			this.disclaimerLoaded = true;
+			saveDisclaimerStateToDiskLocked();
+		}
 	}
 
 	public Path getDiskCacheDir() {
@@ -1054,7 +1133,7 @@ public final class MarketplaceSessionCache {
 		} catch (Exception ignored) {}
 	}
 
-	private void loadDisclaimerStateFromDisk() {
+	private void loadDisclaimerStateFromDiskLocked() {
 		this.disclaimerLoaded = true;
 		Path dir = this.diskCacheDir;
 		if (dir == null) return;
@@ -1063,23 +1142,62 @@ public final class MarketplaceSessionCache {
 		try {
 			String raw = Files.readString(file, StandardCharsets.UTF_8);
 			JsonElement el = JsonParser.parseString(raw);
-			if (el.isJsonObject()) {
-				JsonObject obj = el.getAsJsonObject();
-				int ver = obj.has("acceptedVersion") && !obj.get("acceptedVersion").isJsonNull()
-					? obj.get("acceptedVersion").getAsInt() : 0;
-				this.disclaimerAccepted = ver >= MarketplaceConfig.DISCLAIMER_VERSION;
+			if (!el.isJsonObject()) return;
+			JsonObject obj = el.getAsJsonObject();
+			this.disclaimerRecords.clear();
+
+			if (obj.has("acceptedVersion") && !obj.get("acceptedVersion").isJsonNull()) {
+				int v = obj.get("acceptedVersion").getAsInt();
+				long ts = (obj.has("acceptedAtMs") && !obj.get("acceptedAtMs").isJsonNull()) ? obj.get("acceptedAtMs").getAsLong() : 0L;
+				this.disclaimerRecords.put(ANONYMOUS_DISCLAIMER_KEY, new DisclaimerRecord(v, ts, 0, 0L));
+			}
+			if (obj.has("anonymous") && obj.get("anonymous").isJsonObject()) {
+				JsonObject ao = obj.getAsJsonObject("anonymous");
+				int v = (ao.has("acceptedVersion") && !ao.get("acceptedVersion").isJsonNull()) ? ao.get("acceptedVersion").getAsInt() : 0;
+				long ts = (ao.has("acceptedAtMs") && !ao.get("acceptedAtMs").isJsonNull()) ? ao.get("acceptedAtMs").getAsLong() : 0L;
+				this.disclaimerRecords.put(ANONYMOUS_DISCLAIMER_KEY, new DisclaimerRecord(v, ts, 0, 0L));
+			}
+			if (obj.has("accounts") && obj.get("accounts").isJsonObject()) {
+				for (Map.Entry<String, JsonElement> e : obj.getAsJsonObject("accounts").entrySet()) {
+					if (!e.getValue().isJsonObject()) continue;
+					JsonObject recObj = e.getValue().getAsJsonObject();
+					int av = (recObj.has("acceptedVersion") && !recObj.get("acceptedVersion").isJsonNull()) ? recObj.get("acceptedVersion").getAsInt() : 0;
+					long ats = (recObj.has("acceptedAtMs") && !recObj.get("acceptedAtMs").isJsonNull()) ? recObj.get("acceptedAtMs").getAsLong() : 0L;
+					int sv = (recObj.has("syncedVersion") && !recObj.get("syncedVersion").isJsonNull()) ? recObj.get("syncedVersion").getAsInt() : 0;
+					long sts = (recObj.has("syncedAtMs") && !recObj.get("syncedAtMs").isJsonNull()) ? recObj.get("syncedAtMs").getAsLong() : 0L;
+					this.disclaimerRecords.put(e.getKey().toLowerCase(Locale.ROOT), new DisclaimerRecord(av, ats, sv, sts));
+				}
 			}
 		} catch (Exception ignored) {}
 	}
 
-	private void saveDisclaimerStateToDisk() {
+	private void saveDisclaimerStateToDiskLocked() {
 		Path dir = this.diskCacheDir;
 		if (dir == null) return;
 		try {
 			Files.createDirectories(dir);
 			JsonObject obj = new JsonObject();
-			obj.addProperty("acceptedVersion", MarketplaceConfig.DISCLAIMER_VERSION);
-			obj.addProperty("acceptedAtMs", currentTimeMillis());
+			DisclaimerRecord anon = this.disclaimerRecords.get(ANONYMOUS_DISCLAIMER_KEY);
+			if (anon != null) {
+				obj.addProperty("acceptedVersion", anon.acceptedVersion());
+				obj.addProperty("acceptedAtMs", anon.acceptedAtMs());
+				JsonObject anonObj = new JsonObject();
+				anonObj.addProperty("acceptedVersion", anon.acceptedVersion());
+				anonObj.addProperty("acceptedAtMs", anon.acceptedAtMs());
+				obj.add("anonymous", anonObj);
+			}
+			JsonObject accountsObj = new JsonObject();
+			for (Map.Entry<String, DisclaimerRecord> e : this.disclaimerRecords.entrySet()) {
+				if (ANONYMOUS_DISCLAIMER_KEY.equals(e.getKey())) continue;
+				DisclaimerRecord rec = e.getValue();
+				JsonObject ro = new JsonObject();
+				ro.addProperty("acceptedVersion", rec.acceptedVersion());
+				ro.addProperty("acceptedAtMs", rec.acceptedAtMs());
+				ro.addProperty("syncedVersion", rec.syncedVersion());
+				ro.addProperty("syncedAtMs", rec.syncedAtMs());
+				accountsObj.add(e.getKey(), ro);
+			}
+			obj.add("accounts", accountsObj);
 			Files.writeString(dir.resolve("disclaimer_ack.json"), obj.toString(), StandardCharsets.UTF_8);
 		} catch (Exception ignored) {}
 	}
@@ -1105,8 +1223,10 @@ public final class MarketplaceSessionCache {
 		this.cachedNotificationsAtMs = 0L;
 		this.localReadBroadcastIds.clear();
 		this.localReadBroadcastsLoaded = false;
-		this.disclaimerAccepted = false;
-		this.disclaimerLoaded = false;
+		synchronized (this.disclaimerLock) {
+			this.disclaimerRecords.clear();
+			this.disclaimerLoaded = false;
+		}
 	}
 
 	private static String sanitizeFileKey(String id) {

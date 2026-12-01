@@ -28,8 +28,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -52,6 +54,8 @@ public final class MarketplaceApiClient {
 	private final ExecutorService executor;
 	private final MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
 	private final MarketplaceAuthManager auth = MarketplaceAuthManager.getInstance();
+	private final Set<String> disclaimerSyncInFlight = ConcurrentHashMap.newKeySet();
+	private volatile boolean disclaimerEndpointMissingThisLaunch = false;
 
 	private MarketplaceApiClient() {
 		this.executor = Executors.newFixedThreadPool(4, r -> {
@@ -818,12 +822,20 @@ public final class MarketplaceApiClient {
 	}
 
 	private String sendAuthorized(String method, String url, String jsonBody) throws MarketplaceAuthManager.OfflineAccountException, IOException, InterruptedException {
+		return sendAuthorizedInternal(method, url, jsonBody, false);
+	}
+
+	private String sendAuthorizedInternal(String method, String url, String jsonBody, boolean skipDisclaimerSync)
+		throws MarketplaceAuthManager.OfflineAccountException, IOException, InterruptedException {
 		if (MarketplaceConfig.isPlaceholderUrl()) {
 			throw new IOException("Offline / Placeholder API mode");
 		}
 		final URI target = URI.create(resolveApiUrl(url));
 		for (int attempt = 0; attempt < 2; attempt++) {
 			String token = this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+			if (!skipDisclaimerSync) {
+				syncPendingDisclaimerQuietly();
+			}
 			HttpRequest.Builder b = HttpRequest.newBuilder()
 				.uri(target)
 				.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
@@ -847,6 +859,67 @@ public final class MarketplaceApiClient {
 			throw new ApiStatusException(res.statusCode(), extractServerError(res));
 		}
 		throw new IOException("Authorization failed");
+	}
+
+	/**
+	 * Asynchronously syncs a locally accepted disclaimer to the player's backend account if an
+	 * active SBM session JWT is already present in RAM. Never runs unless already authenticated.
+	 */
+	public void syncAcceptedDisclaimerIfSessionActive() {
+		if (!this.auth.hasActiveSession() || MarketplaceConfig.isPlaceholderUrl()) {
+			return;
+		}
+		UUID uuid = this.auth.getCurrentSessionUuidOrNull();
+		if (uuid == null || !this.cache.needsBackendDisclaimerSync(uuid)) {
+			return;
+		}
+		CompletableFuture.runAsync(this::syncPendingDisclaimerQuietly, this.executor);
+	}
+
+	private void syncPendingDisclaimerQuietly() {
+		if (this.disclaimerEndpointMissingThisLaunch || MarketplaceConfig.isPlaceholderUrl()) {
+			return;
+		}
+		UUID uuid = this.auth.getCurrentSessionUuidOrNull();
+		if (uuid == null || !this.cache.needsBackendDisclaimerSync(uuid)) {
+			return;
+		}
+		MarketplaceSessionCache.DisclaimerRecord rec = this.cache.getDisclaimerRecord(uuid);
+		if (rec == null || rec.acceptedVersion() < MarketplaceConfig.DISCLAIMER_VERSION) {
+			return;
+		}
+		String key = uuid.toString().toLowerCase(Locale.ROOT);
+		if (!this.disclaimerSyncInFlight.add(key)) {
+			return;
+		}
+		try {
+			JsonObject body = new JsonObject();
+			body.addProperty("acceptedVersion", rec.acceptedVersion());
+			body.addProperty("acceptedAtMs", rec.acceptedAtMs());
+			String raw = sendAuthorizedInternal(
+				"POST", "/api/v1/creators/me/disclaimer", BlueprintJsonCodec.COMPACT_GSON.toJson(body), true
+			);
+			int serverVer = rec.acceptedVersion();
+			long serverAtMs = rec.acceptedAtMs();
+			try {
+				if (raw != null && !raw.isBlank()) {
+					JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
+					serverVer = Math.max(serverVer, num(obj, "disclaimerAcceptedVersion", num(obj, "acceptedVersion", serverVer)));
+					if (obj.has("disclaimerAcceptedAtMs") && !obj.get("disclaimerAcceptedAtMs").isJsonNull()) {
+						serverAtMs = obj.get("disclaimerAcceptedAtMs").getAsLong();
+					}
+				}
+			} catch (Exception ignored) {}
+			this.cache.markDisclaimerSyncedWithBackend(uuid, serverVer, serverAtMs);
+		} catch (ApiStatusException apiEx) {
+			if (apiEx.getStatusCode() == 404 || apiEx.getStatusCode() == 405) {
+				this.disclaimerEndpointMissingThisLaunch = true;
+			}
+		} catch (Exception ignored) {
+			// Best-effort sync; retries automatically on subsequent authenticated actions
+		} finally {
+			this.disclaimerSyncInFlight.remove(key);
+		}
 	}
 
 	static String extractServerError(HttpResponse<String> res) {

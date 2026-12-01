@@ -1,5 +1,6 @@
 package com.example.client.gui;
 
+import com.example.client.marketplace.MarketplaceApiClient;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.marketplace.MarketplaceConfig;
 import java.util.List;
@@ -102,6 +103,7 @@ public class MarketplaceDisclaimerModalScreen extends Screen {
 			MarketplaceSessionCache.getInstance().ensureDiskCacheDirFromRunDir(this.client.runDirectory.toPath());
 		}
 		MarketplaceSessionCache.getInstance().acceptMarketplaceDisclaimer();
+		MarketplaceApiClient.getInstance().syncAcceptedDisclaimerIfSessionActive();
 		if (this.onAccepted != null) {
 			this.onAccepted.run();
 		} else {
