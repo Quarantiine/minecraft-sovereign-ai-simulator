@@ -3,6 +3,7 @@ package com.example.client.gui;
 import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.ExampleModClient;
+import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.client.network.ModClientNetworking;
 import com.example.client.renderer.ClientBuildCaptureTracker;
 import com.example.client.renderer.ClientDesignCaptureTracker;
@@ -1178,9 +1179,21 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	public void openMarketplace() {
-		if (this.client != null) {
-			this.client.setScreen(new MarketplaceScreen(this.scepterStack, this));
+		if (this.client == null) {
+			return;
 		}
+		if (this.client.runDirectory != null) {
+			MarketplaceSessionCache.getInstance().ensureDiskCacheDirFromRunDir(this.client.runDirectory.toPath());
+		}
+		if (!MarketplaceSessionCache.getInstance().hasAcceptedMarketplaceDisclaimer()) {
+			this.client.setScreen(new MarketplaceDisclaimerModalScreen(
+				this,
+				"Enter Marketplace",
+				() -> this.client.setScreen(new MarketplaceScreen(this.scepterStack, this))
+			));
+			return;
+		}
+		this.client.setScreen(new MarketplaceScreen(this.scepterStack, this));
 	}
 
 	public void selectBlueprintFromExplorer(String blueprintId) {

@@ -3,6 +3,7 @@ package com.example.client.gui;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
+import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.client.network.ModClientNetworking;
 import com.example.item.custom.CommandScepterItem;
 import java.util.ArrayList;
@@ -729,6 +730,18 @@ public class BlueprintExplorerScreen extends Screen {
 			if (this.client.player != null) {
 				this.client.player.sendMessage(Text.literal("§c🚫 Downloaded Marketplace blueprints cannot be re-published as your own."), true);
 			}
+			return;
+		}
+		if (this.client.runDirectory != null) {
+			MarketplaceSessionCache.getInstance().ensureDiskCacheDirFromRunDir(this.client.runDirectory.toPath());
+		}
+		if (!MarketplaceSessionCache.getInstance().hasAcceptedMarketplaceDisclaimer()) {
+			final StructureBlueprint toPublish = this.selectedBlueprint;
+			this.client.setScreen(new MarketplaceDisclaimerModalScreen(
+				this,
+				"Continue to Publish",
+				() -> this.client.setScreen(new MarketplacePublishModalScreen(this, toPublish))
+			));
 			return;
 		}
 		this.client.setScreen(new MarketplacePublishModalScreen(this, this.selectedBlueprint));

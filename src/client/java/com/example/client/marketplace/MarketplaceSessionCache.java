@@ -90,6 +90,8 @@ public final class MarketplaceSessionCache {
 	private volatile long cachedNotificationsAtMs = 0L;
 	private final Set<Long> localReadBroadcastIds = Collections.synchronizedSet(new LinkedHashSet<>());
 	private volatile boolean localReadBroadcastsLoaded = false;
+	private volatile boolean disclaimerAccepted = false;
+	private volatile boolean disclaimerLoaded = false;
 
 	private MarketplaceSessionCache() {}
 
@@ -111,6 +113,31 @@ public final class MarketplaceSessionCache {
 		if (dir != null && !this.localReadBroadcastsLoaded) {
 			loadLocalReadBroadcastIdsFromDisk();
 		}
+		if (dir != null && !this.disclaimerLoaded) {
+			loadDisclaimerStateFromDisk();
+		}
+	}
+
+	/**
+	 * Initializes {@code diskCacheDir} from a Minecraft run directory if it has not been configured yet.
+	 */
+	public void ensureDiskCacheDirFromRunDir(Path runDir) {
+		if (this.diskCacheDir == null && runDir != null) {
+			setDiskCacheDir(runDir.resolve("cache").resolve("marketplace"));
+		}
+	}
+
+	public boolean hasAcceptedMarketplaceDisclaimer() {
+		if (!this.disclaimerLoaded && this.diskCacheDir != null) {
+			loadDisclaimerStateFromDisk();
+		}
+		return this.disclaimerAccepted;
+	}
+
+	public void acceptMarketplaceDisclaimer() {
+		this.disclaimerAccepted = true;
+		this.disclaimerLoaded = true;
+		saveDisclaimerStateToDisk();
 	}
 
 	public Path getDiskCacheDir() {
@@ -1027,6 +1054,36 @@ public final class MarketplaceSessionCache {
 		} catch (Exception ignored) {}
 	}
 
+	private void loadDisclaimerStateFromDisk() {
+		this.disclaimerLoaded = true;
+		Path dir = this.diskCacheDir;
+		if (dir == null) return;
+		Path file = dir.resolve("disclaimer_ack.json");
+		if (!Files.isRegularFile(file)) return;
+		try {
+			String raw = Files.readString(file, StandardCharsets.UTF_8);
+			JsonElement el = JsonParser.parseString(raw);
+			if (el.isJsonObject()) {
+				JsonObject obj = el.getAsJsonObject();
+				int ver = obj.has("acceptedVersion") && !obj.get("acceptedVersion").isJsonNull()
+					? obj.get("acceptedVersion").getAsInt() : 0;
+				this.disclaimerAccepted = ver >= MarketplaceConfig.DISCLAIMER_VERSION;
+			}
+		} catch (Exception ignored) {}
+	}
+
+	private void saveDisclaimerStateToDisk() {
+		Path dir = this.diskCacheDir;
+		if (dir == null) return;
+		try {
+			Files.createDirectories(dir);
+			JsonObject obj = new JsonObject();
+			obj.addProperty("acceptedVersion", MarketplaceConfig.DISCLAIMER_VERSION);
+			obj.addProperty("acceptedAtMs", currentTimeMillis());
+			Files.writeString(dir.resolve("disclaimer_ack.json"), obj.toString(), StandardCharsets.UTF_8);
+		} catch (Exception ignored) {}
+	}
+
 	public void clearAll() {
 		this.cacheGeneration.incrementAndGet();
 		this.followingEpoch.incrementAndGet();
@@ -1048,6 +1105,8 @@ public final class MarketplaceSessionCache {
 		this.cachedNotificationsAtMs = 0L;
 		this.localReadBroadcastIds.clear();
 		this.localReadBroadcastsLoaded = false;
+		this.disclaimerAccepted = false;
+		this.disclaimerLoaded = false;
 	}
 
 	private static String sanitizeFileKey(String id) {

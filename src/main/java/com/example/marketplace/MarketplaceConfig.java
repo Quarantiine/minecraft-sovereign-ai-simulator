@@ -17,6 +17,7 @@ public final class MarketplaceConfig {
 	public static final String DEFAULT_API_BASE_URL = "https://sovereign-simulator.vercel.app";
 
 	public static final String CLIENT_VERSION = "2.0.0";
+	public static final int DISCLAIMER_VERSION = 1;
 	public static final String MC_VERSION = "1.21";
 	public static final int MC_COMPAT_TIER = 12100;
 
@@ -73,6 +74,20 @@ public final class MarketplaceConfig {
 	 */
 	public static String getFeedbackUrl() {
 		return getApiBaseUrl() + "/feedback";
+	}
+
+	/**
+	 * Returns the public Terms of Service URL hosted by the Vercel web app.
+	 */
+	public static String getTermsUrl() {
+		return getApiBaseUrl() + "/terms-of-service";
+	}
+
+	/**
+	 * Returns the public Privacy Policy URL hosted by the Vercel web app.
+	 */
+	public static String getPrivacyPolicyUrl() {
+		return getApiBaseUrl() + "/privacy-policy";
 	}
 
 	/**

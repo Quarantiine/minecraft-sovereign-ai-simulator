@@ -5,6 +5,9 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.gui.CreatorProfileEditScreen;
 import com.example.client.gui.CreatorProfileScreen;
+import com.example.client.gui.CreatorFolderDeleteModalScreen;
+import com.example.client.gui.CreatorFoldersModalScreen;
+import com.example.client.gui.MarketplaceDisclaimerModalScreen;
 import com.example.client.gui.MarketplacePublishModalScreen;
 import com.example.client.gui.MarketplaceReportModalScreen;
 import com.example.client.gui.MarketplaceScreen;
@@ -400,7 +403,10 @@ public class SovereignMarketplaceTest {
 			CreatorProfileEditScreen.class,
 			MarketplacePublishModalScreen.class,
 			MarketplaceReportModalScreen.class,
-			RequiredModsModalScreen.class
+			RequiredModsModalScreen.class,
+			CreatorFoldersModalScreen.class,
+			CreatorFolderDeleteModalScreen.class,
+			MarketplaceDisclaimerModalScreen.class
 		};
 		for (Class<?> screenClass : sbmScreens) {
 			Method method = screenClass.getDeclaredMethod("applyBlur", float.class);
@@ -1394,6 +1400,46 @@ public class SovereignMarketplaceTest {
 		String apiSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
 		assertTrue(apiSrc.contains("/api/v1/creators/me/bundles"));
 		assertTrue(apiSrc.contains("confirmText"));
+	}
+
+	@Test
+	@DisplayName("19. Marketplace pre-access Community Disclaimer persists acceptance version and gates entry points")
+	void testMarketplaceCommunityDisclaimerPersistenceAndGating(@TempDir Path tempRunDir) throws Exception {
+		assertTrue(MarketplaceConfig.DISCLAIMER_VERSION >= 1);
+		assertEquals("https://sovereign-simulator.vercel.app/terms-of-service", MarketplaceConfig.getTermsUrl());
+		assertEquals("https://sovereign-simulator.vercel.app/privacy-policy", MarketplaceConfig.getPrivacyPolicyUrl());
+
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.clearAll();
+		cache.ensureDiskCacheDirFromRunDir(tempRunDir);
+		assertEquals(tempRunDir.resolve("cache").resolve("marketplace"), cache.getDiskCacheDir());
+		assertFalse(cache.hasAcceptedMarketplaceDisclaimer(), "Fresh install must require Community Disclaimer acceptance");
+
+		// Older disclaimer version on disk must re-prompt cleanly
+		Path ackFile = tempRunDir.resolve("cache").resolve("marketplace").resolve("disclaimer_ack.json");
+		Files.createDirectories(ackFile.getParent());
+		Files.writeString(ackFile, "{\"acceptedVersion\":0,\"acceptedAtMs\":123}", StandardCharsets.UTF_8);
+		cache.clearAll();
+		cache.setDiskCacheDir(tempRunDir.resolve("cache").resolve("marketplace"));
+		assertFalse(cache.hasAcceptedMarketplaceDisclaimer(), "Stale acceptedVersion < DISCLAIMER_VERSION must re-prompt");
+
+		// Accepting persists across clearAll() / game restart reloads
+		cache.acceptMarketplaceDisclaimer();
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer());
+		assertTrue(Files.isRegularFile(ackFile));
+
+		cache.clearAll();
+		cache.setDiskCacheDir(tempRunDir.resolve("cache").resolve("marketplace"));
+		assertTrue(cache.hasAcceptedMarketplaceDisclaimer(), "Accepted disclaimer version must persist across restarts");
+
+		// Entry points and modal contracts
+		String scepterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"), StandardCharsets.UTF_8);
+		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
+		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceDisclaimerModalScreen.java"), StandardCharsets.UTF_8);
+		assertTrue(scepterSrc.contains("hasAcceptedMarketplaceDisclaimer()") && scepterSrc.contains("MarketplaceDisclaimerModalScreen"));
+		assertTrue(explorerSrc.contains("hasAcceptedMarketplaceDisclaimer()") && explorerSrc.contains("MarketplaceDisclaimerModalScreen"));
+		assertTrue(modalSrc.contains("ConfirmLinkScreen.open") && modalSrc.contains("MarketplaceConfig.getTermsUrl()") && modalSrc.contains("MarketplaceConfig.getPrivacyPolicyUrl()"));
+		assertTrue(modalSrc.contains("this.continueBtn.active = this.acknowledged;"));
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
