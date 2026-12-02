@@ -251,6 +251,10 @@ public class MiningConfirmModalScreen extends Screen {
 
 	private void adjustModalHeight(int delta) {
 		if (this.pos1 == null || this.pos2 == null) return;
+		if (!this.pos1.equals(ClientMiningCaptureTracker.getPos1())
+				|| !this.pos2.equals(ClientMiningCaptureTracker.getPos2())) {
+			ClientMiningCaptureTracker.setCorners(this.pos1, this.pos2);
+		}
 		ClientMiningCaptureTracker.adjustHeight(delta);
 		this.pos1 = ClientMiningCaptureTracker.getPos1();
 		this.pos2 = ClientMiningCaptureTracker.getPos2();

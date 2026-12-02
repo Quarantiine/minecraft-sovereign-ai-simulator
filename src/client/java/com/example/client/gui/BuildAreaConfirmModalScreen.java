@@ -288,6 +288,10 @@ public class BuildAreaConfirmModalScreen extends Screen {
 
 	private void adjustModalHeight(int delta) {
 		if (this.pos1 == null || this.pos2 == null) return;
+		if (!this.pos1.equals(ClientBuildCaptureTracker.getPos1())
+				|| !this.pos2.equals(ClientBuildCaptureTracker.getPos2())) {
+			ClientBuildCaptureTracker.setCorners(this.pos1, this.pos2);
+		}
 		ClientBuildCaptureTracker.adjustHeight(delta);
 		this.pos1 = ClientBuildCaptureTracker.getPos1();
 		this.pos2 = ClientBuildCaptureTracker.getPos2();

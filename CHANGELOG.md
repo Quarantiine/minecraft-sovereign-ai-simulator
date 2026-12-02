@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- **Top-Layer Surface Drop & Underground Height Stepping for Build Area & Mine Area (`AreaSelectionHeightHelper`, `ClientBuildCaptureTracker`, `ClientMiningCaptureTracker`, `BuildAreaConfirmModalScreen`, `MiningConfirmModalScreen`)**:
+  - Updated bi-directional height adjustment (`adjustHeight` / `setHeight` via `[`/`]`, `PageUp`/`PageDown`, `Ctrl`+Scroll, and confirm modals) so stepping down past height `1` at `initialBaseY` first shifts the top plane down once onto `baseY - 1` (selecting the single top block layer cleanly without including the air layer above), and further downward steps anchor `maxY = baseY - 1` while expanding `minY` downward.
+  - Extracted shared `AreaSelectionHeightHelper` with world bottom/top height clamping (`world.getBottomY()` .. `world.getTopY() - 1`), partial single-corner (`pos1`-only) downward transition support, spanned-box `MAX_HEIGHT` preservation, scepter-corner hydration when a tracker starts empty, and modal-tracker alignment on confirmation screen height adjustments.
 - **Modularized Builder Harvesting & Crafting Engine (`MinionHarvestingHelper` & `com.example.entity.ai.logistics`)**:
   - Split the 6,050-line `MinionHarvestingHelper.java` monolith into a 626-line backwards-compatible public facade & top-level orchestrator backed by 8 cohesive subsystem helpers (`MinionInventoryStorageHelper`, `MinionToolCraftingHelper`, `MinionWorldGatheringHelper`, `MinionBlockTransformHelper`, `MinionMasonryCraftHelper`, `MinionWoodMetalCraftHelper`, `MinionSpecialtyCraftHelper`, and `MinionMobProcurementHelper`), preserving all public constants and method signatures with zero gameplay behavior changes.
   - Added `MinionHarvestingModularizationTest` and updated source-contract tests for the modularized layout (`848` passing tests).

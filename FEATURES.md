@@ -663,10 +663,10 @@ In **`AREA`** building mode, commanders define the target construction volume in
 
 Commanders can customize the vertical height and underground depth of the construction volume directly in the world without placing temporary scaffolding or nerd-poling dirt towers:
 
-- **Unified Bi-Directional Height & Underground Depth**:
-  - **Above Ground**: Scrolling or stepping upward increases vertical fill height ($+1 / +5$). Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player started the selection.
-  - **Automatic Underground Expansion**: Decreasing height past 1 at the baseline layer automatically expands the fill volume **downward into the ground**.
-  - **Seamless Bi-Directional Crossover**: When underground, increasing height shrinks underground depth back toward the surface layer and smoothly crosses over into above-ground expansion.
+- **Unified Bi-Directional Height & Underground Depth (`AreaSelectionHeightHelper`, `ClientBuildCaptureTracker`)**:
+  - **Above Ground**: Scrolling or stepping upward increases vertical fill height ($+1 / +5$), clamped cleanly to `MAX_HEIGHT` and world build height. Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player started the selection.
+  - **Surface-Layer Isolation & Underground Expansion**: Decreasing past height 1 at `initialBaseY` first shifts the 1-block selection slice down once onto the block layer beneath (`baseY - 1`), letting players replace only the top floor layer (e.g. changing layer `50` instead of adding blocks at `51`) before further downward steps expand the bottom deeper underground.
+  - **Seamless Bi-Directional Crossover**: When underground, increasing height shrinks underground depth back to the single top ground layer (`baseY - 1`), pops back onto `initialBaseY`, and smoothly crosses over into above-ground expansion. (`setHeight` and confirmation modals preserve the `baseY - 1` cap while underground.)
 - **In-World Scroll Keybinds**: Holding **`Ctrl` + Mouse Scroll** dynamically adjusts height and underground depth live in-world.
 - **Keyboard Shortcuts**: Pressing **`[`** / **`]`** or **`PageUp`** / **`PageDown`** steps bounds incrementally.
 - **Fast Stepping**: Holding **`Shift`** accelerates adjustments by 5 blocks per tick ($\pm 5$).
@@ -923,10 +923,10 @@ In **`AREA`** mining mode, commanders define the 3D excavation boundary using se
 
 Commanders can dynamically adjust excavation depth and height without placing temporary scaffolding blocks:
 
-- **Unified Bi-Directional Height & Underground Digging**:
-  - **Above Ground**: Scrolling or stepping upward increases excavation height ($+1 / +5$). Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player placed the selection.
-  - **Automatic Underground Quarrying**: Decreasing height past 1 at the baseline layer automatically expands the mining box **downward into the ground**. Players no longer need to dig down to bedrock to set bottom corners.
-  - **Seamless Bi-Directional Crossover**: When underground, increasing height pulls the quarry floor back up toward the surface layer and smoothly crosses over into above-ground expansion.
+- **Unified Bi-Directional Height & Underground Digging (`AreaSelectionHeightHelper`, `ClientMiningCaptureTracker`)**:
+  - **Above Ground**: Scrolling or stepping upward increases excavation height ($+1 / +5$), clamped cleanly to `MAX_HEIGHT` and world build height. Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player placed the selection.
+  - **Top-Layer Isolation & Underground Quarrying**: Decreasing past height 1 at `initialBaseY` first shifts the 1-block selection slice down once onto the top ground layer (`baseY - 1`), letting players skim or strip only that top layer before further downward steps expand the quarry floor deeper underground (clamped safely at world bottom).
+  - **Seamless Bi-Directional Crossover**: When underground, increasing height pulls the quarry floor back up to the single top ground layer (`baseY - 1`), pops onto `initialBaseY`, and smoothly crosses over into above-ground expansion. (`setHeight` and `MiningConfirmModalScreen` preserve the `baseY - 1` cap while underground.)
 - **Mouse Scroll Interception (`MouseMixin`)**:
   - Holding **`Ctrl` + Mouse Scroll** while holding the Scepter in `MINE` mode (with `MiningMode.AREA` active):
     - Scroll **Up**: Expands height upward or pulls depth up from underground by +1 block.

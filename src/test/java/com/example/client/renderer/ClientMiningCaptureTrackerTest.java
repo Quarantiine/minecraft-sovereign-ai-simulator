@@ -218,22 +218,59 @@ public class ClientMiningCaptureTrackerTest {
 		Assertions.assertEquals(ClientMiningCaptureTracker.MAX_HEIGHT, maxClamped);
 		Assertions.assertEquals(ClientMiningCaptureTracker.MAX_HEIGHT, ClientMiningCaptureTracker.getSizeY());
 
-		// Unified bi-directional adjustment: decreasing past 1 expands downward underground
+		// Unified bi-directional adjustment: decreasing past 1 drops top plane to 63 then expands downward
 		int deepClamped = ClientMiningCaptureTracker.adjustHeight(-500);
 		Assertions.assertEquals(ClientMiningCaptureTracker.MAX_HEIGHT, deepClamped);
 		Assertions.assertEquals(ClientMiningCaptureTracker.MAX_HEIGHT, ClientMiningCaptureTracker.getSizeY());
 		Assertions.assertTrue(ClientMiningCaptureTracker.isUnderground());
-		Assertions.assertEquals(95, ClientMiningCaptureTracker.getUndergroundDepth());
+		Assertions.assertEquals(96, ClientMiningCaptureTracker.getUndergroundDepth());
+		Assertions.assertEquals(63, Math.max(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY()));
 
-		// Increasing height pulls back up out of the ground and crosses over above ground
+		// Increasing height pulls back up out of the ground (95 to [63..63], 1 to [64..64], 4 above -> height 5)
 		int pullUp = ClientMiningCaptureTracker.adjustHeight(100);
-		Assertions.assertEquals(6, pullUp);
-		Assertions.assertEquals(6, ClientMiningCaptureTracker.getSizeY());
+		Assertions.assertEquals(5, pullUp);
+		Assertions.assertEquals(5, ClientMiningCaptureTracker.getSizeY());
 		Assertions.assertFalse(ClientMiningCaptureTracker.isUnderground());
 
 		int explicitMin = ClientMiningCaptureTracker.setHeight(0);
 		Assertions.assertEquals(1, explicitMin);
 		Assertions.assertEquals(1, ClientMiningCaptureTracker.getSizeY());
+	}
+
+	@Test
+	@DisplayName("Stepping down from Y=51 drops top plane once to Y=50 before expanding bottom deeper")
+	void testSurfaceDropIsolatesTopFloorLayer() {
+		ClientMiningCaptureTracker.setCorners(new BlockPos(0, 51, 0), new BlockPos(10, 51, 10));
+
+		// 1st step down isolates Y=50 (height = 1, depth = 1)
+		Assertions.assertEquals(1, ClientMiningCaptureTracker.adjustHeight(-1));
+		Assertions.assertEquals(50, ClientMiningCaptureTracker.getPos1().getY());
+		Assertions.assertEquals(50, ClientMiningCaptureTracker.getPos2().getY());
+		Assertions.assertTrue(ClientMiningCaptureTracker.isUnderground());
+		Assertions.assertEquals(1, ClientMiningCaptureTracker.getUndergroundDepth());
+
+		// 2nd step down anchors top at 50 and lowers bottom to 49
+		Assertions.assertEquals(2, ClientMiningCaptureTracker.adjustHeight(-1));
+		Assertions.assertEquals(50, Math.max(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY()));
+		Assertions.assertEquals(49, Math.min(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY()));
+
+		// Explicit setHeight while underground preserves top=50 cap
+		Assertions.assertEquals(3, ClientMiningCaptureTracker.setHeight(3));
+		Assertions.assertEquals(50, Math.max(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY()));
+		Assertions.assertEquals(48, Math.min(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY()));
+
+		// Adjusting up by +3 shrinks back to [50..50] then pops up onto [51..51]
+		Assertions.assertEquals(1, ClientMiningCaptureTracker.adjustHeight(3));
+		Assertions.assertEquals(51, ClientMiningCaptureTracker.getPos1().getY());
+		Assertions.assertEquals(51, ClientMiningCaptureTracker.getPos2().getY());
+		Assertions.assertFalse(ClientMiningCaptureTracker.isUnderground());
+
+		// Partial selection (only Pos1 set at 51) stepping -1 drops cleanly to [50..50]
+		ClientMiningCaptureTracker.clear();
+		ClientMiningCaptureTracker.setPos1(new BlockPos(100, 51, 100));
+		Assertions.assertEquals(1, ClientMiningCaptureTracker.adjustHeight(-1));
+		Assertions.assertEquals(50, ClientMiningCaptureTracker.getPos1().getY());
+		Assertions.assertEquals(50, ClientMiningCaptureTracker.getPos2().getY());
 	}
 
 	@Test
