@@ -20,7 +20,7 @@ public class MinionMassAssaultStatePreservationTest {
 	void testMassAssaultSourceContracts() throws IOException {
 		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
-		String content = Files.readString(scepterPath);
+		String content = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// 1. Verify candidate collection in 90° sector does not exclude patrolling minions
 		Assertions.assertTrue(

@@ -394,7 +394,7 @@ public class ModpackCompatibilityTest {
 		Assertions.assertFalse(CommandScepterItem.isBossEntity(null));
 		Assertions.assertFalse(CommandScepterItem.isRecruitableMob(null));
 
-		String scepterSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"));
 		Assertions.assertTrue(scepterSrc.contains("EnderDragonEntity"), "Must block EnderDragonEntity recruitment");
 		Assertions.assertTrue(scepterSrc.contains("WitherEntity"), "Must block WitherEntity recruitment");
 		Assertions.assertTrue(scepterSrc.contains("WardenEntity"), "Must block WardenEntity recruitment");

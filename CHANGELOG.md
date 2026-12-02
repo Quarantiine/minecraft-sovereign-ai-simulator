@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Modularized Builder Harvesting & Crafting Engine (`MinionHarvestingHelper` & `com.example.entity.ai.logistics`)**:
   - Split the 6,050-line `MinionHarvestingHelper.java` monolith into a 626-line backwards-compatible public facade & top-level orchestrator backed by 8 cohesive subsystem helpers (`MinionInventoryStorageHelper`, `MinionToolCraftingHelper`, `MinionWorldGatheringHelper`, `MinionBlockTransformHelper`, `MinionMasonryCraftHelper`, `MinionWoodMetalCraftHelper`, `MinionSpecialtyCraftHelper`, and `MinionMobProcurementHelper`), preserving all public constants and method signatures with zero gameplay behavior changes.
   - Added `MinionHarvestingModularizationTest` and updated source-contract tests for the modularized layout (`848` passing tests).
+- **Modularized Command Scepter Item (`CommandScepterItem` & `com.example.item.custom`)**:
+  - Split the 4,323-line `CommandScepterItem.java` monolith into an 837-line `Item` entrypoint & backwards-compatible public facade backed by 6 focused subsystem helpers (`ScepterStateHelper`, `ScepterAreaSelectionHelper`, `ScepterChargeAttackHelper`, `ScepterWorldInteractionHelper`, `ScepterTargetingAndRaycastHelper`, and `ScepterCommandDirectiveHelper`), preserving all 20 hook interfaces, 23 callback fields, 5 constants, Minecraft `Item` overrides, and 128 public method signatures with zero gameplay behavior changes.
+  - Added `CommandScepterModularizationTest` and updated source-contract tests for the modularized layout (`850` passing tests).
 
 #### Fixed
 

@@ -502,7 +502,11 @@ public class WaypointFormationAndMassRoleTest {
 		// 2. CommandScepterItem provides getTargetRole / setTargetRole and performs mass role transformation
 		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
-		String scepterContent = Files.readString(scepterPath);
+		String scepterContent = Files.readString(scepterPath)
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterStateHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		Assertions.assertTrue(
 			scepterContent.contains("public static MinionRole getTargetRole(ItemStack stack)"),
@@ -573,9 +577,9 @@ public class WaypointFormationAndMassRoleTest {
 	@Test
 	@DisplayName("Waypoint ping automatically deselects all commanded minions so WaypointHoldGoal can activate")
 	void testWaypointPingAutoDeselectionInvariants() throws IOException {
-		// 1. Source contract: CommandScepterItem.executeGroundWaypointPing calls minion.setSelected(false)
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
-		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
+		// 1. Source contract: ScepterCommandDirectiveHelper.executeGroundWaypointPing calls minion.setSelected(false)
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java");
+		Assertions.assertTrue(Files.exists(scepterPath), "ScepterCommandDirectiveHelper.java must exist");
 		String scepterContent = Files.readString(scepterPath);
 
 		int pingMethodIndex = scepterContent.indexOf("public static void executeGroundWaypointPing");

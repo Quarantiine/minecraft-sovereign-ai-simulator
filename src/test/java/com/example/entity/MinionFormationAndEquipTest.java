@@ -457,7 +457,7 @@ public class MinionFormationAndEquipTest {
 	@Test
 	@DisplayName("Validate mob transfiguration clean-slate equipment invariant")
 	void testTransfigureCleanSlateEquipment() throws IOException {
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java");
 		String code = Files.readString(scepterPath);
 		Assertions.assertTrue(code.contains("minion.equipStack(slot, ItemStack.EMPTY)"),
 			"CommandScepterItem must initialize transfigured minions with empty equipment");

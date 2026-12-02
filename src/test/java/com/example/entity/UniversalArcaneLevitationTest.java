@@ -218,9 +218,11 @@ public class UniversalArcaneLevitationTest {
 	@Test
 	@DisplayName("CommandScepterItem waypoint ping initiates 3D traversal and elevation levitation")
 	void testCommandScepterWaypointPingTraversalInvariants() throws IOException {
-		Path path = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
-		Assertions.assertTrue(Files.exists(path), "CommandScepterItem.java must exist");
-		String content = Files.readString(path);
+		Path path = Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java");
+		Assertions.assertTrue(Files.exists(path), "ScepterCommandDirectiveHelper.java must exist");
+		String content = Files.readString(path)
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
 
 		Assertions.assertTrue(
 			content.contains("minion.setActiveTraversalDestination(new Vec3d(stationX, stationY, stationZ))"),

@@ -253,7 +253,7 @@ public class MinionWallAndUndergroundSafetyTest {
 	@Test
 	@DisplayName("Source Invariant: CommandScepterItem permits build flight over water and underwater")
 	void testWaterHeightFlightPermissionSourceInvariant() throws IOException {
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java");
 		String content = Files.readString(scepterPath);
 
 		Assertions.assertTrue(content.contains("public static boolean isPlayerOverWater(World world, PlayerEntity player)"),
@@ -283,7 +283,7 @@ public class MinionWallAndUndergroundSafetyTest {
 	@Test
 	@DisplayName("Source Invariant: Minion and player underwater build and safe descent fall immunity")
 	void testWaterEdgeCasesSourceInvariants() throws IOException {
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java");
 		String content = Files.readString(scepterPath);
 
 		// Safe descent fall damage immunity preserved until landing or water touch

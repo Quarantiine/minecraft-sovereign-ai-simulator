@@ -301,7 +301,11 @@ public class CommandScepterBuildingModeTest {
 		// 2. CommandScepterItem useOnBlock strictly intercepts right-clicks when in AREA mode
 		File itemFile = new File("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(itemFile.exists());
-		String itemContent = Files.readString(itemFile.toPath());
+		String itemContent = Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterAreaSelectionHelper.java"))
+			+ "\n"
+			+ Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 		Assertions.assertTrue(
 			itemContent.contains("if (buildingMode == BuildingMode.AREA)"),
 			"CommandScepterItem.useOnBlock must strictly intercept right-clicks in AREA mode and not intercept BLUEPRINT mode"
@@ -459,7 +463,11 @@ public class CommandScepterBuildingModeTest {
 	void testBlueprintPlacementNotBlockedByLeftoverCorners() throws Exception {
 		File itemFile = new File("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(itemFile.exists());
-		String itemContent = Files.readString(itemFile.toPath());
+		String itemContent = Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterAreaSelectionHelper.java"))
+			+ "\n"
+			+ Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// In useOnBlock: strictly check buildingMode == BuildingMode.AREA
 		Assertions.assertTrue(

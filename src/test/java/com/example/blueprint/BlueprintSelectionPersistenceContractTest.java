@@ -22,11 +22,16 @@ public class BlueprintSelectionPersistenceContractTest {
 	void testOnStoppedUsingDoesNotCycleBlueprint() throws IOException {
 		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
-		String content = Files.readString(scepterPath);
+		String scepterContent = Files.readString(scepterPath);
+		Assertions.assertTrue(scepterContent.contains("public void onStoppedUsing"), "onStoppedUsing must exist in CommandScepterItem.java");
+
+		Path chargePath = Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java");
+		Assertions.assertTrue(Files.exists(chargePath), "ScepterChargeAttackHelper.java must exist");
+		String content = Files.readString(chargePath);
 
 		// Ensure onStoppedUsing quick-tap does NOT invoke cycleBlueprint
-		int onStoppedIndex = content.indexOf("public void onStoppedUsing");
-		Assertions.assertTrue(onStoppedIndex != -1, "onStoppedUsing must exist in CommandScepterItem.java");
+		int onStoppedIndex = content.indexOf("public static void handleOnStoppedUsing");
+		Assertions.assertTrue(onStoppedIndex != -1, "handleOnStoppedUsing must exist in ScepterChargeAttackHelper.java");
 		int quickTapIndex = content.indexOf("if (useTicks < 8)", onStoppedIndex);
 		Assertions.assertTrue(quickTapIndex != -1, "quick tap block must exist in onStoppedUsing");
 		int nextSectionIndex = content.indexOf("float chargeProgress =", quickTapIndex);

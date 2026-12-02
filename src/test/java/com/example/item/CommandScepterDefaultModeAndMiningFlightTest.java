@@ -41,7 +41,9 @@ public class CommandScepterDefaultModeAndMiningFlightTest {
 	@Test
 	@DisplayName("Source contract: CommandScepterItem passes all interactions in DEFAULT mode")
 	void testCommandScepterDefaultModePassThroughContract() throws IOException {
-		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 
 		// getMaxUseTime & getUseAction in DEFAULT mode
 		Assertions.assertTrue(scepterSource.contains("if (getMode(stack) == CommandMode.DEFAULT) {\n\t\t\treturn 0;"),
@@ -66,7 +68,9 @@ public class CommandScepterDefaultModeAndMiningFlightTest {
 	@DisplayName("Source contract: Flight is enabled in both BUILD and MINE mode")
 	void testMiningFlightSourceContract() throws IOException {
 		String flightManagerSource = Files.readString(Path.of("src/client/java/com/example/client/BuildFlightManager.java"));
-		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 
 		// Client BuildFlightManager checks MINE mode
 		Assertions.assertTrue(flightManagerSource.contains("CommandMode.BUILD || CommandScepterItem.getMode(heldStack) == CommandMode.MINE"),

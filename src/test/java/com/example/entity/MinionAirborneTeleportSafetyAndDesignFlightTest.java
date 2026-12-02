@@ -23,7 +23,7 @@ public class MinionAirborneTeleportSafetyAndDesignFlightTest {
 	@DisplayName("Source contract: Flight is enabled in BUILD, MINE, and DESIGN modes")
 	void testFlightEnabledInDesignMode() throws IOException {
 		String flightManagerSource = Files.readString(Path.of("src/client/java/com/example/client/BuildFlightManager.java"));
-		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 
 		// Client BuildFlightManager checks DESIGN mode
 		Assertions.assertTrue(flightManagerSource.contains("CommandMode.DESIGN"),

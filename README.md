@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-848%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-850%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -284,7 +284,7 @@ src/main/java/com/example/
 │       ├── goal/                     # Dedicated AI goals (Aegis healing, formations, patrols, sappers)
 │       └── logistics/                # Modular harvesting facade (`MinionHarvestingHelper`), storage/hygiene, world gathering, crafting & mob procurement helpers
 ├── item/custom/
-│   └── CommandScepterItem.java       # Handheld tactical relic, raycasts, UI triggers & packet dispatches
+│   └── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
 ├── marketplace/                      # SBM lossless JSON codec, local .blueprint.json I/O, curated categories & models
 ├── network/                          # Fabric Networking API (Custom payloads, client-server sync)
 └── sound/                            # Custom SFX (amethyst chimes, war horns, bells, arcane resonance)

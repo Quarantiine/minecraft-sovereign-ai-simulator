@@ -395,14 +395,15 @@ public class BarrierZoneTest {
 		Assertions.assertTrue(modalContent.contains("removeAllPending()"), "Modal must define removeAllPending()");
 		Assertions.assertTrue(modalContent.contains("applyBlur(float delta)"), "Modal must override applyBlur to suppress blur");
 
-		// 2. Verify CommandScepterItem registers BarrierRemover and guards modal openers with world.isClient()
+		// 2. Verify CommandScepterItem registers BarrierRemover and ScepterWorldInteractionHelper guards modal openers with world.isClient()
 		java.io.File scepterFile = new java.io.File("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(scepterFile.exists(), "CommandScepterItem must exist");
 		String scepterContent = java.nio.file.Files.readString(scepterFile.toPath());
+		String worldInteractionContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 
 		Assertions.assertTrue(scepterContent.contains("BARRIER_REMOVER"), "CommandScepterItem must define BARRIER_REMOVER");
-		Assertions.assertTrue(scepterContent.contains("world != null && world.isClient()") || scepterContent.contains("world.isClient()"),
-			"CommandScepterItem must guard modal openers with world.isClient()");
+		Assertions.assertTrue(worldInteractionContent.contains("world != null && world.isClient()") || worldInteractionContent.contains("world.isClient()"),
+			"ScepterWorldInteractionHelper must guard modal openers with world.isClient()");
 
 		// 3. Verify ExampleModClient registers BARRIER_REMOVER and dispatches setScreen on client thread
 		java.io.File clientFile = new java.io.File("src/client/java/com/example/client/ExampleModClient.java");
@@ -731,9 +732,10 @@ public class BarrierZoneTest {
 	@Test
 	@DisplayName("Barrier Mode Control Contract: Left-click places/extends/closes barriers, Right-click removes waypoint or opens Seal modal")
 	void testBarrierModeControlContract() throws Exception {
-		// 1. Verify CommandScepterItem.handleBuildClick (left-click) handles BARRIER mode node addition, extension, and loop closure
-		java.io.File scepterFile = new java.io.File("src/main/java/com/example/item/custom/CommandScepterItem.java");
-		String scepterContent = java.nio.file.Files.readString(scepterFile.toPath());
+		// 1. Verify ScepterAreaSelectionHelper.handleBuildClick (left-click) handles BARRIER mode node addition, extension, and loop closure
+		java.io.File areaFile = new java.io.File("src/main/java/com/example/item/custom/ScepterAreaSelectionHelper.java");
+		java.io.File worldInteractionFile = new java.io.File("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java");
+		String scepterContent = java.nio.file.Files.readString(areaFile.toPath()) + "\n" + java.nio.file.Files.readString(worldInteractionFile.toPath());
 
 		Assertions.assertTrue(scepterContent.contains("BARRIER_NODE_APPENDER.addNode(targetPos)"),
 			"Left-click handleBuildClick must add nodes via BARRIER_NODE_APPENDER");

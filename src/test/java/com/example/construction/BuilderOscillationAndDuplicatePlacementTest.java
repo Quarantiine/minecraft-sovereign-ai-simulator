@@ -47,7 +47,9 @@ public class BuilderOscillationAndDuplicatePlacementTest {
 	void testCommandScepterDuplicatePlacementPreventionInvariants() throws IOException {
 		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
-		String scepterContent = Files.readString(scepterPath);
+		String scepterContent = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// 1. executeBuildPlacement checks and applies cooldown
 		Assertions.assertTrue(scepterContent.contains("player.getItemCooldownManager().isCoolingDown(stack.getItem())"),

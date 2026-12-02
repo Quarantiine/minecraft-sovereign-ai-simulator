@@ -286,7 +286,9 @@ public class MinionAssaultTargetChainingTest {
 	@Test
 	@DisplayName("CommandScepterItem source code populates assault queue during 90° mass assault and clears on commands")
 	void testCommandScepterItemSourceContracts() throws IOException {
-		String content = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String content = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 
 		// Enqueuing during 90° sector mass assault
 		Assertions.assertTrue(content.contains("minion.setAssaultTargets(enclosedHostiles)"),

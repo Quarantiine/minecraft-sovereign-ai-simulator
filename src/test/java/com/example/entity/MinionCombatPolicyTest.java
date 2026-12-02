@@ -130,7 +130,9 @@ public class MinionCombatPolicyTest {
 	@Test
 	@DisplayName("Source Invariant: Tactical goals and CommandScepter respect PASSIVE and forbidden targets")
 	void testTacticalCommandsAndGoalsRespectPolicy() throws java.io.IOException {
-		String scepterSource = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSource = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(scepterSource.contains("attackMinions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE);"),
 			"CommandScepter mass attack must exclude PASSIVE minions");
 		Assertions.assertTrue(scepterSource.contains("minions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE);"),

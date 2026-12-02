@@ -345,7 +345,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: CommandScepterItem handles PATHWAY directive execution")
 	void testBroadcastPathwayContract() throws java.io.IOException {
-		java.nio.file.Path path = java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		java.nio.file.Path path = java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java");
 		String content = java.nio.file.Files.readString(path);
 
 		Assertions.assertTrue(
@@ -365,7 +365,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: Banner of Courage 90° forward sector dispatches minions in PATHWAY mode")
 	void testBannerOfCourageSectorPathwayDispatchContract() throws java.io.IOException {
-		java.nio.file.Path path = java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		java.nio.file.Path path = java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java");
 		String content = java.nio.file.Files.readString(path);
 
 		Assertions.assertTrue(
@@ -556,7 +556,7 @@ public class PatrolRouteAndHierarchyTest {
 			"MinionEntity empty-hand interaction must clear patrol route ID and leader"
 		);
 
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("minion.clearLeader(); // Recall escorting units to stronghold master"),
 			"CommandScepterItem Emergency Citadel Call must clear escort leaders"
@@ -592,7 +592,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: Punch-tethering selected minions with automatic deselection and self-follow prevention")
 	void testMassSelectedPunchTetherAndDeselectionContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("assignSelectedMinionsToLeader"),
 			"CommandScepterItem must define assignSelectedMinionsToLeader"
@@ -670,7 +670,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: CommandScepterItem allows 90° cone sweep selection in PATHWAY mode when not sneaking")
 	void testPathwayConeSweepSelectionContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("if (mode == CommandMode.PATHWAY) {\n\t\t\t\tif (player.isSneaking()) {"),
 			"CommandScepterItem must only dispatch to patrol route when sneaking in PATHWAY mode, allowing normal cone sweep to select"
@@ -714,7 +714,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: CommandScepterItem and ExampleMod use universal findWaypoint for zero-overlap and cross-channel removal")
 	void testCrossChannelZeroOverlapSourceContracts() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("PatrolRouteManager.getInstance().findWaypoint("),
 			"CommandScepterItem.useOnBlock must call findWaypoint across all channels"
@@ -814,7 +814,7 @@ public class PatrolRouteAndHierarchyTest {
 			"WaypointHoldGoal must yield when minion has a leader"
 		);
 
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("!m.hasLeader() && m.getPatrolRouteId() < 0 && filterSquad.matches(m.getSquad())"),
 			"CommandScepterItem.broadcastFollow and executeRetreat must exclude escorts and patrolling units from direct player recall"
@@ -824,7 +824,11 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: PATHWAY mode right-click assigns minions to route while leaving left-click as standard selection")
 	void testPathwayModeRightClickAssignmentContracts() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// 1. Verify assignMinionToActivePatrolRoute exists and deselects assigned units so they patrol immediately
 		Assertions.assertTrue(
@@ -889,7 +893,7 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: Tactical retreat R-key regroups minions in structured formation stations")
 	void testTacticalRetreatRegroupsInFormationContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("MinionFormationFollowGoal.calculateFormationStation(player, minion.getEffectiveRole(), rank)"),
 			"executeRetreat must calculate formation stations for each minion rather than crowding onto a single block"
@@ -1043,7 +1047,11 @@ public class PatrolRouteAndHierarchyTest {
 	@Test
 	@DisplayName("Source contract: CommandScepterItem restricts route cycling strictly to existing routes")
 	void testCommandScepterRouteCyclingSourceContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterStateHelper.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("public static RouteListProvider CLIENT_ROUTE_PROVIDER = null;"),
 			"CommandScepterItem must expose CLIENT_ROUTE_PROVIDER hook for client-side route queries"

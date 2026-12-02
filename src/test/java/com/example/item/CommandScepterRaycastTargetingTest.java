@@ -598,7 +598,9 @@ public class CommandScepterRaycastTargetingTest {
 	@Test
 	@DisplayName("Source contract: Channeled 90° forward sector uses isSectorTargetableEntity to protect villagers and golems")
 	void testSectorTargetableExcludesVillagersAndIronGolemsContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"))
+			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// 1. Verify isSectorTargetableEntity definition
 		Assertions.assertTrue(
@@ -663,7 +665,7 @@ public class CommandScepterRaycastTargetingTest {
 	@Test
 	@DisplayName("Source contract: executeRetreat only recalls selected minions not in hold position")
 	void testTacticalRetreatSelectedOnlyContract() throws java.io.IOException {
-		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 
 		// Verify executeRetreat filter invariants
 		Assertions.assertTrue(

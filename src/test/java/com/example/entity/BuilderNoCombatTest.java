@@ -153,9 +153,10 @@ public class BuilderNoCombatTest {
 			"MinionMobProcurementHelper must cleanly fail procurement when no warrior is available"
 		);
 
-		// CommandScepterItem mass assault and attack modes
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
-		String scepterContent = Files.readString(scepterPath);
+		// ScepterChargeAttackHelper & ScepterCommandDirectiveHelper mass assault and attack modes
+		String scepterContent = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("attackMinions.removeIf(m -> m.matchesRole(MinionRole.BUILDER)"),
 			"handleMassAssaultCommand must filter out builders"

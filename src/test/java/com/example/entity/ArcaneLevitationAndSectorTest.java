@@ -120,8 +120,8 @@ public class ArcaneLevitationAndSectorTest {
 	@Test
 	@DisplayName("Validate CommandScepterItem 90° forward sector and real-time preview illumination source contracts")
 	void testCommandScepterSectorAndPreviewInvariants() throws IOException {
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
-		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java");
+		Assertions.assertTrue(Files.exists(scepterPath), "ScepterChargeAttackHelper.java must exist");
 		String content = Files.readString(scepterPath);
 
 		// Sector math method

@@ -34,7 +34,7 @@ public class NewFeaturesAndUpgradesContractTest {
 	@Test
 	@DisplayName("Contract: CommandScepterItem queues clustered hostiles upon right-click attack ping")
 	void testHostileEntityClusterAttackQueue() throws IOException {
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java");
 		String content = Files.readString(scepterPath);
 		Assertions.assertTrue(
 			content.contains("Box clusterBox = target.getBoundingBox().expand(16.0D, 8.0D, 16.0D);"),

@@ -66,7 +66,13 @@ public class MinionAutoDefaultAndRecruitmentTest {
 	void testCommandScepterRecruitmentAutoDefault() throws IOException {
 		Path path = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(path), "CommandScepterItem.java must exist");
-		String content = Files.readString(path);
+		String content = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
 
 		// transfigureEntityToMinion explicitly sets AUTO role
 		Assertions.assertTrue(

@@ -121,7 +121,7 @@ public class FluidHandlingAndWaterBucketTest {
 	@Test
 	@DisplayName("Area fill mode suppresses particle effects during corner selection, idle tick, and construction")
 	void testAreaFillParticleSuppressionContract() throws IOException {
-		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java"));
+		String scepterSource = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		String managerSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 
 		// inventoryTick must skip blueprint particles in AREA mode

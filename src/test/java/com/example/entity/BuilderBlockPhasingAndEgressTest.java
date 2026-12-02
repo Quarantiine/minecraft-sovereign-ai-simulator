@@ -48,7 +48,9 @@ public class BuilderBlockPhasingAndEgressTest {
 	void testScepterAndRendererVariantSourceContracts() throws IOException {
 		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
 		Assertions.assertTrue(Files.exists(scepterPath), "CommandScepterItem.java must exist");
-		String scepterContent = Files.readString(scepterPath);
+		String scepterContent = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"))
+			+ "\n"
+			+ Files.readString(scepterPath);
 
 		Assertions.assertTrue(
 			scepterContent.contains("StructureBlueprint rotatedBlueprint = blueprint.rotate(rotation);"),
@@ -401,7 +403,7 @@ public class BuilderBlockPhasingAndEgressTest {
 		Assertions.assertTrue(cmContent.contains("public void cancelActiveSessionsForOwner(UUID ownerUuid, ServerWorld world)"),
 			"ConstructionManager must define cancelActiveSessionsForOwner");
 
-		Path scepterPath = Path.of("src/main/java/com/example/item/custom/CommandScepterItem.java");
+		Path scepterPath = Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java");
 		String scepterContent = Files.readString(scepterPath);
 
 		// 2. Water detection and cancellation
