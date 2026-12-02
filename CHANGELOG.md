@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Added
 
+- **Interactive Web Quick Guide Link (`CommandScepterScreen`, `MarketplaceConfig`, `fabric.mod.json`)**:
+  - Added `MarketplaceConfig.getQuickGuideUrl()` pointing to `https://sovereign-simulator.vercel.app/guide`, wired a header **`§b▶ Quick Guide`** button inside `CommandScepterScreen` opening via Minecraft's `ConfirmLinkScreen.open(...)`, and registered `modmenu.quick_guide` in `fabric.mod.json`.
 - **Universal Cross-Dimension Minion Following & Teleportation (`MinionDimensionFollowHelper`, `MinionEntity`, `ExampleMod`, `ModNetworking`)**:
   - Added automatic cross-dimension following across all dimensions (Overworld, Nether, The End, and modded dimensions) via `ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD` and `TeleportTarget.ADD_PORTAL_CHUNK_TICKET`, preserving Squad Leader escort formations, refreshing `MinionFormationFollowGoal` anchors, avoiding portal-block spawning & portal bounce-back (`resetPortalCooldown()`), and safely deferring followers over open lava/void via `ServerTickEvents.END_SERVER_TICK` until the commander reaches safe ground.
   - Added `MinionEntity.teleportToPlayerAndResolve(ServerPlayerEntity)` so cross-dimension `ModNetworking.handleTeleportMinion` (`✦ Teleport`) transfers also pull loaded/deferred minions across worlds and apply state to the live destination entity (`MinionCrossDimensionFollowTest`, `853` passing tests).
@@ -30,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- **Command Hub GUI Layout Overhaul & Barrier Text Overlap Fix (`CommandScepterScreen`)**:
+  - Expanded the Command Hub window from `340 × 280` to `436 × 288` with a structured Left Command Rail (`8` modes) + Summary Card and Right Scissored Context Workspace (`248 × 172`), fixing Barrier mode subtitle and empty-state text overflowing across the left rail and outer frame (`DrawContext.enableScissor` + `textRenderer.wrapLines`).
+  - Replaced the single hidden/cycling build sub-mode button inside `BUILD` with explicit **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs across the top of the workspace (`subTabBlueprintBtn`, `subTabAreaBtn`, `subTabBarrierBtn`), contextualized **Mass Role Archetype** controls inside `FOLLOW` / `STAY` / `RECRUIT` with tailored directive guides, and aligned the 5 bottom action buttons cleanly across `408 px`.
 - **Top-Layer Surface Drop & Underground Height Stepping for Build Area & Mine Area (`AreaSelectionHeightHelper`, `ClientBuildCaptureTracker`, `ClientMiningCaptureTracker`, `BuildAreaConfirmModalScreen`, `MiningConfirmModalScreen`)**:
   - Updated bi-directional height adjustment (`adjustHeight` / `setHeight` via `[`/`]`, `PageUp`/`PageDown`, `Ctrl`+Scroll, and confirm modals) so stepping down past height `1` at `initialBaseY` first shifts the top plane down once onto `baseY - 1` (selecting the single top block layer cleanly without including the air layer above), and further downward steps anchor `maxY = baseY - 1` while expanding `minY` downward.
   - Extracted shared `AreaSelectionHeightHelper` with world bottom/top height clamping (`world.getBottomY()` .. `world.getTopY() - 1`), partial single-corner (`pos1`-only) downward transition support, spanned-box `MAX_HEIGHT` preservation, scepter-corner hydration when a tracker starts empty, and modal-tracker alignment on confirmation screen height adjustments.

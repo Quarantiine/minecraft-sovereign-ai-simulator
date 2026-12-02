@@ -121,7 +121,7 @@ public class CommandScepterScreenPathwayGuiTest {
 	}
 
 	@Test
-	@DisplayName("Source contract: Pathway row dimensions fit cleanly within 160px panel with no overlapping")
+	@DisplayName("Source contract: Pathway row dimensions fit cleanly within 248px workspace with no overlapping")
 	void testPathwayRowDimensionsFitPanel() throws IOException {
 		Path screenPath = Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java");
 		String screenContent = Files.readString(screenPath);
@@ -132,34 +132,34 @@ public class CommandScepterScreenPathwayGuiTest {
 			"CommandScepterScreen must define PATHWAY_PAGE_SIZE = 4"
 		);
 
-		// Channel select button: 70px width starting at startX + 165 -> ends at 235
+		// Channel select button: 126px width starting at startX + 178 -> ends at 304
 		Assertions.assertTrue(
-			screenContent.contains(".dimensions(startX + 165, rowY, 70, 20)"),
-			"selectBtn dimensions must be 70px wide at startX + 165"
+			screenContent.contains(".dimensions(startX + 178, rowY, 126, 20)"),
+			"selectBtn dimensions must be 126px wide at startX + 178"
 		);
 
-		// Mode toggle button: 26px width starting at startX + 237 -> ends at 263
+		// Mode toggle button: 34px width starting at startX + 306 -> ends at 340
 		Assertions.assertTrue(
-			screenContent.contains(".dimensions(startX + 237, rowY, 26, 20)"),
-			"modeBtn dimensions must be 26px wide at startX + 237"
+			screenContent.contains(".dimensions(startX + 306, rowY, 34, 20)"),
+			"modeBtn dimensions must be 34px wide at startX + 306"
 		);
 
-		// Edit button: 18px width starting at startX + 265 -> ends at 283
+		// Edit button: 24px width starting at startX + 342 -> ends at 366
 		Assertions.assertTrue(
-			screenContent.contains(".dimensions(startX + 265, rowY, 18, 20)"),
-			"editBtn dimensions must be 18px wide at startX + 265"
+			screenContent.contains(".dimensions(startX + 342, rowY, 24, 20)"),
+			"editBtn dimensions must be 24px wide at startX + 342"
 		);
 
-		// Clear button: 18px width starting at startX + 285 -> ends at 303
+		// Clear button: 24px width starting at startX + 368 -> ends at 392
 		Assertions.assertTrue(
-			screenContent.contains(".dimensions(startX + 285, rowY, 18, 20)"),
-			"clearBtn dimensions must be 18px wide at startX + 285"
+			screenContent.contains(".dimensions(startX + 368, rowY, 24, 20)"),
+			"clearBtn dimensions must be 24px wide at startX + 368"
 		);
 
-		// Delete button: 20px width starting at startX + 305 -> ends at 325
+		// Delete button: 24px width starting at startX + 394 -> ends at 418
 		Assertions.assertTrue(
-			screenContent.contains(".dimensions(startX + 305, rowY, 20, 20)"),
-			"delBtn dimensions must be 20px wide at startX + 305"
+			screenContent.contains(".dimensions(startX + 394, rowY, 24, 20)"),
+			"delBtn dimensions must be 24px wide at startX + 394"
 		);
 
 		// Mode button uses clean text labels "Loop" and "Ping"

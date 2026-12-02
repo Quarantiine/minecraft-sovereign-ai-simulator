@@ -205,7 +205,8 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 
 | Key / Action           | Context                      | Tactical Function                                                                                   |
 | :--------------------- | :--------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **`V` Key**            | Scepter in Hand              | Opens the **Command Hub GUI** (squad channels, modes, patrol dashboard, blueprints, target filter). |
+| **`V` Key**            | Scepter in Hand              | Opens the **436×288 Command Hub GUI** (left Command Rail & summary card, right scissored Context Workspace, explicit `BUILD` sub-tabs [`Blueprint` / `Area Fill` / `Barrier`], patrol/barrier dashboards, target filter, and header **`▶ Quick Guide`**). |
+| **`[ ▶ Quick Guide ]`**| Command Hub / Mod Menu       | Opens the interactive web manual at `https://sovereign-simulator.vercel.app/guide` via `ConfirmLinkScreen`. |
 | **`H` Key**            | Scepter in `BUILD`           | Toggles the elevated **Tactical RTS Build Camera**.                                                 |
 | **Arcane Flight**      | Scepter in `BUILD` or `MINE` | **Survival 3D Flight**: Space/Shift/WASD flight; aerial surveying and quarry inspection.            |
 | **Sneak (Hold Shift)** | Leading Minions              | **Tactical Squad Sneak**: Minions crouch in sync; hides nametags and all overhead HUD badges.       |

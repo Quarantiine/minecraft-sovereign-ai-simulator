@@ -91,6 +91,13 @@ public final class MarketplaceConfig {
 	}
 
 	/**
+	 * Returns the interactive full-mod Quick Guide URL hosted by the Vercel web app.
+	 */
+	public static String getQuickGuideUrl() {
+		return getApiBaseUrl() + "/guide";
+	}
+
+	/**
 	 * Maps a Minecraft version string (e.g. {@code "1.21"}, {@code "1.21.1"}, {@code "1.21.4"})
 	 * into a normalized block-registry compatibility tier so block-compatible minor releases share builds safely.
 	 */

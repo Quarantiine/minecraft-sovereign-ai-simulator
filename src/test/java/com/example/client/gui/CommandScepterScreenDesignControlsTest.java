@@ -61,7 +61,7 @@ public class CommandScepterScreenDesignControlsTest {
 	}
 
 	@Test
-	@DisplayName("Source contract: Design mode description fits within 144px box and uses dynamic scaling")
+	@DisplayName("Source contract: Design mode description fits within summary card and uses dynamic scaling + scissoring")
 	void testDesignModeDescriptionFittingSourceContract() throws java.io.IOException {
 		java.nio.file.Path screenPath = java.nio.file.Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java");
 		String screenContent = java.nio.file.Files.readString(screenPath);
@@ -71,12 +71,62 @@ public class CommandScepterScreenDesignControlsTest {
 			"Design mode description must use concise text"
 		);
 		Assertions.assertTrue(
-			screenContent.contains("maxBoxWidth = 144 - 8;"),
-			"Single-line banner fitting must enforce maxBoxWidth of 144 - 8"
+			screenContent.contains("int maxBoxWidth = cardW - 10;"),
+			"Single-line summary header fitting must enforce maxBoxWidth inside summary card"
 		);
 		Assertions.assertTrue(
 			screenContent.contains("fittedScale = (rawWidth * scale > maxBoxWidth) ? ((float) maxBoxWidth / (float) rawWidth) : scale;"),
-			"Dynamic scale fitting must be applied to banner text"
+			"Dynamic scale fitting must be applied to summary card text"
+		);
+		Assertions.assertTrue(
+			screenContent.contains("enableScissor(") && screenContent.contains("drawWrappedLines("),
+			"Summary card and right workspace must use enableScissor and wrapped text rendering to prevent overlaps"
+		);
+	}
+
+	@Test
+	@DisplayName("Quick Guide link & BUILD sub-tab Command Hub layout contracts")
+	void testQuickGuideAndCommandHubUpgradeContracts() throws java.io.IOException {
+		Assertions.assertEquals(
+			"https://sovereign-simulator.vercel.app/guide",
+			com.example.marketplace.MarketplaceConfig.getQuickGuideUrl(),
+			"Quick Guide URL must target /guide on the hosted Sovereign website"
+		);
+
+		java.nio.file.Path screenPath = java.nio.file.Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java");
+		String screenContent = java.nio.file.Files.readString(screenPath);
+
+		Assertions.assertTrue(
+			screenContent.contains("WINDOW_WIDTH = 436") && screenContent.contains("WINDOW_HEIGHT = 288"),
+			"CommandScepterScreen must use expanded 436x288 hub dimensions"
+		);
+		Assertions.assertTrue(
+			screenContent.contains("this.quickGuideBtn") && screenContent.contains("ConfirmLinkScreen.open(")
+				&& screenContent.contains("MarketplaceConfig.getQuickGuideUrl()"),
+			"Header must expose a ▶ Quick Guide button opening the hosted web guide via ConfirmLinkScreen"
+		);
+		Assertions.assertTrue(
+			screenContent.contains("this.subTabBlueprintBtn") && screenContent.contains("this.subTabAreaBtn")
+				&& screenContent.contains("this.subTabBarrierBtn"),
+			"BUILD mode must expose explicit Blueprint, Area Fill, and Barrier sub-tabs"
+		);
+		Assertions.assertTrue(
+			screenContent.contains("public boolean keyPressed("),
+			"Screen key handling must remain intact"
+		);
+
+		java.nio.file.Path modJsonPath = java.nio.file.Path.of("src/main/resources/fabric.mod.json");
+		String modJson = java.nio.file.Files.readString(modJsonPath);
+		Assertions.assertTrue(
+			modJson.contains("https://sovereign-simulator.vercel.app/guide"),
+			"fabric.mod.json must expose the web Quick Guide URL"
+		);
+
+		java.nio.file.Path langPath = java.nio.file.Path.of("src/main/resources/assets/modid-mmcli-agent-modding/lang/en_us.json");
+		String langJson = java.nio.file.Files.readString(langPath);
+		Assertions.assertTrue(
+			langJson.contains("\"modmenu.quick_guide\""),
+			"en_us.json must translate modmenu.quick_guide for Mod Menu"
 		);
 	}
 }

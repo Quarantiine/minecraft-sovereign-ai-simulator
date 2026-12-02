@@ -87,7 +87,7 @@ A comprehensive, quick-reference manual for all minion commands, controls, squad
 
 | Input                                                                 | Target / Context         | Action                                                                                                                                                                                                                                               |
 | :-------------------------------------------------------------------- | :----------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Sub-Mode Toggle**                                                   | Command Hub / Scepter    | **Toggle Sub-Mode**: Cycle between `BLUEPRINT` (structure paste), `AREA` (volumetric fill), and `BARRIER` (defense perimeter) with `[ 🏛 Build ]` / `[ ◫ Area ]` / `[ 🛡 Barrier ]`.                                                                 |
+| **BUILD Sub-Tabs**                                                    | Command Hub / Scepter    | **Switch `BUILD` Sub-Mode**: Choose between **`Blueprint`** (structure paste), **`Area Fill`** (volumetric fill), and **`Barrier`** (defense perimeter) tabs at the top of the `BUILD` workspace, or cycle via scepter controls.       |
 | **Right-Click** _(Quick Tap)_                                         | Ground Block (up to 96m) | **Anchor Construction** _(BLUEPRINT)_: Deploys armed blueprint at targeted ground block without interference from leftover Area Fill corners. Builders activate 3D Arcane Levitation and block phasing to construct persistently to 100% completion. |
 | **1st Left-Click**                                                    | Ground Block             | **Set Corner 1 (`Pos1`)** _(AREA)_: Sets Corner 1 on targeted surface for volumetric fill.                                                                                                                                                           |
 | **2nd Left-Click**                                                    | Ground Block             | **Set Corner 2 (`Pos2`)** _(AREA)_: Sets Corner 2, locking the 3D fill footprint and rendering Cyan/Aqua ghost grid wireframes.                                                                                                                      |
@@ -401,19 +401,20 @@ Minions display real-time tactical overhead badges above their heads:
 
 ## 🖥️ 5. The Command Hub Screen (Keybind `V`)
 
-Press **`V`** with a scepter anywhere in your inventory to open the tactical command screen:
+Press **`V`** with a scepter anywhere in your inventory (or **Shift + Right-Click**) to open the upgraded **`436 × 288` Command Hub** GUI (`CommandScepterScreen`), organized into a non-overlapping Header, **Left Command Rail & Summary Card**, **Right Scissored Context Workspace**, and Bottom Action Bar:
 
-- **Squad Tabs**: Filter orders by `ALL`, `ALPHA`, `BRAVO`, `CHARLIE`, or `DELTA`.
-- **Mode Bar**: Direct buttons for `FOLLOW`, `STAY`, `MINE`, `BUILD`, `RECRUIT`, and `PATHWAY`.
-- **4-Role Archetype Bar**: Select an active role (`⚔ Warrior`, `🛡 Sentinel`, `🏗 Builder`, `⚙ AUTO`). When primed, your next **Banner of Courage** rally transfigures all gathered minions into this archetype!
-- **Patrol Route Dashboard (in `PATHWAY` Mode)**:
-  - Defaults to **Route 1 (🟡 Gold `#FFD700`)** automatically upon switching to `PATHWAY` mode or opening the hub in `PATHWAY` mode, syncing immediately with the held Scepter stack.
-  - Features paginated route management (`PATHWAY_PAGE_SIZE = 4` cards per page) with **`[ ◀ Prev ]`** and **`[ Next ▶ ]`** navigation buttons and **`[ + New Route ]`** creation.
-  - Newly created routes appear **first in order** (Slide 1 Slot 1), and phantom routes are strictly eliminated (zero auto-creation).
-  - Per-route card controls: **Select Route** (channel select), **Mode Toggle** (`Loop` vs `Ping`), **Edit** (opens `PatrolRouteEditModalScreen` with naming and custom hex/palette color picker), **Clear** (`[ ✕ ]` empties waypoints), and **Del** (`[ 🗑 ]` deletes custom route).
-  - Active channel is marked with `§e✦`.
-- **Blueprint Browser (in `BUILD` Mode)**: Browse multiblock structure blueprints, view required resources, and project 3D wireframe holograms.
-- **`[ ⚔ Targets ]` Minion Target Filter (always visible, under the mode grid)**:
+- **Header Quick Guide (`▶ Quick Guide`)**: Top-left header button (also linked in Mod Menu as `modmenu.quick_guide`) opening **`https://sovereign-simulator.vercel.app/guide`** via Minecraft's `ConfirmLinkScreen` for searchable step-by-step visuals and instructions.
+- **Squad Channels & Target Filter**: Top bar with `ALL`, `ALPHA`, `BRAVO`, `CHARLIE`, `DELTA` squad tabs (`62×20`) paired directly alongside **`[ 🎯 Targets ]`** (opening `MinionTargetFilterModalScreen`).
+- **Left Command Rail (`2 × 4` Grid) & Mode Summary Card**: Selects all 8 command modes (`FOLLOW`, `STAY`, `MINE`, `BUILD`, `DESIGN`, `RECRUIT`, `PATHWAY`, `DEFAULT`) with a dedicated scissored summary card below showing mode readiness/counts without overlapping adjacent panels.
+- **Right Context Workspace (`248 × 172` Scissored Panel)**:
+  - **Squad Role Bar (in `FOLLOW`, `STAY`, `RECRUIT`)**: Select an active **Mass Role Archetype** (`⚔ Warrior`, `🛡 Sentinel`, `🏗 Builder`, `⚙ AUTO`) plus wrapped directive instructions for the selected tactical mode. When primed, your next **Banner of Courage** rally or Execute directive applies this archetype.
+  - **`BUILD` Sub-Tabs (`Blueprint` | `Area Fill` | `Barrier`)**: Explicit top workspace tabs with colored active underline:
+    - **`Blueprint`**: `[ 🛒 Market ]`, `[ 🔍 Browse ]`, `[ ↻ Rotate ]`, `[ 📋 BOM ]`, paginated blueprint catalog cards, and delete buttons (`[ ✕ ]`).
+    - **`Area Fill`**: Wrapped `Pos1`/`Pos2` corner & volume readout plus footer **`[ ✦ Open Area Fill ]`** and **`[ ⌫ Reset Corners ]`**.
+    - **`Barrier`**: Scissored instructions & pending node counter (`Need 3+` / `Ready to Seal`), paginated `4`-row confirmed barrier list (`Select`, `✎ Edit`, `✕ Delete`), and footer **`[ ✦ Seal Barrier ]`** / **`[ ⌫ Reset ]`** with zero text overlap.
+  - **`DESIGN` & `MINE` Workspaces**: Wrapped `Pos1`/`Pos2`/bounds readouts paired with footer capture/quarry confirmation and corner reset buttons.
+  - **Patrol Route Dashboard (in `PATHWAY` Mode)**: Defaults to **Route 1 (🟡 Gold `#FFD700`)** with paginated `4`-row route management, **`Loop` / `Ping`** toggle, **`Edit`**, **`Clear`**, **`Del`**, and **`[ + New Route ]`**.
+  - **`DEFAULT` Standby Info**: Explains default vanilla scepter interaction bypass and how to reopen the hub.
   - Opens the **Target Filter Modal (`MinionTargetFilterModalScreen`)** listing every hostile mob (with spawn-egg icon, display name, and checkbox) in a scrollable, searchable grid.
   - **Real-Time Mob Search**: Type into the top search bar (`Search mobs...`) to instantly filter candidates by name or identifier path. Clear the box or press backspace to restore all candidates.
   - **Named Presets**: Cycle and apply presets with a single click via the **`[ 📋 Preset: <Name> ]`** button (Shift-Click to cycle backwards):
@@ -453,7 +454,7 @@ Commanders can customize the rules of engagement for individual minions, allowin
 
 ## 🏛️ 7. Building Structures (`BUILD` Mode)
 
-The **`BUILD`** mode features three distinct operational sub-modes for construction and defense: **`BLUEPRINT`** (Structure Placement), **`AREA`** (Volumetric Area Fill & Dimensional Construction), and **`BARRIER`** (Sovereign Defense Perimeters). You can cycle between these modes inside the Command Hub GUI (**`V`** key) via the `[ 🏛 Build ]` / `[ ◫ Area ]` / `[ 🛡 Barrier ]` buttons, or via scepter controls.
+The **`BUILD`** mode features three distinct operational sub-modes for construction and defense: **`BLUEPRINT`** (Structure Placement), **`AREA`** (Volumetric Area Fill & Dimensional Construction), and **`BARRIER`** (Sovereign Defense Perimeters). You can switch between these sub-modes inside the Command Hub GUI (**`V`** key) using the **`Blueprint`**, **`Area Fill`**, and **`Barrier`** tabs at the top of the `BUILD` workspace, or via scepter controls.
 
 ```
                                               [BUILD Operating Mode]

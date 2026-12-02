@@ -123,9 +123,9 @@ public class CommandScepterDefaultModeAndMiningFlightTest {
 		Assertions.assertTrue(screenSource.contains("// Command Mode Buttons in a 2-column grid (8 modes)"),
 			"CommandScepterScreen must render all 8 command modes");
 
-		// Symmetrical Targets button placement
-		Assertions.assertTrue(screenSource.contains(".dimensions(startX + 87, startY + 100, 65, 15)"),
-			"targetFilterBtn must be positioned symmetrically at startX + 87, startY + 100 with width 65, height 15");
+		// Targets filter button placement in the top header utility row
+		Assertions.assertTrue(screenSource.contains(".dimensions(startX + 348, squadY, 74, 20)"),
+			"targetFilterBtn must be positioned cleanly in the squad header row at startX + 348, squadY with width 74, height 20");
 
 		// Mode description for DEFAULT mode
 		Assertions.assertTrue(screenSource.contains("case DEFAULT -> \"§7Neutral standby mode. Scepter will not intercept interactions.\";"),

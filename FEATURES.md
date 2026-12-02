@@ -635,7 +635,7 @@ The **`BUILD`** operational mode features three complementary sub-modes supporti
       • Persistent blueprint chaining      • Dedicated Confirmation Modal    • 100% clean, open interior
 ```
 
-- **Seamless Sub-Mode Cycling**: Commanders cycle between `BLUEPRINT`, `AREA`, and `BARRIER` building modes directly within the Command Hub GUI (`CommandScepterScreen`) via the `[ 🏛 Build ]` / `[ ◫ Area ]` / `[ 🛡 Barrier ]` selector buttons, or by cycling building sub-modes on the Command Scepter (`CommandScepterItem.cycleBuildingMode()`).
+- **Seamless Sub-Mode Tabs & Quick Guide**: Commanders switch cleanly between **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs directly inside the upgraded `436 × 288` Command Hub Context Workspace (`CommandScepterScreen`, with scissored/wrapped copy preventing Barrier text overlap) or cycle building sub-modes on the Command Scepter (`CommandScepterItem.cycleBuildingMode()`). The Command Hub header and Mod Menu metadata also expose a direct **`▶ Quick Guide`** link (`MarketplaceConfig.getQuickGuideUrl()` -> `https://sovereign-simulator.vercel.app/guide`) via Minecraft's `ConfirmLinkScreen`.
 - **NBT Component Backing**: Synchronized across client and server via the `BUILDING_MODE` item component (`ModDataComponents.BUILDING_MODE`), preserving active sub-mode state across weapon swaps, deaths, and world restarts.
 - **Complete Wall-Variant Block Item Mapping (`BlueprintBlock.getRequiredItem`)**:
   - Automatically translates wall-mounted variant blocks into their corresponding inventory item counterparts, preventing fallbacks to `Items.AIR`:

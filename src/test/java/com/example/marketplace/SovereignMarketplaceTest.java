@@ -614,7 +614,7 @@ public class SovereignMarketplaceTest {
 
 		// Prevent ghost deleted blueprint buttons in CommandScepterScreen
 		String scepterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"), StandardCharsets.UTF_8);
-		assertTrue(scepterSrc.contains("btn.visible = !hideBlueprints && btn.visible;"),
+		assertTrue(scepterSrc.contains("btn.visible = showBlueprintCatalog && btn.visible;"),
 			"updateControlsVisibility must preserve hidden empty blueprint slots after deletion");
 	}
 

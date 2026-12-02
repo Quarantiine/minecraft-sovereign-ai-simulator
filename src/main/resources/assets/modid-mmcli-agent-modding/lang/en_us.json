@@ -163,5 +163,6 @@
   "gui.modid-mmcli-agent-modding.target_filter_modal.select_all": "Select All",
   "gui.modid-mmcli-agent-modding.target_filter_modal.clear_all": "Clear All",
   "gui.modid-mmcli-agent-modding.target_filter_modal.submit": "Submit",
-  "gui.modid-mmcli-agent-modding.target_filter_modal.cancel": "Cancel"
+  "gui.modid-mmcli-agent-modding.target_filter_modal.cancel": "Cancel",
+  "modmenu.quick_guide": "Quick Guide"
 }
