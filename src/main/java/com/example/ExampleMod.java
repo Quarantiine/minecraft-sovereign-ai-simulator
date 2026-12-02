@@ -13,7 +13,9 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import com.example.entity.custom.MinionDimensionFollowHelper;
 import com.example.entity.custom.MinionEntity;
+import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
 import net.minecraft.item.ItemStack;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
@@ -72,6 +74,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.targeting.MinionTargetFilterManager.getInstance().onServerStopping();
 			com.example.barrier.BarrierManager.getInstance().onServerStopping();
 			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
+			MinionDimensionFollowHelper.clearAll();
 			ModNetworking.onServerStopping();
 		});
 
@@ -91,8 +94,16 @@ public class ExampleMod implements ModInitializer {
 
 		// Release per-player chunked blueprint buffers & cooldown state on disconnect
 		net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
-			ModNetworking.onPlayerDisconnect(handler.getPlayer().getUuid());
+			java.util.UUID playerUuid = handler.getPlayer().getUuid();
+			ModNetworking.onPlayerDisconnect(playerUuid);
+			MinionDimensionFollowHelper.clearPendingForPlayer(playerUuid);
 		});
+
+		// Cross-dimension minion following across all dimensions (Overworld, Nether, End, modded)
+		ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register(MinionDimensionFollowHelper::onPlayerChangedWorld);
+
+		// Flush deferred cross-dimension minions once player reaches safe ground
+		ServerTickEvents.END_SERVER_TICK.register(MinionDimensionFollowHelper::tickPendingTransfers);
 
 		// Register server tick event to update construction sessions and holograms
 		ServerTickEvents.END_WORLD_TICK.register(world -> {

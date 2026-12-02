@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-850%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-853%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -278,6 +278,7 @@ src/main/java/com/example/
 ├── entity/
 │   ├── custom/
 │   │   ├── MinionEntity.java         # Core entity: state, equipment, physics, navigation & AI goals
+│   │   ├── MinionDimensionFollowHelper.java # Cross-dimension following, escort transfer & deferred recovery
 │   │   ├── MinionRole.java           # Archetype roles (WARRIOR, SENTINEL, BUILDER, AUTO)
 │   │   └── FrostGrenadeEntity.java   # Cryogenic projectile entity & terrain freeze logic
 │   └── ai/

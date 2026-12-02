@@ -475,7 +475,7 @@ public class ModNetworking {
 		int teleportedCount = 0;
 
 		if (payload.teleportAll() || payload.minionId() < 0) {
-			// Teleport only selected owned minions within command radius (64 blocks)
+			// Teleport selected owned minions within command radius (64 blocks) in current dimension
 			Box searchBox = player.getBoundingBox().expand(CommandScepterItem.MINION_COMMAND_RADIUS);
 			List<MinionEntity> nearbyMinions = world.getEntitiesByClass(
 				MinionEntity.class,
@@ -484,11 +484,37 @@ public class ModNetworking {
 			);
 
 			for (MinionEntity minion : nearbyMinions) {
-				if (minion.teleportToPlayer(player)) {
-					minion.setSitting(false);
-					minion.setGuardAnchorPos(null);
-					minion.setSelected(true);
+				MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+				if (moved != null) {
+					moved.setSitting(false);
+					moved.setGuardAnchorPos(null);
+					moved.setSelected(true);
 					teleportedCount++;
+				}
+			}
+
+			// Flush any deferred cross-dimension followers (e.g. player previously arrived over lava/void)
+			teleportedCount += com.example.entity.custom.MinionDimensionFollowHelper.flushPendingForPlayer(player, true);
+
+			// Also pull any selected owned minions currently loaded in other dimensions
+			if (player.getServer() != null) {
+				for (ServerWorld otherWorld : player.getServer().getWorlds()) {
+					if (otherWorld == null || otherWorld.getRegistryKey().equals(world.getRegistryKey())) {
+						continue;
+					}
+					List<? extends MinionEntity> crossWorldSelected = otherWorld.getEntitiesByType(
+						com.example.entity.ModEntities.MINION,
+						m -> m.isAlive() && m.isOwner(player) && m.isSelected()
+					);
+					for (MinionEntity minion : crossWorldSelected) {
+						MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+						if (moved != null) {
+							moved.setSitting(false);
+							moved.setGuardAnchorPos(null);
+							moved.setSelected(true);
+							teleportedCount++;
+						}
+					}
 				}
 			}
 
@@ -504,13 +530,25 @@ public class ModNetworking {
 				);
 			}
 		} else {
-			// Teleport single minion by entity ID
+			// Teleport single minion by entity ID (current dimension first, then other loaded dimensions)
 			Entity entity = world.getEntityById(payload.minionId());
+			if (entity == null && player.getServer() != null) {
+				for (ServerWorld otherWorld : player.getServer().getWorlds()) {
+					if (otherWorld == null || otherWorld.getRegistryKey().equals(world.getRegistryKey())) {
+						continue;
+					}
+					entity = otherWorld.getEntityById(payload.minionId());
+					if (entity != null) {
+						break;
+					}
+				}
+			}
 			if (entity instanceof MinionEntity minion && minion.isOwner(player)) {
-				if (minion.teleportToPlayer(player)) {
-					minion.setSitting(false);
-					minion.setGuardAnchorPos(null);
-					minion.setSelected(true);
+				MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+				if (moved != null) {
+					moved.setSitting(false);
+					moved.setGuardAnchorPos(null);
+					moved.setSelected(true);
 					player.sendMessage(
 						Text.translatable("message.modid-mmcli-agent-modding.minion_teleported"),
 						true

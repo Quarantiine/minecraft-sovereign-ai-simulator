@@ -108,6 +108,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
+import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
 
 /**
@@ -3592,29 +3593,95 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
-	 * Safely teleports this minion thrall adjacent to the specified player.
-	 * Finds a suitable solid ground position within radius of the player, resets fall distance,
-	 * halts ongoing navigation, and spawns enderman portal visual/auditory effects.
+	 * Safely teleports this minion thrall adjacent to the specified player (within the same dimension
+	 * or across dimensions). Finds a suitable solid ground position within radius of the player,
+	 * resets fall distance, halts ongoing navigation, and spawns enderman portal visual/auditory effects.
 	 *
 	 * @param player The commanding player to teleport towards.
 	 * @return true if safe teleportation succeeded, false otherwise.
 	 */
 	public boolean teleportToPlayer(ServerPlayerEntity player) {
-		if (player == null || !(this.getWorld() instanceof ServerWorld serverWorld)) {
+		if (player == null || this.isRemoved() || !(this.getWorld() instanceof ServerWorld originWorld)) {
+			return false;
+		}
+		ServerWorld targetWorld = player.getServerWorld();
+		if (targetWorld == null) {
 			return false;
 		}
 
-		Vec3d dest = findSafeTeleportDestination(serverWorld, player);
+		boolean crossDimension = !originWorld.getRegistryKey().equals(targetWorld.getRegistryKey());
+		if (crossDimension) {
+			targetWorld.getChunk(player.getBlockPos());
+		}
+
+		Vec3d dest = findSafeTeleportDestination(targetWorld, player);
 		if (dest == null) {
 			// No safe landing site (e.g. over lava ocean with no platform or shore)
 			// Do not teleport minion into lava or mid-air
 			return false;
 		}
 
+		return executeTeleportToPlayer(player, originWorld, targetWorld, dest) != null;
+	}
+
+	/**
+	 * Safely teleports this minion thrall adjacent to the specified player (supporting both same-world
+	 * and cross-dimension transfers) and returns the active {@link MinionEntity} in the destination world.
+	 * When crossing dimensions, {@link Entity#teleportTo(TeleportTarget)} spawns a fresh entity copy in
+	 * the destination world and removes the origin entity, so callers should apply follow-up state to
+	 * the returned instance.
+	 *
+	 * @param player The commanding player to teleport towards.
+	 * @return The live {@link MinionEntity} in the player's world after transfer, or {@code null} if no safe landing site exists.
+	 */
+	public MinionEntity teleportToPlayerAndResolve(ServerPlayerEntity player) {
+		if (player == null || this.isRemoved() || !(this.getWorld() instanceof ServerWorld originWorld)) {
+			return null;
+		}
+		ServerWorld targetWorld = player.getServerWorld();
+		if (targetWorld == null) {
+			return null;
+		}
+
+		boolean crossDimension = !originWorld.getRegistryKey().equals(targetWorld.getRegistryKey());
+		if (crossDimension) {
+			// Ensure the destination arrival chunk around the player is loaded before safety checks
+			targetWorld.getChunk(player.getBlockPos());
+		}
+
+		Vec3d dest = findSafeTeleportDestination(targetWorld, player);
+		if (dest == null) {
+			return null;
+		}
+
+		return executeTeleportToPlayer(player, originWorld, targetWorld, dest);
+	}
+
+	private MinionEntity executeTeleportToPlayer(
+		ServerPlayerEntity player,
+		ServerWorld originWorld,
+		ServerWorld targetWorld,
+		Vec3d dest
+	) {
+		boolean crossDimension = !originWorld.getRegistryKey().equals(targetWorld.getRegistryKey());
+
 		this.climbingScaffolding = false;
 		this.setArcaneLevitating(false);
+		this.setNoGravity(false);
 		this.clearActiveTraversalDestination();
 		this.setActivelyBuilding(false);
+		this.exitingBuilding = false;
+		this.structureExitVec = null;
+		this.lastStructureBox = null;
+		this.egressTicks = 0;
+		this.traversalManeuverActive = false;
+		this.setTarget(null);
+		this.clearAssaultTargets();
+		this.setAttacking(false);
+		this.procurementTarget = null;
+		this.lastCombatTarget = null;
+		this.getNavigation().stop();
+		this.fallDistance = 0.0F;
 
 		double originX = this.getX();
 		double originY = this.getY();
@@ -3625,22 +3692,44 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		double destZ = dest.z;
 
 		// Origin teleport VFX & SFX
-		serverWorld.spawnParticles(ParticleTypes.PORTAL, originX, originY + 0.5D, originZ, 20, 0.3D, 0.5D, 0.3D, 0.1D);
-		serverWorld.playSound(null, originX, originY, originZ, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 0.8F, 1.2F);
+		originWorld.spawnParticles(ParticleTypes.PORTAL, originX, originY + 0.5D, originZ, 20, 0.3D, 0.5D, 0.3D, 0.1D);
+		originWorld.playSound(null, originX, originY, originZ, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 0.8F, 1.2F);
 
-		// Execute position update and cancel inertia
-		this.refreshPositionAndAngles(destX, destY, destZ, this.getYaw(), this.getPitch());
-		this.getNavigation().stop();
-		this.setVelocity(0.0D, 0.0D, 0.0D);
-		this.velocityModified = true;
-		this.fallDistance = 0.0F;
+		MinionEntity activeMinion = this;
+		if (!crossDimension) {
+			// Execute same-world position update and cancel inertia
+			this.refreshPositionAndAngles(destX, destY, destZ, this.getYaw(), this.getPitch());
+			this.getNavigation().stop();
+			this.setVelocity(0.0D, 0.0D, 0.0D);
+			this.velocityModified = true;
+			this.fallDistance = 0.0F;
+		} else {
+			TeleportTarget target = new TeleportTarget(
+				targetWorld,
+				new Vec3d(destX, destY, destZ),
+				Vec3d.ZERO,
+				this.getYaw(),
+				this.getPitch(),
+				TeleportTarget.ADD_PORTAL_CHUNK_TICKET
+			);
+			Entity moved = this.teleportTo(target);
+			if (!(moved instanceof MinionEntity transferred)) {
+				return null;
+			}
+			transferred.resetPortalCooldown();
+			transferred.getNavigation().stop();
+			transferred.setVelocity(0.0D, 0.0D, 0.0D);
+			transferred.velocityModified = true;
+			transferred.fallDistance = 0.0F;
+			activeMinion = transferred;
+		}
 
 		// Destination arrival VFX & SFX
-		serverWorld.spawnParticles(ParticleTypes.PORTAL, destX, destY + 0.5D, destZ, 25, 0.3D, 0.5D, 0.3D, 0.1D);
-		serverWorld.spawnParticles(ParticleTypes.REVERSE_PORTAL, destX, destY + 0.2D, destZ, 10, 0.2D, 0.2D, 0.2D, 0.02D);
-		serverWorld.playSound(null, destX, destY, destZ, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 1.0F, 1.0F);
+		targetWorld.spawnParticles(ParticleTypes.PORTAL, destX, destY + 0.5D, destZ, 25, 0.3D, 0.5D, 0.3D, 0.1D);
+		targetWorld.spawnParticles(ParticleTypes.REVERSE_PORTAL, destX, destY + 0.2D, destZ, 10, 0.2D, 0.2D, 0.2D, 0.02D);
+		targetWorld.playSound(null, destX, destY, destZ, SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 1.0F, 1.0F);
 
-		return true;
+		return activeMinion;
 	}
 
 	/**
@@ -3675,15 +3764,24 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		int[] offsets = { 0, 1, -1, 2, -2 };
 
 		// 1. Check for a safe elevated platform near the player (within 3 blocks of player Y so no fall damage)
+		BlockPos portalPlatformFallback = null;
 		for (int dx : offsets) {
 			for (int dz : offsets) {
 				for (int dy = 1; dy >= -3; dy--) {
 					BlockPos candidate = playerPos.add(dx, dy, dz);
 					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-						return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+						if (!isPortalBlock(world, candidate)) {
+							return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+						}
+						if (portalPlatformFallback == null) {
+							portalPlatformFallback = candidate;
+						}
 					}
 				}
 			}
+		}
+		if (portalPlatformFallback != null) {
+			return new Vec3d(portalPlatformFallback.getX() + 0.5D, portalPlatformFallback.getY(), portalPlatformFallback.getZ() + 0.5D);
 		}
 
 		// 2. Player is airborne / no safe 2x2 platform at player altitude!
@@ -3692,6 +3790,26 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		int startY = playerPos.getY();
 
 		// Priority 2A: Solid ground directly under player X and Z
+		// First check near player's current elevation (e.g. 1-wide portal ledges or narrow bridges), preferring non-portal blocks
+		BlockPos portalGroundFallback = null;
+		for (int dx : offsets) {
+			for (int dz : offsets) {
+				for (int dy = 1; dy >= -3; dy--) {
+					BlockPos candidate = playerPos.add(dx, dy, dz);
+					if (isSafeStandingPosition(world, candidate)) {
+						if (!isPortalBlock(world, candidate)) {
+							return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+						}
+						if (portalGroundFallback == null) {
+							portalGroundFallback = candidate;
+						}
+					}
+				}
+			}
+		}
+		if (portalGroundFallback != null) {
+			return new Vec3d(portalGroundFallback.getX() + 0.5D, portalGroundFallback.getY(), portalGroundFallback.getZ() + 0.5D);
+		}
 		for (int dx : offsets) {
 			for (int dz : offsets) {
 				for (int y = startY; y > bottomY; y--) {
@@ -3733,6 +3851,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		// No safe land or water exists anywhere within range (e.g. flying over the middle of a vast Nether lava sea)
 		// Strictly refuse teleportation into lava
 		return null;
+	}
+
+	private static boolean isPortalBlock(World world, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
+		BlockState feetState = world.getBlockState(pos);
+		return feetState.isOf(Blocks.NETHER_PORTAL)
+			|| feetState.isOf(Blocks.END_PORTAL)
+			|| feetState.isOf(Blocks.END_GATEWAY);
 	}
 
 	/**
