@@ -41,8 +41,10 @@ import org.lwjgl.glfw.GLFW;
 
 /**
  * Interactive Client GUI for the Loki Command Scepter.
- * Allows switching scepter operating modes, inspecting/selecting architectural blueprints,
- * observing nearby minions, configuring DESIGN spatial capture, and broadcasting tactical directives via C2S packets.
+ * Allows switching scepter operating modes, inspecting/selecting architectural
+ * blueprints,
+ * observing nearby minions, configuring DESIGN spatial capture, and
+ * broadcasting tactical directives via C2S packets.
  */
 public class CommandScepterScreen extends Screen {
 
@@ -139,14 +141,16 @@ public class CommandScepterScreen extends Screen {
 			this.selectedMiningMode = CommandScepterItem.getMiningMode(scepterStack);
 			this.selectedBuildingMode = CommandScepterItem.getBuildingMode(scepterStack);
 			this.selectedBlueprintId = CommandScepterItem.getBlueprintId(scepterStack);
-			if ((this.selectedBlueprintId == null || this.selectedBlueprintId.isBlank()) && !BlueprintRegistry.getAll().isEmpty()) {
+			if ((this.selectedBlueprintId == null || this.selectedBlueprintId.isBlank())
+					&& !BlueprintRegistry.getAll().isEmpty()) {
 				this.selectedBlueprintId = BlueprintRegistry.getAll().iterator().next().getId();
 			}
 			this.selectedSquad = CommandScepterItem.getTargetSquad(scepterStack);
 			this.selectedRole = null;
 			this.selectedRotation = CommandScepterItem.getRotationIndex(scepterStack);
 			int heldRoute = CommandScepterItem.getActivePatrolRoute(scepterStack);
-			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
 			if (!existingRoutes.isEmpty()) {
 				boolean found = false;
 				for (com.example.patrol.PatrolRoute r : existingRoutes) {
@@ -163,11 +167,13 @@ public class CommandScepterScreen extends Screen {
 			this.selectedMode = CommandMode.FOLLOW;
 			this.selectedMiningMode = MiningMode.AREA;
 			this.selectedBuildingMode = BuildingMode.BLUEPRINT;
-			this.selectedBlueprintId = BlueprintRegistry.getAll().isEmpty() ? "" : BlueprintRegistry.getAll().iterator().next().getId();
+			this.selectedBlueprintId = BlueprintRegistry.getAll().isEmpty() ? ""
+					: BlueprintRegistry.getAll().iterator().next().getId();
 			this.selectedSquad = SquadGroup.ALL;
 			this.selectedRole = null;
 			this.selectedRotation = 0;
-			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
 			this.activePatrolRouteId = existingRoutes.isEmpty() ? 0 : existingRoutes.get(0).routeId();
 		}
 		this.shiftHeldOnOpen = isShiftOrSneakDown();
@@ -205,10 +211,9 @@ public class CommandScepterScreen extends Screen {
 
 		if (this.client != null && this.client.world != null && this.client.player != null) {
 			List<MinionEntity> minions = this.client.world.getEntitiesByClass(
-				MinionEntity.class,
-				this.client.player.getBoundingBox().expand(CommandScepterItem.MINION_COMMAND_RADIUS),
-				m -> m.isAlive() && m.isOwner(this.client.player)
-			);
+					MinionEntity.class,
+					this.client.player.getBoundingBox().expand(CommandScepterItem.MINION_COMMAND_RADIUS),
+					m -> m.isAlive() && m.isOwner(this.client.player));
 			this.nearbyThralls = minions.size();
 			this.nearbySelectedThralls = (int) minions.stream().filter(MinionEntity::isSelected).count();
 		}
@@ -222,15 +227,16 @@ public class CommandScepterScreen extends Screen {
 
 		// Top-left Quick Guide link button opening the hosted /guide manual
 		this.quickGuideBtn = ButtonWidget.builder(
-			Text.literal("§b▶ Quick Guide"),
-			b -> openQuickGuide()
-		)
-		.dimensions(startX + 8, startY + 4, 78, 15)
-		.tooltip(Tooltip.of(Text.literal("§b▶ Quick Guide\n§7Opens the interactive mod manual & screenshots\n§8" + MarketplaceConfig.getQuickGuideUrl())))
-		.build();
+				Text.literal("§b▶ Quick Guide"),
+				b -> openQuickGuide())
+				.dimensions(startX + 8, startY + 4, 78, 15)
+				.tooltip(Tooltip.of(Text.literal(
+						"§b▶ Quick Guide\n§7Opens the interactive mod manual & screenshots\n§8" + MarketplaceConfig.getQuickGuideUrl())))
+				.build();
 		this.addDrawableChild(this.quickGuideBtn);
 
-		// 5 Squad Filter Buttons: ALL, ALPHA, BRAVO, CHARLIE, DELTA + right-side Targets button
+		// 5 Squad Filter Buttons: ALL, ALPHA, BRAVO, CHARLIE, DELTA + right-side
+		// Targets button
 		SquadGroup[] squads = SquadGroup.values();
 		int squadBtnWidth = 62;
 		int squadGap = 4;
@@ -240,12 +246,11 @@ public class CommandScepterScreen extends Screen {
 			SquadGroup squad = squads[i];
 			int btnX = squadStartX + i * (squadBtnWidth + squadGap);
 			ButtonWidget btn = ButtonWidget.builder(
-				getSquadButtonText(squad),
-				b -> selectSquad(squad)
-			)
-			.dimensions(btnX, squadY, squadBtnWidth, 20)
-			.tooltip(getSquadTooltip(squad))
-			.build();
+					getSquadButtonText(squad),
+					b -> selectSquad(squad))
+					.dimensions(btnX, squadY, squadBtnWidth, 20)
+					.tooltip(getSquadTooltip(squad))
+					.build();
 
 			this.squadButtons.add(btn);
 			this.addDrawableChild(btn);
@@ -253,15 +258,16 @@ public class CommandScepterScreen extends Screen {
 
 		// Minion Target Filter Button: aligned cleanly on the squad strip
 		this.targetFilterBtn = ButtonWidget.builder(
-			Text.literal("§c⚔ Targets"),
-			b -> openTargetFilterModal()
-		)
-		.dimensions(startX + 348, squadY, 74, 20)
-		.tooltip(Tooltip.of(Text.literal("§c⚔ Minion Target Filter\n§7Choose which mobs your Auto, Sentinel & Warrior\nminions are allowed to attack on sight.")))
-		.build();
+				Text.literal("§c⚔ Targets"),
+				b -> openTargetFilterModal())
+				.dimensions(startX + 348, squadY, 74, 20)
+				.tooltip(Tooltip.of(Text.literal(
+						"§c⚔ Minion Target Filter\n§7Choose which mobs your Auto, Sentinel & Warrior\nminions are allowed to attack on sight.")))
+				.build();
 		this.addDrawableChild(this.targetFilterBtn);
 
-		// 4 Minion Role Archetype Buttons inside Right Workspace (FOLLOW / STAY / RECRUIT)
+		// 4 Minion Role Archetype Buttons inside Right Workspace (FOLLOW / STAY /
+		// RECRUIT)
 		MinionRole[] roles = MinionRole.values();
 		int roleBtnWidth = 58;
 		int roleGap = 3;
@@ -271,12 +277,11 @@ public class CommandScepterScreen extends Screen {
 			MinionRole role = roles[i];
 			int btnX = roleStartX + i * (roleBtnWidth + roleGap);
 			ButtonWidget btn = ButtonWidget.builder(
-				getRoleButtonText(role),
-				b -> toggleRole(role)
-			)
-			.dimensions(btnX, roleY, roleBtnWidth, 20)
-			.tooltip(getRoleTooltip(role))
-			.build();
+					getRoleButtonText(role),
+					b -> toggleRole(role))
+					.dimensions(btnX, roleY, roleBtnWidth, 20)
+					.tooltip(getRoleTooltip(role))
+					.build();
 
 			this.roleButtons.add(btn);
 			this.addDrawableChild(btn);
@@ -292,8 +297,8 @@ public class CommandScepterScreen extends Screen {
 			int btnY = startY + 84 + row * 21;
 
 			ButtonWidget btn = ButtonWidget.builder(getModeButtonText(mode), b -> selectMode(mode))
-				.dimensions(btnX, btnY, 73, 19)
-				.build();
+					.dimensions(btnX, btnY, 73, 19)
+					.build();
 
 			this.modeButtons.add(btn);
 			this.addDrawableChild(btn);
@@ -302,33 +307,31 @@ public class CommandScepterScreen extends Screen {
 		// Right Workspace BUILD Sub-Mode Tabs (Blueprint | Area Fill | Barrier)
 		int subTabY = startY + 86;
 		this.subTabBlueprintBtn = ButtonWidget.builder(
-			getSubTabButtonText(BuildingMode.BLUEPRINT),
-			b -> setSelectedBuildingMode(BuildingMode.BLUEPRINT)
-		)
-		.dimensions(startX + 178, subTabY, 78, 17)
-		.tooltip(Tooltip.of(Text.literal("§b🏛 Build Blueprint\n§7Construct captured or Marketplace blueprints.")))
-		.build();
+				getSubTabButtonText(BuildingMode.BLUEPRINT),
+				b -> setSelectedBuildingMode(BuildingMode.BLUEPRINT))
+				.dimensions(startX + 178, subTabY, 78, 17)
+				.tooltip(Tooltip.of(Text.literal("§b🏛 Build Blueprint\n§7Construct captured or Marketplace blueprints.")))
+				.build();
 		this.addDrawableChild(this.subTabBlueprintBtn);
 
 		this.subTabAreaBtn = ButtonWidget.builder(
-			getSubTabButtonText(BuildingMode.AREA),
-			b -> setSelectedBuildingMode(BuildingMode.AREA)
-		)
-		.dimensions(startX + 259, subTabY, 78, 17)
-		.tooltip(Tooltip.of(Text.literal("§3◫ Volumetric Area Fill\n§7Fill any Pos1 → Pos2 box with a chosen block.")))
-		.build();
+				getSubTabButtonText(BuildingMode.AREA),
+				b -> setSelectedBuildingMode(BuildingMode.AREA))
+				.dimensions(startX + 259, subTabY, 78, 17)
+				.tooltip(Tooltip.of(Text.literal("§3◫ Volumetric Area Fill\n§7Fill any Pos1 → Pos2 box with a chosen block.")))
+				.build();
 		this.addDrawableChild(this.subTabAreaBtn);
 
 		this.subTabBarrierBtn = ButtonWidget.builder(
-			getSubTabButtonText(BuildingMode.BARRIER),
-			b -> setSelectedBuildingMode(BuildingMode.BARRIER)
-		)
-		.dimensions(startX + 340, subTabY, 78, 17)
-		.tooltip(Tooltip.of(Text.literal("§6🛡 Sovereign Barrier\n§7Seal territory perimeters to prevent harvesting.")))
-		.build();
+				getSubTabButtonText(BuildingMode.BARRIER),
+				b -> setSelectedBuildingMode(BuildingMode.BARRIER))
+				.dimensions(startX + 340, subTabY, 78, 17)
+				.tooltip(Tooltip.of(Text.literal("§6🛡 Sovereign Barrier\n§7Seal territory perimeters to prevent harvesting.")))
+				.build();
 		this.addDrawableChild(this.subTabBarrierBtn);
 
-		// Architectural Blueprint Catalog with fixed 3-item viewport and pagination controls
+		// Architectural Blueprint Catalog with fixed 3-item viewport and pagination
+		// controls
 		List<StructureBlueprint> blueprints = new ArrayList<>(BlueprintRegistry.getAll());
 		for (int i = 0; i < blueprints.size(); i++) {
 			if (blueprints.get(i).getId().equalsIgnoreCase(this.selectedBlueprintId)) {
@@ -349,8 +352,8 @@ public class CommandScepterScreen extends Screen {
 					selectBlueprint(bps.get(index).getId());
 				}
 			})
-			.dimensions(btnX, btnY, 240, 30)
-			.build();
+					.dimensions(btnX, btnY, 240, 30)
+					.build();
 
 			this.blueprintButtons.add(btn);
 			this.addDrawableChild(btn);
@@ -365,9 +368,10 @@ public class CommandScepterScreen extends Screen {
 					}
 				}
 			})
-			.dimensions(startX + 396, btnY + 4, 22, 22)
-			.tooltip(Tooltip.of(Text.literal("§c✕ Remove Custom Blueprint\n§7Delete this custom blueprint from your active catalog.")))
-			.build();
+					.dimensions(startX + 396, btnY + 4, 22, 22)
+					.tooltip(Tooltip
+							.of(Text.literal("§c✕ Remove Custom Blueprint\n§7Delete this custom blueprint from your active catalog.")))
+					.build();
 			delBtn.visible = false;
 			delBtn.active = false;
 
@@ -383,9 +387,9 @@ public class CommandScepterScreen extends Screen {
 				updateBlueprintButtons();
 			}
 		})
-		.dimensions(startX + 178, workspaceFooterY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Previous Page")))
-		.build();
+				.dimensions(startX + 178, workspaceFooterY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Previous Page")))
+				.build();
 		this.addDrawableChild(this.prevPageBtn);
 
 		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
@@ -395,155 +399,160 @@ public class CommandScepterScreen extends Screen {
 				updateBlueprintButtons();
 			}
 		})
-		.dimensions(startX + 396, workspaceFooterY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Next Page")))
-		.build();
+				.dimensions(startX + 396, workspaceFooterY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Next Page")))
+				.build();
 		this.addDrawableChild(this.nextPageBtn);
 
-		// Hidden legacy cycle button kept for compatibility with external callers/getters
+		// Hidden legacy cycle button kept for compatibility with external
+		// callers/getters
 		this.buildingModeBtn = ButtonWidget.builder(
-			getBuildingModeButtonText(),
-			b -> toggleBuildingModeGui()
-		)
-		.dimensions(startX + 178, startY + 86, 78, 17)
-		.tooltip(getBuildingModeTooltip())
-		.build();
+				getBuildingModeButtonText(),
+				b -> toggleBuildingModeGui())
+				.dimensions(startX + 178, startY + 86, 78, 17)
+				.tooltip(getBuildingModeTooltip())
+				.build();
 		this.buildingModeBtn.visible = false;
 		this.addDrawableChild(this.buildingModeBtn);
 
-		// Blueprint utility row inside Right Workspace (BUILD -> BLUEPRINT): Market, 3D View, Rotation, BOM
+		// Blueprint utility row inside Right Workspace (BUILD -> BLUEPRINT): Market, 3D
+		// View, Rotation, BOM
 		int bpToolY = startY + 107;
 		this.marketplaceBtn = ButtonWidget.builder(
-			Text.literal("§a🛒 Market"),
-			b -> openMarketplace()
-		)
-		.dimensions(startX + 178, bpToolY, 68, 16)
-		.tooltip(Tooltip.of(Text.literal("§a🛒 Blueprint Marketplace (SBM)\n§7Browse, 3D preview & import community or local blueprints,\nexplore Top Creators, and manage your profile.")))
-		.build();
-		this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+				Text.literal("§a🛒 Market"),
+				b -> openMarketplace())
+				.dimensions(startX + 178, bpToolY, 68, 16)
+				.tooltip(Tooltip.of(Text.literal(
+						"§a🛒 Blueprint Marketplace (SBM)\n§7Browse, 3D preview & import community or local blueprints,\nexplore Top Creators, and manage your profile.")))
+				.build();
+		this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.marketplaceBtn);
 
 		this.explorerBtn = ButtonWidget.builder(
-			Text.literal("§6🔍 3D View"),
-			b -> openBlueprintExplorer()
-		)
-		.dimensions(startX + 249, bpToolY, 68, 16)
-		.tooltip(Tooltip.of(Text.literal("§6✦ 3D Architectural Blueprint Explorer\n§7Browse, search, rotate structures in 3D, and inspect specifications.")))
-		.build();
-		this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+				Text.literal("§6🔍 3D View"),
+				b -> openBlueprintExplorer())
+				.dimensions(startX + 249, bpToolY, 68, 16)
+				.tooltip(Tooltip.of(Text.literal(
+						"§6✦ 3D Architectural Blueprint Explorer\n§7Browse, search, rotate structures in 3D, and inspect specifications.")))
+				.build();
+		this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.explorerBtn);
 
 		this.rotateBtn = ButtonWidget.builder(
-			getRotateButtonText(),
-			b -> cycleRotationGui()
-		)
-		.dimensions(startX + 320, bpToolY, 46, 16)
-		.tooltip(Tooltip.of(Text.literal("§6✦ Rotate Blueprint 90° Clockwise\n§7In-Game: Press [R] or Left-Click with Scepter.")))
-		.build();
-		this.rotateBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BLUEPRINT;
+				getRotateButtonText(),
+				b -> cycleRotationGui())
+				.dimensions(startX + 320, bpToolY, 46, 16)
+				.tooltip(
+						Tooltip.of(Text.literal("§6✦ Rotate Blueprint 90° Clockwise\n§7In-Game: Press [R] or Left-Click with Scepter.")))
+				.build();
+		this.rotateBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BLUEPRINT;
 		this.addDrawableChild(this.rotateBtn);
 
 		this.materialBomBtn = ButtonWidget.builder(
-			Text.literal("§e📋 BOM"),
-			b -> openResourceEstimatorModal()
-		)
-		.dimensions(startX + 369, bpToolY, 49, 16)
-		.tooltip(Tooltip.of(Text.literal("§e📋 Material Bill of Materials (BOM)\n§7Inspect live raw material delta across your inventory\nand nearby minion backpacks before anchoring.")))
-		.build();
-		this.materialBomBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BLUEPRINT;
+				Text.literal("§e📋 BOM"),
+				b -> openResourceEstimatorModal())
+				.dimensions(startX + 369, bpToolY, 49, 16)
+				.tooltip(Tooltip.of(Text.literal(
+						"§e📋 Material Bill of Materials (BOM)\n§7Inspect live raw material delta across your inventory\nand nearby minion backpacks before anchoring.")))
+				.build();
+		this.materialBomBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BLUEPRINT;
 		this.addDrawableChild(this.materialBomBtn);
 
 		// Build Area Confirm & Reset inside Right Workspace (BUILD -> AREA)
 		this.buildConfirmModalBtn = ButtonWidget.builder(
-			Text.literal("§3✦ Open Area Fill"),
-			b -> openBuildAreaConfirmModal()
-		)
-		.dimensions(startX + 178, workspaceFooterY, 146, 18)
-		.tooltip(Tooltip.of(Text.literal("§3✦ Confirm Area Fill\n§7Open modal to choose block and start volumetric construction.")))
-		.build();
-		this.buildConfirmModalBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.AREA;
+				Text.literal("§3✦ Open Area Fill"),
+				b -> openBuildAreaConfirmModal())
+				.dimensions(startX + 178, workspaceFooterY, 146, 18)
+				.tooltip(Tooltip
+						.of(Text.literal("§3✦ Confirm Area Fill\n§7Open modal to choose block and start volumetric construction.")))
+				.build();
+		this.buildConfirmModalBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.AREA;
 		this.addDrawableChild(this.buildConfirmModalBtn);
 
 		this.clearBuildCornersBtn = ButtonWidget.builder(
-			Text.literal("§6⌫ Reset Corners"),
-			b -> clearBuildCornersGui()
-		)
-		.dimensions(startX + 328, workspaceFooterY, 90, 18)
-		.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Build Corners\n§7Clears Pos1 and Pos2 fill selection.")))
-		.build();
-		this.clearBuildCornersBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.AREA;
+				Text.literal("§6⌫ Reset Corners"),
+				b -> clearBuildCornersGui())
+				.dimensions(startX + 328, workspaceFooterY, 90, 18)
+				.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Build Corners\n§7Clears Pos1 and Pos2 fill selection.")))
+				.build();
+		this.clearBuildCornersBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.AREA;
 		this.addDrawableChild(this.clearBuildCornersBtn);
 
 		// Seal Barrier & Reset Nodes inside Right Workspace (BUILD -> BARRIER)
 		this.sealBarrierBtn = ButtonWidget.builder(
-			Text.literal("§6✦ Seal Barrier"),
-			b -> sealBarrierGui()
-		)
-		.dimensions(startX + 204, workspaceFooterY, 108, 18)
-		.tooltip(Tooltip.of(Text.literal("§6✦ Seal Barrier\n§7Opens modal to seal perimeter.\n§7Stops minions from harvesting inside.")))
-		.build();
-		this.sealBarrierBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BARRIER;
+				Text.literal("§6✦ Seal Barrier"),
+				b -> sealBarrierGui())
+				.dimensions(startX + 204, workspaceFooterY, 108, 18)
+				.tooltip(Tooltip
+						.of(Text.literal("§6✦ Seal Barrier\n§7Opens modal to seal perimeter.\n§7Stops minions from harvesting inside.")))
+				.build();
+		this.sealBarrierBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BARRIER;
 		this.addDrawableChild(this.sealBarrierBtn);
 
 		this.clearBarrierBtn = ButtonWidget.builder(
-			Text.literal("§c⌫ Reset"),
-			b -> clearBarrierNodesGui()
-		)
-		.dimensions(startX + 316, workspaceFooterY, 76, 18)
-		.tooltip(Tooltip.of(Text.literal("§c⌫ Reset Barrier Nodes\n§7Clears all pending boundary points.")))
-		.build();
-		this.clearBarrierBtn.visible = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BARRIER;
+				Text.literal("§c⌫ Reset"),
+				b -> clearBarrierNodesGui())
+				.dimensions(startX + 316, workspaceFooterY, 76, 18)
+				.tooltip(Tooltip.of(Text.literal("§c⌫ Reset Barrier Nodes\n§7Clears all pending boundary points.")))
+				.build();
+		this.clearBarrierBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BARRIER;
 		this.addDrawableChild(this.clearBarrierBtn);
 
 		// Spatial Capture & Reset inside Right Workspace (DESIGN mode)
 		this.captureModalBtn = ButtonWidget.builder(
-			Text.literal("§d✦ Capture Blueprint"),
-			b -> openCaptureModal()
-		)
-		.dimensions(startX + 178, workspaceFooterY, 146, 18)
-		.tooltip(Tooltip.of(Text.literal("§d✦ Open Blueprint Capture Modal\n§7Compile and name the in-world volume between Pos1 and Pos2.")))
-		.build();
+				Text.literal("§d✦ Capture Blueprint"),
+				b -> openCaptureModal())
+				.dimensions(startX + 178, workspaceFooterY, 146, 18)
+				.tooltip(Tooltip.of(
+						Text.literal("§d✦ Open Blueprint Capture Modal\n§7Compile and name the in-world volume between Pos1 and Pos2.")))
+				.build();
 		this.captureModalBtn.visible = this.selectedMode == CommandMode.DESIGN;
 		this.addDrawableChild(this.captureModalBtn);
 
 		this.clearCornersBtn = ButtonWidget.builder(
-			Text.literal("§6⌫ Reset Corners"),
-			b -> clearCornersGui()
-		)
-		.dimensions(startX + 328, workspaceFooterY, 90, 18)
-		.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Corner Points\n§7Clears Pos1 and Pos2 selection.")))
-		.build();
+				Text.literal("§6⌫ Reset Corners"),
+				b -> clearCornersGui())
+				.dimensions(startX + 328, workspaceFooterY, 90, 18)
+				.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Corner Points\n§7Clears Pos1 and Pos2 selection.")))
+				.build();
 		this.clearCornersBtn.visible = this.selectedMode == CommandMode.DESIGN;
 		this.addDrawableChild(this.clearCornersBtn);
 
 		// Mining Mode Toggle Button (hidden as mining is strictly custom area)
 		this.miningModeBtn = ButtonWidget.builder(
-			Text.literal("§eCustom Area"),
-			b -> {}
-		)
-		.dimensions(startX + 178, workspaceFooterY, 44, 18)
-		.build();
+				Text.literal("§eCustom Area"),
+				b -> {
+				})
+				.dimensions(startX + 178, workspaceFooterY, 44, 18)
+				.build();
 		this.miningModeBtn.visible = false;
 		this.addDrawableChild(this.miningModeBtn);
 
 		// Mining Confirm & Reset inside Right Workspace (MINE mode)
 		this.miningConfirmModalBtn = ButtonWidget.builder(
-			Text.literal("§e⛏ Confirm Area"),
-			b -> openMiningConfirmModal()
-		)
-		.dimensions(startX + 178, workspaceFooterY, 146, 18)
-		.tooltip(Tooltip.of(Text.literal("§e✦ Confirm Mining Area\n§7Open modal to inspect area volume and start 3D quarry excavation.")))
-		.build();
+				Text.literal("§e⛏ Confirm Area"),
+				b -> openMiningConfirmModal())
+				.dimensions(startX + 178, workspaceFooterY, 146, 18)
+				.tooltip(Tooltip
+						.of(Text.literal("§e✦ Confirm Mining Area\n§7Open modal to inspect area volume and start 3D quarry excavation.")))
+				.build();
 		this.miningConfirmModalBtn.visible = this.selectedMode == CommandMode.MINE;
 		this.addDrawableChild(this.miningConfirmModalBtn);
 
 		this.clearMineCornersBtn = ButtonWidget.builder(
-			Text.literal("§6⌫ Reset Corners"),
-			b -> clearMineCornersGui()
-		)
-		.dimensions(startX + 328, workspaceFooterY, 90, 18)
-		.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Mining Corners\n§7Clears Pos1 and Pos2 mining selection.")))
-		.build();
+				Text.literal("§6⌫ Reset Corners"),
+				b -> clearMineCornersGui())
+				.dimensions(startX + 328, workspaceFooterY, 90, 18)
+				.tooltip(Tooltip.of(Text.literal("§6⌫ Reset Mining Corners\n§7Clears Pos1 and Pos2 mining selection.")))
+				.build();
 		this.clearMineCornersBtn.visible = this.selectedMode == CommandMode.MINE;
 		this.addDrawableChild(this.clearMineCornersBtn);
 
@@ -554,68 +563,73 @@ public class CommandScepterScreen extends Screen {
 
 			ButtonWidget selectBtn = ButtonWidget.builder(Text.empty(), b -> {
 				int index = this.pathwayPage * PATHWAY_PAGE_SIZE + slotIndex;
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
 					selectActiveRoute(routes.get(index).routeId());
 				}
 			})
-			.dimensions(startX + 178, rowY, 126, 20)
-			.build();
+					.dimensions(startX + 178, rowY, 126, 20)
+					.build();
 			this.pathwaySelectButtons.add(selectBtn);
 			this.pathwayWidgets.add(selectBtn);
 			this.addDrawableChild(selectBtn);
 
 			ButtonWidget modeBtn = ButtonWidget.builder(Text.empty(), b -> {
 				int index = this.pathwayPage * PATHWAY_PAGE_SIZE + slotIndex;
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
 					toggleRouteMode(routes.get(index).routeId());
 				}
 			})
-			.dimensions(startX + 306, rowY, 34, 20)
-			.build();
+					.dimensions(startX + 306, rowY, 34, 20)
+					.build();
 			this.pathwayModeButtons.add(modeBtn);
 			this.pathwayWidgets.add(modeBtn);
 			this.addDrawableChild(modeBtn);
 
 			ButtonWidget editBtn = ButtonWidget.builder(Text.literal("§e✎"), b -> {
 				int index = this.pathwayPage * PATHWAY_PAGE_SIZE + slotIndex;
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
 					openEditRouteModal(routes.get(index));
 				}
 			})
-			.dimensions(startX + 342, rowY, 24, 20)
-			.tooltip(Tooltip.of(Text.literal("§e✎ Edit Route\n§7Configure name, hex color, and behavior.")))
-			.build();
+					.dimensions(startX + 342, rowY, 24, 20)
+					.tooltip(Tooltip.of(Text.literal("§e✎ Edit Route\n§7Configure name, hex color, and behavior.")))
+					.build();
 			this.pathwayEditButtons.add(editBtn);
 			this.pathwayWidgets.add(editBtn);
 			this.addDrawableChild(editBtn);
 
 			ButtonWidget clearBtn = ButtonWidget.builder(Text.literal("§6⌫"), b -> {
 				int index = this.pathwayPage * PATHWAY_PAGE_SIZE + slotIndex;
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
 					clearRoute(routes.get(index).routeId());
 				}
 			})
-			.dimensions(startX + 368, rowY, 24, 20)
-			.tooltip(Tooltip.of(Text.literal("§6⌫ Clear Waypoints\n§7Remove all waypoints from this route.")))
-			.build();
+					.dimensions(startX + 368, rowY, 24, 20)
+					.tooltip(Tooltip.of(Text.literal("§6⌫ Clear Waypoints\n§7Remove all waypoints from this route.")))
+					.build();
 			this.pathwayClearButtons.add(clearBtn);
 			this.pathwayWidgets.add(clearBtn);
 			this.addDrawableChild(clearBtn);
 
 			ButtonWidget delBtn = ButtonWidget.builder(Text.literal("§c✕"), b -> {
 				int index = this.pathwayPage * PATHWAY_PAGE_SIZE + slotIndex;
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
 					deleteRouteGui(routes.get(index).routeId());
 				}
 			})
-			.dimensions(startX + 394, rowY, 24, 20)
-			.tooltip(Tooltip.of(Text.literal("§c✕ Delete Route\n§7Permanently delete this patrol route.")))
-			.build();
+					.dimensions(startX + 394, rowY, 24, 20)
+					.tooltip(Tooltip.of(Text.literal("§c✕ Delete Route\n§7Permanently delete this patrol route.")))
+					.build();
 			this.pathwayDeleteButtons.add(delBtn);
 			this.pathwayWidgets.add(delBtn);
 			this.addDrawableChild(delBtn);
@@ -628,34 +642,36 @@ public class CommandScepterScreen extends Screen {
 				updatePathwayButtons();
 			}
 		})
-		.dimensions(startX + 178, workspaceFooterY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Previous Page")))
-		.build();
+				.dimensions(startX + 178, workspaceFooterY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Previous Page")))
+				.build();
 		this.pathwayWidgets.add(this.prevPathwayPageBtn);
 		this.addDrawableChild(this.prevPathwayPageBtn);
 
 		this.addRouteBtn = ButtonWidget.builder(Text.literal("§a+ New Patrol Route"), b -> openAddRouteModal())
-			.dimensions(startX + 204, workspaceFooterY, 188, 18)
-			.tooltip(Tooltip.of(Text.literal("§a+ Add New Patrol Route\n§7Create a new custom pathway with custom hex color.")))
-			.build();
+				.dimensions(startX + 204, workspaceFooterY, 188, 18)
+				.tooltip(Tooltip.of(Text.literal("§a+ Add New Patrol Route\n§7Create a new custom pathway with custom hex color.")))
+				.build();
 		this.pathwayWidgets.add(this.addRouteBtn);
 		this.addDrawableChild(this.addRouteBtn);
 
 		this.nextPathwayPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
-			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
 			int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
 			if (this.pathwayPage + 1 < totalPages) {
 				this.pathwayPage++;
 				updatePathwayButtons();
 			}
 		})
-		.dimensions(startX + 396, workspaceFooterY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Next Page")))
-		.build();
+				.dimensions(startX + 396, workspaceFooterY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Next Page")))
+				.build();
 		this.pathwayWidgets.add(this.nextPathwayPageBtn);
 		this.addDrawableChild(this.nextPathwayPageBtn);
 
-		// Barrier Dashboard Controls (Paginated 4 Channel Rows: Select/Resume, Edit/Rename, Delete)
+		// Barrier Dashboard Controls (Paginated 4 Channel Rows: Select/Resume,
+		// Edit/Rename, Delete)
 		for (int slot = 0; slot < BARRIER_PAGE_SIZE; slot++) {
 			final int slotIndex = slot;
 			int rowY = startY + 122 + slot * 24;
@@ -666,13 +682,14 @@ public class CommandScepterScreen extends Screen {
 				if (index >= 0 && index < zones.size()) {
 					com.example.client.renderer.ClientBarrierTracker.resumeZone(zones.get(index).getId());
 					if (this.client != null && this.client.player != null) {
-						this.client.player.sendMessage(Text.literal("§6✦ Resumed editing " + zones.get(index).getName() + ". Left-click points and snap to any waypoint to Seal!§r"), true);
+						this.client.player.sendMessage(Text.literal("§6✦ Resumed editing " + zones.get(index).getName()
+								+ ". Left-click points and snap to any waypoint to Seal!§r"), true);
 					}
 					this.close();
 				}
 			})
-			.dimensions(startX + 178, rowY, 192, 20)
-			.build();
+					.dimensions(startX + 178, rowY, 192, 20)
+					.build();
 			this.barrierSelectButtons.add(selectBtn);
 			this.barrierDashboardWidgets.add(selectBtn);
 			this.addDrawableChild(selectBtn);
@@ -686,9 +703,9 @@ public class CommandScepterScreen extends Screen {
 					}
 				}
 			})
-			.dimensions(startX + 373, rowY, 22, 20)
-			.tooltip(Tooltip.of(Text.literal("§e✎ Edit Barrier\n§7Rename or inspect barrier specifications.")))
-			.build();
+					.dimensions(startX + 373, rowY, 22, 20)
+					.tooltip(Tooltip.of(Text.literal("§e✎ Edit Barrier\n§7Rename or inspect barrier specifications.")))
+					.build();
 			this.barrierEditButtons.add(editBtn);
 			this.barrierDashboardWidgets.add(editBtn);
 			this.addDrawableChild(editBtn);
@@ -707,9 +724,10 @@ public class CommandScepterScreen extends Screen {
 					updateBarrierButtons();
 				}
 			})
-			.dimensions(startX + 397, rowY, 21, 20)
-			.tooltip(Tooltip.of(Text.literal("§c✕ Delete Barrier\n§7Permanently removes this entire barrier and all its nodes.")))
-			.build();
+					.dimensions(startX + 397, rowY, 21, 20)
+					.tooltip(
+							Tooltip.of(Text.literal("§c✕ Delete Barrier\n§7Permanently removes this entire barrier and all its nodes.")))
+					.build();
 			this.barrierDeleteButtons.add(delBtn);
 			this.barrierDashboardWidgets.add(delBtn);
 			this.addDrawableChild(delBtn);
@@ -723,9 +741,9 @@ public class CommandScepterScreen extends Screen {
 				updateBarrierButtons();
 			}
 		})
-		.dimensions(startX + 178, barrierControlsY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Previous Page")))
-		.build();
+				.dimensions(startX + 178, barrierControlsY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Previous Page")))
+				.build();
 		this.barrierDashboardWidgets.add(this.prevBarrierPageBtn);
 		this.addDrawableChild(this.prevBarrierPageBtn);
 
@@ -737,9 +755,9 @@ public class CommandScepterScreen extends Screen {
 				updateBarrierButtons();
 			}
 		})
-		.dimensions(startX + 396, barrierControlsY, 22, 18)
-		.tooltip(Tooltip.of(Text.literal("Next Page")))
-		.build();
+				.dimensions(startX + 396, barrierControlsY, 22, 18)
+				.tooltip(Tooltip.of(Text.literal("Next Page")))
+				.build();
 		this.barrierDashboardWidgets.add(this.nextBarrierPageBtn);
 		this.addDrawableChild(this.nextBarrierPageBtn);
 
@@ -748,61 +766,57 @@ public class CommandScepterScreen extends Screen {
 		updateBarrierButtons();
 		updateControlsVisibility();
 
-		// Action Buttons: Execute Directive, Deselect All, Teleport Minions, Dismiss All Minions, & Close
+		// Action Buttons: Execute Directive, Deselect All, Teleport Minions, Dismiss
+		// All Minions, & Close
 		int bottomY = startY + 260;
 		ButtonWidget executeBtn = ButtonWidget.builder(
-			Text.translatable("gui.modid-mmcli-agent-modding.command_hub.execute"),
-			b -> executeDirective()
-		).dimensions(startX + 14, bottomY, 78, 20).build();
+				Text.translatable("gui.modid-mmcli-agent-modding.command_hub.execute"),
+				b -> executeDirective()).dimensions(startX + 14, bottomY, 78, 20).build();
 		this.addDrawableChild(executeBtn);
 
 		ButtonWidget deselectBtn = ButtonWidget.builder(
-			Text.literal("§e✕ Deselect"),
-			b -> {
-				ModClientNetworking.sendDeselectAllMinions();
-				this.close();
-			}
-		)
-		.dimensions(startX + 96, bottomY, 82, 20)
-		.tooltip(Tooltip.of(Text.literal("Deselect all nearby minions and anchor them at their posts")))
-		.build();
+				Text.literal("§e✕ Deselect"),
+				b -> {
+					ModClientNetworking.sendDeselectAllMinions();
+					this.close();
+				})
+				.dimensions(startX + 96, bottomY, 82, 20)
+				.tooltip(Tooltip.of(Text.literal("Deselect all nearby minions and anchor them at their posts")))
+				.build();
 		deselectBtn.active = this.nearbyThralls > 0;
 		this.addDrawableChild(deselectBtn);
 
 		ButtonWidget teleportBtn = ButtonWidget.builder(
-			Text.literal("§d✦ Teleport"),
-			b -> {
-				ModClientNetworking.sendTeleportAllMinions();
-				this.close();
-			}
-		)
-		.dimensions(startX + 182, bottomY, 80, 20)
-		.tooltip(Tooltip.of(this.nearbySelectedThralls > 0
-			? Text.literal("§dTeleport " + this.nearbySelectedThralls + " selected minion(s) to you")
-			: Text.literal("§7Select minion(s) first to teleport")))
-		.build();
+				Text.literal("§d✦ Teleport"),
+				b -> {
+					ModClientNetworking.sendTeleportAllMinions();
+					this.close();
+				})
+				.dimensions(startX + 182, bottomY, 80, 20)
+				.tooltip(Tooltip.of(this.nearbySelectedThralls > 0
+						? Text.literal("§dTeleport " + this.nearbySelectedThralls + " selected minion(s) to you")
+						: Text.literal("§7Select minion(s) first to teleport")))
+				.build();
 		teleportBtn.active = this.nearbySelectedThralls > 0;
 		this.addDrawableChild(teleportBtn);
 
 		ButtonWidget dismissBtn = ButtonWidget.builder(
-			Text.literal("§c✖ Destroy"),
-			b -> requestDismissMinionsConfirmation()
-		)
-		.dimensions(startX + 266, bottomY, 80, 20)
-		.tooltip(Tooltip.of(this.nearbyThralls > 0
-			? Text.literal("§cDecommission nearby owned minions\n§7Allows destroying Selected or All thralls.")
-			: Text.translatable("message.modid-mmcli-agent-modding.no_minions_to_dismiss")))
-		.build();
+				Text.literal("§c✖ Destroy"),
+				b -> requestDismissMinionsConfirmation())
+				.dimensions(startX + 266, bottomY, 80, 20)
+				.tooltip(Tooltip.of(this.nearbyThralls > 0
+						? Text.literal("§cDecommission nearby owned minions\n§7Allows destroying Selected or All thralls.")
+						: Text.translatable("message.modid-mmcli-agent-modding.no_minions_to_dismiss")))
+				.build();
 		dismissBtn.active = this.nearbyThralls > 0;
 		this.addDrawableChild(dismissBtn);
 
 		ButtonWidget closeBtn = ButtonWidget.builder(
-			Text.translatable("gui.modid-mmcli-agent-modding.command_hub.close"),
-			b -> this.close()
-		)
-		.dimensions(startX + 350, bottomY, 72, 20)
-		.tooltip(Tooltip.of(Text.translatable("tooltip.modid-mmcli-agent-modding.command_hub.close_desc")))
-		.build();
+				Text.translatable("gui.modid-mmcli-agent-modding.command_hub.close"),
+				b -> this.close())
+				.dimensions(startX + 350, bottomY, 72, 20)
+				.tooltip(Tooltip.of(Text.translatable("tooltip.modid-mmcli-agent-modding.command_hub.close_desc")))
+				.build();
 		this.addDrawableChild(closeBtn);
 
 		// Confirmation Modal Buttons (centered in screen)
@@ -812,26 +826,27 @@ public class CommandScepterScreen extends Screen {
 		int modalBtnY = (this.height - modalH) / 2 + modalH - 28;
 
 		this.confirmDeleteBpBtn = ButtonWidget.builder(Text.literal("§c✕ Delete"), b -> confirmDeleteCustomBlueprint())
-			.dimensions(modalX + 24, modalBtnY, 90, 20)
-			.build();
+				.dimensions(modalX + 24, modalBtnY, 90, 20)
+				.build();
 		this.confirmDeleteBpBtn.visible = false;
 		this.addDrawableChild(this.confirmDeleteBpBtn);
 
-		this.confirmDismissSelectedBtn = ButtonWidget.builder(Text.literal("§6Selected"), b -> confirmDismissSelectedMinions())
-			.dimensions(modalX + 10, modalBtnY, 78, 20)
-			.build();
+		this.confirmDismissSelectedBtn = ButtonWidget
+				.builder(Text.literal("§6Selected"), b -> confirmDismissSelectedMinions())
+				.dimensions(modalX + 10, modalBtnY, 78, 20)
+				.build();
 		this.confirmDismissSelectedBtn.visible = false;
 		this.addDrawableChild(this.confirmDismissSelectedBtn);
 
 		this.confirmDismissAllBtn = ButtonWidget.builder(Text.literal("§cAll"), b -> confirmDismissAllMinions())
-			.dimensions(modalX + 92, modalBtnY, 70, 20)
-			.build();
+				.dimensions(modalX + 92, modalBtnY, 70, 20)
+				.build();
 		this.confirmDismissAllBtn.visible = false;
 		this.addDrawableChild(this.confirmDismissAllBtn);
 
 		this.cancelModalBtn = ButtonWidget.builder(Text.literal("Cancel"), b -> cancelConfirmation())
-			.dimensions(modalX + 166, modalBtnY, 64, 20)
-			.build();
+				.dimensions(modalX + 166, modalBtnY, 64, 20)
+				.build();
 		this.cancelModalBtn.visible = false;
 		this.addDrawableChild(this.cancelModalBtn);
 	}
@@ -854,7 +869,8 @@ public class CommandScepterScreen extends Screen {
 			case CHARLIE -> "Direct commands exclusively to Minions enrolled in Squad Charlie.";
 			case DELTA -> "Direct commands exclusively to Minions enrolled in Squad Delta.";
 		};
-		return Tooltip.of(Text.literal("§6✦ Channel: " + squad.getFormattedName() + "\n§7" + desc + "\n§eClick to select this squad channel."));
+		return Tooltip.of(Text
+				.literal("§6✦ Channel: " + squad.getFormattedName() + "\n§7" + desc + "\n§eClick to select this squad channel."));
 	}
 
 	private Text getSquadButtonText(SquadGroup squad) {
@@ -872,8 +888,8 @@ public class CommandScepterScreen extends Screen {
 	private Tooltip getRoleTooltip(MinionRole role) {
 		boolean isSelected = role == this.selectedRole;
 		String desc = isSelected
-			? "§a[Active Selection] Minions inside rally ring will transform.\n§eClick again to deselect."
-			: "§7Click to select this archetype for channeled rally transfiguration.";
+				? "§a[Active Selection] Minions inside rally ring will transform.\n§eClick again to deselect."
+				: "§7Click to select this archetype for channeled rally transfiguration.";
 		return Tooltip.of(Text.literal("§6✦ Archetype: " + role.getFormattedName() + " §7(" + role.getIcon() + ")\n" + desc));
 	}
 
@@ -897,7 +913,8 @@ public class CommandScepterScreen extends Screen {
 			int pct = est.getReadinessPercentage();
 			readinessBadge = est.isFullySatisfied() ? " §a✔100%" : (pct > 0 ? " §6" + pct + "%" : " §c0%");
 		}
-		return Text.literal(prefix + bp.getName() + readinessBadge + "\n§8" + dimX + "x" + dimY + "x" + dimZ + " §8| §e" + bp.getBlockCount() + "b");
+		return Text.literal(prefix + bp.getName() + readinessBadge + "\n§8" + dimX + "x" + dimY + "x" + dimZ + " §8| §e"
+				+ bp.getBlockCount() + "b");
 	}
 
 	private Text getBlueprintTooltip(StructureBlueprint bp) {
@@ -907,7 +924,8 @@ public class CommandScepterScreen extends Screen {
 		if (est != null && est.totalBlocks() > 0) {
 			int pct = est.getReadinessPercentage();
 			String color = pct >= 100 ? "§a" : (pct >= 50 ? "§6" : "§c");
-			sb.append(color).append("Readiness: ").append(pct).append("% (").append(est.totalAvailable()).append("/").append(est.totalBlocks()).append(" blocks)\n");
+			sb.append(color).append("Readiness: ").append(pct).append("% (").append(est.totalAvailable()).append("/")
+					.append(est.totalBlocks()).append(" blocks)\n");
 			sb.append("§8Nearby Minions Contributing: §e").append(est.nearbyMinionsCount()).append("\n");
 			sb.append("§8Nearby Chests Contributing: §6").append(est.nearbyContainersCount()).append("\n");
 		}
@@ -1054,7 +1072,8 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	private Text getRouteChannelButtonText(com.example.patrol.PatrolRoute route) {
-		if (route == null) return Text.empty();
+		if (route == null)
+			return Text.empty();
 		boolean isActive = (route.routeId() == this.activePatrolRouteId);
 		int waypointCount = route.waypoints().size();
 		String prefix = isActive ? "▶ " : "";
@@ -1066,16 +1085,16 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	private Tooltip getRouteChannelTooltip(com.example.patrol.PatrolRoute route) {
-		if (route == null) return Tooltip.of(Text.empty());
+		if (route == null)
+			return Tooltip.of(Text.empty());
 		int waypointCount = route.waypoints().size();
 		boolean isActive = (route.routeId() == this.activePatrolRouteId);
 		String status = isActive ? "§a[Active Channel]\n" : "§eClick to select as active pathway.\n";
 		return Tooltip.of(Text.literal(
-			"§6✦ " + route.getFormattedName() + " §8[" + com.example.patrol.PatrolRoute.toHexCode(route.colorRgb()) + "]\n" +
-			status +
-			"§7Waypoints: §e" + waypointCount + "\n" +
-			"§7Hold Scepter & Right-Click blocks to append points."
-		));
+				"§6✦ " + route.getFormattedName() + " §8[" + com.example.patrol.PatrolRoute.toHexCode(route.colorRgb()) + "]\n" +
+						status +
+						"§7Waypoints: §e" + waypointCount + "\n" +
+						"§7Hold Scepter & Right-Click blocks to append points."));
 	}
 
 	private Tooltip getRouteChannelTooltip(int routeId) {
@@ -1083,7 +1102,8 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	private Text getRouteModeButtonText(com.example.patrol.PatrolRoute route) {
-		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode() : com.example.patrol.PatrolRoute.PatrolMode.LOOP;
+		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode()
+				: com.example.patrol.PatrolRoute.PatrolMode.LOOP;
 		return Text.literal(mode == com.example.patrol.PatrolRoute.PatrolMode.LOOP ? "§bLoop" : "§6Ping");
 	}
 
@@ -1092,13 +1112,13 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	private Tooltip getRouteModeTooltip(com.example.patrol.PatrolRoute route) {
-		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode() : com.example.patrol.PatrolRoute.PatrolMode.LOOP;
+		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode()
+				: com.example.patrol.PatrolRoute.PatrolMode.LOOP;
 		String desc = mode == com.example.patrol.PatrolRoute.PatrolMode.LOOP
-			? "§bLoop: §7Closed loop traversal (1 → 2 → 3 → 1).\n§eClick to toggle Ping-Pong."
-			: "§6Ping-Pong: §7Linear traversal (1 → 2 → 3 → 2 → 1).\n§eClick to toggle Loop.";
+				? "§bLoop: §7Closed loop traversal (1 → 2 → 3 → 1).\n§eClick to toggle Ping-Pong."
+				: "§6Ping-Pong: §7Linear traversal (1 → 2 → 3 → 2 → 1).\n§eClick to toggle Loop.";
 		return Tooltip.of(Text.literal(
-			"§6✦ Patrol Mode: §f" + mode.getDisplayName() + "\n" + desc
-		));
+				"§6✦ Patrol Mode: §f" + mode.getDisplayName() + "\n" + desc));
 	}
 
 	private Tooltip getRouteModeTooltip(int routeId) {
@@ -1154,7 +1174,8 @@ public class CommandScepterScreen extends Screen {
 		ModClientNetworking.sendDeletePatrolRoute(routeId, name);
 
 		if (this.activePatrolRouteId == routeId) {
-			List<com.example.patrol.PatrolRoute> remaining = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+			List<com.example.patrol.PatrolRoute> remaining = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
 			if (!remaining.isEmpty()) {
 				this.activePatrolRouteId = remaining.get(0).routeId();
 			} else {
@@ -1246,10 +1267,9 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (!MarketplaceSessionCache.getInstance().hasAcceptedMarketplaceDisclaimer()) {
 			this.client.setScreen(new MarketplaceDisclaimerModalScreen(
-				this,
-				"Enter Marketplace",
-				() -> this.client.setScreen(new MarketplaceScreen(this.scepterStack, this))
-			));
+					this,
+					"Enter Marketplace",
+					() -> this.client.setScreen(new MarketplaceScreen(this.scepterStack, this))));
 			return;
 		}
 		this.client.setScreen(new MarketplaceScreen(this.scepterStack, this));
@@ -1320,7 +1340,8 @@ public class CommandScepterScreen extends Screen {
 			if (!held.isEmpty()) {
 				CommandScepterItem.setBuildingMode(held, this.selectedBuildingMode);
 			}
-			this.client.player.sendMessage(Text.literal("§3✦ Building Mode: §r" + this.selectedBuildingMode.getFormattedName()), true);
+			this.client.player.sendMessage(Text.literal("§3✦ Building Mode: §r" + this.selectedBuildingMode.getFormattedName()),
+					true);
 		}
 		refreshButtonLabels();
 		syncToServer(false);
@@ -1342,7 +1363,8 @@ public class CommandScepterScreen extends Screen {
 			if (!held.isEmpty()) {
 				CommandScepterItem.clearBuildCorners(held);
 			}
-			this.client.player.sendMessage(Text.literal("§6✦ Cleared BUILD corner selections (Pos1 & Pos2) - Ready for Pos1!§r"), true);
+			this.client.player.sendMessage(Text.literal("§6✦ Cleared BUILD corner selections (Pos1 & Pos2) - Ready for Pos1!§r"),
+					true);
 		}
 		refreshButtonLabels();
 	}
@@ -1382,9 +1404,11 @@ public class CommandScepterScreen extends Screen {
 
 	private Tooltip getBuildingModeTooltip() {
 		if (this.selectedBuildingMode == BuildingMode.AREA) {
-			return Tooltip.of(Text.literal("§3✦ Building Sub-Mode: Volumetric Area Fill\n§7Click to switch to Sovereign Barrier mode."));
+			return Tooltip
+					.of(Text.literal("§3✦ Building Sub-Mode: Volumetric Area Fill\n§7Click to switch to Sovereign Barrier mode."));
 		} else if (this.selectedBuildingMode == BuildingMode.BARRIER) {
-			return Tooltip.of(Text.literal("§6✦ Sub-Mode: Barrier\n§7Protects territory from minion harvesting.\n§7Click to switch to Blueprint mode."));
+			return Tooltip.of(Text.literal(
+					"§6✦ Sub-Mode: Barrier\n§7Protects territory from minion harvesting.\n§7Click to switch to Blueprint mode."));
 		}
 		return Tooltip.of(Text.literal("§b✦ Sub-Mode: Build (Blueprint)\n§7Click to switch to Volumetric Area Fill mode."));
 	}
@@ -1418,7 +1442,8 @@ public class CommandScepterScreen extends Screen {
 			if (!held.isEmpty()) {
 				CommandScepterItem.setMiningMode(held, this.selectedMiningMode);
 			}
-			this.client.player.sendMessage(Text.literal("§6✦ Mining Mode: §r" + this.selectedMiningMode.getFormattedName()), true);
+			this.client.player.sendMessage(Text.literal("§6✦ Mining Mode: §r" + this.selectedMiningMode.getFormattedName()),
+					true);
 		}
 		refreshButtonLabels();
 		syncToServer(false);
@@ -1435,7 +1460,8 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	/**
-	 * Opens the Minion Target Filter modal letting the commander select which hostile mobs
+	 * Opens the Minion Target Filter modal letting the commander select which
+	 * hostile mobs
 	 * Auto, Sentinel, and Warrior minions may attack on sight.
 	 */
 	public void openTargetFilterModal() {
@@ -1454,7 +1480,8 @@ public class CommandScepterScreen extends Screen {
 			if (!held.isEmpty()) {
 				CommandScepterItem.clearMineCorners(held);
 			}
-			this.client.player.sendMessage(Text.literal("§6✦ Cleared MINE corner selections (Pos1 & Pos2) - Ready for Pos1!§r"), true);
+			this.client.player.sendMessage(Text.literal("§6✦ Cleared MINE corner selections (Pos1 & Pos2) - Ready for Pos1!§r"),
+					true);
 		}
 		refreshButtonLabels();
 	}
@@ -1468,9 +1495,11 @@ public class CommandScepterScreen extends Screen {
 
 	private Tooltip getMiningModeTooltip() {
 		if (this.selectedMiningMode == MiningMode.AREA) {
-			return Tooltip.of(Text.literal("§e✦ Mining Sub-Mode: Custom Area Quarry\n§7Click to switch to Direct / Structure Dismantle."));
+			return Tooltip
+					.of(Text.literal("§e✦ Mining Sub-Mode: Custom Area Quarry\n§7Click to switch to Direct / Structure Dismantle."));
 		}
-		return Tooltip.of(Text.literal("§6✦ Mining Sub-Mode: Direct / Structure\n§7Click to switch to Custom Area Boundary Quarry."));
+		return Tooltip
+				.of(Text.literal("§6✦ Mining Sub-Mode: Direct / Structure\n§7Click to switch to Custom Area Boundary Quarry."));
 	}
 
 	public List<ButtonWidget> getBlueprintDeleteButtons() {
@@ -1501,13 +1530,15 @@ public class CommandScepterScreen extends Screen {
 			if (!held.isEmpty()) {
 				CommandScepterItem.clearDesignCorners(held);
 			}
-			this.client.player.sendMessage(Text.literal("§6✦ Cleared DESIGN corner selections (Pos1 & Pos2) - Ready for Pos1!§r"), true);
+			this.client.player
+					.sendMessage(Text.literal("§6✦ Cleared DESIGN corner selections (Pos1 & Pos2) - Ready for Pos1!§r"), true);
 		}
 		refreshButtonLabels();
 	}
 
 	public void requestDeleteBlueprintConfirmation(StructureBlueprint bp) {
-		if (bp == null) return;
+		if (bp == null)
+			return;
 		this.pendingBlueprintToDelete = bp;
 		this.pendingConfirmation = ConfirmationType.DELETE_BLUEPRINT;
 		updateConfirmationControls();
@@ -1518,20 +1549,20 @@ public class CommandScepterScreen extends Screen {
 			String id = this.pendingBlueprintToDelete.getId();
 			try {
 				ModClientNetworking.sendDeleteCustomBlueprint(id);
-			} catch (Throwable ignored) {}
+			} catch (Throwable ignored) {
+			}
 			BlueprintRegistry.unregisterCustomBlueprint(id);
 
 			if (this.client != null && this.client.player != null && this.client.world != null) {
 				this.client.world.playSound(
-					null,
-					this.client.player.getX(),
-					this.client.player.getY(),
-					this.client.player.getZ(),
-					SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(),
-					SoundCategory.PLAYERS,
-					0.9F,
-					0.8F
-				);
+						null,
+						this.client.player.getX(),
+						this.client.player.getY(),
+						this.client.player.getZ(),
+						SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(),
+						SoundCategory.PLAYERS,
+						0.9F,
+						0.8F);
 				this.client.player.sendMessage(Text.literal("§c✦ Deleted Custom Blueprint: §f" + id + "§r"), true);
 			}
 
@@ -1553,7 +1584,8 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	public void requestDismissMinionsConfirmation() {
-		if (this.nearbyThralls <= 0) return;
+		if (this.nearbyThralls <= 0)
+			return;
 		this.pendingConfirmation = ConfirmationType.DISMISS_MINIONS;
 		updateConfirmationControls();
 	}
@@ -1561,7 +1593,8 @@ public class CommandScepterScreen extends Screen {
 	public void confirmDismissSelectedMinions() {
 		try {
 			ModClientNetworking.sendDismissSelectedMinions();
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		cancelConfirmation();
 		this.close();
 	}
@@ -1569,7 +1602,8 @@ public class CommandScepterScreen extends Screen {
 	public void confirmDismissAllMinions() {
 		try {
 			ModClientNetworking.sendDismissAllMinions();
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		cancelConfirmation();
 		this.close();
 	}
@@ -1583,38 +1617,66 @@ public class CommandScepterScreen extends Screen {
 	public void updateConfirmationControls() {
 		boolean isConfirming = this.pendingConfirmation != ConfirmationType.NONE;
 
-		for (ButtonWidget b : this.squadButtons) b.active = !isConfirming;
-		for (ButtonWidget b : this.roleButtons) b.active = !isConfirming;
-		for (ButtonWidget b : this.modeButtons) b.active = !isConfirming;
-		for (ButtonWidget b : this.blueprintButtons) b.active = !isConfirming;
-		for (ButtonWidget b : this.blueprintDeleteButtons) b.active = !isConfirming;
-		for (ButtonWidget b : this.pathwayWidgets) b.active = !isConfirming;
-		for (ButtonWidget b : this.barrierDashboardWidgets) b.active = !isConfirming;
-		if (this.quickGuideBtn != null) this.quickGuideBtn.active = !isConfirming;
-		if (this.buildingModeBtn != null) this.buildingModeBtn.active = !isConfirming;
-		if (this.subTabBlueprintBtn != null) this.subTabBlueprintBtn.active = !isConfirming;
-		if (this.subTabAreaBtn != null) this.subTabAreaBtn.active = !isConfirming;
-		if (this.subTabBarrierBtn != null) this.subTabBarrierBtn.active = !isConfirming;
-		if (this.buildConfirmModalBtn != null) this.buildConfirmModalBtn.active = !isConfirming;
-		if (this.clearBuildCornersBtn != null) this.clearBuildCornersBtn.active = !isConfirming;
-		if (this.sealBarrierBtn != null) this.sealBarrierBtn.active = !isConfirming;
-		if (this.clearBarrierBtn != null) this.clearBarrierBtn.active = !isConfirming;
-		if (this.rotateBtn != null) this.rotateBtn.active = !isConfirming;
-		if (this.materialBomBtn != null) this.materialBomBtn.active = !isConfirming;
-		if (this.captureModalBtn != null) this.captureModalBtn.active = !isConfirming;
-		if (this.clearCornersBtn != null) this.clearCornersBtn.active = !isConfirming;
-		if (this.miningModeBtn != null) this.miningModeBtn.active = !isConfirming;
-		if (this.miningConfirmModalBtn != null) this.miningConfirmModalBtn.active = !isConfirming;
-		if (this.clearMineCornersBtn != null) this.clearMineCornersBtn.active = !isConfirming;
-		if (this.prevPageBtn != null) this.prevPageBtn.active = !isConfirming && this.blueprintPage > 0;
-		if (this.nextPageBtn != null) this.nextPageBtn.active = !isConfirming;
-		if (this.targetFilterBtn != null) this.targetFilterBtn.active = !isConfirming;
+		for (ButtonWidget b : this.squadButtons)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.roleButtons)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.modeButtons)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.blueprintButtons)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.blueprintDeleteButtons)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.pathwayWidgets)
+			b.active = !isConfirming;
+		for (ButtonWidget b : this.barrierDashboardWidgets)
+			b.active = !isConfirming;
+		if (this.quickGuideBtn != null)
+			this.quickGuideBtn.active = !isConfirming;
+		if (this.buildingModeBtn != null)
+			this.buildingModeBtn.active = !isConfirming;
+		if (this.subTabBlueprintBtn != null)
+			this.subTabBlueprintBtn.active = !isConfirming;
+		if (this.subTabAreaBtn != null)
+			this.subTabAreaBtn.active = !isConfirming;
+		if (this.subTabBarrierBtn != null)
+			this.subTabBarrierBtn.active = !isConfirming;
+		if (this.buildConfirmModalBtn != null)
+			this.buildConfirmModalBtn.active = !isConfirming;
+		if (this.clearBuildCornersBtn != null)
+			this.clearBuildCornersBtn.active = !isConfirming;
+		if (this.sealBarrierBtn != null)
+			this.sealBarrierBtn.active = !isConfirming;
+		if (this.clearBarrierBtn != null)
+			this.clearBarrierBtn.active = !isConfirming;
+		if (this.rotateBtn != null)
+			this.rotateBtn.active = !isConfirming;
+		if (this.materialBomBtn != null)
+			this.materialBomBtn.active = !isConfirming;
+		if (this.captureModalBtn != null)
+			this.captureModalBtn.active = !isConfirming;
+		if (this.clearCornersBtn != null)
+			this.clearCornersBtn.active = !isConfirming;
+		if (this.miningModeBtn != null)
+			this.miningModeBtn.active = !isConfirming;
+		if (this.miningConfirmModalBtn != null)
+			this.miningConfirmModalBtn.active = !isConfirming;
+		if (this.clearMineCornersBtn != null)
+			this.clearMineCornersBtn.active = !isConfirming;
+		if (this.prevPageBtn != null)
+			this.prevPageBtn.active = !isConfirming && this.blueprintPage > 0;
+		if (this.nextPageBtn != null)
+			this.nextPageBtn.active = !isConfirming;
+		if (this.targetFilterBtn != null)
+			this.targetFilterBtn.active = !isConfirming;
 		if (this.explorerBtn != null) {
-			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD
+					&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.explorerBtn.active = !isConfirming;
 		}
 		if (this.marketplaceBtn != null) {
-			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD
+					&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.marketplaceBtn.active = !isConfirming;
 		}
 
@@ -1630,7 +1692,8 @@ public class CommandScepterScreen extends Screen {
 			this.confirmDeleteBpBtn.setWidth(90);
 		}
 		if (this.confirmDismissSelectedBtn != null) {
-			boolean showSelected = (this.pendingConfirmation == ConfirmationType.DISMISS_MINIONS && this.nearbySelectedThralls > 0);
+			boolean showSelected = (this.pendingConfirmation == ConfirmationType.DISMISS_MINIONS
+					&& this.nearbySelectedThralls > 0);
 			this.confirmDismissSelectedBtn.visible = showSelected;
 			this.confirmDismissSelectedBtn.active = showSelected;
 			if (showSelected) {
@@ -1690,15 +1753,14 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (this.client != null && this.client.world != null && this.client.player != null) {
 			this.client.world.playSound(
-				null,
-				this.client.player.getX(),
-				this.client.player.getY(),
-				this.client.player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_CHIME,
-				SoundCategory.PLAYERS,
-				0.8F,
-				1.0F + (this.selectedRotation * 0.15F)
-			);
+					null,
+					this.client.player.getX(),
+					this.client.player.getY(),
+					this.client.player.getZ(),
+					SoundEvents.BLOCK_NOTE_BLOCK_CHIME,
+					SoundCategory.PLAYERS,
+					0.8F,
+					1.0F + (this.selectedRotation * 0.15F));
 		}
 		syncToServer(false);
 		refreshButtonLabels();
@@ -1711,7 +1773,8 @@ public class CommandScepterScreen extends Screen {
 	private void selectMode(CommandMode mode) {
 		this.selectedMode = mode;
 		if (mode == CommandMode.PATHWAY) {
-			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
 			boolean activeExists = false;
 			for (com.example.patrol.PatrolRoute r : routes) {
 				if (r.routeId() == this.activePatrolRouteId) {
@@ -1757,17 +1820,17 @@ public class CommandScepterScreen extends Screen {
 	private void syncToServer(boolean executeDirective) {
 		try {
 			ModClientNetworking.sendUpdateScepter(
-				this.selectedMode,
-				this.selectedBlueprintId,
-				this.selectedSquad,
-				this.selectedRotation,
-				Optional.ofNullable(this.selectedRole),
-				this.activePatrolRouteId,
-				executeDirective,
-				Optional.ofNullable(this.selectedBuildingMode),
-				Optional.ofNullable(this.selectedMiningMode)
-			);
-		} catch (Throwable ignored) {}
+					this.selectedMode,
+					this.selectedBlueprintId,
+					this.selectedSquad,
+					this.selectedRotation,
+					Optional.ofNullable(this.selectedRole),
+					this.activePatrolRouteId,
+					executeDirective,
+					Optional.ofNullable(this.selectedBuildingMode),
+					Optional.ofNullable(this.selectedMiningMode));
+		} catch (Throwable ignored) {
+		}
 	}
 
 	public void refreshButtonLabels() {
@@ -1819,11 +1882,13 @@ public class CommandScepterScreen extends Screen {
 			updateBlueprintButtons();
 		}
 		if (this.explorerBtn != null) {
-			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.explorerBtn.visible = this.selectedMode == CommandMode.BUILD
+					&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.explorerBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
 		}
 		if (this.marketplaceBtn != null) {
-			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD && (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
+			this.marketplaceBtn.visible = this.selectedMode == CommandMode.BUILD
+					&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 			this.marketplaceBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
 		}
 		updatePathwayButtons();
@@ -1888,11 +1953,26 @@ public class CommandScepterScreen extends Screen {
 					delBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && (routes.size() > 1);
 				}
 			} else {
-				if (selectBtn != null) { selectBtn.visible = false; selectBtn.active = false; }
-				if (modeBtn != null) { modeBtn.visible = false; modeBtn.active = false; }
-				if (editBtn != null) { editBtn.visible = false; editBtn.active = false; }
-				if (clearBtn != null) { clearBtn.visible = false; clearBtn.active = false; }
-				if (delBtn != null) { delBtn.visible = false; delBtn.active = false; }
+				if (selectBtn != null) {
+					selectBtn.visible = false;
+					selectBtn.active = false;
+				}
+				if (modeBtn != null) {
+					modeBtn.visible = false;
+					modeBtn.active = false;
+				}
+				if (editBtn != null) {
+					editBtn.visible = false;
+					editBtn.active = false;
+				}
+				if (clearBtn != null) {
+					clearBtn.visible = false;
+					clearBtn.active = false;
+				}
+				if (delBtn != null) {
+					delBtn.visible = false;
+					delBtn.active = false;
+				}
 			}
 		}
 
@@ -1902,7 +1982,8 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (this.nextPathwayPageBtn != null) {
 			this.nextPathwayPageBtn.visible = true;
-			this.nextPathwayPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && (this.pathwayPage + 1) < totalPages;
+			this.nextPathwayPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE)
+					&& (this.pathwayPage + 1) < totalPages;
 		}
 		if (this.addRouteBtn != null) {
 			this.addRouteBtn.visible = true;
@@ -1945,11 +2026,10 @@ public class CommandScepterScreen extends Screen {
 					selectBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
 					selectBtn.setMessage(Text.literal("§6" + z.getName() + " §8[" + z.getNodeCount() + "]"));
 					selectBtn.setTooltip(Tooltip.of(Text.literal(
-						"§6✦ " + z.getName() + "\n" +
-						"§7Nodes: §f" + z.getNodeCount() + " boundary points\n" +
-						"§7Height: §f" + (z.getMaxY() - z.getMinY() + 1) + " blocks (Y: " + z.getMinY() + " → " + z.getMaxY() + ")\n" +
-						"§eClick to resume editing or expand this barrier."
-					)));
+							"§6✦ " + z.getName() + "\n" +
+									"§7Nodes: §f" + z.getNodeCount() + " boundary points\n" +
+									"§7Height: §f" + (z.getMaxY() - z.getMinY() + 1) + " blocks (Y: " + z.getMinY() + " → " + z.getMaxY() + ")\n" +
+									"§eClick to resume editing or expand this barrier.")));
 				}
 				if (editBtn != null) {
 					editBtn.visible = true;
@@ -1960,9 +2040,18 @@ public class CommandScepterScreen extends Screen {
 					delBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
 				}
 			} else {
-				if (selectBtn != null) { selectBtn.visible = false; selectBtn.active = false; }
-				if (editBtn != null) { editBtn.visible = false; editBtn.active = false; }
-				if (delBtn != null) { delBtn.visible = false; delBtn.active = false; }
+				if (selectBtn != null) {
+					selectBtn.visible = false;
+					selectBtn.active = false;
+				}
+				if (editBtn != null) {
+					editBtn.visible = false;
+					editBtn.active = false;
+				}
+				if (delBtn != null) {
+					delBtn.visible = false;
+					delBtn.active = false;
+				}
 			}
 		}
 
@@ -1972,14 +2061,17 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (this.nextBarrierPageBtn != null) {
 			this.nextBarrierPageBtn.visible = isBarrier;
-			this.nextBarrierPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && (this.barrierPage + 1) < totalPages;
+			this.nextBarrierPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE)
+					&& (this.barrierPage + 1) < totalPages;
 		}
 	}
 
 	private void updateBlueprintButtons() {
-		if (this.blueprintButtons.isEmpty()) return;
+		if (this.blueprintButtons.isEmpty())
+			return;
 
-		boolean showBlueprintCatalog = this.selectedMode == CommandMode.BUILD && this.selectedBuildingMode == BuildingMode.BLUEPRINT;
+		boolean showBlueprintCatalog = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BLUEPRINT;
 		if (!showBlueprintCatalog) {
 			for (ButtonWidget btn : this.blueprintButtons) {
 				btn.visible = false;
@@ -2046,13 +2138,15 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (this.nextPageBtn != null) {
 			this.nextPageBtn.visible = true;
-			this.nextPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && (this.blueprintPage + 1) < totalPages;
+			this.nextPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE)
+					&& (this.blueprintPage + 1) < totalPages;
 		}
 	}
 
 	@Override
 	protected void applyBlur(float delta) {
-		// Disable background world blur post-processing shader while keeping screen darkening and UI elements crisp
+		// Disable background world blur post-processing shader while keeping screen
+		// darkening and UI elements crisp
 	}
 
 	@Override
@@ -2073,34 +2167,32 @@ public class CommandScepterScreen extends Screen {
 		// Header Plate
 		context.fill(startX + 1, startY + 1, startX + WINDOW_WIDTH - 1, startY + 30, 0xDD1B2A3A);
 		context.drawCenteredTextWithShadow(
-			this.textRenderer,
-			Text.literal("§6✦ SOVEREIGN COMMAND HUB ✦"),
-			this.width / 2,
-			startY + 6,
-			0xFFFFFF
-		);
+				this.textRenderer,
+				Text.literal("§6✦ SOVEREIGN COMMAND HUB ✦"),
+				this.width / 2,
+				startY + 6,
+				0xFFFFFF);
 
 		Text shiftCloseText = Text.literal("§e[Shift] §7Close");
 		context.drawTextWithShadow(
-			this.textRenderer,
-			shiftCloseText,
-			startX + WINDOW_WIDTH - this.textRenderer.getWidth(shiftCloseText) - 10,
-			startY + 6,
-			0xE0E0E0
-		);
+				this.textRenderer,
+				shiftCloseText,
+				startX + WINDOW_WIDTH - this.textRenderer.getWidth(shiftCloseText) - 10,
+				startY + 6,
+				0xE0E0E0);
 
 		context.drawCenteredTextWithShadow(
-			this.textRenderer,
-			Text.literal("§7Thralls: " + (this.nearbyThralls > 0 ? "§a" : "§c") + this.nearbyThralls +
-				" §8| §7Selected: " + (this.nearbySelectedThralls > 0 ? "§e" : "§7") + this.nearbySelectedThralls +
-				" §8| §7Channel: " + this.selectedSquad.getFormattedName()),
-			this.width / 2,
-			startY + 18,
-			0xAAAAAA
-		);
+				this.textRenderer,
+				Text.literal("§7Thralls: " + (this.nearbyThralls > 0 ? "§a" : "§c") + this.nearbyThralls +
+						" §8| §7Selected: " + (this.nearbySelectedThralls > 0 ? "§e" : "§7") + this.nearbySelectedThralls +
+						" §8| §7Channel: " + this.selectedSquad.getFormattedName()),
+				this.width / 2,
+				startY + 18,
+				0xAAAAAA);
 
 		// Section: Squad Channel Bar & Target Filter Header
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§eTarget Squad Channel:"), startX + 14, startY + 34, 0xFFD700);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§eTarget Squad Channel:"), startX + 14, startY + 34,
+				0xFFD700);
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§eFilter:"), startX + 348, startY + 34, 0xFFD700);
 
 		int selectedSquadIndex = this.selectedSquad.ordinal();
@@ -2147,19 +2239,30 @@ public class CommandScepterScreen extends Screen {
 			context.drawBorder(modalX, modalY, modalW, modalH, 0xFFE2B007);
 
 			if (this.pendingConfirmation == ConfirmationType.DELETE_BLUEPRINT && this.pendingBlueprintToDelete != null) {
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c✦ CONFIRM DELETION ✦"), modalX + modalW / 2, modalY + 10, 0xFF5555);
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Delete custom blueprint:"), modalX + modalW / 2, modalY + 28, 0xAAAAAA);
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§e\"" + this.pendingBlueprintToDelete.getName() + "\""), modalX + modalW / 2, modalY + 42, 0xFFFF55);
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8This action cannot be undone."), modalX + modalW / 2, modalY + 58, 0x888888);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c✦ CONFIRM DELETION ✦"), modalX + modalW / 2,
+						modalY + 10, 0xFF5555);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Delete custom blueprint:"),
+						modalX + modalW / 2, modalY + 28, 0xAAAAAA);
+				context.drawCenteredTextWithShadow(this.textRenderer,
+						Text.literal("§e\"" + this.pendingBlueprintToDelete.getName() + "\""), modalX + modalW / 2, modalY + 42,
+						0xFFFF55);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8This action cannot be undone."),
+						modalX + modalW / 2, modalY + 58, 0x888888);
 			} else if (this.pendingConfirmation == ConfirmationType.DISMISS_MINIONS) {
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c✦ DECOMMISSION MINIONS ✦"), modalX + modalW / 2, modalY + 10, 0xFF5555);
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Choose scope of minions to destroy:"), modalX + modalW / 2, modalY + 28, 0xAAAAAA);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c✦ DECOMMISSION MINIONS ✦"),
+						modalX + modalW / 2, modalY + 10, 0xFF5555);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§7Choose scope of minions to destroy:"),
+						modalX + modalW / 2, modalY + 28, 0xAAAAAA);
 				if (this.nearbySelectedThralls > 0) {
-					context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§eSelected: §f" + this.nearbySelectedThralls + " §8| §cTotal Nearby: §f" + this.nearbyThralls), modalX + modalW / 2, modalY + 44, 0xFFFFFF);
+					context.drawCenteredTextWithShadow(this.textRenderer,
+							Text.literal("§eSelected: §f" + this.nearbySelectedThralls + " §8| §cTotal Nearby: §f" + this.nearbyThralls),
+							modalX + modalW / 2, modalY + 44, 0xFFFFFF);
 				} else {
-					context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§cAll Nearby Thralls: §f" + this.nearbyThralls), modalX + modalW / 2, modalY + 44, 0xFFFFFF);
+					context.drawCenteredTextWithShadow(this.textRenderer,
+							Text.literal("§cAll Nearby Thralls: §f" + this.nearbyThralls), modalX + modalW / 2, modalY + 44, 0xFFFFFF);
 				}
-				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8All dropped items will fall to the ground."), modalX + modalW / 2, modalY + 58, 0x888888);
+				context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§8All dropped items will fall to the ground."),
+						modalX + modalW / 2, modalY + 58, 0x888888);
 			}
 
 			if (this.confirmDeleteBpBtn != null && this.confirmDeleteBpBtn.visible) {
@@ -2194,7 +2297,8 @@ public class CommandScepterScreen extends Screen {
 		};
 	}
 
-	private void renderRightWorkspace(DrawContext context, int startX, int startY, int cardX, int cardY, int cardW, int cardH) {
+	private void renderRightWorkspace(DrawContext context, int startX, int startY, int cardX, int cardY, int cardW,
+			int cardH) {
 		int wsX = startX + 178;
 		int wsW = 240;
 		int wsCenterX = startX + 298;
@@ -2218,20 +2322,23 @@ public class CommandScepterScreen extends Screen {
 				if (this.selectedBuildingMode == BuildingMode.BLUEPRINT) {
 					Collection<StructureBlueprint> allBlueprints = BlueprintRegistry.getAll();
 					if (allBlueprints.isEmpty()) {
-						drawWrappedCenteredLines(context, Text.literal("§8[ No Custom Blueprints ]"), wsCenterX, startY + 150, wsW - 12, 0x888888);
-						drawWrappedCenteredLines(context, Text.literal("§7Switch to §dDesign §7mode or browse the §6Marketplace §7above."), wsCenterX, startY + 166, wsW - 12, 0xAAAAAA);
+						drawWrappedCenteredLines(context, Text.literal("§8[ No Custom Blueprints ]"), wsCenterX, startY + 150, wsW - 12,
+								0x888888);
+						drawWrappedCenteredLines(context,
+								Text.literal("§7Switch to §dDesign §7mode or browse the §6Marketplace §7above."), wsCenterX, startY + 166,
+								wsW - 12, 0xAAAAAA);
 					} else {
 						int totalPages = Math.max(1, (allBlueprints.size() + BLUEPRINT_PAGE_SIZE - 1) / BLUEPRINT_PAGE_SIZE);
 						context.drawCenteredTextWithShadow(
-							this.textRenderer,
-							Text.literal("§7Page §f" + (this.blueprintPage + 1) + "§7/§f" + totalPages),
-							wsCenterX,
-							startY + 235,
-							0xAAAAAA
-						);
+								this.textRenderer,
+								Text.literal("§7Page §f" + (this.blueprintPage + 1) + "§7/§f" + totalPages),
+								wsCenterX,
+								startY + 235,
+								0xAAAAAA);
 					}
 				} else if (this.selectedBuildingMode == BuildingMode.AREA) {
-					int nextY = drawWrappedLines(context, Text.literal("§7Fill an in-world box volume between two selected corners."), wsX + 2, startY + 110, wsW - 4, 0xAAAAAA);
+					int nextY = drawWrappedLines(context, Text.literal("§7Fill an in-world box volume between two selected corners."),
+							wsX + 2, startY + 110, wsW - 4, 0xAAAAAA);
 					BlockPos p1 = ClientBuildCaptureTracker.getPos1();
 					BlockPos p2 = ClientBuildCaptureTracker.getPos2();
 					String p1Str = p1 != null ? ("[" + p1.getX() + ", " + p1.getY() + ", " + p1.getZ() + "]") : "Not Set";
@@ -2243,10 +2350,15 @@ public class CommandScepterScreen extends Screen {
 						int sy = Math.abs(p1.getY() - p2.getY()) + 1;
 						int sz = Math.abs(p1.getZ() - p2.getZ()) + 1;
 						long vol = (long) sx * sy * sz;
-						nextY = drawWrappedLines(context, Text.literal("§3Size: §f" + sx + "x" + sy + "x" + sz + " §8(§e" + vol + " blocks§8)"), wsX + 2, nextY + 6, wsW - 4, 0x00E5FF);
-						drawWrappedLines(context, Text.literal("§a✔ Click [✦ Open Area Fill] below to choose material & build."), wsX + 2, nextY + 4, wsW - 4, 0x55FF55);
+						nextY = drawWrappedLines(context,
+								Text.literal("§3Size: §f" + sx + "x" + sy + "x" + sz + " §8(§e" + vol + " blocks§8)"), wsX + 2, nextY + 6,
+								wsW - 4, 0x00E5FF);
+						drawWrappedLines(context, Text.literal("§a✔ Click [✦ Open Area Fill] below to choose material & build."), wsX + 2,
+								nextY + 4, wsW - 4, 0x55FF55);
 					} else {
-						drawWrappedLines(context, Text.literal("§7Left-click 2 corners in-world, then Right-click or click [✦ Open Area Fill]."), wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
+						drawWrappedLines(context,
+								Text.literal("§7Left-click 2 corners in-world, then Right-click or click [✦ Open Area Fill]."), wsX + 2,
+								nextY + 6, wsW - 4, 0xAAAAAA);
 					}
 				} else {
 					List<com.example.barrier.BarrierZone> zones = com.example.client.renderer.ClientBarrierTracker.getConfirmedZones();
@@ -2255,21 +2367,30 @@ public class CommandScepterScreen extends Screen {
 					String pendingStatus = pendingCount >= 3 ? " §a(Ready to Seal)" : " §7(Need 3+)";
 
 					if (zones.isEmpty()) {
-						int nextY = drawWrappedLines(context, Text.literal("§7Multi-point perimeter that stops thralls from harvesting inside."), wsX + 2, startY + 109, wsW - 4, 0xAAAAAA);
-						nextY = drawWrappedLines(context, Text.literal("§6Pending Boundary Nodes: §f" + pendingCount + pendingStatus), wsX + 2, nextY + 6, wsW - 4, 0xFFA500);
-						nextY = drawWrappedLines(context, Text.literal("§7• Left-click ground in-world to place boundary points."), wsX + 2, nextY + 5, wsW - 4, 0xAAAAAA);
-						nextY = drawWrappedLines(context, Text.literal("§e• Snap to Point 1 (or click [✦ Seal Barrier]) to enclose."), wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-						drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3, wsW - 4, 0xFF8888);
+						int nextY = drawWrappedLines(context,
+								Text.literal("§7Multi-point perimeter that stops minions from harvesting inside."), wsX + 2, startY + 109,
+								wsW - 4, 0xAAAAAA);
+						nextY = drawWrappedLines(context, Text.literal("§6Pending Boundary Nodes: §f" + pendingCount + pendingStatus),
+								wsX + 2, nextY + 6, wsW - 4, 0xFFA500);
+						nextY = drawWrappedLines(context, Text.literal("§7• Left-click ground in-world to place boundary points."),
+								wsX + 2, nextY + 5, wsW - 4, 0xAAAAAA);
+						nextY = drawWrappedLines(context, Text.literal("§e• Snap to Point 1 (or click [✦ Seal Barrier]) to enclose."),
+								wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
+						drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3,
+								wsW - 4, 0xFF8888);
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
 						Text pendingText = Text.literal("§6Active Zones: §f" + zones.size() + " §8| §ePending: §f" + pendingCount);
 						context.drawTextWithShadow(this.textRenderer, pendingText, wsX + 2, startY + 109, 0xFFA500);
 						Text pageText = Text.literal("§7P." + (this.barrierPage + 1) + "/" + totalPages);
-						context.drawTextWithShadow(this.textRenderer, pageText, wsX + wsW - this.textRenderer.getWidth(pageText) - 2, startY + 109, 0xAAAAAA);
+						context.drawTextWithShadow(this.textRenderer, pageText, wsX + wsW - this.textRenderer.getWidth(pageText) - 2,
+								startY + 109, 0xAAAAAA);
 					}
 				}
 			} else if (this.selectedMode == CommandMode.DESIGN) {
-				int nextY = drawWrappedLines(context, Text.literal("§7Capture exact block structures into reusable custom blueprints."), wsX + 2, startY + 89, wsW - 4, 0xAAAAAA);
+				int nextY = drawWrappedLines(context,
+						Text.literal("§7Capture exact block structures into reusable custom blueprints."), wsX + 2, startY + 89, wsW - 4,
+						0xAAAAAA);
 				BlockPos p1 = ClientDesignCaptureTracker.getPos1();
 				BlockPos p2 = ClientDesignCaptureTracker.getPos2();
 				String p1Str = p1 != null ? ("[" + p1.getX() + ", " + p1.getY() + ", " + p1.getZ() + "]") : "Not Set";
@@ -2280,13 +2401,18 @@ public class CommandScepterScreen extends Screen {
 					int sx = Math.abs(p1.getX() - p2.getX()) + 1;
 					int sy = Math.abs(p1.getY() - p2.getY()) + 1;
 					int sz = Math.abs(p1.getZ() - p2.getZ()) + 1;
-					nextY = drawWrappedLines(context, Text.literal("§dBounds: §f" + sx + "x" + sy + "x" + sz), wsX + 2, nextY + 6, wsW - 4, 0xFF55FF);
-					drawWrappedLines(context, Text.literal("§a✔ Click [✦ Capture Blueprint] below to name and save."), wsX + 2, nextY + 4, wsW - 4, 0x55FF55);
+					nextY = drawWrappedLines(context, Text.literal("§dBounds: §f" + sx + "x" + sy + "x" + sz), wsX + 2, nextY + 6,
+							wsW - 4, 0xFF55FF);
+					drawWrappedLines(context, Text.literal("§a✔ Click [✦ Capture Blueprint] below to name and save."), wsX + 2,
+							nextY + 4, wsW - 4, 0x55FF55);
 				} else {
-					drawWrappedLines(context, Text.literal("§7Left-click 2 opposite corners in-world, then Right-click or click [✦ Capture Blueprint]."), wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
+					drawWrappedLines(context,
+							Text.literal("§7Left-click 2 opposite corners in-world, then Right-click or click [✦ Capture Blueprint]."),
+							wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
 				}
 			} else if (this.selectedMode == CommandMode.MINE) {
-				int nextY = drawWrappedLines(context, Text.literal("§7Excavate a custom 3D quarry boundary with owned thralls."), wsX + 2, startY + 89, wsW - 4, 0xAAAAAA);
+				int nextY = drawWrappedLines(context, Text.literal("§7Excavate a custom 3D quarry boundary with owned thralls."),
+						wsX + 2, startY + 89, wsW - 4, 0xAAAAAA);
 				BlockPos p1 = ClientMiningCaptureTracker.getPos1();
 				BlockPos p2 = ClientMiningCaptureTracker.getPos2();
 				String p1Str = p1 != null ? ("[" + p1.getX() + ", " + p1.getY() + ", " + p1.getZ() + "]") : "Not Set";
@@ -2298,32 +2424,44 @@ public class CommandScepterScreen extends Screen {
 					int sy = Math.abs(p1.getY() - p2.getY()) + 1;
 					int sz = Math.abs(p1.getZ() - p2.getZ()) + 1;
 					long vol = (long) sx * sy * sz;
-					nextY = drawWrappedLines(context, Text.literal("§eQuarry: §f" + sx + "x" + sy + "x" + sz + " §8(§e" + vol + " blocks§8)"), wsX + 2, nextY + 6, wsW - 4, 0xFFFF55);
-					drawWrappedLines(context, Text.literal("§a✔ Click [⛏ Confirm Area] below to inspect & mine."), wsX + 2, nextY + 4, wsW - 4, 0x55FF55);
+					nextY = drawWrappedLines(context,
+							Text.literal("§eQuarry: §f" + sx + "x" + sy + "x" + sz + " §8(§e" + vol + " blocks§8)"), wsX + 2, nextY + 6,
+							wsW - 4, 0xFFFF55);
+					drawWrappedLines(context, Text.literal("§a✔ Click [⛏ Confirm Area] below to inspect & mine."), wsX + 2, nextY + 4,
+							wsW - 4, 0x55FF55);
 				} else {
-					drawWrappedLines(context, Text.literal("§7Left-click 2 corners in-world, then Right-click or click [⛏ Confirm Area]."), wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
+					drawWrappedLines(context,
+							Text.literal("§7Left-click 2 corners in-world, then Right-click or click [⛏ Confirm Area]."), wsX + 2, nextY + 6,
+							wsW - 4, 0xAAAAAA);
 				}
 			} else if (this.selectedMode == CommandMode.PATHWAY) {
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker.getAllRoutesList();
+				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+						.getAllRoutesList();
 				int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
-				drawWrappedLines(context, Text.literal("§7Click a route to arm it, then Right-click blocks in-world to plot waypoints."), wsX + 2, startY + 196, wsW - 4, 0xAAAAAA);
+				drawWrappedLines(context,
+						Text.literal("§7Click a route to arm it, then Right-click blocks in-world to plot waypoints."), wsX + 2,
+						startY + 196, wsW - 4, 0xAAAAAA);
 				context.drawCenteredTextWithShadow(
-					this.textRenderer,
-					Text.literal("§7P." + (this.pathwayPage + 1) + "/" + totalPages),
-					startX + 358,
-					startY + 235,
-					0xAAAAAA
-				);
+						this.textRenderer,
+						Text.literal("§7P." + (this.pathwayPage + 1) + "/" + totalPages),
+						startX + 358,
+						startY + 235,
+						0xAAAAAA);
 			} else if (this.selectedMode == CommandMode.DEFAULT) {
-				int nextY = drawWrappedLines(context, Text.literal("§fDefault Minecraft Interactions"), wsX + 2, startY + 90, wsW - 4, 0xFFFFFF);
-				nextY = drawWrappedLines(context, Text.literal("§7• Scepter will not intercept clicks or block interactions."), wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
-				nextY = drawWrappedLines(context, Text.literal("§7• Open doors, chests, and engage mobs normally."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
-				drawWrappedLines(context, Text.literal("§e• Press [V] or Sneak + Right-Click in air to reopen Command Hub."), wsX + 2, nextY + 6, wsW - 4, 0xFFFF55);
+				int nextY = drawWrappedLines(context, Text.literal("§fDefault Minecraft Interactions"), wsX + 2, startY + 90,
+						wsW - 4, 0xFFFFFF);
+				nextY = drawWrappedLines(context, Text.literal("§7• Scepter will not intercept clicks or block interactions."),
+						wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
+				nextY = drawWrappedLines(context, Text.literal("§7• Open doors, chests, and engage mobs normally."), wsX + 2,
+						nextY + 4, wsW - 4, 0xAAAAAA);
+				drawWrappedLines(context, Text.literal("§e• Press [V] or Sneak + Right-Click in air to reopen Command Hub."),
+						wsX + 2, nextY + 6, wsW - 4, 0xFFFF55);
 			} else {
 				String roleLabelSuffix = this.selectedRole != null
-					? " " + this.selectedRole.getFormattedName() + " §8(Rally Transform)"
-					: " §7[None]";
-				context.drawTextWithShadow(this.textRenderer, Text.literal("§eMass Role Archetype:" + roleLabelSuffix), wsX + 2, startY + 87, 0xFFD700);
+						? " " + this.selectedRole.getFormattedName() + " §8(Rally Transform)"
+						: " §7[None]";
+				context.drawTextWithShadow(this.textRenderer, Text.literal("§eMass Role Archetype:" + roleLabelSuffix), wsX + 2,
+						startY + 87, 0xFFD700);
 
 				if (this.selectedRole != null) {
 					int selectedRoleIndex = this.selectedRole.ordinal();
@@ -2338,17 +2476,31 @@ public class CommandScepterScreen extends Screen {
 
 				context.fill(wsX + 2, startY + 127, wsX + wsW - 2, startY + 128, 0xFF2B3B4B);
 				if (this.selectedMode == CommandMode.FOLLOW) {
-					int nextY = drawWrappedLines(context, Text.literal("§aFollow & Escort Directive"), wsX + 2, startY + 134, wsW - 4, 0x55FF55);
-					nextY = drawWrappedLines(context, Text.literal("§7• Thralls in your active channel rally and fight alongside you."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
-					drawWrappedLines(context, Text.literal("§7• Choose a Mass Role above or adjust the top-right Filter, then click Execute."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
+					int nextY = drawWrappedLines(context, Text.literal("§aFollow & Escort Directive"), wsX + 2, startY + 134, wsW - 4,
+							0x55FF55);
+					nextY = drawWrappedLines(context,
+							Text.literal("§7• Thralls in your active channel rally and fight alongside you."), wsX + 2, nextY + 4, wsW - 4,
+							0xAAAAAA);
+					drawWrappedLines(context,
+							Text.literal("§7• Choose a Mass Role above or adjust the top-right Filter, then click Execute."), wsX + 2,
+							nextY + 4, wsW - 4, 0xAAAAAA);
 				} else if (this.selectedMode == CommandMode.STAY) {
-					int nextY = drawWrappedLines(context, Text.literal("§eStationary Guard Directive"), wsX + 2, startY + 134, wsW - 4, 0xFFFF55);
-					nextY = drawWrappedLines(context, Text.literal("§7• Selected thralls hold position and guard their immediate perimeter."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
-					drawWrappedLines(context, Text.literal("§7• Assign Warrior, Sentinel, Builder, or Auto roles before clicking Execute."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
+					int nextY = drawWrappedLines(context, Text.literal("§eStationary Guard Directive"), wsX + 2, startY + 134, wsW - 4,
+							0xFFFF55);
+					nextY = drawWrappedLines(context,
+							Text.literal("§7• Selected thralls hold position and guard their immediate perimeter."), wsX + 2, nextY + 4,
+							wsW - 4, 0xAAAAAA);
+					drawWrappedLines(context,
+							Text.literal("§7• Assign Warrior, Sentinel, Builder, or Auto roles before clicking Execute."), wsX + 2,
+							nextY + 4, wsW - 4, 0xAAAAAA);
 				} else {
-					int nextY = drawWrappedLines(context, Text.literal("§dEnthralment Recruitment"), wsX + 2, startY + 134, wsW - 4, 0xFF55FF);
-					nextY = drawWrappedLines(context, Text.literal("§7• Right-click mobs in-world matching your Filter to enthrall them."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
-					drawWrappedLines(context, Text.literal("§7• Assign an initial Mass Role above before recruiting new thralls."), wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
+					int nextY = drawWrappedLines(context, Text.literal("§dEnthralment Recruitment"), wsX + 2, startY + 134, wsW - 4,
+							0xFF55FF);
+					nextY = drawWrappedLines(context,
+							Text.literal("§7• Right-click mobs in-world matching your Filter to enthrall them."), wsX + 2, nextY + 4,
+							wsW - 4, 0xAAAAAA);
+					drawWrappedLines(context, Text.literal("§7• Assign an initial Mass Role above before recruiting new thralls."),
+							wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
 				}
 			}
 		} finally {
@@ -2397,7 +2549,8 @@ public class CommandScepterScreen extends Screen {
 			case DEFAULT -> "§7Neutral standby mode. Scepter will not intercept interactions.";
 		};
 
-		boolean hasBottomControls = (this.selectedMode == CommandMode.BUILD || this.selectedMode == CommandMode.DESIGN || this.selectedMode == CommandMode.MINE);
+		boolean hasBottomControls = (this.selectedMode == CommandMode.BUILD || this.selectedMode == CommandMode.DESIGN
+				|| this.selectedMode == CommandMode.MINE);
 		float scale = 0.85F;
 		int availableWidth = (int) ((cardW - 10) / scale);
 
@@ -2406,7 +2559,8 @@ public class CommandScepterScreen extends Screen {
 		try {
 			context.getMatrices().translate(cardX + 5, cardY + 5, 0);
 
-			Text headerText = Text.literal("§fMode: " + this.selectedMode.getFormattedName() + " §8[" + this.selectedSquad.getFormattedName() + "§8]");
+			Text headerText = Text.literal(
+					"§fMode: " + this.selectedMode.getFormattedName() + " §8[" + this.selectedSquad.getFormattedName() + "§8]");
 			if (hasBottomControls) {
 				if (this.selectedMode == CommandMode.BUILD) {
 					if (this.selectedBuildingMode == BuildingMode.AREA) {
@@ -2419,7 +2573,8 @@ public class CommandScepterScreen extends Screen {
 						if (est != null && est.totalBlocks() > 0) {
 							int pct = est.getReadinessPercentage();
 							String color = pct >= 100 ? "§a" : (pct >= 50 ? "§6" : "§c");
-							headerText = Text.literal("§bBUILD §8| " + color + pct + "% Ready §7(" + est.totalAvailable() + "/" + est.totalBlocks() + "b)");
+							headerText = Text
+									.literal("§bBUILD §8| " + color + pct + "% Ready §7(" + est.totalAvailable() + "/" + est.totalBlocks() + "b)");
 						}
 					}
 				} else if (this.selectedMode == CommandMode.DESIGN) {
@@ -2507,7 +2662,8 @@ public class CommandScepterScreen extends Screen {
 			if (mc != null && mc.getWindow() != null) {
 				long handle = mc.getWindow().getHandle();
 				if (handle != 0L) {
-					if (InputUtil.isKeyPressed(handle, GLFW.GLFW_KEY_LEFT_SHIFT) || InputUtil.isKeyPressed(handle, GLFW.GLFW_KEY_RIGHT_SHIFT)) {
+					if (InputUtil.isKeyPressed(handle, GLFW.GLFW_KEY_LEFT_SHIFT)
+							|| InputUtil.isKeyPressed(handle, GLFW.GLFW_KEY_RIGHT_SHIFT)) {
 						return true;
 					}
 					if (mc.options != null && mc.options.sneakKey != null) {
@@ -2521,7 +2677,8 @@ public class CommandScepterScreen extends Screen {
 					}
 				}
 			}
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		return false;
 	}
 
@@ -2531,10 +2688,12 @@ public class CommandScepterScreen extends Screen {
 		}
 		try {
 			MinecraftClient mc = this.client != null ? this.client : MinecraftClient.getInstance();
-			if (mc != null && mc.options != null && mc.options.sneakKey != null && mc.options.sneakKey.matchesKey(keyCode, scanCode)) {
+			if (mc != null && mc.options != null && mc.options.sneakKey != null
+					&& mc.options.sneakKey.matchesKey(keyCode, scanCode)) {
 				return true;
 			}
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		return false;
 	}
 
@@ -2543,17 +2702,20 @@ public class CommandScepterScreen extends Screen {
 			if (ExampleModClient.commandHubKey != null && ExampleModClient.commandHubKey.matchesKey(keyCode, scanCode)) {
 				return true;
 			}
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		return keyCode == GLFW.GLFW_KEY_V;
 	}
 
 	public boolean isInventoryKey(int keyCode, int scanCode) {
 		try {
 			MinecraftClient mc = this.client != null ? this.client : MinecraftClient.getInstance();
-			if (mc != null && mc.options != null && mc.options.inventoryKey != null && mc.options.inventoryKey.matchesKey(keyCode, scanCode)) {
+			if (mc != null && mc.options != null && mc.options.inventoryKey != null
+					&& mc.options.inventoryKey.matchesKey(keyCode, scanCode)) {
 				return true;
 			}
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		return keyCode == GLFW.GLFW_KEY_E;
 	}
 
