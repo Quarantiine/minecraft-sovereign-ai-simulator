@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Registry and catalog of dynamic custom blueprints captured by players.
@@ -17,6 +18,7 @@ public class BlueprintRegistry {
 
 	private static final Map<String, StructureBlueprint> REGISTRY = new LinkedHashMap<>();
 	private static final Map<String, StructureBlueprint> CUSTOM_REGISTRY = new LinkedHashMap<>();
+	private static final AtomicLong CATALOG_VERSION = new AtomicLong(0L);
 
 	public static final String WATCHTOWER_ID = "watchtower";
 
@@ -38,6 +40,7 @@ public class BlueprintRegistry {
 	public static synchronized StructureBlueprint register(StructureBlueprint blueprint) {
 		if (blueprint != null) {
 			REGISTRY.put(blueprint.getId().toLowerCase().trim(), blueprint);
+			CATALOG_VERSION.incrementAndGet();
 		}
 		return blueprint;
 	}
@@ -77,6 +80,7 @@ public class BlueprintRegistry {
 			CUSTOM_REGISTRY.put(cleanId, blueprint);
 		}
 		REGISTRY.put(cleanId, blueprint);
+		CATALOG_VERSION.incrementAndGet();
 		return blueprint;
 	}
 
@@ -102,7 +106,11 @@ public class BlueprintRegistry {
 		String cleanId = id.toLowerCase().trim();
 		StructureBlueprint removedCustom = CUSTOM_REGISTRY.remove(cleanId);
 		StructureBlueprint removedGlobal = REGISTRY.remove(cleanId);
-		return removedCustom != null || removedGlobal != null;
+		if (removedCustom != null || removedGlobal != null) {
+			CATALOG_VERSION.incrementAndGet();
+			return true;
+		}
+		return false;
 	}
 
 	/**
@@ -124,6 +132,14 @@ public class BlueprintRegistry {
 			REGISTRY.remove(customId);
 		}
 		CUSTOM_REGISTRY.clear();
+		CATALOG_VERSION.incrementAndGet();
+	}
+
+	/**
+	 * Monotonically incremented whenever blueprints are registered, removed, or cleared.
+	 */
+	public static long getCatalogVersion() {
+		return CATALOG_VERSION.get();
 	}
 
 	/**

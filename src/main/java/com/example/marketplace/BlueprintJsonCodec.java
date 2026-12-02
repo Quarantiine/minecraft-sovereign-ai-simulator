@@ -620,6 +620,21 @@ public final class BlueprintJsonCodec {
 		return computeContentHash(blueprint, BlueprintJsonCodec::encodeBlockState);
 	}
 
+	/**
+	 * Null- and dummy-safe wrapper around {@link #computeContentHash(StructureBlueprint)} returning
+	 * {@code ""} for empty blueprints or non-registry test placeholders.
+	 */
+	public static String computeContentHashSafe(StructureBlueprint blueprint) {
+		if (blueprint == null || blueprint.getBlocks().isEmpty()) {
+			return "";
+		}
+		try {
+			return computeContentHash(blueprint);
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
 	static String computeContentHash(StructureBlueprint blueprint, Function<BlockState, String> stateEncoder) {
 		if (blueprint == null || blueprint.getBlocks().isEmpty()) {
 			return "";

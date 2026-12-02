@@ -157,7 +157,8 @@ public final class MarketplaceModels {
 		List<RequiredMod> requiredMods,
 		int moddedBlockCount,
 		String bundleId,
-		String bundleName
+		String bundleName,
+		String contentHash
 	) {
 		public BlueprintSummary {
 			tagSlugs = tagSlugs != null ? List.copyOf(tagSlugs) : List.of();
@@ -167,6 +168,42 @@ public final class MarketplaceModels {
 			moddedBlockCount = Math.max(0, moddedBlockCount);
 			bundleId = bundleId != null ? bundleId.trim() : "";
 			bundleName = bundleName != null ? bundleName.trim() : "";
+			contentHash = contentHash != null ? contentHash.trim().toLowerCase(Locale.ROOT) : "";
+		}
+
+		public BlueprintSummary(
+			String id,
+			String title,
+			String description,
+			String categorySlug,
+			List<String> tagSlugs,
+			int width,
+			int height,
+			int length,
+			int totalBlocks,
+			List<PaletteEntry> paletteSummary,
+			int downloads,
+			String mcVersion,
+			boolean featured,
+			String authorUuid,
+			String authorName,
+			boolean authorOfficial,
+			boolean authorFounder,
+			String createdAt,
+			Path localFilePath,
+			boolean modded,
+			List<RequiredMod> requiredMods,
+			int moddedBlockCount,
+			String bundleId,
+			String bundleName
+		) {
+			this(
+				id, title, description, categorySlug, tagSlugs,
+				width, height, length, totalBlocks, paletteSummary,
+				downloads, mcVersion, featured, authorUuid, authorName,
+				authorOfficial, authorFounder, createdAt, localFilePath,
+				modded, requiredMods, moddedBlockCount, bundleId, bundleName, ""
+			);
 		}
 
 		public BlueprintSummary(
@@ -246,7 +283,7 @@ public final class MarketplaceModels {
 				this.width, this.height, this.length, this.totalBlocks, this.paletteSummary,
 				this.downloads, this.mcVersion, this.featured, this.authorUuid, this.authorName,
 				this.authorOfficial, this.authorFounder, this.createdAt, this.localFilePath,
-				this.modded, this.requiredMods, this.moddedBlockCount, nextBundleId, nextBundleName
+				this.modded, this.requiredMods, this.moddedBlockCount, nextBundleId, nextBundleName, this.contentHash
 			);
 		}
 
@@ -256,7 +293,17 @@ public final class MarketplaceModels {
 				this.width, this.height, this.length, this.totalBlocks, this.paletteSummary,
 				nextDownloads, this.mcVersion, this.featured, this.authorUuid, this.authorName,
 				this.authorOfficial, this.authorFounder, this.createdAt, this.localFilePath,
-				this.modded, this.requiredMods, this.moddedBlockCount, this.bundleId, this.bundleName
+				this.modded, this.requiredMods, this.moddedBlockCount, this.bundleId, this.bundleName, this.contentHash
+			);
+		}
+
+		public BlueprintSummary withContentHash(String nextContentHash) {
+			return new BlueprintSummary(
+				this.id, this.title, this.description, this.categorySlug, this.tagSlugs,
+				this.width, this.height, this.length, this.totalBlocks, this.paletteSummary,
+				this.downloads, this.mcVersion, this.featured, this.authorUuid, this.authorName,
+				this.authorOfficial, this.authorFounder, this.createdAt, this.localFilePath,
+				this.modded, this.requiredMods, this.moddedBlockCount, this.bundleId, this.bundleName, nextContentHash
 			);
 		}
 	}

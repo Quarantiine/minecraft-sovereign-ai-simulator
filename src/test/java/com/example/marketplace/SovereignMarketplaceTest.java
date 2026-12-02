@@ -2,6 +2,8 @@ package com.example.marketplace;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.example.blueprint.BlueprintBlock;
+import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.gui.CreatorProfileEditScreen;
 import com.example.client.gui.CreatorProfileScreen;
@@ -59,7 +61,9 @@ public class SovereignMarketplaceTest {
 
 	@AfterEach
 	void resetSingletons() {
+		BlueprintRegistry.clearCustomBlueprints();
 		MarketplaceSessionCache.getInstance().resetClockForTest();
+		MarketplaceSessionCache.getInstance().resetContentHasherForTest();
 		MarketplaceSessionCache.getInstance().clearAll();
 		MarketplaceSessionCache.getInstance().setDiskCacheDir(null);
 		MarketplaceCategoryRegistry.getInstance().loadBundledDefaults();
@@ -1568,6 +1572,88 @@ public class SovereignMarketplaceTest {
 		} finally {
 			auth.clearSessionForTest();
 		}
+	}
+
+	@Test
+	@DisplayName("20. Private in-world download badges & contentHash duplicate import locks unlock on delete")
+	void testInWorldBadgeAndContentHashDuplicateImportGuards() throws Exception {
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.clearAll();
+		BlueprintRegistry.clearCustomBlueprints();
+
+		BlockState dummyA = allocateDummyBlockState();
+		BlockState dummyB = allocateDummyBlockState();
+		Function<BlockState, String> encoder = s -> s == dummyA ? "minecraft:stone_bricks" : "minecraft:oak_planks";
+		cache.setContentHasherForTest(bp -> BlueprintJsonCodec.computeContentHash(bp, encoder));
+
+		long ver0 = BlueprintRegistry.getCatalogVersion();
+		StructureBlueprint customCastle = buildSampleTower(16, dummyA, dummyB);
+		// Rename ID to simulate a player-captured custom_* build before publishing
+		StructureBlueprint.Builder customBuilder = StructureBlueprint.builder("custom_my_castle", "My Castle").description("Captured build");
+		for (BlueprintBlock b : customCastle.getBlocks()) {
+			customBuilder.addBlock(b.offset(), b.state());
+		}
+		StructureBlueprint registeredCustom = customBuilder.build();
+		String customHash = BlueprintJsonCodec.computeContentHash(registeredCustom, encoder);
+		assertFalse(customHash.isBlank());
+
+		BlueprintRegistry.registerCustomBlueprint(registeredCustom, false);
+		long ver1 = BlueprintRegistry.getCatalogVersion();
+		assertTrue(ver1 > ver0, "Registering a custom blueprint must advance catalogVersion");
+
+		// 1. Self-published cloud summary (different ID from custom_my_castle) matches via contentHash
+		MarketplaceModels.BlueprintSummary publishedSummary = sampleSummary("alex-my-castle-a1b2", "My Castle", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", 0)
+			.withContentHash(customHash);
+		assertEquals(customHash, publishedSummary.withDownloads(9).withBundle("b1", "Forts").contentHash());
+		assertTrue(cache.isBlueprintInWorld(publishedSummary), "Self-published build already in world via custom_* ID must show as in-world");
+
+		// 2. Deleting custom_my_castle from local world catalog unlocks downloading from Marketplace
+		assertTrue(BlueprintRegistry.unregisterCustomBlueprint("custom_my_castle"));
+		assertTrue(BlueprintRegistry.getCatalogVersion() > ver1);
+		assertFalse(cache.isBlueprintInWorld(publishedSummary), "Deleting local blueprint must unlock Marketplace download");
+
+		// 3. Summary without contentHash matches via DecodedBlueprintResult when missingBlockCount == 0,
+		//    and NEVER false-positives when missingBlockCount > 0 (uninstalled modded blocks)
+		BlueprintRegistry.registerCustomBlueprint(registeredCustom, false);
+		MarketplaceModels.BlueprintSummary summaryNoHash = sampleSummary("other-castle-c3d4", "Other Castle", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", 4);
+		assertFalse(cache.isBlueprintInWorld(summaryNoHash));
+		var completeDecode = new BlueprintJsonCodec.DecodedBlueprintResult(
+			registeredCustom, registeredCustom.getBlockCount(), 0, List.of(), List.of(), Map.of(), List.of()
+		);
+		assertTrue(cache.isBlueprintInWorld(summaryNoHash, completeDecode));
+		var partialModDecode = new BlueprintJsonCodec.DecodedBlueprintResult(
+			registeredCustom, registeredCustom.getBlockCount() + 5, 5, List.of("create:brass_casing"), List.of("create"), Map.of("create", 5), List.of()
+		);
+		assertFalse(cache.isBlueprintInWorld(summaryNoHash, partialModDecode), "Partial decode with missing modded blocks must not false-match by hash");
+
+		// 4. Canonical sbm_<id> import ID matches even without contentHash or payload
+		String canonicalSbmId = BlueprintJsonCodec.canonicalImportId(summaryNoHash.id());
+		assertEquals("sbm_other_castle_c3d4", canonicalSbmId);
+		StructureBlueprint.Builder sbmBuilder = StructureBlueprint.builder(canonicalSbmId, "Other Castle").description("");
+		for (BlueprintBlock b : customCastle.getBlocks()) {
+			sbmBuilder.addBlock(b.offset(), b.state());
+		}
+		BlueprintRegistry.unregisterCustomBlueprint("custom_my_castle");
+		BlueprintRegistry.registerCustomBlueprint(sbmBuilder.build(), false);
+		assertTrue(cache.isBlueprintInWorld(summaryNoHash), "Canonical sbm_<id> import in BlueprintRegistry must match directly");
+		BlueprintRegistry.clearCustomBlueprints();
+		assertFalse(cache.isBlueprintInWorld(summaryNoHash));
+
+		// 5. Empty / dummy placeholder blueprints never produce false hash matches
+		assertEquals("", BlueprintJsonCodec.computeContentHashSafe(BlueprintRegistry.EMPTY));
+		assertEquals("", BlueprintJsonCodec.computeContentHashSafe(null));
+
+		// 6. UI, BlueprintFileIO & server networking wiring contracts
+		String marketSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceScreen.java"), StandardCharsets.UTF_8);
+		String profileSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorProfileScreen.java"), StandardCharsets.UTF_8);
+		String clientNetSrc = Files.readString(Path.of("src/client/java/com/example/client/network/ModClientNetworking.java"), StandardCharsets.UTF_8);
+		String serverNetSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
+		String fileIoSrc = Files.readString(Path.of("src/main/java/com/example/marketplace/BlueprintFileIO.java"), StandardCharsets.UTF_8);
+		assertTrue(marketSrc.contains("isBlueprintInWorld(") && marketSrc.contains("pendingImportHashes") && marketSrc.contains("§a✔ "));
+		assertTrue(profileSrc.contains("isBlueprintInWorld(") && profileSrc.contains("onWorldCatalogSynced()") && profileSrc.contains("§a✔"));
+		assertTrue(clientNetSrc.contains("profileScreen.onWorldCatalogSynced()"));
+		assertTrue(serverNetSrc.contains("computeContentHashSafe(blueprint)") && serverNetSrc.contains("computeContentHashSafe(existing)"));
+		assertTrue(fileIoSrc.contains("computeContentHashSafe(decoded)") && fileIoSrc.contains("contentHash"));
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {

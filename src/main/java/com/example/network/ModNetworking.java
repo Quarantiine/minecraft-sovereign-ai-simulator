@@ -906,9 +906,20 @@ public class ModNetworking {
 		}
 
 		if (marketplaceImport) {
-			// Prevent duplicate spam-imports of the exact same Marketplace blueprint ID
+			// Prevent duplicate spam-imports of the exact same Marketplace blueprint ID or exact block contentHash
 			com.example.blueprint.StructureBlueprint existingImport =
 				com.example.blueprint.CustomBlueprintManager.getInstance().getCustomBlueprint(blueprint.getId());
+			if (existingImport == null) {
+				String incomingHash = com.example.marketplace.BlueprintJsonCodec.computeContentHashSafe(blueprint);
+				if (!incomingHash.isBlank()) {
+					for (com.example.blueprint.StructureBlueprint existing : com.example.blueprint.CustomBlueprintManager.getInstance().getAllCustomBlueprints()) {
+						if (existing != null && incomingHash.equals(com.example.marketplace.BlueprintJsonCodec.computeContentHashSafe(existing))) {
+							existingImport = existing;
+							break;
+						}
+					}
+				}
+			}
 			if (existingImport != null) {
 				net.minecraft.item.ItemStack mh = player.getMainHandStack();
 				if (mh.getItem() instanceof com.example.item.custom.CommandScepterItem) {

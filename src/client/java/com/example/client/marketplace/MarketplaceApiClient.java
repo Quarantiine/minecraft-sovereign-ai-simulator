@@ -422,7 +422,8 @@ public final class MarketplaceApiClient {
 				body.addProperty("totalBlocks", blueprint.getBlockCount());
 				body.addProperty("mcVersion", MarketplaceConfig.MC_VERSION);
 				body.addProperty("mcCompatTier", MarketplaceConfig.MC_COMPAT_TIER);
-				body.addProperty("contentHash", BlueprintJsonCodec.computeContentHash(blueprint));
+				String publishedHash = BlueprintJsonCodec.computeContentHashSafe(blueprint);
+				body.addProperty("contentHash", publishedHash);
 
 				JsonArray palSumArr = new JsonArray();
 				for (MarketplaceModels.PaletteEntry entry : BlueprintJsonCodec.computePaletteSummary(blueprint, 5)) {
@@ -453,6 +454,9 @@ public final class MarketplaceApiClient {
 				JsonObject itemObj = resObj.has("blueprint") && resObj.get("blueprint").isJsonObject()
 					? resObj.getAsJsonObject("blueprint") : resObj;
 				MarketplaceModels.BlueprintSummary created = parseBlueprintSummary(itemObj);
+				if (created.contentHash().isBlank() && !publishedHash.isBlank()) {
+					created = created.withContentHash(publishedHash);
+				}
 				BlueprintJsonCodec.DecodedBlueprintResult fullRes = new BlueprintJsonCodec.DecodedBlueprintResult(
 					blueprint, blueprint.getBlockCount(), 0, List.of(), List.of(), Map.of(), List.of()
 				);
@@ -1035,7 +1039,8 @@ public final class MarketplaceApiClient {
 			List.copyOf(reqModsMap.values()),
 			moddedBlockCount,
 			bundleId,
-			bundleName
+			bundleName,
+			str(o, "contentHash", str(o, "content_hash", ""))
 		);
 	}
 

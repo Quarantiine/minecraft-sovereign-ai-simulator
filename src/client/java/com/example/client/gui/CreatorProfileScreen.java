@@ -399,6 +399,10 @@ public class CreatorProfileScreen extends Screen {
 		rebuildWidgets();
 	}
 
+	public void onWorldCatalogSynced() {
+		rebuildWidgets();
+	}
+
 	private void rebuildWidgets() {
 		this.clearChildren();
 		this.copyProfileIdBtn = null;
@@ -835,6 +839,7 @@ public class CreatorProfileScreen extends Screen {
 		context.disableScissor();
 
 		// Pinned Top 3 Section
+		String hoveredWorldBadgeTip = null;
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📌 Pinned Top Builds:"), winX + 12, winY + 96,
 				0xFFCC00);
 		List<MarketplaceModels.BlueprintSummary> pins = resolvePinnedBuilds();
@@ -851,11 +856,21 @@ public class CreatorProfileScreen extends Screen {
 				int py = winY + 108;
 				context.fill(px, py, px + pinW, py + 28, 0x551B2D44);
 				context.drawBorder(px, py, pinW, 28, 0xFF00A3CC);
+				boolean inWorld = MarketplaceSessionCache.getInstance().isBlueprintInWorld(pb);
+				int checkW = inWorld ? this.textRenderer.getWidth("§a✔") : 0;
+				int maxPinTitleW = pinW - 10 - (inWorld ? checkW + 4 : 0);
 				String t = "§f" + pb.title();
-				if (this.textRenderer.getWidth(t) > pinW - 10) {
-					t = this.textRenderer.trimToWidth(t, Math.max(12, pinW - 16)) + "…";
+				if (this.textRenderer.getWidth(t) > maxPinTitleW) {
+					t = this.textRenderer.trimToWidth(t, Math.max(12, maxPinTitleW - 6)) + "…";
 				}
 				context.drawTextWithShadow(this.textRenderer, Text.literal(t), px + 5, py + 4, 0xFFFFFF);
+				if (inWorld) {
+					int checkX = px + pinW - checkW - 5;
+					context.drawTextWithShadow(this.textRenderer, Text.literal("§a✔"), checkX, py + 4, 0x55FF55);
+					if (mouseX >= checkX - 2 && mouseX <= checkX + checkW + 2 && mouseY >= py && mouseY < py + 15) {
+						hoveredWorldBadgeTip = "§a✔ Already in your current world";
+					}
+				}
 				String pinStat = "§b📥 " + MarketplaceModels.formatCompactCount(pb.downloads()) + " §8• §7" + pb.totalBlocks()
 						+ "b";
 				if (this.textRenderer.getWidth(pinStat) > pinW - 10) {
@@ -912,11 +927,20 @@ public class CreatorProfileScreen extends Screen {
 				int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
 				context.fill(winX + 12, rowY, winX + 12 + rowW, rowY + 19, 0x44141E28);
 				context.drawBorder(winX + 12, rowY, rowW, 19, 0xFF253548);
-				String rightStat = "§b📥 " + MarketplaceModels.formatCompactCount(b.downloads()) + " §8• §7" + b.totalBlocks()
+				boolean inWorld = MarketplaceSessionCache.getInstance().isBlueprintInWorld(b);
+				String rightStat = (inWorld ? "§a✔ " : "")
+						+ "§b📥 " + MarketplaceModels.formatCompactCount(b.downloads()) + " §8• §7" + b.totalBlocks()
 						+ "b";
 				int rightStatW = this.textRenderer.getWidth(rightStat);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), winX + 12 + rowW - rightStatW - 6, rowY + 5,
+				int rightStatX = winX + 12 + rowW - rightStatW - 6;
+				context.drawTextWithShadow(this.textRenderer, Text.literal(rightStat), rightStatX, rowY + 5,
 						0xCCCCCC);
+				if (inWorld) {
+					int checkW = this.textRenderer.getWidth("§a✔");
+					if (mouseX >= rightStatX - 2 && mouseX <= rightStatX + checkW + 2 && mouseY >= rowY && mouseY < rowY + 19) {
+						hoveredWorldBadgeTip = "§a✔ Already in your current world";
+					}
+				}
 
 				int rightReserved = rightStatW + 18;
 				if (showFolderTag && b.hasBundle()) {
@@ -993,6 +1017,8 @@ public class CreatorProfileScreen extends Screen {
 			}
 			tip.add(Text.literal("§8Standing steps down 1 tier per 30 clean days."));
 			context.drawTooltip(this.textRenderer, tip, mouseX, mouseY);
+		} else if (!dropdownOpen && hoveredWorldBadgeTip != null) {
+			context.drawTooltip(this.textRenderer, Text.literal(hoveredWorldBadgeTip), mouseX, mouseY);
 		}
 		if (this.bundleFilterDropdown != null) {
 			this.bundleFilterDropdown.renderOverlay(context, this.textRenderer, mouseX, mouseY, delta);

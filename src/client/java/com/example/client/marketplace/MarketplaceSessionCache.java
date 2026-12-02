@@ -1,5 +1,6 @@
 package com.example.client.marketplace;
 
+import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
 import com.example.marketplace.BlueprintJsonCodec;
 import com.example.marketplace.MarketplaceConfig;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 
@@ -75,6 +77,10 @@ public final class MarketplaceSessionCache {
 	private final Map<String, MarketplaceModels.PagedCreators> topCreatorsPages = createLruMap(MarketplaceConfig.MAX_RAM_CREATOR_PAGES);
 	private final Map<String, CachedCreatorProfile> creatorProfiles = createLruMap(MarketplaceConfig.MAX_RAM_PROFILES);
 	private final Map<String, BlueprintJsonCodec.DecodedBlueprintResult> payloadRamCache = createLruMap(MarketplaceConfig.MAX_RAM_PAYLOADS);
+	private final Map<String, String> decodedContentHashes = createLruMap(200);
+	private final Object worldHashLock = new Object();
+	private volatile long cachedWorldCatalogVersion = -1L;
+	private volatile Set<String> cachedWorldContentHashes = Set.of();
 	private final Set<String> installedIdsThisSession = ConcurrentHashMap.newKeySet();
 
 	private volatile long feedCacheEpochStartedAtMs = 0L;
@@ -83,6 +89,7 @@ public final class MarketplaceSessionCache {
 	private final AtomicLong cacheGeneration = new AtomicLong(0L);
 	private final AtomicLong followingEpoch = new AtomicLong(0L);
 	private volatile LongSupplier clockMillis = System::currentTimeMillis;
+	private volatile Function<StructureBlueprint, String> contentHasher = BlueprintJsonCodec::computeContentHashSafe;
 	private volatile Path diskCacheDir = null;
 
 	private static final long NOTIFICATION_CACHE_TTL_MS = 60_000L;
@@ -233,6 +240,18 @@ public final class MarketplaceSessionCache {
 
 	public void resetClockForTest() {
 		this.clockMillis = System::currentTimeMillis;
+	}
+
+	public void setContentHasherForTest(Function<StructureBlueprint, String> hasher) {
+		this.contentHasher = hasher != null ? hasher : BlueprintJsonCodec::computeContentHashSafe;
+		synchronized (this.worldHashLock) {
+			this.cachedWorldCatalogVersion = -1L;
+			this.cachedWorldContentHashes = Set.of();
+		}
+	}
+
+	public void resetContentHasherForTest() {
+		setContentHasherForTest(null);
 	}
 
 	public long getCacheGeneration() {
@@ -462,6 +481,7 @@ public final class MarketplaceSessionCache {
 					String desc = summaryHint != null ? summaryHint.description() : null;
 					BlueprintJsonCodec.DecodedBlueprintResult loaded = BlueprintJsonCodec.decodeBlueprintWithReport(obj, blueprintId, title, desc);
 					this.payloadRamCache.put(blueprintId, loaded);
+					recordDecodedContentHash(blueprintId, loaded);
 					return loaded;
 				} catch (Exception ignored) {
 					try {
@@ -492,6 +512,7 @@ public final class MarketplaceSessionCache {
 		}
 		if (result != null) {
 			this.payloadRamCache.put(blueprintId, result);
+			recordDecodedContentHash(blueprintId, result);
 		}
 		Path dir = this.diskCacheDir;
 		if (dir != null && rawPayloadObj != null) {
@@ -654,6 +675,7 @@ public final class MarketplaceSessionCache {
 		if (blueprintId == null || blueprintId.isBlank()) return;
 		long now = currentTimeMillis();
 		this.payloadRamCache.remove(blueprintId);
+		this.decodedContentHashes.remove(blueprintId);
 		synchronized (this.feedPages) {
 			if (!clearFeedPagesIfExpiredLocked(now)) {
 				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
@@ -1217,6 +1239,11 @@ public final class MarketplaceSessionCache {
 			this.creatorProfiles.clear();
 		}
 		this.payloadRamCache.clear();
+		this.decodedContentHashes.clear();
+		synchronized (this.worldHashLock) {
+			this.cachedWorldCatalogVersion = -1L;
+			this.cachedWorldContentHashes = Set.of();
+		}
 		this.installedIdsThisSession.clear();
 		this.categoriesFetchedAtMs = 0L;
 		this.cachedNotifications = null;
@@ -1227,6 +1254,91 @@ public final class MarketplaceSessionCache {
 			this.disclaimerRecords.clear();
 			this.disclaimerLoaded = false;
 		}
+	}
+
+	/**
+	 * Records the SHA-256 content hash for a complete (non-missing-block) decoded blueprint in RAM.
+	 */
+	public void recordDecodedContentHash(String blueprintId, BlueprintJsonCodec.DecodedBlueprintResult result) {
+		if (blueprintId == null || blueprintId.isBlank() || result == null || result.hasMissingBlocks()) {
+			return;
+		}
+		String hash = hashBlueprintSafely(result.blueprint());
+		if (!hash.isBlank()) {
+			this.decodedContentHashes.put(blueprintId, hash);
+		}
+	}
+
+	private String hashBlueprintSafely(StructureBlueprint blueprint) {
+		if (blueprint == null || blueprint.getBlocks().isEmpty()) {
+			return "";
+		}
+		try {
+			String h = this.contentHasher.apply(blueprint);
+			return h != null ? h.trim().toLowerCase(Locale.ROOT) : "";
+		} catch (Throwable ignored) {
+			return "";
+		}
+	}
+
+	/**
+	 * Returns cached SHA-256 content hashes for all non-empty blueprints currently in {@link BlueprintRegistry},
+	 * lazily recomputing only when {@link BlueprintRegistry#getCatalogVersion()} changes.
+	 */
+	public Set<String> getWorldCatalogContentHashes() {
+		long version = BlueprintRegistry.getCatalogVersion();
+		synchronized (this.worldHashLock) {
+			if (version == this.cachedWorldCatalogVersion) {
+				return this.cachedWorldContentHashes;
+			}
+			Set<String> hashes = new LinkedHashSet<>();
+			for (StructureBlueprint bp : BlueprintRegistry.getAll()) {
+				String hash = hashBlueprintSafely(bp);
+				if (!hash.isBlank()) {
+					hashes.add(hash);
+				}
+			}
+			this.cachedWorldContentHashes = Set.copyOf(hashes);
+			this.cachedWorldCatalogVersion = version;
+			return this.cachedWorldContentHashes;
+		}
+	}
+
+	/**
+	 * Returns true if the given summary is already present in the player's current world catalog—either
+	 * under its canonical {@code sbm_<id>} import ID or via exact block {@code contentHash} match
+	 * (covering self-published {@code custom_*} builds and local {@code .blueprint.json} imports).
+	 */
+	public boolean isBlueprintInWorld(MarketplaceModels.BlueprintSummary summary) {
+		return isBlueprintInWorld(summary, null);
+	}
+
+	public boolean isBlueprintInWorld(
+		MarketplaceModels.BlueprintSummary summary,
+		BlueprintJsonCodec.DecodedBlueprintResult loadedDecode
+	) {
+		if (summary == null || summary.id() == null || summary.id().isBlank()) {
+			return false;
+		}
+		String canonicalId = BlueprintJsonCodec.canonicalImportId(summary.id());
+		if (canonicalId != null && BlueprintRegistry.get(canonicalId).isPresent()) {
+			return true;
+		}
+		String candidateHash = "";
+		if (loadedDecode != null) {
+			if (loadedDecode.hasMissingBlocks()) {
+				return false;
+			}
+			candidateHash = hashBlueprintSafely(loadedDecode.blueprint());
+		} else if (!summary.contentHash().isBlank()) {
+			candidateHash = summary.contentHash();
+		} else {
+			String cached = this.decodedContentHashes.get(summary.id());
+			if (cached != null) {
+				candidateHash = cached;
+			}
+		}
+		return !candidateHash.isBlank() && getWorldCatalogContentHashes().contains(candidateHash);
 	}
 
 	private static String sanitizeFileKey(String id) {

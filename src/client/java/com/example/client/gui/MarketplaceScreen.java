@@ -97,6 +97,8 @@ public class MarketplaceScreen extends Screen {
 	private int bomScrollOffset = 0;
 	private boolean bomScrollbarDragging = false;
 	private final Set<String> pendingImportIds = new HashSet<>();
+	private final Set<String> pendingImportHashes = new HashSet<>();
+	private String hoveredWorldBadgeTip = null;
 
 	// Notification dropdown state
 	private boolean showNotifDropdown = false;
@@ -638,6 +640,9 @@ public class MarketplaceScreen extends Screen {
 		this.loadedDecodeResult = res;
 		StructureBlueprint bp = res != null ? res.blueprint() : null;
 		this.loadedPreviewBlueprint = bp;
+		if (summary != null) {
+			MarketplaceSessionCache.getInstance().recordDecodedContentHash(summary.id(), res);
+		}
 		this.cachedBomEntries = (bp != null && bp.getBlockCount() > 0)
 				? BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE)
 				: List.of();
@@ -714,17 +719,25 @@ public class MarketplaceScreen extends Screen {
 	}
 
 	private boolean isSelectedAlreadyInWorld() {
-		String canonicalId = getSelectedCanonicalImportId();
-		return canonicalId != null && BlueprintRegistry.get(canonicalId).isPresent();
+		return this.selectedSummary != null
+			&& MarketplaceSessionCache.getInstance().isBlueprintInWorld(this.selectedSummary, this.loadedDecodeResult);
 	}
 
 	private boolean isSelectedImportPending() {
 		String canonicalId = getSelectedCanonicalImportId();
-		return canonicalId != null && this.pendingImportIds.contains(canonicalId);
+		if (canonicalId != null && this.pendingImportIds.contains(canonicalId)) {
+			return true;
+		}
+		if (this.loadedPreviewBlueprint != null && (this.loadedDecodeResult == null || !this.loadedDecodeResult.hasMissingBlocks())) {
+			String hash = BlueprintJsonCodec.computeContentHashSafe(this.loadedPreviewBlueprint);
+			return !hash.isBlank() && this.pendingImportHashes.contains(hash);
+		}
+		return false;
 	}
 
 	public void onWorldCatalogSynced() {
 		this.pendingImportIds.clear();
+		this.pendingImportHashes.clear();
 		updateWidgetVisibility();
 	}
 
@@ -743,7 +756,7 @@ public class MarketplaceScreen extends Screen {
 		if (canonicalId == null) {
 			return;
 		}
-		if (BlueprintRegistry.get(canonicalId).isPresent() || this.pendingImportIds.contains(canonicalId)) {
+		if (isSelectedAlreadyInWorld() || isSelectedImportPending()) {
 			if (this.client.player != null) {
 				this.client.player.sendMessage(Text.literal("§eℹ This blueprint is already in your world catalog."), true);
 			}
@@ -760,6 +773,10 @@ public class MarketplaceScreen extends Screen {
 		}
 		StructureBlueprint imported = builder.build();
 		this.pendingImportIds.add(canonicalId);
+		String importedHash = BlueprintJsonCodec.computeContentHashSafe(imported);
+		if (!importedHash.isBlank()) {
+			this.pendingImportHashes.add(importedHash);
+		}
 		updateWidgetVisibility();
 		// Let the server authoritatively validate, persist, arm the held scepter, and
 		// broadcast the updated catalog
@@ -1324,6 +1341,7 @@ public class MarketplaceScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, Text.literal(displayHeadsUp), bannerX + 6, bannerY + 4, 0xAABBCC);
 		context.disableScissor();
 
+		this.hoveredWorldBadgeTip = null;
 		if (this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS) {
 			renderCreatorsLeaderboard(context, winX, winY, mouseX, mouseY);
 		} else {
@@ -1353,6 +1371,8 @@ public class MarketplaceScreen extends Screen {
 				&& mouseX >= bannerX && mouseX < bannerX + bannerW
 				&& mouseY >= bannerY && mouseY < bannerY + bannerH) {
 			context.drawTooltip(this.textRenderer, Text.literal(headsUp), mouseX, mouseY);
+		} else if (!anyDropdownOpen && this.hoveredWorldBadgeTip != null) {
+			context.drawTooltip(this.textRenderer, Text.literal(this.hoveredWorldBadgeTip), mouseX, mouseY);
 		} else if (!anyDropdownOpen && !this.showBomOverlay
 				&& this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS
 				&& this.loadedPreviewBlueprint != null) {
@@ -1399,15 +1419,24 @@ public class MarketplaceScreen extends Screen {
 				context.fill(listX, cy, listX + cardW, cy + cardH, sel ? 0x662979FF : (hov ? 0x551E2D3E : 0x44141E28));
 				context.drawBorder(listX, cy, cardW, cardH, sel ? 0xFF00E5FF : (hov ? 0xFF4A688F : 0xFF2A3D54));
 
-				String dlBadge = item.isLocalFile() ? "§6[File]" : "§b📥 " + MarketplaceModels.formatCompactCount(item.downloads());
+				boolean inWorld = MarketplaceSessionCache.getInstance().isBlueprintInWorld(item);
+				String rawDlBadge = item.isLocalFile() ? "§6[File]" : "§b📥 " + MarketplaceModels.formatCompactCount(item.downloads());
+				String dlBadge = inWorld ? ("§a✔ " + rawDlBadge) : rawDlBadge;
 				int badgeW = this.textRenderer.getWidth(dlBadge);
+				int badgeX = listX + cardW - badgeW - 5;
+				if (inWorld) {
+					int checkW = this.textRenderer.getWidth("§a✔");
+					if (mouseX >= badgeX - 1 && mouseX <= badgeX + checkW + 1 && mouseY >= cy && mouseY < cy + 14) {
+						this.hoveredWorldBadgeTip = "§a✔ Already in your current world";
+					}
+				}
 				String title = (sel ? "§b▶ §f" : "§f") + item.title();
 				int maxTW = cardW - badgeW - 14;
 				if (this.textRenderer.getWidth(title) > maxTW) {
 					title = this.textRenderer.trimToWidth(title, Math.max(12, maxTW - 6)) + "…";
 				}
 				context.drawTextWithShadow(this.textRenderer, Text.literal(title), listX + 5, cy + 4, 0xFFFFFF);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), listX + cardW - badgeW - 5, cy + 4, 0x55FFFF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(dlBadge), badgeX, cy + 4, 0x55FFFF);
 
 				String offTag = item.authorFounder() ? " §6♛" : (item.authorOfficial() ? " §a✔" : "");
 				String modBadge = item.modded() ? " §d[Mod]" : "";

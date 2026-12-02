@@ -102,6 +102,12 @@ public final class BlueprintFileIO {
 					if (paletteSum.isEmpty() && decoded.getBlockCount() > 0) {
 						paletteSum = BlueprintJsonCodec.computePaletteSummary(decoded, 5);
 					}
+					String contentHash = (obj.has("contentHash") && !obj.get("contentHash").isJsonNull())
+						? obj.get("contentHash").getAsString().trim()
+						: "";
+					if (contentHash.isBlank() && report.missingBlockCount() == 0) {
+						contentHash = BlueprintJsonCodec.computeContentHashSafe(decoded);
+					}
 					results.add(new MarketplaceModels.BlueprintSummary(
 						decoded.getId(),
 						decoded.getName(),
@@ -124,7 +130,10 @@ public final class BlueprintFileIO {
 						file,
 						modInfo.modded(),
 						modInfo.requiredMods(),
-						modInfo.moddedBlockCount()
+						modInfo.moddedBlockCount(),
+						"",
+						"",
+						contentHash
 					));
 				} catch (Exception ignored) {
 					// Skip malformed/corrupt local blueprint files cleanly
