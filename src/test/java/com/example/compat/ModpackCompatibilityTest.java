@@ -174,7 +174,8 @@ public class ModpackCompatibilityTest {
 	@DisplayName("Pillar 2: Source contracts verify Fabric Transfer API wiring across logistics and build goals")
 	void testModStorageWiringContracts() throws IOException {
 		String compatSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModStorageCompat.java"));
-		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String storageHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		String gatherHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 
 		Assertions.assertTrue(compatSrc.contains("ItemStorage.SIDED.find"),
@@ -184,16 +185,17 @@ public class ModpackCompatibilityTest {
 		Assertions.assertTrue(compatSrc.contains("tx.commit()"),
 			"ModStorageCompat must commit successful transfer transactions");
 
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.countItemsInStorage"),
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.countItemsInStorage"),
 			"countItemsInNearbyContainers must count items in modded Fabric Transfer API storages");
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.isModdedStorage"),
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.isModdedStorage"),
 			"findNearbyStorageBlocks must discover modded Fabric Transfer API storages");
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.depositStackIntoStorage"),
-			"MinionHarvestingHelper must deposit items into modded storages");
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.hasSpaceInStorage"),
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.depositStackIntoStorage"),
+			"MinionInventoryStorageHelper must deposit items into modded storages");
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.hasSpaceInStorage"),
 			"findNearbyChestWithSpace must inspect capacity on modded storages");
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.extractItemFromStorage"),
-			"MinionHarvestingHelper must withdraw chests/buckets from modded storages");
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.extractItemFromStorage")
+				&& gatherHelperSrc.contains("ModStorageCompat.extractItemFromStorage"),
+			"MinionInventoryStorageHelper and MinionWorldGatheringHelper must withdraw chests/buckets from modded storages");
 		Assertions.assertTrue(goalSrc.contains("ModStorageCompat.extractItemFromStorage"),
 			"MinionBuildGoal must extract required blocks, buckets, and ingredients from modded storages");
 	}
@@ -220,6 +222,9 @@ public class ModpackCompatibilityTest {
 		// Source contracts verifying RecipeType.CRAFTING, STONECUTTING, SMELTING, cycle guard, gear safety, and namespace preservation
 		String recipeSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModRecipeCraftHelper.java"));
 		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String transformSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+		String specialtySrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionSpecialtyCraftHelper.java"));
+		String woodMetalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWoodMetalCraftHelper.java"));
 		String logisticsSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionLogisticsHelper.java"));
 		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 
@@ -232,8 +237,8 @@ public class ModpackCompatibilityTest {
 		Assertions.assertTrue(recipeSrc.contains("getRecipeRemainder()"),
 			"Must preserve crafting remainders such as empty buckets");
 
-		Assertions.assertTrue(helperSrc.contains("ModRecipeCraftHelper.tryCraftViaRecipeManager"),
-			"MinionHarvestingHelper.tryCraftBlockFromInventory must invoke RecipeManager fallback");
+		Assertions.assertTrue(transformSrc.contains("ModRecipeCraftHelper.tryCraftViaRecipeManager"),
+			"MinionBlockTransformHelper.tryCraftBlockFromInventory must invoke RecipeManager fallback");
 		Assertions.assertTrue(helperSrc.contains("public static List<Item> getCraftingIngredients(ServerWorld world, Item targetItem)"),
 			"MinionHarvestingHelper must expose world-aware getCraftingIngredients");
 		Assertions.assertTrue(logisticsSrc.contains("MinionHarvestingHelper.getCraftingIngredients(world, requiredItem)"),
@@ -242,9 +247,11 @@ public class ModpackCompatibilityTest {
 			"MinionBuildGoal must use world-aware ingredient lookup for modded container scavenging");
 
 		// Hardcoded vanilla namespace regressions eliminated
-		Assertions.assertFalse(helperSrc.contains("Identifier.of(\"minecraft\", powderPath)"),
+		Assertions.assertFalse(helperSrc.contains("Identifier.of(\"minecraft\", powderPath)")
+				|| specialtySrc.contains("Identifier.of(\"minecraft\", powderPath)"),
 			"Concrete powder resolution must preserve target mod namespace");
-		Assertions.assertFalse(helperSrc.contains("Identifier.of(\"minecraft\", unwaxedPath)"),
+		Assertions.assertFalse(helperSrc.contains("Identifier.of(\"minecraft\", unwaxedPath)")
+				|| woodMetalSrc.contains("Identifier.of(\"minecraft\", unwaxedPath)"),
 			"Waxed block resolution must preserve target mod namespace");
 	}
 
@@ -284,7 +291,8 @@ public class ModpackCompatibilityTest {
 		String compatSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/ModEquipmentCompat.java"));
 		String minionSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
 		String screenSrc = Files.readString(Path.of("src/main/java/com/example/screen/MinionScreenHandler.java"));
-		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String storageHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		String toolHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"));
 
 		Assertions.assertTrue(compatSrc.contains("DataComponentTypes.TOOL"),
 			"ModEquipmentCompat must detect 1.21 ToolComponent modded tools (drills, paxels, hammers)");
@@ -315,10 +323,10 @@ public class ModpackCompatibilityTest {
 		Assertions.assertTrue(screenSrc.contains("ModEquipmentCompat.isModdedShield"),
 			"MinionScreenHandler.isShieldOrTotem must accept modded shields");
 
-		Assertions.assertTrue(helperSrc.contains("ModEquipmentCompat.isProtectedGear"),
-			"MinionHarvestingHelper must protect modded gear from creative discard, excess offload, and mining offload");
-		Assertions.assertTrue(helperSrc.contains("ModEquipmentCompat.matchesToolClass"),
-			"MinionHarvestingHelper must recognize modded tools in ensureTool, findToolSlot, and tool durability checks");
+		Assertions.assertTrue(storageHelperSrc.contains("ModEquipmentCompat.isProtectedGear"),
+			"MinionInventoryStorageHelper must protect modded gear from creative discard, excess offload, and mining offload");
+		Assertions.assertTrue(toolHelperSrc.contains("ModEquipmentCompat.matchesToolClass"),
+			"MinionToolCraftingHelper must recognize modded tools in ensureTool, findToolSlot, and tool durability checks");
 	}
 
 	// =========================================================================
@@ -368,13 +376,13 @@ public class ModpackCompatibilityTest {
 		Assertions.assertFalse(ModStorageCompat.canAcceptAnyStack(null, null, List.of()));
 
 		String compatSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModStorageCompat.java"));
-		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String storageHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		Assertions.assertTrue(compatSrc.contains("public static boolean canAcceptStack(Storage<ItemVariant> storage, ItemStack stack)"),
 			"ModStorageCompat must expose aborted-transaction canAcceptStack for locked/filtered drawers");
 		Assertions.assertTrue(compatSrc.contains("clampExtractionAmount(maxAmount, targetItem.getMaxCount())"),
 			"extractItemFromStorage must clamp extraction amount to targetItem.getMaxCount()");
-		Assertions.assertTrue(helperSrc.contains("ModStorageCompat.canAcceptAnyStack(world, pos, sampleStacks)"),
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.canAcceptAnyStack(world, pos, sampleStacks)"),
 			"findNearbyChestWithSpace must simulate stack acceptance on modded storages");
 	}
 

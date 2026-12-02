@@ -17,7 +17,7 @@ public class MiningStorageOffloadTest {
 	@Test
 	@DisplayName("MinionHarvestingHelper defines isInventoryFull contract checking all slots")
 	void testIsInventoryFullContract() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		Assertions.assertTrue(helperSource.contains("public static boolean isInventoryFull(SimpleInventory inv)"),
 			"MinionHarvestingHelper must define public isInventoryFull(SimpleInventory inv)");
@@ -28,7 +28,7 @@ public class MiningStorageOffloadTest {
 	@Test
 	@DisplayName("isMinedMaterial contract identifies mined items while protecting essential equipment, tools, food, and torches")
 	void testIsMinedMaterialContract() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		Assertions.assertTrue(helperSource.contains("public static boolean isMinedMaterial(ItemStack stack)"),
 			"MinionHarvestingHelper must define public isMinedMaterial(ItemStack stack)");
@@ -51,7 +51,7 @@ public class MiningStorageOffloadTest {
 	@Test
 	@DisplayName("Mining storage discovery and container inventory resolution contracts")
 	void testMiningStorageDiscoveryContracts() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		// Must define findNearbyStorageBlocks supporting vertical world height and horizontal radius
 		Assertions.assertTrue(helperSource.contains("public static List<BlockPos> findNearbyStorageBlocks(ServerWorld world, BlockPos center, int horizontalRadius, UUID ownerUuid)"),
@@ -79,7 +79,7 @@ public class MiningStorageOffloadTest {
 	@Test
 	@DisplayName("Mining offload and ground dropping contract in MinionBuildGoal and ConstructionManager")
 	void testMiningOffloadAndGroundDroppingContracts() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 		String managerSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 

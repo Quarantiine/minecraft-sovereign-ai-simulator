@@ -101,11 +101,13 @@ public class MinionAutoDefaultAndRecruitmentTest {
 
 		Path harvestingPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java");
 		Assertions.assertTrue(Files.exists(harvestingPath), "MinionHarvestingHelper.java must exist");
-		String harvestingContent = Files.readString(harvestingPath);
+		Path procurementPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionMobProcurementHelper.java");
+		Assertions.assertTrue(Files.exists(procurementPath), "MinionMobProcurementHelper.java must exist");
+		String procurementContent = Files.readString(procurementPath);
 
 		Assertions.assertTrue(
-			harvestingContent.contains("m.matchesRole(MinionRole.WARRIOR)"),
-			"MinionHarvestingHelper must recruit warriors using matchesRole"
+			procurementContent.contains("m.matchesRole(MinionRole.WARRIOR)"),
+			"MinionMobProcurementHelper must recruit warriors using matchesRole"
 		);
 	}
 

@@ -984,7 +984,11 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate smart block transformation classification for building materials and non-block items")
 	void testTransformableResourcesClassification() throws IOException {
-		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionMasonryCraftHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWoodMetalCraftHelper.java"));
 
 		// Must define isTransformableResource
 		Assertions.assertTrue(source.contains("public static boolean isTransformableResource(Item item)"),
@@ -1061,7 +1065,11 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate quarry natural resource identification and tool specialization (Pickaxe vs Shovel)")
 	void testQuarryAndToolResourceClassification() throws IOException {
-		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
 
 		// Quarry resources
 		Assertions.assertTrue(source.contains("public static boolean isQuarryResource(Item item)"),
@@ -1208,7 +1216,13 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate builder survival block crafting source contracts and helper signatures")
 	void testBuilderSurvivalCraftingSourceContracts() throws IOException {
-		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionMasonryCraftHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWoodMetalCraftHelper.java"));
 		String buildGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 		String logisticsSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionLogisticsHelper.java"));
 
@@ -1479,7 +1493,9 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate builder agro-forestry sapling spacing source contracts and helpers")
 	void testSaplingSpacingContract() throws IOException {
-		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 
 		Assertions.assertTrue(harvestingSource.contains("public static final int DEFAULT_SAPLING_SPACING = 3;"),
 			"MinionHarvestingHelper must define DEFAULT_SAPLING_SPACING");
@@ -1561,7 +1577,7 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate autonomous chest container scavenging contracts and helpers")
 	void testAutonomousChestContainerScavengingContract() throws IOException {
-		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		Assertions.assertTrue(harvestingSource.contains("public static BlockPos findChestInNearbyContainers"),
 			"MinionHarvestingHelper must define findChestInNearbyContainers");
@@ -1646,7 +1662,7 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate natural tree log verification and blueprint log protection contracts")
 	void testNaturalTreeLogContract() throws IOException {
-		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 		String sessionSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
 		String managerSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 
@@ -1713,7 +1729,9 @@ public class MinionLogisticsAndHarvestingTest {
 	@Test
 	@DisplayName("Validate whole trunk felling and structure contact protection contracts")
 	void testWholeTrunkFellingAndStructureContactContracts() throws IOException {
-		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		// Structure contact protection in isProtectedBlock
 		Assertions.assertTrue(harvestingSource.contains("// Structure contact protection: If directly touching any processed architectural building blocks"),

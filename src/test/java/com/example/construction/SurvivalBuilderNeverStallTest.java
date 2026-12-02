@@ -98,7 +98,7 @@ public class SurvivalBuilderNeverStallTest {
 	@Test
 	@DisplayName("Pillar 4: Multi-Tier Crafting Chains (Scholastic, Concrete, Mud, Redstone, Candles, Decor)")
 	void testMultiTierCraftingChains() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionSpecialtyCraftHelper.java"));
 
 		// Scholastic
 		Assertions.assertTrue(helperSource.contains("isScholasticResource"), "Must define isScholasticResource");
@@ -138,7 +138,7 @@ public class SurvivalBuilderNeverStallTest {
 	@Test
 	@DisplayName("Pillar 5: Backpack Hygiene Auto-Offload prevents minion inventory clogs")
 	void testBackpackHygieneAutoOffload() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 
 		// Must define maintainInventoryHygiene
@@ -183,7 +183,7 @@ public class SurvivalBuilderNeverStallTest {
 	@Test
 	@DisplayName("Pillar 7: Substitute with Palette prevents stalls on exotic materials")
 	void testSubstituteWithPalette() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionSpecialtyCraftHelper.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 
 		// Must define resolvePaletteFallback

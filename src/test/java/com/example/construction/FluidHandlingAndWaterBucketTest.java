@@ -105,7 +105,7 @@ public class FluidHandlingAndWaterBucketTest {
 	@Test
 	@DisplayName("MinionHarvestingHelper supports autonomous water gathering with empty bucket and iron ingot bucket crafting")
 	void testMinionHarvestingHelperWaterGatheringContract() throws IOException {
-		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 
 		// Must support gatherWaterBucket
 		Assertions.assertTrue(source.contains("gatherWaterBucket"),
@@ -138,7 +138,7 @@ public class FluidHandlingAndWaterBucketTest {
 	void testBuilderMinionWaterSourceRemovalContract() throws IOException {
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 		String sessionSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 
 		// MinionBuildGoal must detect still water and still lava sources
 		Assertions.assertTrue(goalSource.contains("boolean isStillWater = currentState.isOf(Blocks.WATER) && serverWorld.getFluidState(targetPos).isStill()"),
@@ -197,7 +197,7 @@ public class FluidHandlingAndWaterBucketTest {
 	@Test
 	@DisplayName("Strict Structure & Blueprint Water Protection: Placed water in builds is never scooped by minions")
 	void testWaterSourceProtectionAgainstMinionScoopingContract() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 		String sessionSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
 

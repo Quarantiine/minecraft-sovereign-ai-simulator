@@ -138,16 +138,19 @@ public class BuilderNoCombatTest {
 	@Test
 	@DisplayName("Logistics & Scepter: Builders never hunt mobs or join scepter attacks")
 	void testLogisticsAndScepterBuilderExclusion() throws IOException {
-		// MinionHarvestingHelper solo hunting fallback removal
+		// MinionMobProcurementHelper / MinionHarvestingHelper solo hunting fallback removal
 		Path harvestingPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java");
+		Path procurementPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionMobProcurementHelper.java");
 		String harvestingContent = Files.readString(harvestingPath);
+		String procurementContent = Files.readString(procurementPath);
 		Assertions.assertFalse(
-			harvestingContent.contains("Solo Hunting Fallback: Builder engages target mob directly"),
+			harvestingContent.contains("Solo Hunting Fallback: Builder engages target mob directly")
+				|| procurementContent.contains("Solo Hunting Fallback: Builder engages target mob directly"),
 			"Solo Hunting Fallback must be removed; builders never fight mobs"
 		);
 		Assertions.assertTrue(
-			harvestingContent.contains("Builder minions do not fight. Mob procurement requires an available Warrior thrall."),
-			"MinionHarvestingHelper must cleanly fail procurement when no warrior is available"
+			procurementContent.contains("Builder minions do not fight. Mob procurement requires an available Warrior thrall."),
+			"MinionMobProcurementHelper must cleanly fail procurement when no warrior is available"
 		);
 
 		// CommandScepterItem mass assault and attack modes

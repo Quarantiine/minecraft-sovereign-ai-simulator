@@ -12,15 +12,15 @@ public class NewFeaturesAndUpgradesContractTest {
 	@Test
 	@DisplayName("Contract: AUTO role minions retain mined resources in inventory in survival")
 	void testAutoRoleMiningInventoryRetention() throws IOException {
-		Path helperPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java");
+		Path helperPath = Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java");
 		String content = Files.readString(helperPath);
 		Assertions.assertTrue(
 			content.contains("boolean isAutoRole = minion.getRole() == com.example.entity.custom.MinionRole.AUTO;"),
-			"MinionHarvestingHelper must check for AUTO minion role"
+			"MinionInventoryStorageHelper must check for AUTO minion role"
 		);
 		Assertions.assertTrue(
 			content.contains("if (isMiningSession || (isAutoRole && session == null))"),
-			"MinionHarvestingHelper must prevent premature offloading for AUTO minions in mining"
+			"MinionInventoryStorageHelper must prevent premature offloading for AUTO minions in mining"
 		);
 
 		Path buildGoalPath = Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java");

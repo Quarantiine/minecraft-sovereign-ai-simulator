@@ -21,7 +21,7 @@ public class CreativeAndSurvivalLogisticsTest {
 	@Test
 	@DisplayName("Creative mode discardable item classification protects equipment while discarding blocks")
 	void testDiscardableCreativeItemClassificationContract() throws IOException {
-		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		// Must define isDiscardableCreativeItem
 		Assertions.assertTrue(source.contains("boolean isDiscardableCreativeItem(Item item)"),
@@ -137,7 +137,7 @@ public class CreativeAndSurvivalLogisticsTest {
 	@Test
 	@DisplayName("Autonomous harvest (fellLog, quarryNaturalStone) uses Block.getDroppedStacks for loot-table-faithful drops across all modes")
 	void testAutonomousHarvestBlockTypeFidelityContract() throws IOException {
-		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 
 		// fellLog must use Block.getDroppedStacks to compute drops faithfully (silk-touch, fortune)
 		Assertions.assertTrue(source.contains("Block.getDroppedStacks(state, world, pos, be, minion, minion.getMainHandStack())"),
@@ -158,7 +158,7 @@ public class CreativeAndSurvivalLogisticsTest {
 	@Test
 	@DisplayName("Mining and dismantle logistics retain mined materials in minion backpacks until full")
 	void testMiningInventoryRetentionContracts() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 		String managerSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 
 		// MinionHarvestingHelper must identify mining sessions and prevent early offload if slots remain
@@ -179,7 +179,7 @@ public class CreativeAndSurvivalLogisticsTest {
 	@Test
 	@DisplayName("Autonomous chest deployment, food/torch protection, and teammate sharing contracts")
 	void testMiningOverflowAutonomousChestAndTeamSharingContracts() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 		String managerSource = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 

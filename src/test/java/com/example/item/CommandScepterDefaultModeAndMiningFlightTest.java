@@ -82,7 +82,7 @@ public class CommandScepterDefaultModeAndMiningFlightTest {
 	@Test
 	@DisplayName("Source contract: Water bucket gathering outside barrier waypoints and infinite springs")
 	void testWaterGatheringOutsideBarriersSourceContract() throws IOException {
-		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionHarvestingHelper.java"));
+		String helperSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
 		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 
 		// MinionHarvestingHelper defines infinite water source check
