@@ -111,6 +111,7 @@ public class CommandScepterScreen extends Screen {
 	private ButtonWidget nextPageBtn;
 	private ButtonWidget targetFilterBtn;
 	private ButtonWidget quickGuideBtn;
+	private ButtonWidget activeBuildGridBtn;
 	private ButtonWidget explorerBtn;
 	private ButtonWidget marketplaceBtn;
 
@@ -225,6 +226,10 @@ public class CommandScepterScreen extends Screen {
 		int startX = (this.width - WINDOW_WIDTH) / 2;
 		int startY = (this.height - WINDOW_HEIGHT) / 2;
 
+		if (this.client != null && this.client.runDirectory != null) {
+			com.example.client.renderer.ClientBlueprintGridConfig.ensureLoaded(this.client.runDirectory.toPath());
+		}
+
 		// Top-left Quick Guide link button opening the hosted /guide manual
 		this.quickGuideBtn = ButtonWidget.builder(
 				Text.literal("§b▶ Quick Guide"),
@@ -234,6 +239,15 @@ public class CommandScepterScreen extends Screen {
 						"§b▶ Quick Guide\n§7Opens the interactive mod manual & screenshots\n§8" + MarketplaceConfig.getQuickGuideUrl())))
 				.build();
 		this.addDrawableChild(this.quickGuideBtn);
+
+		// Top-right Active Blueprint Grid toggle (Option B: hides active minion-built blueprint holograms only)
+		this.activeBuildGridBtn = ButtonWidget.builder(
+				getActiveBuildGridButtonText(),
+				b -> toggleActiveBuildGridFromGui())
+				.dimensions(startX + WINDOW_WIDTH - 92, startY + 14, 84, 14)
+				.tooltip(getActiveBuildGridTooltip())
+				.build();
+		this.addDrawableChild(this.activeBuildGridBtn);
 
 		// 5 Squad Filter Buttons: ALL, ALPHA, BRAVO, CHARLIE, DELTA + right-side
 		// Targets button
@@ -899,6 +913,10 @@ public class CommandScepterScreen extends Screen {
 		return Text.literal(prefix + mode.getColorCode() + mode.getDisplayName());
 	}
 
+	private boolean isCreativeMode() {
+		return this.client != null && this.client.player != null && this.client.player.isCreative();
+	}
+
 	private Text getBlueprintButtonText(StructureBlueprint bp) {
 		boolean isSelected = bp.getId().equalsIgnoreCase(this.selectedBlueprintId);
 		BlockBox box = bp.getBoundingBox();
@@ -909,7 +927,11 @@ public class CommandScepterScreen extends Screen {
 		String prefix = isSelected ? "§6✦ " : "§f";
 		SyncResourceEstimationPayload est = ClientResourceEstimatorTracker.getEstimation(bp.getId());
 		String readinessBadge = "";
-		if (est != null && est.totalBlocks() > 0) {
+		if (isCreativeMode()) {
+			if (bp.getBlockCount() > 0) {
+				readinessBadge = " §b∞ Creative";
+			}
+		} else if (est != null && est.totalBlocks() > 0) {
 			int pct = est.getReadinessPercentage();
 			readinessBadge = est.isFullySatisfied() ? " §a✔100%" : (pct > 0 ? " §6" + pct + "%" : " §c0%");
 		}
@@ -921,7 +943,12 @@ public class CommandScepterScreen extends Screen {
 		SyncResourceEstimationPayload est = ClientResourceEstimatorTracker.getEstimation(bp.getId());
 		StringBuilder sb = new StringBuilder();
 		sb.append("§6✦ ").append(bp.getName()).append(" §7(").append(bp.getBlockCount()).append(" blocks)\n");
-		if (est != null && est.totalBlocks() > 0) {
+		if (isCreativeMode()) {
+			sb.append("§b✦ Creative Mode: Unlimited Materials (Ready to Build)\n");
+			if (est != null && est.totalBlocks() > 0) {
+				sb.append("§8Nearby Minions: §e").append(est.nearbyMinionsCount()).append("\n");
+			}
+		} else if (est != null && est.totalBlocks() > 0) {
 			int pct = est.getReadinessPercentage();
 			String color = pct >= 100 ? "§a" : (pct >= 50 ? "§6" : "§c");
 			sb.append(color).append("Readiness: ").append(pct).append("% (").append(est.totalAvailable()).append("/")
@@ -1633,6 +1660,8 @@ public class CommandScepterScreen extends Screen {
 			b.active = !isConfirming;
 		if (this.quickGuideBtn != null)
 			this.quickGuideBtn.active = !isConfirming;
+		if (this.activeBuildGridBtn != null)
+			this.activeBuildGridBtn.active = !isConfirming;
 		if (this.buildingModeBtn != null)
 			this.buildingModeBtn.active = !isConfirming;
 		if (this.subTabBlueprintBtn != null)
@@ -1848,6 +1877,10 @@ public class CommandScepterScreen extends Screen {
 
 		if (this.rotateBtn != null) {
 			this.rotateBtn.setMessage(getRotateButtonText());
+		}
+		if (this.activeBuildGridBtn != null) {
+			this.activeBuildGridBtn.setMessage(getActiveBuildGridButtonText());
+			this.activeBuildGridBtn.setTooltip(getActiveBuildGridTooltip());
 		}
 
 		if (this.buildingModeBtn != null) {
@@ -2178,7 +2211,7 @@ public class CommandScepterScreen extends Screen {
 				this.textRenderer,
 				shiftCloseText,
 				startX + WINDOW_WIDTH - this.textRenderer.getWidth(shiftCloseText) - 10,
-				startY + 6,
+				startY + 3,
 				0xE0E0E0);
 
 		context.drawCenteredTextWithShadow(
@@ -2568,6 +2601,12 @@ public class CommandScepterScreen extends Screen {
 					} else if (this.selectedBuildingMode == BuildingMode.BARRIER) {
 						int count = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
 						headerText = Text.literal("§6BARRIER §8| §f" + count + " Pending Nodes");
+					} else if (isCreativeMode()) {
+						StructureBlueprint activeBp = BlueprintRegistry.get(this.selectedBlueprintId).orElse(null);
+						int blockCount = activeBp != null ? activeBp.getBlockCount() : 0;
+						headerText = blockCount > 0
+								? Text.literal("§bBUILD §8| §a∞ Creative Ready §7(" + blockCount + "b)")
+								: Text.literal("§bBUILD §8| §b∞ Creative Mode");
 					} else {
 						SyncResourceEstimationPayload est = ClientResourceEstimatorTracker.getEstimation(this.selectedBlueprintId);
 						if (est != null && est.totalBlocks() > 0) {
@@ -2636,7 +2675,41 @@ public class CommandScepterScreen extends Screen {
 			return true;
 		}
 
+		if (keyCode == GLFW.GLFW_KEY_G && Screen.hasControlDown()) {
+			toggleActiveBuildGridFromGui();
+			return true;
+		}
+
 		return super.keyPressed(keyCode, scanCode, modifiers);
+	}
+
+	private static Text getActiveBuildGridButtonText() {
+		boolean visible = com.example.client.renderer.ClientBlueprintGridConfig.isShowActiveBuildGrid();
+		return Text.literal(visible ? "§b▦ Grid: §aON" : "§8▦ Grid: §cOFF");
+	}
+
+	private static Tooltip getActiveBuildGridTooltip() {
+		boolean visible = com.example.client.renderer.ClientBlueprintGridConfig.isShowActiveBuildGrid();
+		String shortcut = MinecraftClient.IS_SYSTEM_MAC ? "Cmd + G" : "Ctrl + G";
+		return Tooltip.of(Text.literal(
+				"§b▦ Active Blueprint Build Grid: " + (visible ? "§aON" : "§cOFF") + "\n" +
+						"§7Toggles the 3D hologram & ghost grid strictly for\n" +
+						"§7blueprints currently being built by minions.\n" +
+						"§8Placement previews & Area Fill stay visible.\n" +
+						"§eShortcut: §f" + shortcut));
+	}
+
+	private void toggleActiveBuildGridFromGui() {
+		boolean visible = com.example.client.renderer.ClientBlueprintGridConfig.toggleShowActiveBuildGrid(
+				this.client != null && this.client.runDirectory != null ? this.client.runDirectory.toPath() : null);
+		if (this.activeBuildGridBtn != null) {
+			this.activeBuildGridBtn.setMessage(getActiveBuildGridButtonText());
+			this.activeBuildGridBtn.setTooltip(getActiveBuildGridTooltip());
+		}
+		if (this.client != null && this.client.player != null) {
+			this.client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.6F,
+					visible ? 1.3F : 0.85F);
+		}
 	}
 
 	@Override

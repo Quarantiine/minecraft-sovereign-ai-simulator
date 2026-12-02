@@ -576,7 +576,19 @@ public class CommandScepterItem extends Item {
 		Direction side,
 		boolean isDismantle
 	) {
-		return ScepterWorldInteractionHelper.executeBuildPlacement(serverWorld, player, stack, clickedPos, side, isDismantle);
+		return ScepterWorldInteractionHelper.executeBuildPlacement(serverWorld, player, stack, clickedPos, side, isDismantle, false);
+	}
+
+	public static boolean executeBuildPlacement(
+		ServerWorld serverWorld,
+		PlayerEntity player,
+		ItemStack stack,
+		BlockPos clickedPos,
+		Direction side,
+		boolean isDismantle,
+		boolean exactAnchor
+	) {
+		return ScepterWorldInteractionHelper.executeBuildPlacement(serverWorld, player, stack, clickedPos, side, isDismantle, exactAnchor);
 	}
 
 	public static boolean executeMinePlacement(

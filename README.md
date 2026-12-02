@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-856%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-866%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -118,6 +118,8 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
   - Multiple builders seamlessly collaborate on the same blueprint. When a minion is distant, offline, or stalled past lease grace thresholds, peers automatically take over its claimed block task.
   - The moment another minion completes or steals a task, the original claimant immediately forgets the task and acquires the next available block, eliminating idle loops and build deadlocks.
   - Scepter blueprint placement persistence ensures repeated stamping of blueprints never auto-cycles the catalog.
+  - **Two-Step Staged Blueprint Placement, Facing-Relative Arrow Nudging & Top-Left HUD**: **Right-Click #1** validates 128m command range and locks the hologram in **Sovereign Gold** at the targeted anchor (while suppressing chest/door GUIs cleanly) and opens a compact **top-left HUD card**; **Arrow Keys (`↑↓←→`)** shift 1 block along `-X/+X/-Z/+Z` **relative to your camera facing**, **`Cmd + ↑/↓`** (macOS) or **`Ctrl + ↑/↓`** (Windows/Linux) adjust elevation **`+Y/-Y`**, **`R`** rotates 90° in place, **Right-Click #2** (after button release) confirms at the **exact** nudged coordinate (`exactAnchor`), and **`Esc`** cancels cleanly without opening the pause screen.
+  - **Active Blueprint Build Grid Toggle (`Cmd + G` / `Ctrl + G` & `▦ Grid: ON/OFF`)**: Toggle **`▦ Grid: ON/OFF`** in the Command Hub header or press **`Cmd + G`** (macOS) / **`Ctrl + G`** (Windows/Linux) anywhere in-game to completely hide/show the 3D hologram & ghost grid strictly for active `BLUEPRINT` constructions currently being built by minions (persisted in `config/sovereign-sim-client.json`), keeping placement/staged previews and `AREA` fills visible.
 - **Non-Destructive Job Queueing & Multi-Site Coexistence**:
   - Stage mining areas, structure blueprints, and volumetric area fills concurrently across the kingdom, even on overlapping coordinates (e.g., excavating a hillside and immediately dropping a castle blueprint onto the exact site).
   - Staging new jobs never cancels or aborts ongoing operations. All placed holographic wireframes render simultaneously, and minions execute jobs sequentially in strict FIFO order (100% finish before starting the next).
@@ -205,7 +207,7 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 
 | Key / Action           | Context                      | Tactical Function                                                                                   |
 | :--------------------- | :--------------------------- | :-------------------------------------------------------------------------------------------------- |
-| **`V` Key**            | Scepter in Hand              | Opens the **436×288 Command Hub GUI** (left Command Rail & summary card, right scissored Context Workspace, explicit `BUILD` sub-tabs [`Blueprint` / `Area Fill` / `Barrier`], patrol/barrier dashboards, target filter, and header **`▶ Quick Guide`**). |
+| **`V` Key**            | Scepter in Hand              | Opens the **436×288 Command Hub GUI** (left Command Rail & summary card, right scissored Context Workspace, explicit `BUILD` sub-tabs [`Blueprint` / `Area Fill` / `Barrier`], patrol/barrier dashboards, target filter, header **`▶ Quick Guide`**, and **`▦ Grid: ON/OFF`**). |
 | **`[ ▶ Quick Guide ]`**| Command Hub / Mod Menu       | Opens the interactive web manual at `https://sovereign-simulator.vercel.app/guide` via `ConfirmLinkScreen`. |
 | **`H` Key**            | Scepter in `BUILD`           | Toggles the elevated **Tactical RTS Build Camera**.                                                 |
 | **Arcane Flight**      | Scepter in `BUILD` or `MINE` | **Survival 3D Flight**: Space/Shift/WASD flight; aerial surveying and quarry inspection.            |
@@ -225,6 +227,10 @@ Minions are tameable, persistent humanoid thralls equipped with backpacks, equip
 | Key / Action           | Context                 | Tactical Function                                                                                         |
 | :--------------------- | :---------------------- | :-------------------------------------------------------------------------------------------------------- |
 | **Left-Click**         | Scepter in `BUILD`      | **Hit / Break** (`BLUEPRINT`) / **Pos1 & Pos2** (`AREA`) / **Place Node & Close Loop** (`BARRIER`).       |
+| **Right-Click #1 / #2** | `BUILD (BLUEPRINT)`     | **Stage & Confirm Blueprint**: #1 locks Sovereign Gold hologram + top-left HUD; #2 confirms exact nudged anchor. |
+| **Arrow Keys / `Cmd`/`Ctrl`+`↑↓`** | While Blueprint Staged | **Facing-Relative Nudge**: `↑↓←→` moves `-X/+X/-Z/+Z` relative to facing; `Cmd+↑↓` (Mac) / `Ctrl+↑↓` (Win/Linux) shifts `±Y`. |
+| **`Esc` Key**          | While Blueprint Staged  | **Cancel Staging**: Dismisses staged blueprint without opening the pause menu or starting construction.   |
+| **`Cmd + G` / `Ctrl + G`** | Anytime / Command Hub | **Toggle Active Blueprint Grid**: Hides/shows holograms strictly for active minion-built `BLUEPRINT` sessions (or click `▦ Grid: ON/OFF`). |
 | **Right-Click**        | `BUILD (BARRIER)`       | **Remove Node / Seal**: Removes clicked node; clicking non-waypoint/air opens Seal modal ($\ge 2$ nodes). |
 | **Shift + Left-Click** | `BUILD (BARRIER)`       | **Reset Barrier Draft**: Clears all unsealed barrier drafting nodes.                                      |
 | **`R` Key**            | Scepter in `BUILD`      | **Rotate Blueprint**: Rotates hologram 90° clockwise (0° → 90° → 180° → 270°).                            |
@@ -291,11 +297,13 @@ src/main/java/com/example/
 ├── network/                          # Fabric Networking API (Custom payloads, client-server sync)
 └── sound/                            # Custom SFX (amethyst chimes, war horns, bells, arcane resonance)
 
-src/client/java/com/example/client/
-├── ExampleModClient.java             # Client entrypoint, keybinding registration & render tick events
-├── gui/                              # Screens (Command Hub, Minion GUI, Marketplace, Creator Profiles, Modals)
-├── marketplace/                      # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
-└── renderer/                         # 3D world renderers (holographic ghost grids, barrier forcefield, lasers, badges)
+src/client/java/com/example/
+├── mixin/client/                     # Client mixins (KeyboardMixin for Cmd/Ctrl+G, Esc cancel & staged arrows; MouseMixin; CameraMixin)
+└── client/
+    ├── ExampleModClient.java         # Client entrypoint, UseBlockCallback/UseItemCallback staging, keybinds & tick validation
+    ├── gui/                          # Screens (436x288 Command Hub, Minion GUI, Marketplace, Creator Profiles, Modals)
+    ├── marketplace/                  # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
+    └── renderer/                     # 3D renderers, top-left StagedBlueprintHudRenderer, ClientStagedBlueprintTracker & ClientBlueprintGridConfig
 ```
 
 ---
@@ -378,7 +386,7 @@ We maintain an extensive automated unit and invariant test suite located in `src
 
 - **Entity & AI Goals**: `SentinelHealGoalTest`, `SentinelSentrySenseTest`, `BuilderNoCombatTest`, `MinionFormationAndEquipTest`, `MinionSquadAndRoleTest`
 - **Logistics & Harvesting**: `MinionLogisticsAndHarvestingTest`, `MinionAntiJitterAndLevitationSafetyTest`
-- **Construction & Dismantling**: `StructureDismantlingTest`, `MiningChainingEgressTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`
+- **Construction & Dismantling**: `StructureDismantlingTest`, `MiningChainingEgressTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`, `StagedBlueprintPlacementTest`, `ClientBlueprintGridConfigTest`
 - **Sovereign Barriers & Defense**: `BarrierZoneTest`
 - **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `BlueprintResourceEstimatorModalScreenTest`, `GuiBlurRemovalTest`
 - **Ordnance & Physics**: `FrostGrenadeTest`

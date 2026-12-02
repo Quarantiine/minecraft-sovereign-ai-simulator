@@ -31,10 +31,12 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.sound.PositionedSoundInstance;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.registry.Registries;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
 import net.minecraft.util.Identifier;
@@ -123,6 +125,7 @@ public class MarketplaceScreen extends Screen {
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
 	private ButtonWidget feedbackBtn;
+	private ButtonWidget topCloseBtn;
 	private ButtonWidget closeBtn;
 	private ButtonWidget refreshLocalBtn;
 
@@ -135,8 +138,13 @@ public class MarketplaceScreen extends Screen {
 	private ButtonWidget bundleBtn;
 	private ButtonWidget bomBtn;
 	private ButtonWidget reportBtn;
+	private ButtonWidget deleteLocalBtn;
 	private ButtonWidget modsBtn;
 	private ButtonWidget importBtn;
+
+	private MarketplaceModels.BlueprintSummary pendingDeleteLocalSummary = null;
+	private ButtonWidget confirmDeleteLocalBtn;
+	private ButtonWidget cancelDeleteLocalBtn;
 
 	public MarketplaceScreen(ItemStack scepterStack, Screen parentScreen) {
 		this(scepterStack, parentScreen, null);
@@ -146,9 +154,29 @@ public class MarketplaceScreen extends Screen {
 			MarketplaceModels.BlueprintSummary initialFocus) {
 		super(Text.literal("Blueprint Marketplace"));
 		this.scepterStack = scepterStack;
-		this.parentScreen = parentScreen;
+		this.parentScreen = unwrapNonMarketplaceParent(parentScreen);
 		this.selectedSummary = initialFocus;
 		this.preserveCurrentSelectionOnce = initialFocus != null;
+	}
+
+	public Screen getParentScreen() {
+		return this.parentScreen;
+	}
+
+	private static Screen unwrapNonMarketplaceParent(Screen candidate) {
+		Screen cursor = candidate;
+		for (int depth = 0; depth < 8 && cursor != null; depth++) {
+			if (cursor instanceof MarketplaceScreen market) {
+				cursor = market.getParentScreen();
+			} else if (cursor instanceof CreatorProfileScreen profile) {
+				cursor = profile.getParentScreen();
+			} else if (cursor instanceof NotificationDetailScreen notif && notif.getParentMarketplace() != null) {
+				cursor = notif.getParentMarketplace();
+			} else {
+				return cursor;
+			}
+		}
+		return null;
 	}
 
 	@Override
@@ -181,10 +209,11 @@ public class MarketplaceScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.myProfileBtn);
 
-		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7✕"), b -> closeScreen())
+		this.topCloseBtn = ButtonWidget.builder(Text.literal("§7✕"), b -> closeScreen())
 				.dimensions(winX + WINDOW_WIDTH - 24, winY + 5, 18, 18)
 				.tooltip(Tooltip.of(Text.literal("Close (Esc)")))
-				.build());
+				.build();
+		this.addDrawableChild(this.topCloseBtn);
 
 		// Row 3 Left: Search Bar positioned directly above the blueprint list
 		this.searchField = new TextFieldWidget(this.textRenderer, winX + 10, winY + 50, 156, 16, Text.literal("Search"));
@@ -311,6 +340,12 @@ public class MarketplaceScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.reportBtn);
 
+		this.deleteLocalBtn = ButtonWidget.builder(Text.literal("§c🗑"), b -> promptDeleteLocalBlueprint())
+				.dimensions(vpX + 55, btnY, 22, 17)
+				.tooltip(Tooltip.of(Text.literal("§c🗑 Delete Local File\n§7Permanently delete this .blueprint.json file from disk.")))
+				.build();
+		this.addDrawableChild(this.deleteLocalBtn);
+
 		this.modsBtn = ButtonWidget.builder(Text.literal("§d📦 Mods"), b -> openRequiredModsModal())
 				.dimensions(vpX + 80, btnY, 52, 17)
 				.tooltip(Tooltip.of(Text.literal("Inspect required mods & download links")))
@@ -363,6 +398,24 @@ public class MarketplaceScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.closeBtn);
 
+		// Delete Local File Confirmation Modal Buttons
+		this.pendingDeleteLocalSummary = null;
+		int modalW = 248;
+		int modalH = 98;
+		int modalX = winX + (WINDOW_WIDTH - modalW) / 2;
+		int modalY = winY + (WINDOW_HEIGHT - modalH) / 2;
+		this.confirmDeleteLocalBtn = ButtonWidget.builder(Text.literal("§cDelete File"), b -> confirmDeleteLocalBlueprint())
+				.dimensions(modalX + 20, modalY + modalH - 26, 98, 18)
+				.build();
+		this.confirmDeleteLocalBtn.visible = false;
+		this.addDrawableChild(this.confirmDeleteLocalBtn);
+
+		this.cancelDeleteLocalBtn = ButtonWidget.builder(Text.literal("§7Cancel"), b -> cancelDeleteLocalBlueprint())
+				.dimensions(modalX + modalW - 118, modalY + modalH - 26, 98, 18)
+				.build();
+		this.cancelDeleteLocalBtn.visible = false;
+		this.addDrawableChild(this.cancelDeleteLocalBtn);
+
 		// On-demand category sync once per session, then load active feed & notification badge
 		MarketplaceApiClient.getInstance().syncCategoriesOnceIfNeeded().thenRun(() -> {
 			if (this.client != null) {
@@ -382,9 +435,17 @@ public class MarketplaceScreen extends Screen {
 	 */
 	public void focusExternalBlueprint(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) return;
+		this.pendingDeleteLocalSummary = null;
 		this.showNotifDropdown = false;
 		this.notifFilterMenuOpen = false;
 		this.showBomOverlay = false;
+		this.bomScrollbarDragging = false;
+		if (this.feedDropdown != null) {
+			this.feedDropdown.close();
+		}
+		if (this.categoryDropdown != null) {
+			this.categoryDropdown.close();
+		}
 		this.preserveCurrentSelectionOnce = true;
 		if (this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS
 				|| this.activeTab == MarketplaceModels.FeedTab.LOCAL) {
@@ -393,7 +454,14 @@ public class MarketplaceScreen extends Screen {
 		if (!this.moddedFilter.matches(summary.modded())) {
 			this.moddedFilter = MarketplaceModels.ModdedFilter.ALL;
 		}
-		selectSummary(summary);
+		if (this.client != null && this.client.currentScreen == this) {
+			selectSummary(summary);
+		} else {
+			this.selectedSummary = summary;
+			this.loadedDecodeResult = null;
+			this.loadedPreviewBlueprint = null;
+			this.cachedBomEntries = List.of();
+		}
 		updateWidgetVisibility();
 	}
 
@@ -434,6 +502,7 @@ public class MarketplaceScreen extends Screen {
 		this.activeTab = tab;
 		this.page = 0;
 		this.showBomOverlay = false;
+		this.pendingDeleteLocalSummary = null;
 		this.preserveCurrentSelectionOnce = false;
 		if (this.feedDropdown != null) {
 			this.feedDropdown.setSelectedTab(tab);
@@ -556,6 +625,10 @@ public class MarketplaceScreen extends Screen {
 			filtered.add(b);
 		}
 		this.totalCount = filtered.size();
+		int maxPage = Math.max(0, (filtered.size() + FEED_PAGE_SIZE - 1) / FEED_PAGE_SIZE - 1);
+		if (this.page > maxPage) {
+			this.page = maxPage;
+		}
 		int start = this.page * FEED_PAGE_SIZE;
 		int end = Math.min(filtered.size(), start + FEED_PAGE_SIZE);
 		this.currentItems = start < end ? filtered.subList(start, end) : List.of();
@@ -883,9 +956,66 @@ public class MarketplaceScreen extends Screen {
 		return Path.of("blueprints");
 	}
 
+	private void promptDeleteLocalBlueprint() {
+		if (this.selectedSummary == null || !this.selectedSummary.isLocalFile() || this.selectedSummary.localFilePath() == null) {
+			return;
+		}
+		this.showNotifDropdown = false;
+		this.notifFilterMenuOpen = false;
+		this.showBomOverlay = false;
+		this.bomScrollbarDragging = false;
+		if (this.feedDropdown != null) {
+			this.feedDropdown.close();
+		}
+		if (this.categoryDropdown != null) {
+			this.categoryDropdown.close();
+		}
+		this.pendingDeleteLocalSummary = this.selectedSummary;
+		updateWidgetVisibility();
+	}
+
+	private void cancelDeleteLocalBlueprint() {
+		this.pendingDeleteLocalSummary = null;
+		updateWidgetVisibility();
+	}
+
+	private void confirmDeleteLocalBlueprint() {
+		MarketplaceModels.BlueprintSummary target = this.pendingDeleteLocalSummary;
+		this.pendingDeleteLocalSummary = null;
+		if (target == null || !target.isLocalFile() || target.localFilePath() == null) {
+			updateWidgetVisibility();
+			return;
+		}
+		try {
+			BlueprintFileIO.deleteLocalBlueprint(target.localFilePath(), getLocalBlueprintsDir());
+			if (this.selectedSummary != null && target.localFilePath().equals(this.selectedSummary.localFilePath())) {
+				this.selectedSummary = null;
+				this.loadedDecodeResult = null;
+				this.loadedPreviewBlueprint = null;
+				this.cachedBomEntries = List.of();
+				this.previewWidget.clearMesh();
+			}
+			this.preserveCurrentSelectionOnce = false;
+			if (this.client != null) {
+				this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.8F));
+				if (this.client.player != null) {
+					Path fn = target.localFilePath().getFileName();
+					String label = fn != null ? fn.toString() : target.title();
+					this.client.player.sendMessage(Text.literal("§e🗑 Deleted local file: §f" + label), true);
+				}
+			}
+			loadLocalFilesView();
+		} catch (Exception e) {
+			this.offlineBanner = true;
+			this.statusNotice = "Delete failed: " + (e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName());
+			updateWidgetVisibility();
+		}
+	}
+
 	private void updateWidgetVisibility() {
 		boolean isCreatorsTab = this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS;
 		boolean isLocalTab = this.activeTab == MarketplaceModels.FeedTab.LOCAL;
+		boolean deleteModalOpen = this.pendingDeleteLocalSummary != null;
 
 		if (this.feedDropdown != null) {
 			this.feedDropdown.setSelectedTab(this.activeTab);
@@ -894,12 +1024,12 @@ public class MarketplaceScreen extends Screen {
 		for (int i = 0; i < this.cardButtons.size(); i++) {
 			ButtonWidget cb = this.cardButtons.get(i);
 			cb.visible = !isCreatorsTab && i < this.currentItems.size();
-			cb.active = cb.visible;
+			cb.active = cb.visible && !deleteModalOpen;
 		}
 		for (int i = 0; i < this.creatorRowButtons.size(); i++) {
 			ButtonWidget rb = this.creatorRowButtons.get(i);
 			rb.visible = isCreatorsTab && i < this.currentCreators.size();
-			rb.active = rb.visible;
+			rb.active = rb.visible && !deleteModalOpen;
 		}
 
 		boolean showPreviewPane = !isCreatorsTab;
@@ -910,14 +1040,26 @@ public class MarketplaceScreen extends Screen {
 		this.sliceUpBtn.visible = showPreviewPane && !hidePreviewControls;
 		this.spinBtn.visible = showPreviewPane && !hidePreviewControls;
 		this.resetCamBtn.visible = showPreviewPane && !hidePreviewControls;
+		this.sliceDownBtn.active = this.sliceDownBtn.visible && !deleteModalOpen;
+		this.sliceResetBtn.active = this.sliceResetBtn.visible && !deleteModalOpen;
+		this.sliceUpBtn.active = this.sliceUpBtn.visible && !deleteModalOpen;
+		this.spinBtn.active = this.spinBtn.visible && !deleteModalOpen;
+		this.resetCamBtn.active = this.resetCamBtn.visible && !deleteModalOpen;
 		if (this.searchField != null) {
 			String placeholder = isCreatorsTab
 					? "§8🔍 Creator name or ID..."
 					: (isLocalTab ? "§8🔍 Filter local builds..." : "§8🔍 Build, creator, or ID...");
 			this.searchField.setPlaceholder(Text.literal(placeholder));
+			this.searchField.setEditable(!deleteModalOpen);
+			if (deleteModalOpen) {
+				this.searchField.setFocused(false);
+			}
 		}
 		updateNotificationBellButton();
 		updateProfileStatusButton();
+		if (this.notificationsBtn != null) this.notificationsBtn.active = !deleteModalOpen;
+		if (this.myProfileBtn != null) this.myProfileBtn.active = !deleteModalOpen;
+		if (this.topCloseBtn != null) this.topCloseBtn.active = !deleteModalOpen;
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 		int vpX = winX + 174;
@@ -930,6 +1072,7 @@ public class MarketplaceScreen extends Screen {
 		this.authorBtn.setY(detailY + 3);
 		this.authorBtn.visible = showPreviewPane && this.selectedSummary != null
 				&& !this.selectedSummary.authorUuid().isBlank();
+		this.authorBtn.active = this.authorBtn.visible && !deleteModalOpen;
 		if (this.authorBtn.visible && this.selectedSummary != null) {
 			String authorBadge = this.selectedSummary.authorFounder()
 					? " §6♛"
@@ -952,25 +1095,35 @@ public class MarketplaceScreen extends Screen {
 					bLabel = this.textRenderer.trimToWidth(bLabel, 234) + "…";
 				}
 				this.bundleBtn.setMessage(Text.literal(bLabel));
-				this.bundleBtn.active = !this.selectedSummary.authorUuid().isBlank();
+				this.bundleBtn.active = !deleteModalOpen && !this.selectedSummary.authorUuid().isBlank();
 				this.bundleBtn.setTooltip(Tooltip.of(Text.literal(
 						"§6📁 Folder: §f" + bName + "\n§7Click to view all builds in this folder on the creator's profile.")));
 			}
 		}
 		if (this.moddedFilterBtn != null) {
 			this.moddedFilterBtn.visible = !isCreatorsTab;
-			this.moddedFilterBtn.active = !isCreatorsTab;
+			this.moddedFilterBtn.active = !isCreatorsTab && !deleteModalOpen;
 			this.moddedFilterBtn.setMessage(getModdedFilterButtonText());
 			this.moddedFilterBtn.setTooltip(getModdedFilterTooltip());
 		}
 
 		this.bomBtn.setY(btnY);
 		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null && this.loadedPreviewBlueprint.getBlockCount() > 0;
+		this.bomBtn.active = this.bomBtn.visible && !deleteModalOpen;
 		this.bomBtn.setMessage(Text.literal(bomOpen ? "§e✕ BOM" : "§e📋 BOM"));
 		this.reportBtn.setY(btnY);
 		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null
 				&& !this.selectedSummary.isLocalFile()
 				&& !isOwnBlueprint(this.selectedSummary);
+		this.reportBtn.active = this.reportBtn.visible && !deleteModalOpen;
+
+		if (this.deleteLocalBtn != null) {
+			this.deleteLocalBtn.setY(btnY);
+			this.deleteLocalBtn.visible = showPreviewPane && this.selectedSummary != null
+					&& this.selectedSummary.isLocalFile()
+					&& this.selectedSummary.localFilePath() != null;
+			this.deleteLocalBtn.active = this.deleteLocalBtn.visible && !deleteModalOpen;
+		}
 
 		boolean missingReqs = showPreviewPane && hasSelectedMissingRequirements();
 		boolean showModsBtn = showPreviewPane && this.selectedSummary != null
@@ -978,7 +1131,7 @@ public class MarketplaceScreen extends Screen {
 		if (this.modsBtn != null) {
 			this.modsBtn.setY(btnY);
 			this.modsBtn.visible = showModsBtn;
-			this.modsBtn.active = showModsBtn;
+			this.modsBtn.active = showModsBtn && !deleteModalOpen;
 			if (missingReqs) {
 				this.modsBtn.setMessage(Text.literal("§c📦 Mods"));
 				this.modsBtn.setTooltip(Tooltip.of(Text.literal("§cMissing required mod(s)!\n§7Click to view & open Modrinth / CurseForge links.")));
@@ -1013,17 +1166,41 @@ public class MarketplaceScreen extends Screen {
 		} else {
 			this.importBtn.setMessage(Text.literal(showModsBtn ? "§a📥 Add to World" : "§a📥 Add to My World"));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")));
-			this.importBtn.active = this.importBtn.visible
+			this.importBtn.active = !deleteModalOpen
+					&& this.importBtn.visible
 					&& this.loadedPreviewBlueprint != null
 					&& this.loadedPreviewBlueprint.getBlockCount() > 0;
 		}
 
 		this.refreshLocalBtn.visible = isLocalTab;
-		this.prevPageBtn.active = this.page > 0;
-		this.nextPageBtn.active = isCreatorsTab ? this.creatorsHasMore : this.hasMore;
+		this.refreshLocalBtn.active = isLocalTab && !deleteModalOpen;
+		this.feedbackBtn.active = !deleteModalOpen;
+		this.closeBtn.active = !deleteModalOpen;
+		this.prevPageBtn.active = !deleteModalOpen && this.page > 0;
+		this.nextPageBtn.active = !deleteModalOpen && (isCreatorsTab ? this.creatorsHasMore : this.hasMore);
+
+		if (this.confirmDeleteLocalBtn != null) {
+			this.confirmDeleteLocalBtn.visible = deleteModalOpen;
+			this.confirmDeleteLocalBtn.active = deleteModalOpen;
+		}
+		if (this.cancelDeleteLocalBtn != null) {
+			this.cancelDeleteLocalBtn.visible = deleteModalOpen;
+			this.cancelDeleteLocalBtn.active = deleteModalOpen;
+		}
 	}
 
 	private void closeScreen() {
+		this.pendingDeleteLocalSummary = null;
+		this.showNotifDropdown = false;
+		this.notifFilterMenuOpen = false;
+		this.showBomOverlay = false;
+		this.bomScrollbarDragging = false;
+		if (this.feedDropdown != null) {
+			this.feedDropdown.close();
+		}
+		if (this.categoryDropdown != null) {
+			this.categoryDropdown.close();
+		}
 		if (this.client != null) {
 			this.client.setScreen(this.parentScreen);
 		}
@@ -1031,6 +1208,7 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public void removed() {
+		this.pendingDeleteLocalSummary = null;
 		super.removed();
 		this.previewWidget.clearMesh();
 	}
@@ -1049,6 +1227,21 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (this.pendingDeleteLocalSummary != null) {
+			if (this.confirmDeleteLocalBtn != null && this.confirmDeleteLocalBtn.mouseClicked(mouseX, mouseY, button)) {
+				return true;
+			}
+			if (this.cancelDeleteLocalBtn != null && this.cancelDeleteLocalBtn.mouseClicked(mouseX, mouseY, button)) {
+				return true;
+			}
+			return true;
+		}
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1
+				&& ((this.topCloseBtn != null && this.topCloseBtn.isMouseOver(mouseX, mouseY))
+						|| (this.closeBtn != null && this.closeBtn.isMouseOver(mouseX, mouseY)))) {
+			closeScreen();
+			return true;
+		}
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
@@ -1182,6 +1375,9 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
+		if (this.pendingDeleteLocalSummary != null) {
+			return true;
+		}
 		if (this.showNotifDropdown) {
 			int winX = (this.width - WINDOW_WIDTH) / 2;
 			int winY = (this.height - WINDOW_HEIGHT) / 2;
@@ -1218,6 +1414,17 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+		if (this.pendingDeleteLocalSummary != null) {
+			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+				cancelDeleteLocalBlueprint();
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER) {
+				confirmDeleteLocalBlueprint();
+				return true;
+			}
+			return true;
+		}
 		if (this.showNotifDropdown) {
 			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
 				if (this.notifFilterMenuOpen) {
@@ -1280,6 +1487,9 @@ public class MarketplaceScreen extends Screen {
 
 	@Override
 	public boolean charTyped(char chr, int modifiers) {
+		if (this.pendingDeleteLocalSummary != null) {
+			return true;
+		}
 		if (this.categoryDropdown != null && this.categoryDropdown.charTyped(chr, modifiers)) {
 			return true;
 		}
@@ -1356,14 +1566,17 @@ public class MarketplaceScreen extends Screen {
 		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(pageText), winX + 88, winY + WINDOW_HEIGHT - 19,
 				0xAAAAAA);
 
-		super.render(context, this.showNotifDropdown ? -1 : mouseX, this.showNotifDropdown ? -1 : mouseY, delta);
+		boolean deleteModalOpen = this.pendingDeleteLocalSummary != null;
+		boolean suppressHover = this.showNotifDropdown || deleteModalOpen;
+		super.render(context, suppressHover ? -1 : mouseX, suppressHover ? -1 : mouseY, delta);
 
 		// BOM Popup inside right viewport if toggled
 		if (this.showBomOverlay && this.loadedPreviewBlueprint != null) {
 			renderBomOverlay(context, winX + 174, winY + 72, 258, getViewportHeight(), mouseX, mouseY);
 		}
 
-		boolean anyDropdownOpen = this.showNotifDropdown
+		boolean anyDropdownOpen = deleteModalOpen
+				|| this.showNotifDropdown
 				|| (this.feedDropdown != null && this.feedDropdown.isExpanded())
 				|| (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.categoryDropdown != null
 						&& this.categoryDropdown.isExpanded());
@@ -1395,6 +1608,58 @@ public class MarketplaceScreen extends Screen {
 			int ddY = winY + 26;
 			renderNotifDropdownOverlay(context, ddX, ddY, mouseX, mouseY);
 		}
+		if (deleteModalOpen) {
+			renderDeleteLocalFileModal(context, winX, winY, mouseX, mouseY, delta);
+		}
+	}
+
+	private void renderDeleteLocalFileModal(
+			DrawContext context,
+			int winX,
+			int winY,
+			int mouseX,
+			int mouseY,
+			float delta
+	) {
+		MarketplaceModels.BlueprintSummary target = this.pendingDeleteLocalSummary;
+		if (target == null) {
+			return;
+		}
+		context.getMatrices().push();
+		context.getMatrices().translate(0.0F, 0.0F, 220.0F);
+		context.fill(winX, winY, winX + WINDOW_WIDTH, winY + WINDOW_HEIGHT, 0xAA060A10);
+
+		int modalW = 248;
+		int modalH = 98;
+		int modalX = winX + (WINDOW_WIDTH - modalW) / 2;
+		int modalY = winY + (WINDOW_HEIGHT - modalH) / 2;
+		context.fill(modalX, modalY, modalX + modalW, modalY + modalH, 0xF5141C28);
+		context.drawBorder(modalX, modalY, modalW, modalH, 0xFFFF5555);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c🗑 Delete Local Blueprint File?"),
+				modalX + modalW / 2, modalY + 10, 0xFF6666);
+
+		Path p = target.localFilePath();
+		String fileName = (p != null && p.getFileName() != null) ? p.getFileName().toString() : target.title();
+		String displayFile = "§f" + fileName;
+		if (this.textRenderer.getWidth(displayFile) > modalW - 24) {
+			displayFile = this.textRenderer.trimToWidth(displayFile, modalW - 30) + "…";
+		}
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(displayFile),
+				modalX + modalW / 2, modalY + 28, 0xFFFFFF);
+		context.drawCenteredTextWithShadow(this.textRenderer,
+				Text.literal("§7Removes file from .minecraft/blueprints/"),
+				modalX + modalW / 2, modalY + 43, 0xAAAAAA);
+		context.drawCenteredTextWithShadow(this.textRenderer,
+				Text.literal("§8(Copies already added to your world stay intact.)"),
+				modalX + modalW / 2, modalY + 55, 0x888888);
+
+		if (this.confirmDeleteLocalBtn != null) {
+			this.confirmDeleteLocalBtn.render(context, mouseX, mouseY, delta);
+		}
+		if (this.cancelDeleteLocalBtn != null) {
+			this.cancelDeleteLocalBtn.render(context, mouseX, mouseY, delta);
+		}
+		context.getMatrices().pop();
 	}
 
 	private void renderBlueprintBrowser(DrawContext context, int winX, int winY, int mouseX, int mouseY) {

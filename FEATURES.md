@@ -228,6 +228,10 @@ In `BUILD` mode, commanders can rotate structures prior to placement:
 | **Sneak + Right-Click**         | Owned Minion                          | Opens interactive **Minion Management GUI** (`MinionScreen`).                                                                                                                                               |
 | **Sneak + Left-Click**          | Non-`BUILD`/`DESIGN` Modes            | Deselects all active minions immediately with bass/smoke feedback.                                                                                                                                          |
 | **Left-Click**                  | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint (blueprint rotation is done via **`R`** key or GUI).                                                                                                       |
+| **Right-Click #1 / #2**         | `BUILD` Mode (`BLUEPRINT`)            | **Stage & Confirm**: #1 locks Sovereign Gold hologram + top-left HUD; #2 (after button release) confirms exact nudged anchor (`exactAnchor`).                                                                |
+| **Arrow Keys / `Cmd`/`Ctrl`+`↑↓`** | While Blueprint Staged             | **Facing-Relative Nudge**: `↑↓←→` shifts 1 block along `-X/+X/-Z/+Z` relative to viewer facing; `Cmd+↑↓` (macOS) / `Ctrl+↑↓` (Windows/Linux) adjusts `±Y`.                                               |
+| **`Esc` Key**                   | While Blueprint Staged                | **Cancel Staging**: Dismisses staged blueprint without opening the pause screen.                                                                                                                            |
+| **`Cmd + G` / `Ctrl + G`**      | Anytime / Command Hub                 | **Toggle Active Blueprint Grid**: Hides/shows 3D holograms strictly for active minion-built `BLUEPRINT` sessions (also **`▦ Grid: ON/OFF`** in Command Hub header).                                          |
 | **Shift + Left-Click**          | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint.                                                                                                                                                           |
 | **Press [V] Key**               | In-Game Hotkey                        | Opens the **Command Hub GUI** (`CommandScepterScreen`).                                                                                                                                                     |
 | **Press [R] Key**               | `BUILD` Mode                          | **Rotate Blueprint**: Rotates hologram 90° clockwise (0° → 90° → 180° → 270°).                                                                                                                              |
@@ -496,7 +500,7 @@ Floating billboard badges render directly above each minion's head using exact L
   - Dynamic Quadrant Rotation: Wireframe and ghost blocks dynamically rotate to match the active scepter rotation.
   - Remains visible in the world while minions construct, vanishing automatically once the last block is placed.
   - **Exact Custom Blueprint Geometry**: Every captured blueprint preserves its exact captured dimensions, block coordinates, and orientations without falling back to defaults. Construction wireframes and ghost blocks reflect the exact blueprint structure 1:1 in real time.
-  - **Real-Time Per-Block Ghost Dissolution**: As builder minions place each block in the world, the corresponding wireframe block dissolves immediately from the client hologram renderer. Once the final block is placed, the remaining ghost grid disappears, triumphant totem particles and chime sound play, and builders cleanly disengage levitation to return to their commander or assigned post.
+  - **Real-Time Per-Block Ghost Dissolution & Active Build Grid Toggle (`ClientBlueprintGridConfig`)**: As builder minions place each block in the world, the corresponding wireframe block dissolves immediately from the client hologram renderer. Once the final block is placed, the remaining ghost grid disappears, triumphant totem particles and chime sound play, and builders cleanly disengage levitation to return to their commander or assigned post. Players can also toggle **`▦ Grid: ON/OFF`** in the Command Hub header or press **`Cmd + G`** (macOS) / **`Ctrl + G`** (Windows/Linux) at any time to completely hide holograms strictly for active `BLUEPRINT` builds under construction (persisted to `config/sovereign-sim-client.json`, leaving previews and `AREA` fills visible).
 
 ### Arcane Build Flight & Tactical Build System (`BuildFlightManager`, `CommandScepterItem`)
 
@@ -506,9 +510,11 @@ Floating billboard badges render directly above each minion's head using exact L
   - **Indoor & Cave Ceiling Clamping**: In enclosed areas, raycasts check overhead terrain and ensure safe headroom below solid ceilings.
   - **Adaptive Height Adjustments**: Cycling to a taller or shorter blueprint dynamically updates target hover height in real time.
   - **Graceful Descent & Zero Fall Damage**: When switching out of `BUILD` mode, stowing the scepter, or descending to ground/water, the player lands smoothly with complete fall damage immunity enforced by server-side tracking (`ACTIVE_SERVER_BUILD_FLIERS`).
-- **Camera-Aligned Crosshair Raycasting (96m Reach)**: Raycasting initiates from the player's eye coordinates along the look vector through the center screen crosshair, eliminating parallax errors and aligning the 3D ghost preview 100% with the cursor.
-- **One-Click Aerial Placement (`AnchorConstructionPayload`)**: Eliminates vanilla reach limits by transmitting targeted coordinates and face directions over custom C2S packets, allowing commanders to anchor construction and dismantle sessions from high in the air without descending.
-- **Sky Tap Blueprint Cycling**: Right-clicking into empty air or open sky cycles through the blueprint catalog, cleanly separating placement from browsing.
+- **Two-Step Staged Aerial Placement & Camera Raycasting (`AnchorConstructionPayload`, `ClientStagedBlueprintTracker`, `KeyboardMixin`, `StagedBlueprintHudRenderer`)**: Camera-aligned raycasting (96m reach) eliminates vanilla reach limits cleanly across client and server:
+  - **Right-Click #1 (Stage / Lock)**: Validates 128m command range (while suppressing chest/door GUIs via server `UseBlockCallback`), locks the Sovereign Gold hologram preview at the targeted ground anchor, and opens the top-left HUD card (`StagedBlueprintHudRenderer`).
+  - **Fine Nudge & Cancel**: Arrow keys nudge along `-X/+X/-Z/+Z` relative to viewer facing, **`Cmd + ↑/↓`** (macOS) / **`Ctrl + ↑/↓`** (Windows/Linux) adjust `±Y`, **`R`** rotates 90° clockwise in place, and **`Esc`** cancels cleanly without opening the pause menu.
+  - **Right-Click #2 (Confirm)**: Requires releasing the use key first (`awaitingReleaseAfterStage`), then transmits `AnchorConstructionPayload(..., exactAnchor = true)` so construction starts at the exact nudged coordinate without re-applying face offsets.
+  - **Persistent Blueprint Selection**: Neither air/sky right-clicks nor Left-Clicks accidentally cycle your armed blueprint.
 - **Dedicated Zoom Controls & Hotbar Conflict Resolution**:
   - Pressing the **`H`** key cycles tactical camera zoom presets (`0.75x`, `1.0x` default, `1.5x`, `2.0x`).
   - Holding **`Ctrl` + Mouse Scroll** smoothly zooms in and out without cycling hotbar item slots.
@@ -520,39 +526,36 @@ Floating billboard badges render directly above each minion's head using exact L
 
 ### 5.1 Command Hub GUI (`CommandScepterScreen`)
 
-Opened via **Shift + Right-Click** with the scepter or pressing the **`V`** key. Features an expanded 280px modal:
+Opened via **Shift + Right-Click** with the scepter or pressing the **`V`** key. Features the **`436 × 288`** modal frame with scissored Context Workspace, header **`▶ Quick Guide`**, and top-right **`▦ Grid: ON/OFF`** toggle:
 
 ```
-+-------------------------------------------------------------------+
-|                     LOKI COMMAND SCEPTER HUB                      |
-+-------------------------------------------------------------------+
-|  [ SQUAD CHANNEL: ALL / ALPHA / BRAVO / CHARLIE / DELTA ]         |
-+---------------------------------+---------------------------------+
-|  DIRECTIVES                     |  BLUEPRINT CATALOG (Page 1/2)   |
-|  [FOLLOW]  [STAY]  [MINE]       |  +---------------------------+  |
-|  [BUILD]   [RECRUIT]            |  | Village Manor (11x9)  [✕] |  |
-|  [PATHWAY] [DESIGN]             |  +---------------------------+  |
-|                                 |  | Guard Bastion (7x7)   [✕] |  |
-|  FORMATIONS                     |  +---------------------------+  |
-|  [WEDGE]   [LINE]  [BOX]        |  | Grand Gate (5x5)      [✕] |  |
-|                                 |  +---------------------------+  |
-|  [ ↻ Rotate: NORTH ]            |  [ ◀ ]     Page 1/2     [ ▶ ]   |
-+---------------------------------+---------------------------------+
-|  MASS ARCHETYPES:                                                 |
-|  [⚔ Warrior]        [🛡 Sentinel]        [🔨 Builder]             |
-+-------------------------------------------------------------------+
-|  [Execute]     [Teleport All]     [§c✖ Destroy All]      [Close]   |
-+-------------------------------------------------------------------+
++------------------------------------------------------------------------+
+| [▶ Quick Guide]       ✦ SOVEREIGN COMMAND HUB ✦     [Shift]Close [Grid]|
++------------------------------------------------------------------------+
+|  [ SQUAD: ALL / ALPHA / BRAVO / CHARLIE / DELTA ]        [🎯 Targets]  |
++------------------------+-----------------------------------------------+
+|  COMMAND RAIL          |  CONTEXT WORKSPACE ([Blueprint|Area|Barrier]) |
+|  [FOLLOW] [STAY]       |  [🛒 Market][🔍 3D View][↻ Rot][📋 BOM]        |
+|  [MINE]   [BUILD]      |  +-----------------------------------------+  |
+|  [RECRUIT][DESIGN]     |  | Village Manor (11x9)   ∞ Creative / ✔%  |  |
+|  [PATHWAY][DEFAULT]    |  +-----------------------------------------+  |
+|                        |  | Guard Bastion (7x7)    ∞ Creative / X%  |  |
+|  SUMMARY / FORMATIONS  |  +-----------------------------------------+  |
+|  & ROLE ARCHETYPES     |  [ ◀ ]           Page 1/2            [ ▶ ]    |
++------------------------+-----------------------------------------------+
+|  [Execute]  [✕ Deselect]  [✦ Teleport]  [✖ Destroy]       [Close]     |
++------------------------------------------------------------------------+
 ```
 
 - **Contextual Command Hub GUI Layout**:
-  - **Standard Modes (`FOLLOW`, `STAY`, `MINE`, `RECRUIT`)**: Displays the 3-button Mass Archetype bar (`[⚔ Warrior]`, `[🛡 Sentinel]`, `[🔨 Builder]`). Clicking directly converts minions or primes the scepter for channeled rally transfigurations.
+  - **Standard Modes (`FOLLOW`, `STAY`, `RECRUIT`)**: Displays the Mass Role Archetype selector (`⚔ Warrior`, `🛡 Sentinel`, `🔨 Builder`, `⚙ Auto`) for converting minions or priming channeled rally rings.
   - **No Preselected Default Archetype**: By default, no archetype is preselected (`selectedRole = null`). This protects players from unintentionally transfiguring their army when opening the Command Hub GUI or right-clicking without a deliberate selection.
-  - **`BUILD` Mode Directives**: When `BUILD` mode is active, the lower-left section displays active construction directives confirming 100% exact captured block placement with zero procedural alteration, along with the **`[ ↻ Rotate ]`** button.
-- **Custom Blueprint Catalog & Pagination**:
-  - Embedded between pagination arrows in the Blueprint Catalog section with clean `Page X/Y` indicators.
-  - Displays user-authored custom blueprints with dimensions, block counts, and deletion controls (`[✕]`).
-  - When no custom blueprints exist, displays helpful guidance directing players to enter `DESIGN` mode.
+  - **`BUILD` Mode Directives & Tabs**: Explicit **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs sit at the top of the right workspace; `Blueprint` exposes `[ 🛒 Market ]`, `[ 🔍 3D View ]`, `[ ↻ Rotate ]`, and `[ 📋 BOM ]`.
+- **Custom Blueprint Catalog, Readiness & Pagination**:
+  - Embedded between pagination arrows in the Blueprint Catalog section with clean `Page X/Y` indicators (`3` cards per page).
+  - Displays user-authored, `sbm_` marketplace-imported, and `.blueprint.json` blueprints with dimensions, block counts, deletion controls (`[✕]`), and live readiness badges (**`∞ Creative`** / `Unlimited Materials` in Creative mode, or Survival `✔100%` / `X%` / `0%` readiness).
+  - When no custom blueprints exist, displays helpful guidance directing players to `DESIGN` mode or the Blueprint Marketplace.
+- **Header Global Controls**: **`[ ▶ Quick Guide ]`** opens the online manual via `ConfirmLinkScreen`, and **`[ ▦ Grid: ON/OFF ]`** toggles active minion-built blueprint holograms (`Cmd/Ctrl + G`).
 - **Squad Filter Bar**: Selects target squad division for directives and mass assignments.
 - **Directives & Formations**: Radio buttons for quick operational mode and marching shape toggles.
 - **Paginated Blueprint Viewport**: Displays 3 cards per page with dynamic `◀` and `▶` controls, block counts, dimensions, and `[✕]` delete buttons.
@@ -561,6 +564,10 @@ Opened via **Shift + Right-Click** with the scepter or pressing the **`V`** key.
   - `Teleport All`: Recalls all owned minions to player location.
   - `§c✖ Destroy All`: Decommissions all owned minions within range.
   - `Close`: Exits the GUI.
+- **Header Controls & Creative Readiness**:
+  - **Top-Left `▶ Quick Guide`**: Opens `https://sovereign-simulator.vercel.app/guide` via `ConfirmLinkScreen` (matching `modmenu.quick_guide`).
+  - **Top-Right `▦ Grid: ON / OFF`**: Toggles Option B visibility strictly for active `BLUEPRINT` builds (`ClientBlueprintGridConfig`, synced with **`Cmd + G`** / **`Ctrl + G`**).
+  - **Creative-Mode Blueprint Readiness**: When the player is in Creative mode, blueprint cards, `BUILD` info cards, and `BlueprintResourceEstimatorModalScreen` display **`∞ Creative`** / **`Unlimited Materials`** instead of Survival chest-readiness percentages.
 - **Shift-to-Close Architecture**: Tap Shift to dismiss the GUI immediately once opened. Latching open-state guard prevents accidental closing when opened via sneak-right-click.
 - **`[ ⚔ Targets ]` Minion Target Filter Button**: Always-visible button in the first free slot beneath the Command Mode grid. Opens the **Minion Target Filter modal** (`MinionTargetFilterModalScreen`):
   - **Mob Grid**: Scrollable 3-column grid of every hostile (monster spawn group) mob type registered in the game, each showing its **spawn egg icon** (mob-head fallback for eggless mobs such as the Ender Dragon, Wither, and Giant), **name**, and a **checkbox**. Mouse-wheel and draggable scrollbar supported; hover shows the registry id and current state.
@@ -644,9 +651,12 @@ The **`BUILD`** operational mode features three complementary sub-modes supporti
     - Wall Banners $\to$ corresponding Banner items
     - Wall Coral Fans $\to$ corresponding Coral Fan items
     - Mob Wall Skulls/Heads (`SKELETON_WALL_SKULL`, `WITHER_SKELETON_WALL_SKULL`, `PLAYER_WALL_HEAD`, `ZOMBIE_WALL_HEAD`, `CREEPER_WALL_HEAD`, `PIGLIN_WALL_HEAD`, `DRAGON_WALL_HEAD`) $\to$ corresponding skull/head items.
-- **Modal Isolation & Uninterrupted Blueprint Placement**:
-  - Right-clicking in `BLUEPRINT` mode places blueprints cleanly without interference from leftover corner coordinates (`pos1`/`pos2`) from prior Area Fill operations.
-  - Modal routing in `CommandScepterItem.useOnBlock()` and `use()` strictly checks `buildingMode == BuildingMode.AREA`, completely eliminating false warnings and allowing seamless placement at any distance from the ground.
+- **Modal Isolation, Two-Step Staging & Facing-Relative Nudging (`ClientStagedBlueprintTracker`, `KeyboardMixin`, `StagedBlueprintHudRenderer`)**:
+  - **Right-Click #1 (Stage)** locks the `BLUEPRINT` preview at the targeted ground anchor as a **Sovereign Gold** hologram and opens a **top-left HUD card** showing blueprint dimensions, rotation, `ΔX / ΔY / ΔZ` offsets, target coordinates, distance, and shortcuts without immediately dispatching minions.
+  - **Arrow Key Nudging**: Press **`↑`/`↓`/`←`/`→`** to shift the staged hologram along cardinal `-x / +x / -z / +z` axes **relative to the viewer's facing**, or **`Cmd + ↑`/`↓`** (macOS) / **`Ctrl + ↑`/`↓`** (Windows/Linux) for **`+Y`/`-Y`** elevation (clamped to world build height and server placement radius), while **`R`** continues rotating 90° clockwise in place.
+  - **Right-Click #2 (Confirm)** dispatches `AnchorConstructionPayload(..., exactAnchor = true)` so construction starts at the exact nudged coordinate; **`Esc`** cancels staging (intercepted via `KeyboardMixin` so `Esc` never opens the pause screen).
+  - **Active Build Grid Visibility Toggle (`ClientBlueprintGridConfig`)**: Toggle **`▦ Grid: ON/OFF`** in the `CommandScepterScreen` header or press **`Cmd + G`** (macOS) / **`Ctrl + G`** (Windows/Linux) at any time to completely hide/show holograms strictly for active `BLUEPRINT` builds currently under construction by minions (persisted in `config/sovereign-sim-client.json`), while leaving placement/staged previews, `AREA` fill grids, and `MINE` quarry grids visible.
+  - Leftover `AREA` corners (`pos1`/`pos2`) never interfere with `BLUEPRINT` placement (`buildingMode == BuildingMode.AREA`).
 
 ### 6.2 Configurable 3D Area Boundary & Sequential Corner Invariants
 
@@ -1282,7 +1292,7 @@ Type-safe, immutable components attached to items such as the Loki Command Scept
 6. **`DismissMinionPayload`**: Decommissions an individual minion (`targetMinionId > 0`), all selected squad minions (`TARGET_SELECTED = -2`), or all owned minions (`TARGET_ALL = -1`) within 64 blocks, guarded by modal confirmation dialogs.
 7. **`DeselectMinionsPayload`**: Clears active unit selection for an individual minion or the entire army.
 8. **`RetreatPayload`**: Dispatches instant tactical panic retreat (`Keybind R`), resetting combat targets, canceling guard posts, and recalling all squad minions to formation at sprint speed.
-9. **`AnchorConstructionPayload`**: Dispatches player-anchored construction or deconstruction requests with position (`BlockPos`), blueprint ID string, rotation index ($0\text{--}3$), and session mode (`BUILD` / `DISMANTLE`).
+9. **`AnchorConstructionPayload`**: Dispatches player-anchored construction or deconstruction requests (`BlockPos clickedPos`, `Direction side`, `boolean isDismantle`, `boolean exactAnchor`). When `exactAnchor = true`, the server honors the exact client-nudged `BlockPos` without re-applying face offsets and validates the `128`-block command range + world build height bounds.
 10. **`ModifyPatrolRoutePayload`**: Dispatches patrol route modifications (`Action: CREATE, ADD_WAYPOINT, REMOVE_WAYPOINT, CLEAR, SET_LOOP`), channel ID ($0\text{--}4$), and waypoint coordinate parameters.
 11. **`ConfigurePatrolRoutePayload`**: Dispatches custom patrol route configuration updates (Action: `SAVE` / `DELETE`), route ID, custom display name, 24-bit RGB color, and `PatrolMode` (`LOOP` / `PING_PONG`).
 12. **`CreateCustomBlueprintPayload`**: Transmits player-authored blueprints (`id`, `name`, `description`, `List<BlueprintBlock> blocks` with relative offsets and block states) captured in **`DESIGN`** mode to the server for validation, dynamic registry injection, world persistence, and multi-client broadcast sync.
@@ -1316,14 +1326,13 @@ The commander's active game mode dynamically dictates minion logistics, resource
 
 ## 13. Builder Minion Stability, Anti-Oscillation & Placement Idempotency
 
-### Single-Click Placement Guarantee & Cooldown Debouncing
+### Two-Step Stage Debouncing, Cooldown Protection & Placement Idempotency
 
-- **Multi-Layer Placement Cooldown**: A 10-tick (0.5-second) debounce cooldown is applied to `CommandScepterItem` across the entire command pipeline:
-  - **Client-Side**: `ExampleModClient.UseItemCallback` verifies `!isCoolingDown()` before dispatching `AnchorConstructionPayload`.
-  - **Networking Gate**: `ModNetworking.handleAnchorConstruction` rejects packets if the commander's scepter is on cooldown.
-  - **Server-Side Execution**: `CommandScepterItem.executeBuildPlacement` and `executeMinePlacement` verify `!isCoolingDown()` and immediately stamp a 10-tick cooldown upon activation.
-  - **Vanilla Block Interaction**: `CommandScepterItem.useOnBlock` checks `!isCoolingDown()`, preventing duplicate executions between Fabric callbacks and vanilla reach raycasts.
-- **Mouse Release Action Isolation**: Quick-tap release (`onStoppedUsing`) is strictly reserved for blueprint cycling when aimed into open air/sky. It never re-triggers `executeBuildPlacement` or `executeMinePlacement`, completely eliminating secondary placement on mouse release.
+- **Multi-Layer Stage & Placement Debounce**: A post-stage button-release gate (`ClientStagedBlueprintTracker.isAwaitingReleaseAfterStage()`) paired with short/standard `CommandScepterItem` cooldowns (`4` ticks on Stage #1, `10` ticks on Confirm #2) keeps clicks cleanly separated across the entire command pipeline:
+  - **Client-Side**: `ExampleModClient.UseBlockCallback` & `UseItemCallback` verify `!isCoolingDown()` and `isAwaitingReleaseAfterStage()` before staging or dispatching `AnchorConstructionPayload(..., exactAnchor = true)`.
+  - **Networking Gate**: `ModNetworking.handleAnchorConstruction` rejects packets if the commander's scepter is on cooldown, exceeds `128.0D` distance, or lies outside `[world.getBottomY(), world.getTopY())`.
+  - **Server-Side Execution**: `CommandScepterItem.executeBuildPlacement` and `executeMinePlacement` verify `!isCoolingDown()` and stamp a 10-tick cooldown upon activation; non-sneaking server `UseBlockCallback` consumes close-range block clicks in `BUILD -> BLUEPRINT` so chests/doors never open accidentally.
+- **Mouse Release Action Isolation**: Quick-tap release (`onStoppedUsing`) never cycles blueprints and never triggers `executeBuildPlacement` or `executeMinePlacement`, eliminating secondary placement or unintended catalog shifts on mouse release.
 - **Construction Session Deduplication**: `ConstructionManager.startSession` scans existing active sessions owned by the player, automatically canceling and removing any session sharing the same anchor or intersecting the new structure's bounding box.
 
 ### Builder Anti-Oscillation & Positive Elevation Kinematics
@@ -2129,7 +2138,7 @@ Deficient items (`delta < 0`) are dynamically tagged using `MinionHarvestingHelp
 ### 26.4 Interactive Modal Screen (`BlueprintResourceEstimatorModalScreen`)
 
 - **Dimensions & Layout**: 340x246 framed modal plate with gold borders (`#E2B007`) and dark arcane styling (`#111822`).
-- **Dynamic Readiness Meter**: Real-time progress bar displaying `X% Ready (avail/req blocks) | N Minions nearby`, color-coded dynamically (Green $\ge 100\%$, Amber $\ge 50\%$, Red $< 50\%$).
+- **Dynamic Readiness Meter**: Real-time progress bar displaying `X% Ready (avail/req blocks) | N Minions nearby`, color-coded dynamically (Green $\ge 100\%$, Amber $\ge 50\%$, Red $< 50\%$) in Survival mode, or a full cyan **`Creative Mode: ✔ Unlimited Materials`** bar with **`∞ Creative`** row status badges and tooltips in Creative mode.
 - **Category Pill Badges**: At-a-glance status indicators showing required vs. available blocks across 4 functional categories:
   - 🪨 **Stone & Masonry**: Stone, Cobblestone, Deepslate, Stone Bricks, Sandstone, Basalt, Quartz.
   - 🪵 **Timber & Wood**: Logs, Planks, Wooden Stairs, Slabs, Doors, Fences.
@@ -2145,7 +2154,7 @@ Deficient items (`delta < 0`) are dynamically tagged using `MinionHarvestingHelp
 
 - **Background Blur Suppression**: Overrides `applyBlur` in `BlueprintResourceEstimatorModalScreen` and `CommandScepterScreen`, disabling the world blur post-processing shader. Players maintain full peripheral vision of surrounding minions, moving hostile mobs, and base defenses.
 - **Survival Placement Actionbar Delta**: When right-clicking to anchor a blueprint in Survival mode, the server calculates real-time availability across bags and minions, sending an instant actionbar update (`§6📋 BOM Delta: §a✔ 100% Ready` or `§eX% Ready (Y/Z blocks in bags & N minions)`).
-- **Catalog Live Readiness Badges**: Blueprint catalog buttons in the Command Hub display live readiness percentages (`§a✔100%`, `§6X%`, `§c0%`) and rich tooltips detailing block counts, readiness status, and nearby minion contributions.
+- **Catalog Live Readiness Badges**: Blueprint catalog buttons in the Command Hub display live Survival readiness percentages (`§a✔100%`, `§6X%`, `§c0%`) or **`§b∞ Creative`** in Creative mode, with rich tooltips detailing block counts, readiness status (or unlimited Creative materials), and nearby minion contributions.
 
 ---
 
@@ -2869,12 +2878,12 @@ Sovereign AI Simulator includes an integrated **Blueprint Marketplace (`Marketpl
 ### 37.2 Curated Category Taxonomy, Feed Filters & Searchable Dropdown
 
 - **51 Bundled Curated Categories (`categories.json`, `MarketplaceCategoryRegistry`)**: Organized into 6 semantic groups (`Defense & Military`, `Towns & Housing`, `Marine & Travel`, `Survival & Farming`, `Redstone`, `Styles & Landmarks`), searchable live via the full-width `CategoryDropdownWidget` beside `FeedTabDropdownWidget`, paired with the **`Filter: All / Vanilla / Modded`** toggle directly below Search (defaulting to **`All`**, sequence-guarded and auto-selecting the first matching build on filter/feed/search changes).
-- **Live Cloud Sync & Forward Compatibility**: Syncs active categories once per game launch when an API URL is configured while gracefully formatting any unseen future slugs via `MarketplaceCategory.formatFallbackDisplayName`.
+- **Live Cloud Sync & Forward Compatibility**: Lazily refreshes active categories every hour (`MarketplaceConfig.FEED_CACHE_TTL_MS`) when an API URL is configured while gracefully formatting any unseen future slugs via `MarketplaceCategory.formatFallbackDisplayName`.
 - **Single Primary Category + Secondary Tags**: Publishing (`MarketplacePublishModalScreen`) requires 1 primary curated category and supports up to `4` secondary tags (`MarketplaceConfig.MAX_SECONDARY_TAGS`). Players can suggest new categories from the Marketplace footer via `[ 💬 Give Feedback ]` opening the external form inside Minecraft's `ConfirmLinkScreen`.
 
 ### 37.3 Lossless Blueprint JSON Codec & Local `.blueprint.json` Exchange
 
-- **Compact Palette-Indexed Encoding (`BlueprintJsonCodec`)**: Stores unique blockstates once in a `"palette"` array (plus `"paletteColors"` hex map colors for web 3D previews) and positions as compact `[x, y, z, stateIndex]` integer tuples, preserving stair/slab/log/door orientation properties while resetting `BedBlock.OCCUPIED` to `false`.
+- **Compact Palette-Indexed Encoding (`BlueprintJsonCodec`) & Safe Local File Deletion (`BlueprintFileIO`)**: Stores unique blockstates once in a `"palette"` array (plus `"paletteColors"` hex map colors for web 3D previews) and positions as compact `[x, y, z, stateIndex]` integer tuples, preserving stair/slab/log/door orientation properties while resetting `BedBlock.OCCUPIED` to `false`. Under `📂 Local` in `MarketplaceScreen`, players can delete `.blueprint.json` files from `<gameDir>/blueprints/` via the **`🗑`** button + confirmation modal (`BlueprintFileIO.deleteLocalBlueprint`, enforcing strict directory containment and `.blueprint.json` extension checks without removing copies already added to a world).
 - **Resilient Decoding & Safety Bounds**: `decodeBlueprintWithReport` tracks missing/uninstalled block IDs and namespaces cleanly without crashing (including 100%-modded builds), computes deterministic SHA-256 `contentHash` digests for clone detection, enforces `15..25,000` block publish rules, `64×64×64` spatial bounds, and `<= 32` required mods, and pairs with hardened server validation in `ModNetworking.handleCreateCustomBlueprint`.
 - **Automatic Mod Detection & Restricted-Block Cleanup**: `validateForPublish` automatically extracts `isModded`, `requiredMods` (excluding Sovereign Simulator's own namespace), and `moddedBlockCount` without stripping modded blocks, while still blocking creative/unbreakable/restricted blocks (`stripRestrictedBlocks`).
 

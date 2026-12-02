@@ -48,4 +48,27 @@ public class BlueprintResourceEstimatorModalScreenTest {
 			"Buggy offset startX + 160, startY + 190 must not be present"
 		);
 	}
+
+	@Test
+	@DisplayName("Creative mode displays unlimited-materials readiness instead of survival 0% across BOM modal and CommandScepterScreen")
+	void testCreativeModeReadinessDisplay() throws IOException {
+		String modalSrc = Files.readString(SOURCE_PATH);
+		Assertions.assertTrue(
+			modalSrc.contains("isCreativeMode()")
+				&& modalSrc.contains("Unlimited Materials")
+				&& modalSrc.contains("§b∞ Creative"),
+			"BlueprintResourceEstimatorModalScreen must render Creative Mode unlimited-materials readiness"
+		);
+
+		String scepterSrc = Files.readString(
+			Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java")
+		);
+		Assertions.assertTrue(
+			scepterSrc.contains("isCreativeMode()")
+				&& scepterSrc.contains("§b∞ Creative")
+				&& scepterSrc.contains("Creative Mode: Unlimited Materials (Ready to Build)")
+				&& scepterSrc.contains("§a∞ Creative Ready"),
+			"CommandScepterScreen must render Creative Mode readiness badges, tooltips, and build headers instead of 0%"
+		);
+	}
 }

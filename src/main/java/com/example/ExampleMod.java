@@ -13,6 +13,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import com.example.entity.custom.MinionDimensionFollowHelper;
 import com.example.entity.custom.MinionEntity;
 import net.fabricmc.fabric.api.entity.event.v1.ServerEntityWorldChangeEvents;
@@ -108,6 +109,21 @@ public class ExampleMod implements ModInitializer {
 		// Register server tick event to update construction sessions and holograms
 		ServerTickEvents.END_WORLD_TICK.register(world -> {
 			ConstructionManager.getInstance().tick(world);
+		});
+
+		// Prevent right-clicking interactive blocks (chests, doors, buttons, etc.) within reach from opening on the server
+		// while staging or confirming a blueprint in BUILD -> BLUEPRINT mode.
+		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+			if (world.isClient() || player == null || player.isSneaking()) {
+				return ActionResult.PASS;
+			}
+			ItemStack stack = player.getStackInHand(hand);
+			if (stack.isOf(ModItems.COMMAND_SCEPTER)
+				&& CommandScepterItem.getMode(stack) == CommandMode.BUILD
+				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
+				return ActionResult.CONSUME;
+			}
+			return ActionResult.PASS;
 		});
 
 		// Register attack block callback for the Command Scepter:

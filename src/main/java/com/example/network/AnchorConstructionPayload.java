@@ -20,8 +20,16 @@ import net.minecraft.util.math.Direction;
 public record AnchorConstructionPayload(
 	BlockPos clickedPos,
 	Direction side,
-	boolean isDismantle
+	boolean isDismantle,
+	boolean exactAnchor
 ) implements CustomPayload {
+
+	/**
+	 * Backwards-compatible constructor for callers that omit {@code exactAnchor}.
+	 */
+	public AnchorConstructionPayload(BlockPos clickedPos, Direction side, boolean isDismantle) {
+		this(clickedPos, side, isDismantle, false);
+	}
 
 	public static final CustomPayload.Id<AnchorConstructionPayload> ID = new CustomPayload.Id<>(
 		Identifier.of(ExampleMod.MOD_ID, "anchor_construction")
@@ -34,6 +42,8 @@ public record AnchorConstructionPayload(
 		AnchorConstructionPayload::side,
 		PacketCodecs.BOOL,
 		AnchorConstructionPayload::isDismantle,
+		PacketCodecs.BOOL,
+		AnchorConstructionPayload::exactAnchor,
 		AnchorConstructionPayload::new
 	);
 

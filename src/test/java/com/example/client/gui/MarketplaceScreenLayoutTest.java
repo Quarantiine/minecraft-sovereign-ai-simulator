@@ -323,4 +323,39 @@ public class MarketplaceScreenLayoutTest {
 			"NotificationDetailScreen must gate personal notification deletion with canDelete()"
 		);
 	}
+
+	@Test
+	@DisplayName("MarketplaceScreen unwraps stacked Marketplace parents and closes cleanly on first Close/X click")
+	void testMarketplaceScreenSingleClickCloseAndNoDuplicateStacking() throws IOException {
+		net.minecraft.client.gui.screen.Screen dummyRoot = new net.minecraft.client.gui.screen.Screen(
+			net.minecraft.text.Text.literal("Root")
+		) {};
+		MarketplaceScreen market1 = new MarketplaceScreen(null, dummyRoot);
+		Assertions.assertSame(dummyRoot, market1.getParentScreen());
+
+		CreatorProfileScreen profile = new CreatorProfileScreen(market1, null, "11111111-1111-1111-1111-111111111111");
+		NotificationDetailScreen notif = new NotificationDetailScreen(market1, null, null);
+		CreatorProfileScreen nestedProfile = new CreatorProfileScreen(notif, null, "22222222-2222-2222-2222-222222222222");
+
+		// Even if constructed from another MarketplaceScreen, CreatorProfileScreen, or NotificationDetailScreen,
+		// MarketplaceScreen must unwrap back to the single root parent so Close / Esc exits in 1 step.
+		Assertions.assertSame(dummyRoot, new MarketplaceScreen(null, market1).getParentScreen());
+		Assertions.assertSame(dummyRoot, new MarketplaceScreen(null, profile).getParentScreen());
+		Assertions.assertSame(dummyRoot, new MarketplaceScreen(null, notif).getParentScreen());
+		Assertions.assertSame(dummyRoot, new MarketplaceScreen(null, nestedProfile).getParentScreen());
+
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String profileSrc = Files.readString(CREATOR_PROFILE_SCREEN_PATH, StandardCharsets.UTF_8);
+		Assertions.assertTrue(
+			screenSrc.contains("topCloseBtn.isMouseOver(mouseX, mouseY)")
+				&& screenSrc.contains("closeBtn.isMouseOver(mouseX, mouseY)")
+				&& screenSrc.contains("unwrapNonMarketplaceParent("),
+			"MarketplaceScreen must honor Close/X on the first click even when dropdowns are open and unwrap stacked parents"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("findAncestorMarketplaceScreen()")
+				&& profileSrc.contains("existingMarket.focusExternalBlueprint(summary);"),
+			"CreatorProfileScreen must reuse ancestor MarketplaceScreen when opening a build"
+		);
+	}
 }

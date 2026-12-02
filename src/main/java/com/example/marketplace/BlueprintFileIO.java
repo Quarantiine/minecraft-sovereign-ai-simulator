@@ -159,6 +159,26 @@ public final class BlueprintFileIO {
 		return BlueprintJsonCodec.decodeBlueprintWithReport(obj, overrideId, null, null);
 	}
 
+	/**
+	 * Safely deletes a {@code .blueprint.json} file located directly inside {@code expectedBlueprintsDir}.
+	 * Rejects path traversal or non-blueprint filenames.
+	 */
+	public static boolean deleteLocalBlueprint(Path file, Path expectedBlueprintsDir) throws IOException {
+		if (file == null || expectedBlueprintsDir == null) {
+			return false;
+		}
+		Path normDir = expectedBlueprintsDir.toAbsolutePath().normalize();
+		Path normFile = file.toAbsolutePath().normalize();
+		if (normFile.getParent() == null || !normFile.getParent().equals(normDir)) {
+			throw new IllegalArgumentException("Refusing to delete file outside local blueprints directory");
+		}
+		String fileName = normFile.getFileName() != null ? normFile.getFileName().toString().toLowerCase(Locale.ROOT) : "";
+		if (!fileName.endsWith(FILE_EXTENSION)) {
+			throw new IllegalArgumentException("Refusing to delete non-blueprint file");
+		}
+		return Files.deleteIfExists(normFile);
+	}
+
 	static String sanitizeFilename(String name) {
 		if (name == null || name.isBlank()) return "blueprint";
 		String clean = name.trim().toLowerCase(Locale.ROOT)

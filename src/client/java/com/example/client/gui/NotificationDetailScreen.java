@@ -61,6 +61,10 @@ public class NotificationDetailScreen extends Screen {
 		this.notification = notification;
 	}
 
+	public MarketplaceScreen getParentMarketplace() {
+		return this.parentMarketplace;
+	}
+
 	@Override
 	protected void init() {
 		super.init();

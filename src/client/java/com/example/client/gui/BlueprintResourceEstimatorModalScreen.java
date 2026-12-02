@@ -104,11 +104,18 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 			}
 			playClickSound();
 			if (this.client != null && this.client.player != null) {
-				int pct = this.estimation != null ? this.estimation.getReadinessPercentage() : 0;
-				this.client.player.sendMessage(
-					Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §7(" + pct + "% materials ready). Right-click ground to anchor!"),
-					true
-				);
+				if (isCreativeMode()) {
+					this.client.player.sendMessage(
+						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §b(Creative Mode: Unlimited Materials). Right-click ground to anchor!"),
+						true
+					);
+				} else {
+					int pct = this.estimation != null ? this.estimation.getReadinessPercentage() : 0;
+					this.client.player.sendMessage(
+						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §7(" + pct + "% materials ready). Right-click ground to anchor!"),
+						true
+					);
+				}
 			}
 			this.close();
 		})
@@ -150,6 +157,10 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 			}
 			updatePaginationButtons();
 		}
+	}
+
+	private boolean isCreativeMode() {
+		return this.client != null && this.client.player != null && this.client.player.isCreative();
 	}
 
 	private int getTotalPages() {
@@ -229,22 +240,27 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 		int barWidth = WINDOW_WIDTH - 32;
 		int barHeight = 13;
 
+		boolean creativeMode = isCreativeMode();
 		int totalReq = this.estimation != null ? this.estimation.totalBlocks() : this.blueprint.getBlockCount();
 		int totalAvail = this.estimation != null ? this.estimation.totalAvailable() : 0;
-		int readinessPct = this.estimation != null ? this.estimation.getReadinessPercentage() : 0;
+		int readinessPct = creativeMode ? 100 : (this.estimation != null ? this.estimation.getReadinessPercentage() : 0);
 		int minionCount = this.estimation != null ? this.estimation.nearbyMinionsCount() : 0;
 
 		context.fill(barX, barY, barX + barWidth, barY + barHeight, 0xFF151D28);
 		context.drawBorder(barX, barY, barWidth, barHeight, 0xFF3A4E63);
 
 		int progressWidth = (int) ((barWidth - 2) * (readinessPct / 100.0D));
-		int fillColor = readinessPct >= 100 ? 0xFF2ECC71 : (readinessPct >= 50 ? 0xFFF39C12 : 0xFFE74C3C);
+		int fillColor = creativeMode
+			? 0xFF0097A7
+			: (readinessPct >= 100 ? 0xFF2ECC71 : (readinessPct >= 50 ? 0xFFF39C12 : 0xFFE74C3C));
 		if (progressWidth > 0) {
 			context.fill(barX + 1, barY + 1, barX + 1 + progressWidth, barY + barHeight - 1, fillColor);
 		}
 
 		int containerCount = this.estimation != null ? this.estimation.nearbyContainersCount() : 0;
-		String readinessSummary = "§fReadiness: §l" + readinessPct + "%§r §7(" + totalAvail + "/" + totalReq + "b) §8| §e" + minionCount + " Minions §8| §6" + containerCount + " Chests";
+		String readinessSummary = creativeMode
+			? "§fCreative Mode: §a✔ Unlimited Materials §7(" + totalReq + "b) §8| §e" + minionCount + " Minions"
+			: "§fReadiness: §l" + readinessPct + "%§r §7(" + totalAvail + "/" + totalReq + "b) §8| §e" + minionCount + " Minions §8| §6" + containerCount + " Chests";
 		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(readinessSummary), this.width / 2, barY + 3, 0xFFFFFF);
 
 		// 4. Material Breakdown Table Header
@@ -300,7 +316,9 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 
 				// Status & Delta Badge
 				int itemDelta = entry.delta();
-				if (entry.isSatisfied()) {
+				if (creativeMode) {
+					context.drawTextWithShadow(this.textRenderer, Text.literal("§b∞ Creative"), startX + 268, currentRowY + 6, 0x55FFFF);
+				} else if (entry.isSatisfied()) {
 					String surplus = itemDelta > 0 ? " (+" + itemDelta + ")" : "";
 					context.drawTextWithShadow(this.textRenderer, Text.literal("§a✔ Ready" + surplus), startX + 268, currentRowY + 6, 0x55FF55);
 				} else if (entry.harvestable()) {
@@ -317,12 +335,16 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 					tooltipLines.add(Text.literal("§aPlayer Inventory: §f" + entry.playerCount()));
 					tooltipLines.add(Text.literal("§bNearby Minion Backpacks: §f" + entry.minionCount() + " (across " + minionCount + " minions)"));
 					tooltipLines.add(Text.literal("§6Nearby Chests & Containers: §f" + entry.chestCount() + " (across " + containerCount + " containers in 128m village range)"));
-					tooltipLines.add(Text.literal("§7Total Available: " + (entry.isSatisfied() ? "§a" : "§c") + entry.totalAvailable() + " / " + entry.requiredCount()));
-					tooltipLines.add(Text.literal("§7Net Inventory Delta: " + (itemDelta >= 0 ? "§a+" + itemDelta + " (Surplus)" : "§c" + itemDelta + " (Deficit)")));
-					if (entry.harvestable()) {
-						tooltipLines.add(Text.literal("§6⚒ Harvestable: Builder minions will autonomously quarry/cultivate this."));
+					if (creativeMode) {
+						tooltipLines.add(Text.literal("§b✦ Creative Mode: Unlimited — no materials or chests required."));
 					} else {
-						tooltipLines.add(Text.literal("§c⚠ Builder minions cannot autonomously acquire this resource."));
+						tooltipLines.add(Text.literal("§7Total Available: " + (entry.isSatisfied() ? "§a" : "§c") + entry.totalAvailable() + " / " + entry.requiredCount()));
+						tooltipLines.add(Text.literal("§7Net Inventory Delta: " + (itemDelta >= 0 ? "§a+" + itemDelta + " (Surplus)" : "§c" + itemDelta + " (Deficit)")));
+						if (entry.harvestable()) {
+							tooltipLines.add(Text.literal("§6⚒ Harvestable: Builder minions will autonomously quarry/cultivate this."));
+						} else {
+							tooltipLines.add(Text.literal("§c⚠ Builder minions cannot autonomously acquire this resource."));
+						}
 					}
 					context.drawTooltip(this.textRenderer, tooltipLines, mouseX, mouseY);
 				}

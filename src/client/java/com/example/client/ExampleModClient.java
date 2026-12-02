@@ -9,8 +9,12 @@ import com.example.client.renderer.BlueprintHologramRenderer;
 import com.example.client.renderer.ClientDesignCaptureTracker;
 import com.example.client.renderer.ClientMiningCaptureTracker;
 import com.example.client.renderer.ClientBuildCaptureTracker;
+import com.example.client.renderer.ClientStagedBlueprintTracker;
 import com.example.client.renderer.MinionEntityRenderer;
+import com.example.client.renderer.StagedBlueprintHudRenderer;
 import com.example.client.renderer.TntProjectileRenderer;
+import com.example.blueprint.BlueprintRegistry;
+import com.example.blueprint.StructureBlueprint;
 import com.example.component.CommandMode;
 import com.example.entity.ModEntities;
 import com.example.item.ModItems;
@@ -21,21 +25,25 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreens;
 import net.minecraft.client.option.KeyBinding;
 import net.minecraft.client.render.entity.FlyingItemEntityRenderer;
 import net.minecraft.client.util.InputUtil;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.item.ItemStack;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
+import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
 import net.minecraft.util.TypedActionResult;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -79,6 +87,10 @@ public class ExampleModClient implements ClientModInitializer {
 		ModClientNetworking.registerClientNetworking();
 
 		// Register 3D holographic blueprint wireframe renderer for WorldRenderEvents.AFTER_TRANSLUCENT
+		MinecraftClient initClient = MinecraftClient.getInstance();
+		com.example.client.renderer.ClientBlueprintGridConfig.ensureLoaded(
+			initClient != null && initClient.runDirectory != null ? initClient.runDirectory.toPath() : null
+		);
 		BlueprintHologramRenderer.register();
 		com.example.client.renderer.PathwayHologramRenderer.register();
 		com.example.client.renderer.BarrierHologramRenderer.register();
@@ -232,6 +244,39 @@ public class ExampleModClient implements ClientModInitializer {
 			return com.example.client.renderer.ClientPatrolRouteTracker.isAnyWaypoint(pos);
 		};
 
+		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_STAGED_ANCHOR_RESOLVER = (player) ->
+			ClientStagedBlueprintTracker.isActiveForPlayer(player)
+				? ClientStagedBlueprintTracker.getEffectiveAnchorPos()
+				: null;
+
+		StagedBlueprintHudRenderer.register();
+
+		// Handle close-range block right-clicks in BUILD -> BLUEPRINT mode cleanly on client
+		// so Right-Click #1 stages/locks the preview and Right-Click #2 confirms construction at the nudged anchor.
+		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+			if (!world.isClient()) {
+				return ActionResult.PASS;
+			}
+			ItemStack stack = player.getStackInHand(hand);
+			if (!stack.isOf(ModItems.COMMAND_SCEPTER)) {
+				return ActionResult.PASS;
+			}
+			MinecraftClient client = MinecraftClient.getInstance();
+			boolean isSneakDown = player.isSneaking() || client.options.sneakKey.isPressed();
+			if (isSneakDown) {
+				return ActionResult.PASS;
+			}
+			if (CommandScepterItem.getMode(stack) == CommandMode.BUILD
+				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
+				if (player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
+					return ActionResult.CONSUME;
+				}
+				handleClientBlueprintRightClick(client, player, hand, stack, hitResult);
+				return ActionResult.SUCCESS;
+			}
+			return ActionResult.PASS;
+		});
+
 		// Intercept right-clicks with the Command Scepter in BUILD, MINE, or DESIGN mode
 		UseItemCallback.EVENT.register((player, world, hand) -> {
 			if (!world.isClient()) {
@@ -335,18 +380,9 @@ public class ExampleModClient implements ClientModInitializer {
 				} else if (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER) {
 					return TypedActionResult.pass(stack);
 				} else {
-					// Strictly BLUEPRINT mode:
-					MinecraftClient client = MinecraftClient.getInstance();
-					BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-					if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-						ModClientNetworking.sendAnchorConstruction(hit.getBlockPos(), hit.getSide(), false);
-						player.getItemCooldownManager().set(stack.getItem(), 10);
-						player.swingHand(hand);
-						if (client.world != null) {
-							client.world.playSound(player, hit.getBlockPos(), SoundEvents.BLOCK_STONE_PLACE, SoundCategory.BLOCKS, 1.0F, 1.0F);
-						}
-					}
-					return TypedActionResult.pass(stack);
+					// Strictly BLUEPRINT mode: two-step staging then confirm
+					handleClientBlueprintRightClick(MinecraftClient.getInstance(), player, hand, stack, null);
+					return TypedActionResult.success(stack);
 				}
 			}
 
@@ -377,9 +413,10 @@ public class ExampleModClient implements ClientModInitializer {
 			"category.modid-mmcli-agent-modding.general"
 		));
 
-		// Tick handler for flight and keybinds
+		// Tick handler for flight, staging validity, and keybinds
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			BuildFlightManager.tick(client);
+			ClientStagedBlueprintTracker.validateOrClear(client);
 
 			while (tacticalCameraKey.wasPressed()) {
 				com.example.client.camera.TacticalBuildCameraController.cycleZoomPreset();
@@ -711,5 +748,94 @@ public class ExampleModClient implements ClientModInitializer {
 				}
 			}
 		});
+	}
+
+	/**
+	 * Executes the two-step {@code BUILD -> BLUEPRINT} right-click flow:
+	 * <ol>
+	 *   <li><b>Right-Click #1 (not staged):</b> Locks the hologram preview at the targeted ground anchor so the user can fine-tune position with arrow keys.</li>
+	 *   <li><b>Right-Click #2 (already staged):</b> Dispatches {@code AnchorConstructionPayload} with {@code exactAnchor = true} to start minion construction at the nudged coordinate.</li>
+	 * </ol>
+	 */
+	private static void handleClientBlueprintRightClick(
+		MinecraftClient client,
+		PlayerEntity player,
+		Hand hand,
+		ItemStack stack,
+		BlockHitResult fallbackHit
+	) {
+		if (client == null || player == null || player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
+			return;
+		}
+
+		if (ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+			// Require releasing the use key after Right-Click #1 before Right-Click #2 can confirm
+			if (ClientStagedBlueprintTracker.isAwaitingReleaseAfterStage()) {
+				return;
+			}
+			BlockPos finalAnchor = ClientStagedBlueprintTracker.getEffectiveAnchorPos();
+			if (finalAnchor == null) {
+				ClientStagedBlueprintTracker.clear();
+				return;
+			}
+			double distSq = player.squaredDistanceTo(
+				finalAnchor.getX() + 0.5D,
+				finalAnchor.getY() + 0.5D,
+				finalAnchor.getZ() + 0.5D
+			);
+			if (distSq > 128.0D * 128.0D) {
+				player.sendMessage(Text.literal("§c⚠ Staged blueprint is too far away (>128m). Move closer or press Esc to cancel."), true);
+				player.getItemCooldownManager().set(stack.getItem(), 5);
+				return;
+			}
+
+			ModClientNetworking.sendAnchorConstruction(finalAnchor, Direction.UP, false, true);
+			ClientStagedBlueprintTracker.clear();
+			player.getItemCooldownManager().set(stack.getItem(), 10);
+			player.swingHand(hand);
+			if (client.world != null) {
+				client.world.playSound(player, finalAnchor, SoundEvents.BLOCK_STONE_PLACE, SoundCategory.BLOCKS, 1.0F, 1.0F);
+			}
+			player.sendMessage(Text.literal("§a✦ Construction anchored at " + finalAnchor.toShortString() + "! Minions dispatched."), true);
+			return;
+		}
+
+		String blueprintId = CommandScepterItem.getBlueprintId(stack);
+		StructureBlueprint bp = BlueprintRegistry.get(blueprintId).orElse(null);
+		if (bp == null || bp.getBlockCount() == 0) {
+			player.sendMessage(Text.literal("§c⚠ No valid blueprint selected! Select or capture a blueprint first."), true);
+			player.getItemCooldownManager().set(stack.getItem(), 5);
+			return;
+		}
+
+		BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+		if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+			hit = fallbackHit;
+		}
+		if (hit != null && hit.getType() == HitResult.Type.BLOCK && client.world != null) {
+			BlockPos clickedPos = hit.getBlockPos();
+			Direction side = hit.getSide();
+			BlockPos baseAnchor = client.world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
+			double distSq = player.squaredDistanceTo(
+				baseAnchor.getX() + 0.5D,
+				baseAnchor.getY() + 0.5D,
+				baseAnchor.getZ() + 0.5D
+			);
+			if (distSq > 128.0D * 128.0D) {
+				player.sendMessage(Text.literal("§c⚠ Target is beyond 128m command range — move closer before staging."), true);
+				player.getItemCooldownManager().set(stack.getItem(), 4);
+				return;
+			}
+			String dimKey = client.world.getRegistryKey().getValue().toString();
+			ClientStagedBlueprintTracker.stage(blueprintId, baseAnchor, dimKey);
+			player.getItemCooldownManager().set(stack.getItem(), 4);
+			player.swingHand(hand);
+			client.world.playSound(player, baseAnchor, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.BLOCKS, 0.9F, 1.15F);
+			String verticalMod = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
+			player.sendMessage(
+				Text.literal("§6✦ Blueprint staged! §eArrows §7to move, §e" + verticalMod + "+↑/↓ §7height, §eRMB §7confirm, §cEsc §7cancel."),
+				true
+			);
+		}
 	}
 }

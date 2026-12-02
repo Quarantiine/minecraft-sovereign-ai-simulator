@@ -95,6 +95,7 @@ public class BlueprintHologramRenderer {
 		}
 
 		boolean showPreview = false;
+		boolean isStagedPreview = false;
 		BlockPos previewAnchorPos = null;
 		StructureBlueprint previewBlueprint = null;
 		boolean isMineMode = scepterStack != null && CommandScepterItem.getMode(scepterStack) == CommandMode.MINE;
@@ -107,7 +108,17 @@ public class BlueprintHologramRenderer {
 		boolean isBuildBlueprintMode = isBuildMode && buildingMode == BuildingMode.BLUEPRINT;
 		boolean isBuildAreaMode = isBuildMode && buildingMode == BuildingMode.AREA;
 
-		if (isBuildBlueprintMode || isMineDirectMode) {
+		if (isBuildBlueprintMode && ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+			BlockPos stagedPos = ClientStagedBlueprintTracker.getEffectiveAnchorPos();
+			String stagedBpId = ClientStagedBlueprintTracker.getStagedBlueprintId();
+			StructureBlueprint bp = BlueprintRegistry.get(stagedBpId).orElse(null);
+			if (stagedPos != null && bp != null && bp.getBlockCount() > 0) {
+				previewAnchorPos = stagedPos;
+				previewBlueprint = bp.rotate(CommandScepterItem.getRotation(scepterStack));
+				showPreview = true;
+				isStagedPreview = true;
+			}
+		} else if (isBuildBlueprintMode || isMineDirectMode) {
 			BlockHitResult hitResult = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) {
 				if (client.crosshairTarget instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
@@ -200,13 +211,15 @@ public class BlueprintHologramRenderer {
 		matrices.translate(-cameraPos.x, -cameraPos.y, -cameraPos.z);
 
 		// 1. In-world active construction sessions
+		ClientBlueprintGridConfig.ensureLoaded(client.runDirectory != null ? client.runDirectory.toPath() : null);
+		boolean showActiveBlueprintGrid = ClientBlueprintGridConfig.isShowActiveBuildGrid();
 		for (ClientConstructionTracker.ActiveSessionClientData sessionData : activeSessions) {
 			StructureBlueprint bp = BlueprintRegistry.get(sessionData.blueprintId()).orElse(null);
 			if (bp != null && bp.getBlockCount() > 0) {
 				StructureBlueprint rotatedBp = bp.rotate(sessionData.rotation());
 				if (sessionData.isDismantle()) {
 					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 1.0F, 0.35F, 0.10F, 0.85F, true, client.world, true);
-				} else {
+				} else if (showActiveBlueprintGrid) {
 					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false);
 				}
 			} else if (sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0) {
@@ -234,10 +247,14 @@ public class BlueprintHologramRenderer {
 			}
 		}
 
-		// 2. Crosshair placement preview (BUILD & MINE)
+		// 2. Crosshair / Staged placement preview (BUILD & MINE)
 		if (showPreview && previewAnchorPos != null && previewBlueprint != null) {
 			if (isMineMode) {
 				renderStructureHologram(matrices, buffer, previewAnchorPos, previewBlueprint, 1.0F, 0.35F, 0.10F, 0.90F, true, client.world, true);
+			} else if (isStagedPreview) {
+				// Distinct gold wireframe for locked/staged blueprint awaiting arrow nudge + confirm click
+				renderStructureHologram(matrices, buffer, previewAnchorPos, previewBlueprint, 1.0F, 0.82F, 0.15F, 0.95F, true, client.world, false);
+				WorldRenderer.drawBox(matrices, buffer, new Box(previewAnchorPos).expand(0.015D), 1.0F, 0.85F, 0.20F, 1.0F);
 			} else {
 				renderStructureHologram(matrices, buffer, previewAnchorPos, previewBlueprint, 0.0F, 0.85F, 1.0F, 0.90F, true, client.world, false);
 			}

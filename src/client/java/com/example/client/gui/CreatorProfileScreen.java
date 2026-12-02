@@ -403,6 +403,10 @@ public class CreatorProfileScreen extends Screen {
 		rebuildWidgets();
 	}
 
+	public Screen getParentScreen() {
+		return this.parentScreen;
+	}
+
 	private void rebuildWidgets() {
 		this.clearChildren();
 		this.copyProfileIdBtn = null;
@@ -663,9 +667,34 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void openBlueprintInMarketplace(MarketplaceModels.BlueprintSummary summary) {
-		if (this.client != null && summary != null) {
-			this.client.setScreen(new MarketplaceScreen(this.scepterStack, this.parentScreen, summary));
+		if (this.client == null || summary == null) {
+			return;
 		}
+		MarketplaceScreen existingMarket = findAncestorMarketplaceScreen();
+		if (existingMarket != null) {
+			existingMarket.focusExternalBlueprint(summary);
+			this.client.setScreen(existingMarket);
+			return;
+		}
+		this.client.setScreen(new MarketplaceScreen(this.scepterStack, this.parentScreen, summary));
+	}
+
+	private MarketplaceScreen findAncestorMarketplaceScreen() {
+		Screen cursor = this.parentScreen;
+		for (int depth = 0; depth < 8 && cursor != null; depth++) {
+			if (cursor instanceof MarketplaceScreen market) {
+				return market;
+			}
+			if (cursor instanceof NotificationDetailScreen notif && notif.getParentMarketplace() != null) {
+				return notif.getParentMarketplace();
+			}
+			if (cursor instanceof CreatorProfileScreen profile) {
+				cursor = profile.getParentScreen();
+			} else {
+				break;
+			}
+		}
+		return null;
 	}
 
 	private List<MarketplaceModels.BlueprintSummary> resolvePinnedBuilds() {

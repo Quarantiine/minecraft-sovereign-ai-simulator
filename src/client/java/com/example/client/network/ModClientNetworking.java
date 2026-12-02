@@ -114,6 +114,7 @@ public class ModClientNetworking {
 			com.example.client.resource.ClientResourceEstimatorTracker.clear();
 			com.example.client.targeting.ClientTargetFilterTracker.clear();
 			com.example.client.renderer.ClientBarrierTracker.clear();
+			com.example.client.renderer.ClientStagedBlueprintTracker.clear();
 		});
 	}
 
@@ -328,7 +329,29 @@ public class ModClientNetworking {
 	 * @param isDismantle True if this should start a dismantle session.
 	 */
 	public static void sendAnchorConstruction(net.minecraft.util.math.BlockPos clickedPos, net.minecraft.util.math.Direction side, boolean isDismantle) {
-		com.example.network.AnchorConstructionPayload payload = new com.example.network.AnchorConstructionPayload(clickedPos, side, isDismantle);
+		sendAnchorConstruction(clickedPos, side, isDismantle, false);
+	}
+
+	/**
+	 * Dispatches an {@link com.example.network.AnchorConstructionPayload} to anchor a construction or dismantle session.
+	 *
+	 * @param clickedPos  The targeted or staged anchor block position.
+	 * @param side        The targeted block face side.
+	 * @param isDismantle True if this should start a dismantle session.
+	 * @param exactAnchor True when {@code clickedPos} is already the final nudged anchor coordinate.
+	 */
+	public static void sendAnchorConstruction(
+		net.minecraft.util.math.BlockPos clickedPos,
+		net.minecraft.util.math.Direction side,
+		boolean isDismantle,
+		boolean exactAnchor
+	) {
+		com.example.network.AnchorConstructionPayload payload = new com.example.network.AnchorConstructionPayload(
+			clickedPos,
+			side,
+			isDismantle,
+			exactAnchor
+		);
 		ClientPlayNetworking.send(payload);
 	}
 

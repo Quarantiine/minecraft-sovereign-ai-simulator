@@ -55,6 +55,9 @@ public final class ScepterWorldInteractionHelper {
 
 	private static final java.util.Set<java.util.UUID> ACTIVE_SERVER_BUILD_FLIERS = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
+	/** Optional client-side resolver supplying the current staged blueprint anchor position while locked. */
+	public static java.util.function.Function<PlayerEntity, BlockPos> CLIENT_STAGED_ANCHOR_RESOLVER = null;
+
 	private ScepterWorldInteractionHelper() {}
 
 	/**
@@ -144,15 +147,23 @@ public final class ScepterWorldInteractionHelper {
 			return;
 		}
 
-		// Perform 64-block crosshair raycast against terrain
-		BlockHitResult hitResult = raycastBlockTarget(player, MINION_COMMAND_RADIUS);
-		if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) {
-			return;
+		// Perform 64-block crosshair raycast against terrain (or use locked staged anchor when staging is active)
+		BlockPos stagedAnchor = CLIENT_STAGED_ANCHOR_RESOLVER != null ? CLIENT_STAGED_ANCHOR_RESOLVER.apply(player) : null;
+		final BlockPos anchorPos;
+		final boolean isStaged;
+		if (stagedAnchor != null) {
+			anchorPos = stagedAnchor;
+			isStaged = true;
+		} else {
+			BlockHitResult hitResult = raycastBlockTarget(player, MINION_COMMAND_RADIUS);
+			if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) {
+				return;
+			}
+			BlockPos clickedPos = hitResult.getBlockPos();
+			Direction side = hitResult.getSide();
+			anchorPos = world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
+			isStaged = false;
 		}
-
-		BlockPos clickedPos = hitResult.getBlockPos();
-		Direction side = hitResult.getSide();
-		BlockPos anchorPos = world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
 
 		String bpId = getBlueprintId(stack);
 		StructureBlueprint blueprint = BlueprintRegistry.getOrDefault(bpId);
@@ -169,10 +180,17 @@ public final class ScepterWorldInteractionHelper {
 		// Project real-time HUD action-bar readout
 		int angle = getRotationIndex(stack) * 90;
 		String doorDir = resolveDoorDirection(rotatedBlueprint, rotation);
-		player.sendMessage(
-			Text.literal("§6🏗 " + rotatedBlueprint.getName() + " §8| §bRotation: " + angle + "° §8| §a🚪 Door: " + doorDir),
-			true
-		);
+		if (isStaged) {
+			player.sendMessage(
+				Text.literal("§6✦ STAGED: " + rotatedBlueprint.getName() + " §8| §bRot: " + angle + "° §8| §eArrows Nudge · RMB Confirm · Esc Cancel"),
+				true
+			);
+		} else {
+			player.sendMessage(
+				Text.literal("§6🏗 " + rotatedBlueprint.getName() + " §8| §bRotation: " + angle + "° §8| §a🚪 Door: " + doorDir),
+				true
+			);
+		}
 	}
 
 	private static void renderPerimeterParticles(World world, BlockPos anchorPos, StructureBlueprint blueprint) {
@@ -347,9 +365,8 @@ public final class ScepterWorldInteractionHelper {
 			if (player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
 				return ActionResult.success(world.isClient());
 			}
-			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-				executeBuildPlacement(serverWorld, player, stack, clickedPos, side, player.isSneaking());
-			}
+			// Client UseBlockCallback + UseItemCallback own the two-step blueprint staging & confirmation flow
+			// and dispatch AnchorConstructionPayload to the server upon the second (confirm) right-click.
 			return ActionResult.success(world.isClient());
 		}
 
@@ -450,6 +467,23 @@ public final class ScepterWorldInteractionHelper {
 		Direction side,
 		boolean isDismantle
 	) {
+		return executeBuildPlacement(serverWorld, player, stack, clickedPos, side, isDismantle, false);
+	}
+
+	/**
+	 * Anchors a construction or dismantle session on the server at the specified clicked position and face.
+	 * When {@code exactAnchor} is {@code true}, {@code clickedPos} is treated directly as the final anchor coordinate
+	 * without re-applying replaceable-block or face-offset adjustments (used by client staged blueprint nudging).
+	 */
+	public static boolean executeBuildPlacement(
+		ServerWorld serverWorld,
+		PlayerEntity player,
+		ItemStack stack,
+		BlockPos clickedPos,
+		Direction side,
+		boolean isDismantle,
+		boolean exactAnchor
+	) {
 		// Direct blueprint-based dismantle mode is removed.
 		// Mining is exclusively handled via area selection (two-corner marking).
 		if (isDismantle) {
@@ -462,7 +496,9 @@ public final class ScepterWorldInteractionHelper {
 		}
 		player.getItemCooldownManager().set(stack.getItem(), 10);
 
-		BlockPos anchorPos = serverWorld.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
+		BlockPos anchorPos = exactAnchor
+			? clickedPos
+			: (serverWorld.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side));
 		String bpId = getBlueprintId(stack);
 
 		StructureBlueprint blueprint = com.example.blueprint.BlueprintRegistry.get(bpId).orElse(null);

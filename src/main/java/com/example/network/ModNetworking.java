@@ -673,10 +673,21 @@ public class ModNetworking {
 		}
 
 		ServerWorld world = player.getServerWorld();
+		if (clickedPos.getY() < world.getBottomY() || clickedPos.getY() >= world.getTopY()) {
+			return;
+		}
 		CommandMode mode = CommandScepterItem.getMode(scepterStack);
 		if (mode == CommandMode.BUILD) {
 			if (CommandScepterItem.getBuildingMode(scepterStack) == com.example.component.BuildingMode.BLUEPRINT) {
-				CommandScepterItem.executeBuildPlacement(world, player, scepterStack, clickedPos, payload.side(), payload.isDismantle());
+				CommandScepterItem.executeBuildPlacement(
+					world,
+					player,
+					scepterStack,
+					clickedPos,
+					payload.side(),
+					payload.isDismantle(),
+					payload.exactAnchor()
+				);
 			}
 		} else if (mode == CommandMode.MINE) {
 			if (CommandScepterItem.getMiningMode(scepterStack) == com.example.component.MiningMode.DIRECT) {

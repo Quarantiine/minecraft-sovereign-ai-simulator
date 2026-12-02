@@ -318,10 +318,30 @@ public class SovereignMarketplaceTest {
 		Files.writeString(tempDir.resolve("ignored.txt"), "hello", StandardCharsets.UTF_8);
 		assertTrue(BlueprintFileIO.scanLocalBlueprints(tempDir).isEmpty(), "Corrupt JSON must be skipped safely");
 
+		// Safe local .blueprint.json deletion guards
+		Path targetFile = tempDir.resolve("broken.blueprint.json");
+		assertTrue(BlueprintFileIO.deleteLocalBlueprint(targetFile, tempDir));
+		assertFalse(Files.exists(targetFile));
+		assertFalse(BlueprintFileIO.deleteLocalBlueprint(targetFile, tempDir), "Deleting already-missing file returns false");
+		assertFalse(BlueprintFileIO.deleteLocalBlueprint(null, tempDir));
+		assertThrows(IllegalArgumentException.class,
+			() -> BlueprintFileIO.deleteLocalBlueprint(tempDir.resolve("ignored.txt"), tempDir),
+			"Non-.blueprint.json files must be rejected");
+		Path outsideFile = tempDir.getParent().resolve("outside.blueprint.json");
+		assertThrows(IllegalArgumentException.class,
+			() -> BlueprintFileIO.deleteLocalBlueprint(outsideFile, tempDir),
+			"Path traversal outside blueprints directory must be rejected");
+
 		String ioSrc = Files.readString(Path.of("src/main/java/com/example/marketplace/BlueprintFileIO.java"), StandardCharsets.UTF_8);
 		assertTrue(ioSrc.contains("FILE_EXTENSION = \".blueprint.json\""));
 		assertTrue(ioSrc.contains("BlueprintJsonCodec.encodeFullFileObject"));
 		assertTrue(ioSrc.contains("BlueprintJsonCodec.decodeBlueprint"));
+
+		String marketSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceScreen.java"), StandardCharsets.UTF_8);
+		assertTrue(marketSrc.contains("deleteLocalBtn")
+			&& marketSrc.contains("confirmDeleteLocalBtn")
+			&& marketSrc.contains("BlueprintFileIO.deleteLocalBlueprint(")
+			&& marketSrc.contains("renderDeleteLocalFileModal("));
 	}
 
 	@Test
