@@ -3763,62 +3763,77 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		BlockPos playerPos = player.getBlockPos();
 		int[] offsets = { 0, 1, -1, 2, -2 };
 
-		// 1. Check for a safe elevated platform near the player (within 3 blocks of player Y so no fall damage)
-		BlockPos portalPlatformFallback = null;
+		// 1. Check for a safe elevated 2x2 platform near the player (within 3 blocks of player Y so no fall damage)
+		BlockPos elevatedFallback = null;
 		for (int dx : offsets) {
 			for (int dz : offsets) {
 				for (int dy = 1; dy >= -3; dy--) {
 					BlockPos candidate = playerPos.add(dx, dy, dz);
 					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-						if (!isPortalBlock(world, candidate)) {
-							return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+						if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+							return toBlockCenterVec(candidate);
 						}
-						if (portalPlatformFallback == null) {
-							portalPlatformFallback = candidate;
+						if (elevatedFallback == null) {
+							elevatedFallback = candidate;
 						}
 					}
 				}
 			}
 		}
-		if (portalPlatformFallback != null) {
-			return new Vec3d(portalPlatformFallback.getX() + 0.5D, portalPlatformFallback.getY(), portalPlatformFallback.getZ() + 0.5D);
+		if (elevatedFallback != null) {
+			return toBlockCenterVec(elevatedFallback);
 		}
 
-		// 2. Player is airborne / no safe 2x2 platform at player altitude!
-		// Scan downward at player X and Z to find ground level
+		// 2. Player is airborne or no safe 2x2 platform exists at player altitude
 		int bottomY = world.getBottomY();
+		int topStandingY = Math.min(world.getTopY() - 2, playerPos.getY() + 5);
 		int startY = playerPos.getY();
 
 		// Priority 2A: Solid ground directly under player X and Z
-		// First check near player's current elevation (e.g. 1-wide portal ledges or narrow bridges), preferring non-portal blocks
-		BlockPos portalGroundFallback = null;
-		for (int dx : offsets) {
-			for (int dz : offsets) {
-				for (int dy = 1; dy >= -3; dy--) {
-					BlockPos candidate = playerPos.add(dx, dy, dz);
-					if (isSafeStandingPosition(world, candidate)) {
-						if (!isPortalBlock(world, candidate)) {
-							return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
-						}
-						if (portalGroundFallback == null) {
-							portalGroundFallback = candidate;
+		// Allow a 1-wide bridge/portal ledge fallback ONLY when the player is grounded on safe solid ground.
+		// When airborne (e.g. flying over a lava lake), never land on narrow 1-block wall ledges.
+		boolean playerGroundedSafely = player.isOnGround() && !player.isInLava() && isSafeStandingPosition(world, playerPos);
+		if (playerGroundedSafely) {
+			BlockPos bridgeFallback = null;
+			int[] nearOffsets = { 0, 1, -1 };
+			for (int dx : nearOffsets) {
+				for (int dz : nearOffsets) {
+					for (int dy = 1; dy >= -2; dy--) {
+						BlockPos candidate = playerPos.add(dx, dy, dz);
+						if (isSafeStandingPosition(world, candidate)) {
+							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+								return toBlockCenterVec(candidate);
+							}
+							if (bridgeFallback == null) {
+								bridgeFallback = candidate;
+							}
 						}
 					}
 				}
 			}
+			if (bridgeFallback != null) {
+				return toBlockCenterVec(bridgeFallback);
+			}
 		}
-		if (portalGroundFallback != null) {
-			return new Vec3d(portalGroundFallback.getX() + 0.5D, portalGroundFallback.getY(), portalGroundFallback.getZ() + 0.5D);
-		}
+
+		BlockPos columnFallback = null;
 		for (int dx : offsets) {
 			for (int dz : offsets) {
 				for (int y = startY; y > bottomY; y--) {
 					BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
-					if (isSafeStandingPosition(world, candidate)) {
-						return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
+						if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+							return toBlockCenterVec(candidate);
+						}
+						if (columnFallback == null) {
+							columnFallback = candidate;
+						}
 					}
 				}
 			}
+		}
+		if (columnFallback != null) {
+			return toBlockCenterVec(columnFallback);
 		}
 
 		// Priority 2B: Water below player (safe water landing, only if no solid platform/land)
@@ -3827,30 +3842,83 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				for (int y = startY; y > bottomY; y--) {
 					BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
 					if (isSafeWaterLanding(world, candidate)) {
-						return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
+						return toBlockCenterVec(candidate);
 					}
 				}
 			}
 		}
 
 		// Priority 2C: Expanded shore search around hazards/lava (up to 16 blocks horizontally)
-		for (int r = 3; r <= 16; r += 2) {
-			for (int dx = -r; dx <= r; dx += 2) {
-				for (int dz = -r; dz <= r; dz += 2) {
-					if (Math.abs(dx) != r && Math.abs(dz) != r) continue;
-					for (int y = startY + 5; y > bottomY; y--) {
-						BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
-						if (isSafeStandingPosition(world, candidate)) {
-							return new Vec3d(candidate.getX() + 0.5D, candidate.getY(), candidate.getZ() + 0.5D);
-						}
-					}
-				}
-			}
+		// Always require a genuine 2x2 platform so minions never teleport onto 1-block wall ledges above lava.
+		// Prefer shore platforms at or below player altitude before slightly elevated banks.
+		BlockPos lowerShore = find2x2PlatformInRingRange(world, playerPos, bottomY + 1, startY, 3, 16);
+		if (lowerShore != null) {
+			return toBlockCenterVec(lowerShore);
+		}
+		BlockPos upperShore = find2x2PlatformInRingRange(world, playerPos, startY + 1, topStandingY, 3, 16);
+		if (upperShore != null) {
+			return toBlockCenterVec(upperShore);
 		}
 
 		// No safe land or water exists anywhere within range (e.g. flying over the middle of a vast Nether lava sea)
 		// Strictly refuse teleportation into lava
 		return null;
+	}
+
+	private static Vec3d toBlockCenterVec(BlockPos pos) {
+		return new Vec3d(pos.getX() + 0.5D, pos.getY(), pos.getZ() + 0.5D);
+	}
+
+	private static BlockPos find2x2PlatformInRingRange(ServerWorld world, BlockPos center, int minY, int maxY, int minRadius, int maxRadius) {
+		if (minY > maxY) {
+			return null;
+		}
+		BlockPos edgeOrPortalFallback = null;
+		for (int r = minRadius; r <= maxRadius; r++) {
+			for (int dx = -r; dx <= r; dx++) {
+				for (int dz = -r; dz <= r; dz++) {
+					if (Math.abs(dx) != r && Math.abs(dz) != r) {
+						continue;
+					}
+					for (int y = maxY; y >= minY; y--) {
+						BlockPos candidate = new BlockPos(center.getX() + dx, y, center.getZ() + dz);
+						if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
+							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+								return candidate;
+							}
+							if (edgeOrPortalFallback == null) {
+								edgeOrPortalFallback = candidate;
+							}
+						}
+					}
+				}
+			}
+		}
+		return edgeOrPortalFallback;
+	}
+
+	/**
+	 * Checks whether any cardinally adjacent ground or feet block is lava, magma, or fire,
+	 * so shore searches prefer safer interior 2x2 platform tiles over lava cliff rims.
+	 */
+	public static boolean hasAdjacentLavaOrHazard(World world, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
+		for (Direction dir : Direction.Type.HORIZONTAL) {
+			BlockPos adjFeet = pos.offset(dir);
+			BlockPos adjGround = adjFeet.down();
+			if (!world.isChunkLoaded(adjFeet.getX() >> 4, adjFeet.getZ() >> 4)) {
+				continue;
+			}
+			BlockState feetState = world.getBlockState(adjFeet);
+			BlockState groundState = world.getBlockState(adjGround);
+			if (feetState.isOf(Blocks.LAVA) || feetState.isIn(BlockTags.FIRE)
+					|| groundState.isOf(Blocks.LAVA) || groundState.isOf(Blocks.MAGMA_BLOCK) || groundState.isIn(BlockTags.FIRE)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean isPortalBlock(World world, BlockPos pos) {

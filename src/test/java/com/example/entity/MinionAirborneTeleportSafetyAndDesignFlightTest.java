@@ -83,4 +83,40 @@ public class MinionAirborneTeleportSafetyAndDesignFlightTest {
 		Assertions.assertTrue(source.contains("Strictly refuse teleportation into lava"),
 			"findSafeTeleportDestination must refuse teleportation when no safe land or water exists");
 	}
+
+	@Test
+	@DisplayName("Source contract: Airborne over-lava search rejects 1-block wall ledges and requires 2x2 shore platforms")
+	void testWallLedgeRejectionOverLavaContract() throws IOException {
+		String source = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+
+		// 1-block narrow bridge exception in Priority 2A must be gated on grounded safe player
+		Assertions.assertTrue(
+			source.contains("boolean playerGroundedSafely = player.isOnGround() && !player.isInLava() && isSafeStandingPosition(world, playerPos);"),
+			"Priority 2A 1-block bridge exception must only activate when player is safely grounded, never when airborne over lava"
+		);
+
+		// Downward column scan under player and Priority 2C expanded shore ring helper must require 2x2 platform
+		int priority2AIdx = source.indexOf("Priority 2A: Solid ground directly under player X and Z");
+		int priority2BIdx = source.indexOf("Priority 2B: Water below player");
+		int ringHelperIdx = source.indexOf("private static BlockPos find2x2PlatformInRingRange");
+		Assertions.assertTrue(priority2AIdx > 0 && priority2BIdx > priority2AIdx && ringHelperIdx > priority2BIdx,
+			"Expected teleport priority blocks and find2x2PlatformInRingRange helper in MinionEntity");
+
+		String columnSection = source.substring(source.indexOf("BlockPos columnFallback = null;", priority2AIdx), priority2BIdx);
+		Assertions.assertTrue(columnSection.contains("isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)"),
+			"Airborne downward scan directly beneath player must require a 2x2 platform so wall lips cannot be chosen");
+
+		String ringHelperSection = source.substring(ringHelperIdx, source.indexOf("public static boolean hasAdjacentLavaOrHazard"));
+		Assertions.assertTrue(ringHelperSection.contains("isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)"),
+			"Expanded shore search must require hasAtLeast2x2Platform so 1-block wall ledges over lava are rejected");
+
+		// Lower/level shore scan precedes slightly elevated scan, and interior shore blocks are preferred over lava edges
+		int shoreIdx = source.indexOf("Priority 2C: Expanded shore search around hazards/lava");
+		int lowerShoreIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, bottomY + 1, startY, 3, 16);", shoreIdx);
+		int upperShoreIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, startY + 1, topStandingY, 3, 16);", shoreIdx);
+		Assertions.assertTrue(lowerShoreIdx > shoreIdx && upperShoreIdx > lowerShoreIdx,
+			"Priority 2C must search shore platforms at or below player altitude before elevated banks");
+		Assertions.assertTrue(source.contains("!hasAdjacentLavaOrHazard(world, candidate)"),
+			"Platform search must prefer interior 2x2 shore blocks away from adjacent lava/fire hazards");
+	}
 }
