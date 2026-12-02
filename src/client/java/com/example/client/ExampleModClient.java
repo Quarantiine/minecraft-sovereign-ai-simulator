@@ -158,6 +158,94 @@ public class ExampleModClient implements ClientModInitializer {
 				}
 			});
 		};
+		com.example.item.custom.ScepterWorldInteractionHelper.BARRIER_NODE_MOVER = (targetPos, clickedPos) -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
+				BlockPos dest = targetPos != null ? targetPos : clickedPos;
+				com.example.client.renderer.ClientBarrierTracker.MoveCommitResult res =
+					com.example.client.renderer.ClientBarrierTracker.commitMoveNode(dest);
+				if (client.player != null) {
+					switch (res) {
+						case MOVED -> {
+							client.player.sendMessage(Text.literal("§a✦ Barrier waypoint moved to [" + dest.toShortString() + "]!"), true);
+							client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.25F);
+						}
+						case SAME_POS -> {
+							client.player.sendMessage(Text.literal("§7✦ Waypoint kept at original position."), true);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.9F);
+						}
+						case DUPLICATE_IN_ZONE -> {
+							client.player.sendMessage(Text.literal("§c⚠ Another waypoint already exists there! Pick a different block or press Esc to cancel."), true);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.8F, 0.7F);
+						}
+						default -> {}
+					}
+				}
+				return true;
+			}
+
+			if (com.example.client.renderer.ClientBarrierTracker.hasPendingNodes()) {
+				com.example.client.renderer.ClientBarrierTracker.SpliceResult splice =
+					com.example.client.renderer.ClientBarrierTracker.trySpliceWithConfirmedNode(targetPos, clickedPos);
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§a✦ Connected to " + splice.zone().getName() + "! Click a 2nd waypoint on it to merge/expand, or Right-Click to seal separately."),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.2F);
+					}
+					return true;
+				}
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.SAME_ANCHOR) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§e⚠ Click a DIFFERENT waypoint on " + splice.zone().getName() + " to merge!"),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.8F, 0.8F);
+					}
+					return true;
+				}
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.MERGED) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§6✦ Expanded & merged into " + splice.zone().getName() + " (" + splice.zone().getNodeCount() + " perimeter nodes)!"),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, 1.0F, 1.4F);
+					}
+					return true;
+				}
+				return false;
+			}
+
+			if (com.example.client.renderer.ClientBarrierTracker.tryStartMoveConfirmedNode(targetPos, clickedPos)) {
+				if (client.player != null) {
+					int idx = com.example.client.renderer.ClientBarrierTracker.getMovingNodeIndex();
+					client.player.sendMessage(
+						Text.literal("§b✦ Moving Waypoint #" + (idx + 1) + " — Left-Click new block to place, Esc to cancel."),
+						true
+					);
+					client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, 0.9F, 1.3F);
+				}
+				return true;
+			}
+			return false;
+		};
+		com.example.item.custom.ScepterWorldInteractionHelper.BARRIER_MOVE_CANCELLER = () -> {
+			if (com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
+				com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
+				MinecraftClient client = MinecraftClient.getInstance();
+				if (client.player != null) {
+					client.player.sendMessage(Text.literal("§e✦ Waypoint move cancelled."), true);
+					client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.8F);
+				}
+				return true;
+			}
+			return false;
+		};
+
 		CommandScepterItem.BARRIER_CLOSER = (targetPos, clickedPos) -> {
 			BlockPos closeTarget = com.example.client.renderer.ClientBarrierTracker.findCloseTarget(targetPos, clickedPos);
 			if (closeTarget != null) {
@@ -417,6 +505,15 @@ public class ExampleModClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			BuildFlightManager.tick(client);
 			ClientStagedBlueprintTracker.validateOrClear(client);
+			if (com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
+				ItemStack held = client.player != null ? CommandScepterItem.getHeldScepter(client.player) : ItemStack.EMPTY;
+				boolean inBarrier = !held.isEmpty()
+					&& CommandScepterItem.getMode(held) == CommandMode.BUILD
+					&& CommandScepterItem.getBuildingMode(held) == com.example.component.BuildingMode.BARRIER;
+				if (client.player == null || !client.player.isAlive() || client.player.isSpectator() || !inBarrier) {
+					com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
+				}
+			}
 
 			while (tacticalCameraKey.wasPressed()) {
 				com.example.client.camera.TacticalBuildCameraController.cycleZoomPreset();

@@ -334,6 +334,35 @@ public class BarrierManager {
 	}
 
 	/**
+	 * Moves an existing boundary node inside a sealed or active zone owned by {@code ownerUuid}.
+	 */
+	public synchronized BarrierZone moveNodeInZone(UUID ownerUuid, int zoneId, int nodeIndex, BlockPos newPos) {
+		if (ownerUuid == null || newPos == null) return null;
+		BarrierZone zone = getZone(ownerUuid, zoneId);
+		if (zone == null || !zone.moveNode(nodeIndex, newPos)) {
+			return null;
+		}
+		markDirty();
+		return zone;
+	}
+
+	/**
+	 * Replaces a sealed zone's boundary vertices after an Option A two-anchor seam splice.
+	 */
+	public synchronized BarrierZone spliceZoneNodes(UUID ownerUuid, int zoneId, List<BlockPos> mergedNodes, int minY, int maxY) {
+		if (ownerUuid == null || mergedNodes == null || mergedNodes.size() < 2 || mergedNodes.size() > 512) {
+			return null;
+		}
+		BarrierZone zone = getZone(ownerUuid, zoneId);
+		if (zone == null || !zone.replaceNodes(mergedNodes, minY, maxY)) {
+			return null;
+		}
+		zone.setSealed(true);
+		markDirty();
+		return zone;
+	}
+
+	/**
 	 * Clears unsealed editing nodes for the player.
 	 */
 	public synchronized void clearActiveZone(UUID ownerUuid) {

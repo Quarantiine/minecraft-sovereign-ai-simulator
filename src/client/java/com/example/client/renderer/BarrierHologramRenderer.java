@@ -96,10 +96,39 @@ public class BarrierHologramRenderer {
 		// -------------------------------------------------------------
 		// PASS 1: Wireframe and Line Geometry (RenderLayer.getLines)
 		// -------------------------------------------------------------
+		BlockPos movingCursorTarget = null;
+		boolean isMovingNode = ClientBarrierTracker.isMovingNode();
+		if (isMovingNode) {
+			HitResult moveHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+			if (!(moveHit instanceof BlockHitResult bhr) || bhr.getType() != HitResult.Type.BLOCK) {
+				moveHit = client.crosshairTarget;
+			}
+			if (moveHit instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
+				BlockPos clicked = bHit.getBlockPos();
+				movingCursorTarget = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+					? clicked
+					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+			}
+		}
+
 		List<BarrierZone> confirmed = ClientBarrierTracker.getConfirmedZones();
 		for (BarrierZone zone : confirmed) {
 			if (zone.isSealed() && zone.getNodeCount() >= 2) {
-				renderZoneWireframe(entry, lineBuffer, matrices, zone.getNodes(), zone.getMinY(), zone.getMaxY(), true, isBarrierMode ? 0.65F : 0.35F);
+				if (isMovingNode && zone.getId() == ClientBarrierTracker.getMovingZoneId() && movingCursorTarget != null) {
+					java.util.List<BlockPos> previewNodes = new java.util.ArrayList<>(zone.getNodes());
+					int moveIdx = ClientBarrierTracker.getMovingNodeIndex();
+					if (moveIdx >= 0 && moveIdx < previewNodes.size()) {
+						previewNodes.set(moveIdx, movingCursorTarget);
+					}
+					renderZoneWireframe(entry, lineBuffer, matrices, previewNodes, zone.getMinY(), zone.getMaxY(), true, 0.90F);
+					WorldRenderer.drawBox(matrices, lineBuffer, new Box(movingCursorTarget).expand(0.06D), 0.20F, 0.95F, 1.0F, 1.0F);
+					BlockPos origPos = ClientBarrierTracker.getMovingOriginalPos();
+					if (origPos != null) {
+						WorldRenderer.drawBox(matrices, lineBuffer, new Box(origPos).expand(0.02D), 1.0F, 0.35F, 0.35F, 0.65F);
+					}
+				} else {
+					renderZoneWireframe(entry, lineBuffer, matrices, zone.getNodes(), zone.getMinY(), zone.getMaxY(), true, isBarrierMode ? 0.65F : 0.35F);
+				}
 			}
 		}
 

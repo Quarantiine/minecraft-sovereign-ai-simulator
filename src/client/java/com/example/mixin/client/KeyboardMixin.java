@@ -1,5 +1,6 @@
 package com.example.mixin.client;
 
+import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBlueprintGridConfig;
 import com.example.client.renderer.ClientStagedBlueprintTracker;
 import net.minecraft.client.Keyboard;
@@ -49,6 +50,17 @@ public class KeyboardMixin {
 				true
 			);
 			client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.6F, visible ? 1.3F : 0.85F);
+			ci.cancel();
+			return;
+		}
+
+		// Cancel active Barrier waypoint move cleanly on ESC (before Pause screen opens!)
+		if (key == GLFW.GLFW_KEY_ESCAPE && ClientBarrierTracker.isMovingNode()) {
+			if (action == GLFW.GLFW_PRESS) {
+				ClientBarrierTracker.cancelMovingNode();
+				client.player.sendMessage(Text.literal("§e✦ Waypoint move cancelled."), true);
+				client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.8F);
+			}
 			ci.cancel();
 			return;
 		}

@@ -1510,6 +1510,34 @@ public class ModNetworking {
 					player.sendMessage(Text.literal("§6✦ Renamed Barrier #" + zone.getId() + " to '" + zone.getName() + "'§r"), true);
 				}
 			}
+			case MOVE_NODE -> {
+				if (payload.pos() != null) {
+					int nodeIndex = payload.minY();
+					com.example.barrier.BarrierZone moved = manager.moveNodeInZone(player.getUuid(), payload.zoneId(), nodeIndex, payload.pos());
+					manager.syncToPlayer(player);
+					if (moved != null) {
+						world.playSound(null, payload.pos().getX(), payload.pos().getY(), payload.pos().getZ(),
+							SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.1F, 1.25F);
+						world.spawnParticles(ParticleTypes.ENCHANT, payload.pos().getX() + 0.5D, payload.pos().getY() + 1.0D, payload.pos().getZ() + 0.5D, 10, 0.2D, 0.2D, 0.2D, 0.08D);
+						player.sendMessage(Text.literal("§6✦ Moved " + moved.getName() + " Node #" + (nodeIndex + 1) + " to [" + payload.pos().toShortString() + "]"), true);
+					}
+				}
+			}
+			case SPLICE_ZONE -> {
+				java.util.List<BlockPos> merged = ModifyBarrierZonePayload.decodeNodes(payload.name());
+				com.example.barrier.BarrierZone spliced = manager.spliceZoneNodes(
+					player.getUuid(), payload.zoneId(), merged, payload.minY(), payload.maxY()
+				);
+				manager.syncToPlayer(player);
+				if (spliced != null) {
+					world.playSound(null, player.getX(), player.getY(), player.getZ(),
+						SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.PLAYERS, 1.1F, 1.4F);
+					for (BlockPos p : spliced.getNodes()) {
+						world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, p.getX() + 0.5D, p.getY() + 1.0D, p.getZ() + 0.5D, 6, 0.2D, 0.2D, 0.2D, 0.05D);
+					}
+					player.sendMessage(Text.literal("§6✦ Expanded & Merged " + spliced.getName() + " (" + spliced.getNodeCount() + " perimeter nodes)!"), true);
+				}
+			}
 		}
 	}
 }

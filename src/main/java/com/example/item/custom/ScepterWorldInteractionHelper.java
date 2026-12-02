@@ -58,6 +58,11 @@ public final class ScepterWorldInteractionHelper {
 	/** Optional client-side resolver supplying the current staged blueprint anchor position while locked. */
 	public static java.util.function.Function<PlayerEntity, BlockPos> CLIENT_STAGED_ANCHOR_RESOLVER = null;
 
+	/** Optional client-side callback cancelling an active Barrier waypoint move on Right-Click. */
+	public static java.util.function.BooleanSupplier BARRIER_MOVE_CANCELLER = null;
+	/** Optional client-side callback handling Barrier waypoint move pickup/drop and Option A seam splicing. */
+	public static CommandScepterItem.BarrierCloser BARRIER_NODE_MOVER = null;
+
 	private ScepterWorldInteractionHelper() {}
 
 	/**
@@ -340,6 +345,11 @@ public final class ScepterWorldInteractionHelper {
 						return ActionResult.SUCCESS;
 					}
 					ScepterAreaSelectionHelper.lastBuildClickTimestamp = now;
+
+					// 0. Right-clicking while moving a waypoint cancels the move cleanly instead of deleting another node
+					if (BARRIER_MOVE_CANCELLER != null && BARRIER_MOVE_CANCELLER.getAsBoolean()) {
+						return ActionResult.SUCCESS;
+					}
 
 					// 1. Right-click on a barrier waypoint (or its beam) -> Remove it!
 					if (BARRIER_REMOVER != null && BARRIER_REMOVER.removeBarrierAt(targetPos, clickedPos)) {
@@ -628,6 +638,11 @@ public final class ScepterWorldInteractionHelper {
 					targetPos = (world.getBlockState(clickedPos).isReplaceable())
 						? clickedPos
 						: (tacticalHit.getSide() != null ? clickedPos.offset(tacticalHit.getSide()) : clickedPos.up());
+				}
+
+				// 0. Right-click while moving a waypoint cancels move cleanly
+				if (BARRIER_MOVE_CANCELLER != null && BARRIER_MOVE_CANCELLER.getAsBoolean()) {
+					return TypedActionResult.success(stack, world.isClient());
 				}
 
 				// 1. Right-click on a barrier waypoint (or its beam in air/from camera) -> Remove it!

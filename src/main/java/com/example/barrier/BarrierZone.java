@@ -196,6 +196,71 @@ public class BarrierZone {
 	}
 
 	/**
+	 * Moves an existing boundary node at {@code index} to {@code newPos}, expanding vertical bounds if needed.
+	 *
+	 * @return {@code true} if the node was updated; {@code false} if out of range or colliding with another vertex.
+	 */
+	public boolean moveNode(int index, BlockPos newPos) {
+		if (newPos == null || index < 0 || index >= this.nodes.size()) {
+			return false;
+		}
+		BlockPos imm = newPos.toImmutable();
+		if (this.nodes.get(index).equals(imm)) {
+			return false;
+		}
+		for (int i = 0; i < this.nodes.size(); i++) {
+			if (i != index && this.nodes.get(i).equals(imm)) {
+				return false;
+			}
+		}
+		this.nodes.set(index, imm);
+		if (imm.getY() - DEFAULT_VERTICAL_EXPANSION_DOWN < this.minY) {
+			this.minY = Math.max(-64, imm.getY() - DEFAULT_VERTICAL_EXPANSION_DOWN);
+		}
+		if (imm.getY() + DEFAULT_VERTICAL_EXPANSION_UP > this.maxY) {
+			this.maxY = Math.min(320, imm.getY() + DEFAULT_VERTICAL_EXPANSION_UP);
+		}
+		return true;
+	}
+
+	/**
+	 * Replaces all boundary nodes of this zone cleanly (used by Option A two-anchor seam splicing)
+	 * and ensures vertical bounds cover all vertices.
+	 */
+	public boolean replaceNodes(List<BlockPos> newNodes, int minY, int maxY) {
+		if (newNodes == null || newNodes.size() < 2) {
+			return false;
+		}
+		List<BlockPos> cleaned = new ArrayList<>(newNodes.size());
+		for (BlockPos p : newNodes) {
+			if (p == null) continue;
+			BlockPos imm = p.toImmutable();
+			if (cleaned.isEmpty() || !cleaned.get(cleaned.size() - 1).equals(imm)) {
+				cleaned.add(imm);
+			}
+		}
+		if (cleaned.size() >= 2 && cleaned.get(0).equals(cleaned.get(cleaned.size() - 1))) {
+			cleaned.remove(cleaned.size() - 1);
+		}
+		if (cleaned.size() < 2) {
+			return false;
+		}
+		this.nodes.clear();
+		this.nodes.addAll(cleaned);
+		this.minY = Math.min(minY, maxY);
+		this.maxY = Math.max(minY, maxY);
+		for (BlockPos p : this.nodes) {
+			if (p.getY() < this.minY) {
+				this.minY = Math.max(-64, p.getY() - DEFAULT_VERTICAL_EXPANSION_DOWN);
+			}
+			if (p.getY() > this.maxY) {
+				this.maxY = Math.min(320, p.getY() + DEFAULT_VERTICAL_EXPANSION_UP);
+			}
+		}
+		return true;
+	}
+
+	/**
 	 * Inserts a boundary node at a specific index and recalculates vertical bounds.
 	 */
 	public void insertNode(int index, BlockPos pos) {

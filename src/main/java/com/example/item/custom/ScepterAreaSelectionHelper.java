@@ -891,11 +891,10 @@ public final class ScepterAreaSelectionHelper {
 				}
 
 				long now = System.currentTimeMillis();
-				if (now - lastBuildClickTimestamp < BUILD_CLICK_DEBOUNCE_MS) {
-					return 0;
-				}
+				if (now - lastBuildClickTimestamp < BUILD_CLICK_DEBOUNCE_MS) return 0;
 				lastBuildClickTimestamp = now;
-
+				if (ScepterWorldInteractionHelper.BARRIER_NODE_MOVER != null
+					&& ScepterWorldInteractionHelper.BARRIER_NODE_MOVER.tryCloseLoop(targetPos, clickedPos)) return 0;
 				// 1. If currently drafting and left-clicking a valid close target (Point 1 or intermediate) -> Close loop and open Seal Modal!
 				if (BARRIER_CLOSER != null && BARRIER_CLOSER.tryCloseLoop(targetPos, clickedPos)) {
 					if (BARRIER_MODAL_OPENER != null) {

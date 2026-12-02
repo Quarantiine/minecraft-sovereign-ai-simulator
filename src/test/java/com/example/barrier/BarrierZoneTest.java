@@ -878,6 +878,111 @@ public class BarrierZoneTest {
 		Assertions.assertTrue(content.contains("if (!isBarrierMode)"),
 			"BarrierHologramRenderer must exit early when not in barrier mode so visuals do not show outside of barrier mode");
 	}
+
+	@Test
+	@DisplayName("Moving an existing confirmed barrier waypoint relocates it cleanly, guards duplicates, and supports Esc cancel")
+	void testBarrierWaypointMoveAndCancel() throws Exception {
+		com.example.client.renderer.ClientBarrierTracker.clear();
+		UUID owner = UUID.randomUUID();
+		BlockPos a0 = new BlockPos(0, 64, 0);
+		BlockPos a1 = new BlockPos(20, 64, 0);
+		BlockPos a2 = new BlockPos(20, 64, 20);
+		BlockPos a3 = new BlockPos(0, 64, 20);
+		BarrierZone zone = new BarrierZone(42, owner, "Keep", List.of(a0, a1, a2, a3), 0, 320, true);
+		com.example.client.renderer.ClientBarrierTracker.setConfirmedZones(List.of(zone));
+
+		// 1. Left-click existing waypoint while idle enters Move Mode
+		Assertions.assertTrue(com.example.client.renderer.ClientBarrierTracker.tryStartMoveConfirmedNode(a1, a1));
+		Assertions.assertTrue(com.example.client.renderer.ClientBarrierTracker.isMovingNode());
+		Assertions.assertEquals(42, com.example.client.renderer.ClientBarrierTracker.getMovingZoneId());
+		Assertions.assertEquals(1, com.example.client.renderer.ClientBarrierTracker.getMovingNodeIndex());
+
+		// 2. Dropping onto another existing vertex in the same zone is rejected without losing move state
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.MoveCommitResult.DUPLICATE_IN_ZONE,
+			com.example.client.renderer.ClientBarrierTracker.commitMoveNode(a2)
+		);
+		Assertions.assertTrue(com.example.client.renderer.ClientBarrierTracker.isMovingNode());
+
+		// 3. Dropping onto a valid new coordinate moves the vertex in place
+		BlockPos movedA1 = new BlockPos(30, 70, 0);
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.MoveCommitResult.MOVED,
+			com.example.client.renderer.ClientBarrierTracker.commitMoveNode(movedA1)
+		);
+		Assertions.assertFalse(com.example.client.renderer.ClientBarrierTracker.isMovingNode());
+		Assertions.assertEquals(movedA1, zone.getNodes().get(1));
+
+		// 4. Esc / cancelMovingNode restores clean non-moving state
+		Assertions.assertTrue(com.example.client.renderer.ClientBarrierTracker.tryStartMoveConfirmedNode(a3, a3));
+		com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
+		Assertions.assertFalse(com.example.client.renderer.ClientBarrierTracker.isMovingNode());
+
+		// 5. Server BarrierManager.moveNodeInZone parity
+		BarrierManager mgr = BarrierManager.getInstance();
+		BarrierZone serverZone = mgr.addNodeToActiveZone(owner, a0);
+		mgr.addNodeToActiveZone(owner, a1);
+		mgr.addNodeToActiveZone(owner, a2);
+		mgr.addNodeToActiveZone(owner, a3);
+		mgr.sealActiveZone(owner, serverZone.getId(), "ServerKeep", 0, 320);
+		Assertions.assertNotNull(mgr.moveNodeInZone(owner, serverZone.getId(), 1, movedA1));
+		Assertions.assertEquals(movedA1, mgr.getZone(owner, serverZone.getId()).getNodes().get(1));
+		mgr.deleteZone(owner, serverZone.getId());
+
+		com.example.client.renderer.ClientBarrierTracker.clear();
+	}
+
+	@Test
+	@DisplayName("Option A Two-Anchor Seam Splice expands & merges new waypoints cleanly into existing barrier")
+	void testOptionABarrierSeamSpliceAndMerge() throws Exception {
+		com.example.client.renderer.ClientBarrierTracker.clear();
+		UUID owner = UUID.randomUUID();
+		BlockPos a0 = new BlockPos(0, 64, 0);
+		BlockPos a1 = new BlockPos(20, 64, 0);
+		BlockPos a2 = new BlockPos(20, 64, 20);
+		BlockPos a3 = new BlockPos(0, 64, 20);
+		BarrierZone zone = new BarrierZone(77, owner, "Citadel", List.of(a0, a1, a2, a3), 0, 320, true);
+		com.example.client.renderer.ClientBarrierTracker.setConfirmedZones(List.of(zone));
+
+		// Draw two outward extension points east of A1..A2, then click A2 then A1
+		BlockPos p1 = new BlockPos(35, 64, 0);
+		BlockPos p2 = new BlockPos(35, 64, 20);
+		com.example.client.renderer.ClientBarrierTracker.addNode(p1);
+		com.example.client.renderer.ClientBarrierTracker.addNode(p2);
+
+		com.example.client.renderer.ClientBarrierTracker.SpliceResult first =
+			com.example.client.renderer.ClientBarrierTracker.trySpliceWithConfirmedNode(a2, a2);
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED,
+			first.status()
+		);
+
+		// Clicking the exact same anchor again is guarded
+		com.example.client.renderer.ClientBarrierTracker.SpliceResult same =
+			com.example.client.renderer.ClientBarrierTracker.trySpliceWithConfirmedNode(a2, a2);
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.SpliceStatus.SAME_ANCHOR,
+			same.status()
+		);
+
+		// Clicking second anchor A1 replaces shorter East edge (A1<->A2) and merges into 6-node polygon
+		com.example.client.renderer.ClientBarrierTracker.SpliceResult merged =
+			com.example.client.renderer.ClientBarrierTracker.trySpliceWithConfirmedNode(a1, a1);
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.SpliceStatus.MERGED,
+			merged.status()
+		);
+		Assertions.assertEquals(0, com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount());
+		Assertions.assertEquals(6, zone.getNodeCount(), "Merged polygon must have 6 continuous vertices");
+		Assertions.assertTrue(zone.contains(new BlockPos(30, 64, 10)), "Expanded territory must be protected inside merged polygon");
+		Assertions.assertTrue(zone.contains(new BlockPos(10, 64, 10)), "Original territory must remain protected inside merged polygon");
+
+		// Verify ModifyBarrierZonePayload node encode/decode roundtrip
+		String encoded = com.example.network.ModifyBarrierZonePayload.encodeNodes(zone.getNodes());
+		Assertions.assertEquals(zone.getNodes(), com.example.network.ModifyBarrierZonePayload.decodeNodes(encoded));
+
+		com.example.client.renderer.ClientBarrierTracker.clear();
+	}
 }
 
 

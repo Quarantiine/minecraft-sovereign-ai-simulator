@@ -72,11 +72,12 @@ public class ConstructionSession {
 	private final StructureBlueprint blueprint;
 	private final boolean creative;
 	private final SessionMode mode;
-	private final List<ConstructionTask> tasks;
+	private volatile List<ConstructionTask> tasks;
 	private final BlockBox worldBoundingBox;
 	private final Set<Identifier> curatedBlockIds;
 
-	private SessionStatus status = SessionStatus.ACTIVE;
+	private volatile SessionStatus status = SessionStatus.ACTIVE;
+	private volatile boolean pendingRescanOnUnblock = false;
 	private int completedCount = 0;
 	private final long createdTick;
 	private long lastActivityTick;
@@ -191,75 +192,7 @@ public class ConstructionSession {
 
 		List<ConstructionTask> taskList = new ArrayList<>();
 		if (this.mode == SessionMode.DISMANTLE && world != null) {
-			// In DISMANTLE mode with active world:
-			// Scan the entire selected/highlighted 3D area for real non-air blocks matching curated filter.
-			// Miners must mine EVERYTHING matching the curation, but NEVER mine air!
-			Map<BlockPos, BlockState> blocksToMine = new java.util.LinkedHashMap<>();
-
-			// 1. Scan the full worldBoundingBox from top to bottom (highest Y to lowest Y)
-			for (int y = this.worldBoundingBox.getMaxY(); y >= this.worldBoundingBox.getMinY(); y--) {
-				for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
-					for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
-						BlockPos pos = new BlockPos(x, y, z);
-						BlockState state = world.getBlockState(pos);
-						if (!state.isAir() && !isIndestructible(state, world, pos)) {
-							if (isFluid(state) && !state.getFluidState().isStill()) {
-								continue;
-							}
-							try {
-								Identifier blockId = net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
-								if (this.curatedBlockIds.isEmpty() || (blockId != null && this.curatedBlockIds.contains(blockId))) {
-									blocksToMine.put(pos, state);
-								}
-							} catch (Throwable ignored) {
-								if (this.curatedBlockIds.isEmpty()) {
-									blocksToMine.put(pos, state);
-								}
-							}
-						}
-					}
-				}
-			}
-
-			// 2. Also ensure any non-air blocks specified in blueprint are included if outside box
-			for (BlueprintBlock bpBlock : blueprint.getBlocks()) {
-				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
-				BlockState state = world.getBlockState(pos);
-				if (!state.isAir() && !isIndestructible(state, world, pos)) {
-					if (isFluid(state) && !state.getFluidState().isStill()) {
-						continue;
-					}
-					try {
-						Identifier blockId = net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
-						if (this.curatedBlockIds.isEmpty() || (blockId != null && this.curatedBlockIds.contains(blockId))) {
-							blocksToMine.putIfAbsent(pos, state);
-						}
-					} catch (Throwable ignored) {
-						if (this.curatedBlockIds.isEmpty()) {
-							blocksToMine.putIfAbsent(pos, state);
-						}
-					}
-				}
-			}
-
-			// Sort strictly top-down (highest Y first, then X and Z)
-			List<Map.Entry<BlockPos, BlockState>> sortedEntries = new ArrayList<>(blocksToMine.entrySet());
-			sortedEntries.sort((a, b) -> {
-				int cmpY = Integer.compare(b.getKey().getY(), a.getKey().getY());
-				if (cmpY != 0) return cmpY;
-				int cmpX = Integer.compare(a.getKey().getX(), b.getKey().getX());
-				if (cmpX != 0) return cmpX;
-				return Integer.compare(a.getKey().getZ(), b.getKey().getZ());
-			});
-
-			for (int i = 0; i < sortedEntries.size(); i++) {
-				Map.Entry<BlockPos, BlockState> entry = sortedEntries.get(i);
-				BlockPos pos = entry.getKey();
-				BlockState state = entry.getValue();
-				BlockPos localOffset = pos.subtract(this.anchorPos);
-				BlueprintBlock bpBlock = new BlueprintBlock(localOffset, state);
-				taskList.add(new ConstructionTask(i, bpBlock, this.anchorPos));
-			}
+			taskList.addAll(scanDismantleTasksFromWorld(world));
 		} else {
 			// BUILD mode or offline/mock tests where world is null
 			List<BlueprintBlock> blueprintBlocks = new ArrayList<>(blueprint.getBlocks());
@@ -290,6 +223,112 @@ public class ConstructionSession {
 
 		if (this.tasks.isEmpty() && this.mode == SessionMode.DISMANTLE) {
 			this.status = SessionStatus.COMPLETED;
+		}
+	}
+
+	/**
+	 * Marks this dismantle session to re-scan live world blocks once any older overlapping
+	 * build/mine job completes (preventing premature completion or stale air snapshots).
+	 */
+	public synchronized void markPendingRescanWhileBlocked() {
+		if (this.mode != SessionMode.DISMANTLE || this.status == SessionStatus.CANCELLED) {
+			return;
+		}
+		this.pendingRescanOnUnblock = true;
+		if (this.status == SessionStatus.COMPLETED) {
+			this.status = SessionStatus.ACTIVE;
+		}
+	}
+
+	public boolean isPendingRescanOnUnblock() {
+		return this.pendingRescanOnUnblock;
+	}
+
+	/**
+	 * Re-scans {@code worldBoundingBox} if this dismantle session was queued behind an older
+	 * overlapping job so blocks placed after creation are included in top-down mining order.
+	 */
+	public synchronized boolean rescanDismantleTasksIfNeeded(World world) {
+		if (!this.pendingRescanOnUnblock || this.mode != SessionMode.DISMANTLE || world == null) {
+			return false;
+		}
+		this.pendingRescanOnUnblock = false;
+		List<ConstructionTask> freshTasks = scanDismantleTasksFromWorld(world);
+		this.tasks = Collections.unmodifiableList(freshTasks);
+		this.completedCount = 0;
+		this.status = freshTasks.isEmpty() ? SessionStatus.COMPLETED : SessionStatus.ACTIVE;
+		return true;
+	}
+
+	private List<ConstructionTask> scanDismantleTasksFromWorld(World world) {
+		List<ConstructionTask> scanned = new ArrayList<>();
+		Map<BlockPos, BlockState> blocksToMine = new java.util.LinkedHashMap<>();
+
+		// 1. Scan the full worldBoundingBox from top to bottom (highest Y to lowest Y)
+		for (int y = this.worldBoundingBox.getMaxY(); y >= this.worldBoundingBox.getMinY(); y--) {
+			for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
+				for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
+					BlockPos pos = new BlockPos(x, y, z);
+					addDismantleCandidateIfEligible(world, pos, blocksToMine, false);
+				}
+			}
+		}
+
+		// 2. Also ensure any non-air blocks specified in blueprint are included if outside box
+		for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
+			BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
+			addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
+		}
+
+		// Sort strictly top-down (highest Y first, then X and Z)
+		List<Map.Entry<BlockPos, BlockState>> sortedEntries = new ArrayList<>(blocksToMine.entrySet());
+		sortedEntries.sort((a, b) -> {
+			int cmpY = Integer.compare(b.getKey().getY(), a.getKey().getY());
+			if (cmpY != 0) return cmpY;
+			int cmpX = Integer.compare(a.getKey().getX(), b.getKey().getX());
+			if (cmpX != 0) return cmpX;
+			return Integer.compare(a.getKey().getZ(), b.getKey().getZ());
+		});
+
+		for (int i = 0; i < sortedEntries.size(); i++) {
+			Map.Entry<BlockPos, BlockState> entry = sortedEntries.get(i);
+			BlockPos pos = entry.getKey();
+			BlockState state = entry.getValue();
+			BlockPos localOffset = pos.subtract(this.anchorPos);
+			BlueprintBlock bpBlock = new BlueprintBlock(localOffset, state);
+			scanned.add(new ConstructionTask(i, bpBlock, this.anchorPos));
+		}
+		return scanned;
+	}
+
+	private void addDismantleCandidateIfEligible(
+		World world,
+		BlockPos pos,
+		Map<BlockPos, BlockState> blocksToMine,
+		boolean putIfAbsent
+	) {
+		BlockState state = world.getBlockState(pos);
+		if (state.isAir() || isIndestructible(state, world, pos)) {
+			return;
+		}
+		if (isFluid(state) && !state.getFluidState().isStill()) {
+			return;
+		}
+		boolean allowed = this.curatedBlockIds.isEmpty();
+		if (!allowed) {
+			try {
+				Identifier blockId = net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
+				allowed = blockId != null && this.curatedBlockIds.contains(blockId);
+			} catch (Throwable ignored) {
+				allowed = false;
+			}
+		}
+		if (allowed) {
+			if (putIfAbsent) {
+				blocksToMine.putIfAbsent(pos, state);
+			} else {
+				blocksToMine.put(pos, state);
+			}
 		}
 	}
 

@@ -349,6 +349,10 @@ public class ConstructionManager {
 		this.sessionsByAnchor.put(immutableAnchor, session);
 		this.sessionsByOwner.computeIfAbsent(owner.getUuid(), k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(session);
 
+		if (session.isDismantle() && isBlockedByOverlappingOlderSession(session)) {
+			session.markPendingRescanWhileBlocked();
+		}
+
 		// Synchronize persistent active blueprint wireframe with tracking clients
 		SyncConstructionSessionPayload syncPayload = new SyncConstructionSessionPayload(
 			session.getId(),
@@ -1226,6 +1230,9 @@ public class ConstructionManager {
 			}
 		}
 
+		if (primarySession != null && primarySession.isDismantle()) {
+			primarySession.rescanDismantleTasksIfNeeded(world);
+		}
 		return Optional.ofNullable(primarySession);
 	}
 
@@ -1369,6 +1376,11 @@ public class ConstructionManager {
 			List<ConstructionSession> finishedDismantle = new ArrayList<>();
 			for (ConstructionSession session : this.activeSessions.values()) {
 				if (session.isActive() && session.isDismantle() && session.getDimension().equals(world.getRegistryKey())) {
+					if (isBlockedByOverlappingOlderSession(session)) {
+						session.markPendingRescanWhileBlocked();
+						continue;
+					}
+					session.rescanDismantleTasksIfNeeded(world);
 					if (!session.hasRemainingBlocksInWorld(world)) {
 						finishedDismantle.add(session);
 					}

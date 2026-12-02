@@ -21,6 +21,32 @@ public class ClientBarrierTracker {
 	private static int cachedMinY = -64;
 	private static int cachedMaxY = 320;
 
+	// Live waypoint-move state (when relocating an existing sealed waypoint)
+	private static volatile int movingZoneId = 0;
+	private static volatile int movingNodeIndex = -1;
+	private static volatile BlockPos movingOriginalPos = null;
+
+	public enum MoveCommitResult {
+		NOT_MOVING,
+		SAME_POS,
+		DUPLICATE_IN_ZONE,
+		ZONE_MISSING,
+		MOVED
+	}
+
+	public enum SpliceStatus {
+		NO_MATCH,
+		FIRST_ANCHOR_ATTACHED,
+		SAME_ANCHOR,
+		MERGED
+	}
+
+	public record SpliceResult(SpliceStatus status, BarrierZone zone, BlockPos anchorPos) {
+		public static SpliceResult noMatch() {
+			return new SpliceResult(SpliceStatus.NO_MATCH, null, null);
+		}
+	}
+
 	public static synchronized List<BlockPos> getPendingNodes() {
 		return new ArrayList<>(pendingNodes);
 	}
@@ -89,6 +115,7 @@ public class ClientBarrierTracker {
 		heightAdjustment = 0;
 		cachedMinY = -64;
 		cachedMaxY = 320;
+		cancelMovingNode();
 
 		try {
 			if (ClientPlayNetworking.canSend(ModifyBarrierZonePayload.ID)) {
@@ -414,6 +441,18 @@ public class ClientBarrierTracker {
 				}
 			}
 		}
+		if (isMovingNode()) {
+			boolean stillValid = false;
+			for (BarrierZone z : confirmedZones) {
+				if (z.getId() == movingZoneId && movingNodeIndex >= 0 && movingNodeIndex < z.getNodeCount()) {
+					stillValid = true;
+					break;
+				}
+			}
+			if (!stillValid) {
+				cancelMovingNode();
+			}
+		}
 	}
 
 	public static synchronized BlockPos findMatchingPendingNode(BlockPos targetPos, BlockPos clickedPos) {
@@ -610,6 +649,310 @@ public class ClientBarrierTracker {
 			} catch (Throwable ignored) {}
 		}
 		return removed;
+	}
+
+	public static boolean isMovingNode() {
+		return movingZoneId > 0 && movingNodeIndex >= 0 && movingOriginalPos != null;
+	}
+
+	public static int getMovingZoneId() {
+		return movingZoneId;
+	}
+
+	public static int getMovingNodeIndex() {
+		return movingNodeIndex;
+	}
+
+	public static BlockPos getMovingOriginalPos() {
+		return movingOriginalPos;
+	}
+
+	public static synchronized void cancelMovingNode() {
+		movingZoneId = 0;
+		movingNodeIndex = -1;
+		movingOriginalPos = null;
+	}
+
+	/**
+	 * When idle (no pending draft), picks up a matching confirmed barrier waypoint to relocate it.
+	 */
+	public static synchronized boolean tryStartMoveConfirmedNode(BlockPos targetPos, BlockPos clickedPos) {
+		if (hasPendingNodes()) {
+			return false;
+		}
+		for (BarrierZone z : confirmedZones) {
+			List<BlockPos> nodes = z.getNodes();
+			for (int i = 0; i < nodes.size(); i++) {
+				BlockPos p = nodes.get(i);
+				if (isNodeMatch(p, targetPos, clickedPos)) {
+					movingZoneId = z.getId();
+					movingNodeIndex = i;
+					movingOriginalPos = p;
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Drops the currently moved waypoint at {@code newPos} and synchronizes with the server.
+	 */
+	public static synchronized MoveCommitResult commitMoveNode(BlockPos newPos) {
+		if (!isMovingNode() || newPos == null) {
+			cancelMovingNode();
+			return MoveCommitResult.NOT_MOVING;
+		}
+		BlockPos imm = newPos.toImmutable();
+		if (imm.equals(movingOriginalPos)) {
+			cancelMovingNode();
+			return MoveCommitResult.SAME_POS;
+		}
+		BarrierZone zone = null;
+		for (BarrierZone z : confirmedZones) {
+			if (z.getId() == movingZoneId) {
+				zone = z;
+				break;
+			}
+		}
+		if (zone == null) {
+			cancelMovingNode();
+			return MoveCommitResult.ZONE_MISSING;
+		}
+		if (!zone.moveNode(movingNodeIndex, imm)) {
+			return MoveCommitResult.DUPLICATE_IN_ZONE;
+		}
+
+		int committedZoneId = movingZoneId;
+		int committedIdx = movingNodeIndex;
+		cancelMovingNode();
+
+		try {
+			if (ClientPlayNetworking.canSend(ModifyBarrierZonePayload.ID)) {
+				ClientPlayNetworking.send(new ModifyBarrierZonePayload(
+					ModifyBarrierZonePayload.Action.MOVE_NODE,
+					committedZoneId,
+					imm,
+					committedIdx,
+					0,
+					""
+				));
+			}
+		} catch (Throwable ignored) {}
+
+		return MoveCommitResult.MOVED;
+	}
+
+	/**
+	 * Option A Two-Anchor Seam Splice:
+	 * Replaces the shorter perimeter arc between {@code idxA} and {@code idxB} on {@code zoneNodes}
+	 * with {@code bridgeChain} (which runs from {@code zoneNodes[idxA]} through new points to {@code zoneNodes[idxB]}),
+	 * preserving the longer arc as one unified closed polygon.
+	 */
+	public static List<BlockPos> computeOptionASplice(
+		List<BlockPos> zoneNodes,
+		int idxA,
+		int idxB,
+		List<BlockPos> bridgeChain
+	) {
+		if (zoneNodes == null || zoneNodes.size() < 2 || bridgeChain == null || bridgeChain.size() < 2) {
+			return zoneNodes != null ? new ArrayList<>(zoneNodes) : new ArrayList<>();
+		}
+		int n = zoneNodes.size();
+		if (idxA < 0 || idxA >= n || idxB < 0 || idxB >= n || idxA == idxB) {
+			return new ArrayList<>(zoneNodes);
+		}
+
+		double forwardLen = computeArcLength(zoneNodes, idxA, idxB, 1);
+		double backwardLen = computeArcLength(zoneNodes, idxA, idxB, -1);
+		int forwardSteps = (idxB - idxA + n) % n;
+		int backwardSteps = (idxA - idxB + n) % n;
+
+		boolean replaceForward = (forwardLen < backwardLen)
+			|| (Math.abs(forwardLen - backwardLen) < 1e-6D && forwardSteps <= backwardSteps);
+
+		List<BlockPos> merged = new ArrayList<>();
+		for (BlockPos p : bridgeChain) {
+			if (p == null) continue;
+			BlockPos imm = p.toImmutable();
+			if (merged.isEmpty() || !merged.get(merged.size() - 1).equals(imm)) {
+				merged.add(imm);
+			}
+		}
+
+		// Append the kept arc walking from idxB back to idxA (excluding idxB and idxA themselves)
+		int step = replaceForward ? 1 : -1;
+		int cur = (idxB + step + n) % n;
+		int guard = 0;
+		while (cur != idxA && guard < n) {
+			BlockPos p = zoneNodes.get(cur).toImmutable();
+			if (merged.isEmpty() || !merged.get(merged.size() - 1).equals(p)) {
+				merged.add(p);
+			}
+			cur = (cur + step + n) % n;
+			guard++;
+		}
+
+		if (merged.size() >= 2 && merged.get(0).equals(merged.get(merged.size() - 1))) {
+			merged.remove(merged.size() - 1);
+		}
+		return merged;
+	}
+
+	private static double computeArcLength(List<BlockPos> nodes, int fromIdx, int toIdx, int step) {
+		int n = nodes.size();
+		double total = 0.0D;
+		int cur = fromIdx;
+		int guard = 0;
+		while (cur != toIdx && guard < n) {
+			int next = (cur + step + n) % n;
+			BlockPos a = nodes.get(cur);
+			BlockPos b = nodes.get(next);
+			double dx = b.getX() - a.getX();
+			double dz = b.getZ() - a.getZ();
+			total += Math.sqrt(dx * dx + dz * dz);
+			cur = next;
+			guard++;
+		}
+		return total;
+	}
+
+	/**
+	 * Connects pending waypoints onto an existing confirmed barrier using Option A (Two-Anchor Seam Splice):
+	 * <ul>
+	 *   <li>On first contact with a confirmed zone's waypoint {@code W_a}, attaches {@code W_a} to the active chain.</li>
+	 *   <li>On second contact with a different waypoint {@code W_b} of that same zone, splices the new chain
+	 *       into the zone (replacing the shorter arc between anchors) and merges them on client & server.</li>
+	 * </ul>
+	 */
+	public static synchronized SpliceResult trySpliceWithConfirmedNode(BlockPos targetPos, BlockPos clickedPos) {
+		if (!hasPendingNodes()) {
+			return SpliceResult.noMatch();
+		}
+
+		BarrierZone matchedZone = null;
+		int matchedZoneIdx = -1;
+		// Prefer a confirmed zone that ALREADY has an anchor inside pendingNodes (handles shared vertices cleanly)
+		for (BarrierZone z : confirmedZones) {
+			List<BlockPos> nodes = z.getNodes();
+			boolean hasPendingContact = false;
+			for (BlockPos p : pendingNodes) {
+				if (nodes.contains(p)) {
+					hasPendingContact = true;
+					break;
+				}
+			}
+			if (!hasPendingContact) continue;
+			for (int i = 0; i < nodes.size(); i++) {
+				if (isNodeMatch(nodes.get(i), targetPos, clickedPos)) {
+					matchedZone = z;
+					matchedZoneIdx = i;
+					break;
+				}
+			}
+			if (matchedZone != null) {
+				break;
+			}
+		}
+		if (matchedZone == null) {
+			for (BarrierZone z : confirmedZones) {
+				List<BlockPos> nodes = z.getNodes();
+				for (int i = 0; i < nodes.size(); i++) {
+					if (isNodeMatch(nodes.get(i), targetPos, clickedPos)) {
+						matchedZone = z;
+						matchedZoneIdx = i;
+						break;
+					}
+				}
+				if (matchedZone != null) {
+					break;
+				}
+			}
+		}
+		if (matchedZone == null) {
+			return SpliceResult.noMatch();
+		}
+
+		BlockPos matchedPos = matchedZone.getNodes().get(matchedZoneIdx);
+		List<BlockPos> zoneNodes = matchedZone.getNodes();
+
+		// Find if pendingNodes already contains an anchor from this same confirmed zone
+		int firstPendingContact = -1;
+		int firstZoneIdx = -1;
+		for (int i = 0; i < pendingNodes.size(); i++) {
+			BlockPos p = pendingNodes.get(i);
+			for (int zi = 0; zi < zoneNodes.size(); zi++) {
+				if (zoneNodes.get(zi).equals(p)) {
+					firstPendingContact = i;
+					firstZoneIdx = zi;
+					break;
+				}
+			}
+			if (firstPendingContact >= 0) {
+				break;
+			}
+		}
+
+		if (firstPendingContact < 0) {
+			// First contact with this existing barrier: attach last pending point -> matchedPos
+			addNode(matchedPos);
+			return new SpliceResult(SpliceStatus.FIRST_ANCHOR_ATTACHED, matchedZone, matchedPos);
+		}
+
+		if (firstZoneIdx == matchedZoneIdx) {
+			return new SpliceResult(SpliceStatus.SAME_ANCHOR, matchedZone, matchedPos);
+		}
+
+		// Build the bridge chain from idxStart -> idxEnd on matchedZone
+		List<BlockPos> bridgeChain = new ArrayList<>();
+		int idxStart;
+		int idxEnd;
+		if (firstPendingContact == pendingNodes.size() - 1) {
+			// User drew [P0..Pk] in open ground, clicked W_a (last), then clicked W_b -> bridge is [W_b, P0..Pk, W_a]
+			idxStart = matchedZoneIdx;
+			idxEnd = firstZoneIdx;
+			bridgeChain.add(matchedPos);
+			for (int i = 0; i < firstPendingContact; i++) {
+				bridgeChain.add(pendingNodes.get(i));
+			}
+			bridgeChain.add(zoneNodes.get(firstZoneIdx));
+		} else {
+			// User had W_a at firstPendingContact, drew [Q1..Qm], then clicked W_b -> bridge is [W_a, Q1..Qm, W_b]
+			idxStart = firstZoneIdx;
+			idxEnd = matchedZoneIdx;
+			for (int i = firstPendingContact; i < pendingNodes.size(); i++) {
+				bridgeChain.add(pendingNodes.get(i));
+			}
+			bridgeChain.add(matchedPos);
+		}
+
+		List<BlockPos> merged = computeOptionASplice(zoneNodes, idxStart, idxEnd, bridgeChain);
+		if (!matchedZone.replaceNodes(merged, matchedZone.getMinY(), matchedZone.getMaxY())) {
+			return SpliceResult.noMatch();
+		}
+
+		int zoneId = matchedZone.getId();
+		int minY = matchedZone.getMinY();
+		int maxY = matchedZone.getMaxY();
+		String encoded = ModifyBarrierZonePayload.encodeNodes(merged);
+
+		pendingNodes.clear();
+		heightAdjustment = 0;
+
+		try {
+			if (ClientPlayNetworking.canSend(ModifyBarrierZonePayload.ID)) {
+				ClientPlayNetworking.send(new ModifyBarrierZonePayload(
+					ModifyBarrierZonePayload.Action.SPLICE_ZONE,
+					zoneId,
+					BlockPos.ORIGIN,
+					minY,
+					maxY,
+					encoded
+				));
+			}
+		} catch (Throwable ignored) {}
+
+		return new SpliceResult(SpliceStatus.MERGED, matchedZone, matchedPos);
 	}
 
 	public static synchronized boolean deleteConfirmedZone(int zoneId) {

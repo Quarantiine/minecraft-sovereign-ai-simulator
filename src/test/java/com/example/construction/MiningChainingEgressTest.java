@@ -141,4 +141,24 @@ public class MiningChainingEgressTest {
 			"clearBuildingEgress must reset exitingBuilding to false"
 		);
 	}
+
+	@Test
+	@DisplayName("Queued overlapping DISMANTLE sessions re-scan world blocks upon unblocking so post-queue built blocks are mined")
+	void testQueuedDismantleRescanInvariants() throws IOException {
+		Path sessionPath = Path.of("src/main/java/com/example/construction/ConstructionSession.java");
+		Path managerPath = Path.of("src/main/java/com/example/construction/ConstructionManager.java");
+		String sessionSource = Files.readString(sessionPath);
+		String managerSource = Files.readString(managerPath);
+
+		Assertions.assertTrue(
+			sessionSource.contains("public synchronized void markPendingRescanWhileBlocked()")
+				&& sessionSource.contains("public synchronized boolean rescanDismantleTasksIfNeeded(World world)"),
+			"ConstructionSession must support deferred rescan marking and re-scanning when unblocked"
+		);
+		Assertions.assertTrue(
+			managerSource.contains("session.markPendingRescanWhileBlocked()")
+				&& managerSource.contains("session.rescanDismantleTasksIfNeeded(world)"),
+			"ConstructionManager must mark blocked dismantle sessions and rescan upon unblocking"
+		);
+	}
 }

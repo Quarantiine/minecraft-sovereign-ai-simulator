@@ -33,7 +33,9 @@ public record ModifyBarrierZonePayload(
 		DELETE_ZONE,
 		RESUME_ZONE,
 		REMOVE_NODE,
-		RENAME_ZONE;
+		RENAME_ZONE,
+		MOVE_NODE,
+		SPLICE_ZONE;
 
 		private static final IntFunction<Action> BY_ID = ValueLists.createIdToValueFunction(
 			Action::ordinal,
@@ -64,5 +66,48 @@ public record ModifyBarrierZonePayload(
 	@Override
 	public CustomPayload.Id<? extends CustomPayload> getId() {
 		return ID;
+	}
+
+	/**
+	 * Encodes a list of {@link BlockPos} nodes as a compact semicolon-separated coordinate string
+	 * for {@link Action#SPLICE_ZONE}.
+	 */
+	public static String encodeNodes(java.util.List<BlockPos> nodes) {
+		if (nodes == null || nodes.isEmpty()) {
+			return "";
+		}
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < nodes.size(); i++) {
+			BlockPos p = nodes.get(i);
+			if (p == null) continue;
+			if (!sb.isEmpty()) {
+				sb.append(';');
+			}
+			sb.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ());
+		}
+		return sb.toString();
+	}
+
+	/**
+	 * Decodes a semicolon-separated coordinate string produced by {@link #encodeNodes(java.util.List)}.
+	 */
+	public static java.util.List<BlockPos> decodeNodes(String encoded) {
+		java.util.List<BlockPos> result = new java.util.ArrayList<>();
+		if (encoded == null || encoded.isBlank()) {
+			return result;
+		}
+		String[] parts = encoded.split(";");
+		for (String part : parts) {
+			String[] coords = part.trim().split(",");
+			if (coords.length != 3) continue;
+			try {
+				int x = Integer.parseInt(coords[0].trim());
+				int y = Integer.parseInt(coords[1].trim());
+				int z = Integer.parseInt(coords[2].trim());
+				result.add(new BlockPos(x, y, z));
+			} catch (NumberFormatException ignored) {
+			}
+		}
+		return result;
 	}
 }
