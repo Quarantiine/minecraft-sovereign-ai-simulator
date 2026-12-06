@@ -1,5 +1,6 @@
 package com.example.features;
 
+import com.example.blueprint.BlockOrientationHelper;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.gui.CreatorBlueprintDeleteModalScreen;
@@ -41,6 +42,7 @@ import net.minecraft.block.entity.FurnaceBlockEntity;
 import net.minecraft.block.entity.HopperBlockEntity;
 import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.block.entity.TrappedChestBlockEntity;
+import net.minecraft.util.BlockRotation;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
@@ -105,6 +107,7 @@ public class RoadmapUpgradesAndFixesTest {
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 
 		Assertions.assertTrue(screenSrc.contains("unselectBlueprint()"));
+		Assertions.assertTrue(screenSrc.contains("this.selectedRole = CommandScepterItem.getTargetRole(scepterStack);"));
 		Assertions.assertTrue(interactSrc.contains("bpId == null || bpId.isBlank()"));
 		Assertions.assertTrue(clientSrc.contains("(bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)"));
 	}
@@ -139,6 +142,11 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(pickerSrc.contains("InfestedBlock"));
 		Assertions.assertTrue(pickerSrc.contains("cachedSurvivalBlocks"));
 		Assertions.assertTrue(pickerSrc.contains("cachedCreativeBlocks"));
+		Assertions.assertTrue(pickerSrc.contains("getScrollbarTrackX()"));
+
+		String remapSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintPaletteRemapModalScreen.java"));
+		Assertions.assertTrue(remapSrc.contains("getScrollbarTrackX()"));
+		Assertions.assertFalse(remapSrc.contains("this.listX + this.listW - SCROLLBAR_WIDTH"));
 
 		String orientSrc = Files.readString(Path.of("src/main/java/com/example/blueprint/BlockOrientationHelper.java"));
 		Assertions.assertTrue(orientSrc.contains("Properties.HANGING"));
@@ -177,10 +185,19 @@ public class RoadmapUpgradesAndFixesTest {
 	void testHudControlsAndKeybinds() throws IOException {
 		List<String> designHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.DESIGN, BuildingMode.BLUEPRINT, null, false, false, false);
 		List<String> barrierHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true);
+		List<String> areaHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.AREA, null, false, false, true);
+		List<String> mineHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.MINE, BuildingMode.BLUEPRINT, com.example.component.MiningMode.AREA, false, false, true);
 		Assertions.assertFalse(designHints.isEmpty());
 		Assertions.assertFalse(barrierHints.isEmpty());
-		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("Ctrl")));
-		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("Cmd")));
+		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("Ctrl+LMB")));
+		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("Cmd+LMB")));
+		Assertions.assertTrue(areaHints.stream().anyMatch(s -> s.contains("Cmd+R")));
+		Assertions.assertTrue(mineHints.stream().anyMatch(s -> s.contains("Cmd+LMB")));
+		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("LMB=Left Click") && s.contains("RMB=Right Click") && s.contains("Ctrl=Control Key")));
+		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("LMB=Left Click") && s.contains("RMB=Right Click") && s.contains("Cmd=Command/Ctrl")));
+
+		String exampleModSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
+		Assertions.assertTrue(exampleModSrc.contains("CLIENT_COMMAND_MODIFIER_CHECKER"));
 
 		String squadHudSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/SquadCommandHudRenderer.java"));
 		Assertions.assertTrue(squadHudSrc.contains("getScaledHeight()"));
@@ -244,8 +261,9 @@ public class RoadmapUpgradesAndFixesTest {
 
 	@Test
 	@DisplayName("16, 17, 18. Preset duplicate guard, Auto combat healing/shields/beacons, roaming cap, and high-altitude command reach")
-	void testAiCombatPresetsAndHighAltitude() throws IOException {
+	void testAiCombatPresetsAndHighAltitude(@org.junit.jupiter.api.io.TempDir Path tempDir) throws IOException {
 		TargetFilterPresetManager mgr = new TargetFilterPresetManager();
+		mgr.setStoragePath(tempDir.resolve("test_target_presets.json"));
 		mgr.clear();
 		Identifier zombie = Identifier.ofVanilla("zombie");
 		Identifier skel = Identifier.ofVanilla("skeleton");
@@ -265,6 +283,7 @@ public class RoadmapUpgradesAndFixesTest {
 
 		String scepterRaySrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"));
 		Assertions.assertTrue(scepterRaySrc.contains("createFullHeightCommandBox"));
+		Assertions.assertTrue(scepterRaySrc.contains("MinionRole heldRole = getHeldTargetRole(owner);"));
 	}
 
 	@Test
@@ -300,5 +319,44 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(pubSrc.contains("addTagDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertTrue(pubSrc.contains("folderDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertNotNull(CreatorBlueprintDeleteModalScreen.Action.ARCHIVE_TOGGLE);
+	}
+
+	@Test
+	@DisplayName("Rotation & orientation avoid synthetic enum-switch inner classes (NoClassDefFoundError regression)")
+	void testRotationNoSyntheticSwitchClassAndAllDirections() {
+		Assertions.assertThrows(
+			ClassNotFoundException.class,
+			() -> Class.forName("com.example.blueprint.StructureBlueprint$1")
+		);
+		Assertions.assertThrows(
+			ClassNotFoundException.class,
+			() -> Class.forName("com.example.blueprint.BlockOrientationHelper$1")
+		);
+
+		StructureBlueprint bp = StructureBlueprint.builder("rot_test", "Rotation Test")
+			.addBlock(0, 0, 0, dummyState)
+			.addBlock(2, 1, 1, dummyState)
+			.build();
+		Assertions.assertSame(bp, bp.rotate(null));
+		Assertions.assertSame(bp, bp.rotate(BlockRotation.NONE));
+		Assertions.assertEquals(0, bp.getRotationIndex());
+
+		StructureBlueprint r90 = bp.rotate(BlockRotation.CLOCKWISE_90);
+		Assertions.assertEquals(1, r90.getRotationIndex());
+		Assertions.assertEquals(2, r90.getSizeX());
+		Assertions.assertEquals(3, r90.getSizeZ());
+
+		StructureBlueprint r180 = bp.rotate(BlockRotation.CLOCKWISE_180);
+		Assertions.assertEquals(2, r180.getRotationIndex());
+
+		StructureBlueprint r270 = bp.rotate(BlockRotation.COUNTERCLOCKWISE_90);
+		Assertions.assertEquals(3, r270.getRotationIndex());
+
+		Assertions.assertEquals("⬆", BlockOrientationHelper.getDirectionArrow(null));
+		Assertions.assertEquals("➡", BlockOrientationHelper.getDirectionArrow(Direction.EAST));
+		Assertions.assertEquals("⬇", BlockOrientationHelper.getDirectionArrow(Direction.SOUTH));
+		Assertions.assertEquals("⬅", BlockOrientationHelper.getDirectionArrow(Direction.WEST));
+		Assertions.assertEquals("▲", BlockOrientationHelper.getDirectionArrow(Direction.UP));
+		Assertions.assertEquals("▼", BlockOrientationHelper.getDirectionArrow(Direction.DOWN));
 	}
 }

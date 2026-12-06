@@ -67,29 +67,35 @@ public final class BuildModeControlsHudRenderer {
 				}
 				case AREA -> {
 					lines.add("§3✦ BUILD: AREA MODE");
-					lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+					lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
 					lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-					lines.add("§eR / Shift+R §7Facing / Top-Bot");
+					lines.add("§eR / " + modKey + "+R §7Facing / Top-Bot");
 					lines.add("§aRMB §7Confirm & 3D Editor");
 				}
 				case BARRIER -> {
 					lines.add("§6✦ BUILD: BARRIER");
 					lines.add("§eLMB §7Place / Click Box to Move");
-					lines.add("§cRMB §7Remove Box / Seal (≥2)");
-					lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5  §e" + modKey + "+RMB §7Lock Chest");
+					lines.add("§c" + modKey + "+LMB §7Reset   §e" + modKey + "+RMB §7Lock Chest");
+					lines.add("§eRMB §7Remove Box / Seal (≥2)");
+					lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5");
 				}
 			}
 		} else if (mode == CommandMode.DESIGN) {
 			lines.add("§d✦ DESIGN CAPTURE");
-			lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+			lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
 			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
 			lines.add("§aRMB §7Capture Blueprint");
 		} else if (mode == CommandMode.MINE && miningMode == MiningMode.AREA) {
 			lines.add("§e✦ MINE: AREA QUARRY");
-			lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+			lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
 			lines.add("§aRMB §7Curate & Confirm Quarry");
+		}
+
+		if (!lines.isEmpty()) {
+			String modDesc = isMac ? "Cmd=Command/Ctrl" : "Ctrl=Control Key";
+			lines.add("§8LMB=Left Click  RMB=Right Click  " + modDesc);
 		}
 
 		return lines;

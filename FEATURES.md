@@ -668,7 +668,7 @@ In **`AREA`** building mode, commanders define the target construction volume in
    - **Candidate Bounding Preview**: Aiming across the world dynamically renders a candidate bounding wireframe and live ghost grid from `Pos1` to the targeted crosshair position.
    - **Corner 2 (`Pos2`)**: Left-clicking a second block sets `Pos2` on the opposite diagonal, locking the base boundary. Emits celebratory particles, plays resonant chime audio, and updates the action bar with locked dimensions (`✦ Build Area Defined: WxHxL (V blocks)`).
    - **Cycle Stepping (`stepCorner`)**: Subsequent left-clicks seamlessly initiate a new selection cycle (`Pos1` updated to new target, `Pos2` cleared), allowing rapid re-targeting.
-   - **Instant Reset (`clearBuildCorners`)**: Pressing **`Shift + Left-Click`** in air or on ground instantly wipes both corners with a low bass tone (`BLOCK_NOTE_BLOCK_BASS`), resetting to empty state.
+   - **Instant Reset (`clearBuildCorners`)**: Pressing **`Cmd/Ctrl + Left-Click`** in air or on ground instantly wipes both corners with a low bass tone (`BLOCK_NOTE_BLOCK_BASS`), resetting to empty state (`Cmd/Ctrl + R` toggles Top/Bottom half).
 
 ### 6.3 Real-Time In-World Height & Depth Adjustment (Unified Bi-Directional Control)
 

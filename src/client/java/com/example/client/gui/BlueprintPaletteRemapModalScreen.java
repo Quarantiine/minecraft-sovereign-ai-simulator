@@ -58,6 +58,7 @@ public class BlueprintPaletteRemapModalScreen extends Screen {
 
 	private double scrollOffset = 0.0D;
 	private boolean draggingScrollbar = false;
+	private double scrollbarGrabOffsetY = 0.0D;
 
 	private ButtonWidget applyButton;
 	private ButtonWidget cancelButton;
@@ -212,14 +213,31 @@ public class BlueprintPaletteRemapModalScreen extends Screen {
 		return (row >= 0 && row < this.detectedRows.size()) ? row : -1;
 	}
 
+	private int getScrollbarTrackX() {
+		return this.listX + this.listW + 2;
+	}
+
+	private int getScrollbarThumbHeight() {
+		if (contentHeight() <= 0) return this.listH;
+		return Math.max(16, (int) (this.listH * (this.listH / (double) contentHeight())));
+	}
+
+	private int getScrollbarThumbY(int thumbH) {
+		double max = maxScroll();
+		if (max <= 0.0D) return this.listY;
+		return this.listY + (int) ((this.scrollOffset / max) * (this.listH - thumbH));
+	}
+
 	private boolean isOverScrollbar(double mouseX, double mouseY) {
-		int trackX = this.listX + this.listW - SCROLLBAR_WIDTH;
-		return maxScroll() > 0 && mouseX >= trackX && mouseX <= trackX + SCROLLBAR_WIDTH + 2
+		int trackX = getScrollbarTrackX();
+		return maxScroll() > 0 && mouseX >= trackX - 2 && mouseX <= trackX + SCROLLBAR_WIDTH + 3
 			&& mouseY >= this.listY && mouseY < this.listY + this.listH;
 	}
 
 	private void scrollToMouse(double mouseY) {
-		double ratio = (mouseY - this.listY) / (double) this.listH;
+		int thumbH = getScrollbarThumbHeight();
+		int travel = Math.max(1, this.listH - thumbH);
+		double ratio = (mouseY - this.scrollbarGrabOffsetY - this.listY) / (double) travel;
 		this.scrollOffset = Math.max(0.0D, Math.min(1.0D, ratio)) * maxScroll();
 		clampScroll();
 	}
@@ -231,6 +249,13 @@ public class BlueprintPaletteRemapModalScreen extends Screen {
 		}
 		if (button == 0) {
 			if (isOverScrollbar(mouseX, mouseY)) {
+				int thumbH = getScrollbarThumbHeight();
+				int thumbY = getScrollbarThumbY(thumbH);
+				if (mouseY >= thumbY && mouseY <= thumbY + thumbH) {
+					this.scrollbarGrabOffsetY = mouseY - thumbY;
+				} else {
+					this.scrollbarGrabOffsetY = thumbH / 2.0D;
+				}
 				this.draggingScrollbar = true;
 				scrollToMouse(mouseY);
 				return true;
@@ -430,11 +455,12 @@ public class BlueprintPaletteRemapModalScreen extends Screen {
 
 		// Scrollbar
 		if (maxScroll() > 0) {
-			int trackX = this.listX + this.listW + 2;
+			int trackX = getScrollbarTrackX();
 			context.fill(trackX, this.listY, trackX + SCROLLBAR_WIDTH, this.listY + this.listH, 0xFF151D28);
-			int thumbH = Math.max(16, (int) (this.listH * (this.listH / (double) contentHeight())));
-			int thumbY = this.listY + (int) ((this.scrollOffset / maxScroll()) * (this.listH - thumbH));
-			context.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, 0xFF5B7A9C);
+			int thumbH = getScrollbarThumbHeight();
+			int thumbY = getScrollbarThumbY(thumbH);
+			boolean thumbHighlighted = this.draggingScrollbar || isOverScrollbar(mouseX, mouseY);
+			context.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, thumbHighlighted ? 0xFF8AB4E8 : 0xFF5B7A9C);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

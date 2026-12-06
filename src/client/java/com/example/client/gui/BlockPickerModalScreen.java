@@ -244,14 +244,33 @@ public class BlockPickerModalScreen extends Screen {
 		return index < this.filteredEntries.size() ? index : -1;
 	}
 
+	private int getScrollbarTrackX() {
+		return this.gridX + this.gridW + 4;
+	}
+
+	private int getScrollbarThumbHeight() {
+		if (contentHeight() <= 0) return this.gridH;
+		return Math.max(16, (int) (this.gridH * (this.gridH / (double) contentHeight())));
+	}
+
+	private int getScrollbarThumbY(int thumbH) {
+		double max = maxScroll();
+		if (max <= 0.0D) return this.gridY;
+		return this.gridY + (int) ((this.scrollOffset / max) * (this.gridH - thumbH));
+	}
+
+	private double scrollbarGrabOffsetY = 0.0D;
+
 	private boolean isOverScrollbar(double mouseX, double mouseY) {
-		int trackX = this.gridX + this.gridW + 6;
-		return maxScroll() > 0 && mouseX >= trackX && mouseX < trackX + SCROLLBAR_WIDTH
+		int trackX = getScrollbarTrackX();
+		return maxScroll() > 0 && mouseX >= trackX - 2 && mouseX < trackX + SCROLLBAR_WIDTH + 3
 			&& mouseY >= this.gridY && mouseY < this.gridY + this.gridH;
 	}
 
 	private void scrollToMouse(double mouseY) {
-		double ratio = (mouseY - this.gridY) / (double) this.gridH;
+		int thumbH = getScrollbarThumbHeight();
+		int travel = Math.max(1, this.gridH - thumbH);
+		double ratio = (mouseY - this.scrollbarGrabOffsetY - this.gridY) / (double) travel;
 		this.scrollOffset = Math.max(0.0D, Math.min(1.0D, ratio)) * maxScroll();
 		clampScroll();
 	}
@@ -283,6 +302,13 @@ public class BlockPickerModalScreen extends Screen {
 				return true;
 			}
 			if (isOverScrollbar(mouseX, mouseY)) {
+				int thumbH = getScrollbarThumbHeight();
+				int thumbY = getScrollbarThumbY(thumbH);
+				if (mouseY >= thumbY && mouseY <= thumbY + thumbH) {
+					this.scrollbarGrabOffsetY = mouseY - thumbY;
+				} else {
+					this.scrollbarGrabOffsetY = thumbH / 2.0D;
+				}
 				this.draggingScrollbar = true;
 				scrollToMouse(mouseY);
 				return true;
@@ -451,11 +477,12 @@ public class BlockPickerModalScreen extends Screen {
 
 		// Render scrollbar if content overflows
 		if (maxScroll() > 0) {
-			int trackX = this.gridX + this.gridW + 4;
+			int trackX = getScrollbarTrackX();
 			context.fill(trackX, this.gridY, trackX + SCROLLBAR_WIDTH, this.gridY + this.gridH, 0xFF151D28);
-			int thumbH = Math.max(16, (int) (this.gridH * (this.gridH / (double) contentHeight())));
-			int thumbY = this.gridY + (int) ((this.scrollOffset / maxScroll()) * (this.gridH - thumbH));
-			context.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, 0xFF5B7A9C);
+			int thumbH = getScrollbarThumbHeight();
+			int thumbY = getScrollbarThumbY(thumbH);
+			boolean thumbHighlighted = this.draggingScrollbar || isOverScrollbar(mouseX, mouseY);
+			context.fill(trackX, thumbY, trackX + SCROLLBAR_WIDTH, thumbY + thumbH, thumbHighlighted ? 0xFF8AB4E8 : 0xFF5B7A9C);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

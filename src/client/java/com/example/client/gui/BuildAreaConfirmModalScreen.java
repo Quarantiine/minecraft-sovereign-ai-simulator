@@ -279,7 +279,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 					halfLabel = this.invertedHalf ? "Top" : "Bottom";
 				}
 				this.halfButton.setMessage(Text.literal("§b⬍ " + halfLabel));
-				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half: §f" + halfLabel + "\n§7(Hotkey: [Shift+R] in-world)")));
+				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half: §f" + halfLabel + "\n§7(Hotkey: [Cmd/Ctrl+R] in-world)")));
 
 				if (hasFacing) {
 					this.halfButton.setX(startX + 180);

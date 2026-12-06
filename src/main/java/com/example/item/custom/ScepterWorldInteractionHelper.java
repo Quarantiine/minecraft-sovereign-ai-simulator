@@ -64,6 +64,8 @@ public final class ScepterWorldInteractionHelper {
 	public static CommandScepterItem.BarrierCloser BARRIER_NODE_MOVER = null;
 	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks in BUILD -> BARRIER mode. */
 	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
+	/** Optional client-side supplier reporting whether Cmd/Ctrl reset/action modifier is held during left-clicks. */
+	public static java.util.function.BooleanSupplier CLIENT_COMMAND_MODIFIER_CHECKER = null;
 
 	private ScepterWorldInteractionHelper() {}
 
@@ -228,12 +230,16 @@ public final class ScepterWorldInteractionHelper {
 				return block.state().get(DoorBlock.FACING).getName().toUpperCase();
 			}
 		}
-		Direction frontDir = switch (rotation) {
-			case CLOCKWISE_90 -> Direction.WEST;
-			case CLOCKWISE_180 -> Direction.NORTH;
-			case COUNTERCLOCKWISE_90 -> Direction.EAST;
-			default -> Direction.SOUTH;
-		};
+		final Direction frontDir;
+		if (rotation == BlockRotation.CLOCKWISE_90) {
+			frontDir = Direction.WEST;
+		} else if (rotation == BlockRotation.CLOCKWISE_180) {
+			frontDir = Direction.NORTH;
+		} else if (rotation == BlockRotation.COUNTERCLOCKWISE_90) {
+			frontDir = Direction.EAST;
+		} else {
+			frontDir = Direction.SOUTH;
+		}
 		return frontDir.getName().toUpperCase();
 	}
 

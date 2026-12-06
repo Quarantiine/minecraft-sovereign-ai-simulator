@@ -260,10 +260,12 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER =
+			() -> isCommandOrControlModifierDown(MinecraftClient.getInstance());
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER = clickedPos -> {
 			if (clickedPos == null) return false;
 			boolean lockMode = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()
-				|| net.minecraft.client.gui.screen.Screen.hasControlDown();
+				|| isCommandOrControlModifierDown(MinecraftClient.getInstance());
 			if (!lockMode) return false;
 			MinecraftClient client = MinecraftClient.getInstance();
 			if (client.world == null) return false;
@@ -604,11 +606,9 @@ public class ExampleModClient implements ClientModInitializer {
 							false
 						);
 					} else if (!heldScepter.isEmpty() && CommandScepterItem.getMode(heldScepter) == CommandMode.BUILD && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA) {
-						// In BUILD (AREA) mode: pressing R cycles block facing 90° clockwise; Shift+R toggles Half/Axis!
-						boolean isSneaking = net.minecraft.client.gui.screen.Screen.hasShiftDown()
-							|| client.options.sneakKey.isPressed()
-							|| client.player.isSneaking();
-						if (isSneaking) {
+						// In BUILD (AREA) mode: pressing R cycles block facing 90° clockwise; Cmd/Ctrl+R toggles Half/Axis!
+						boolean cmdOrCtrlDown = isCommandOrControlModifierDown(client);
+						if (cmdOrCtrlDown) {
 							com.example.client.renderer.ClientBuildCaptureTracker.toggleInvertedHalf();
 							boolean inverted = com.example.client.renderer.ClientBuildCaptureTracker.isInvertedHalf();
 							client.player.sendMessage(
@@ -627,9 +627,7 @@ public class ExampleModClient implements ClientModInitializer {
 						}
 						client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
 					} else {
-						boolean isEmergency = net.minecraft.client.gui.screen.Screen.hasShiftDown()
-							|| client.options.sneakKey.isPressed()
-							|| client.player.isSneaking();
+						boolean isEmergency = isCommandOrControlModifierDown(client);
 						com.example.component.SquadGroup squad = !heldScepter.isEmpty() ? CommandScepterItem.getTargetSquad(heldScepter) : com.example.component.SquadGroup.ALL;
 						ModClientNetworking.sendRetreat(squad, isEmergency);
 						com.example.client.renderer.ClientConstructionTracker.clear();
@@ -790,14 +788,14 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 
 			// Left-click / Attack key handling:
-			// In DESIGN mode: sets Pos1 corner coordinate.
-			// In other modes: Shift + left-click deselects all minions.
-			// In BUILD mode: standard Minecraft hit/break; rotation handled via R key or GUI.
+			// In DESIGN / MINE AREA / BUILD AREA / BUILD BARRIER modes: Cmd/Ctrl + Left-Click resets corners/draft.
+			// In other modes: Cmd/Ctrl + Left-Click deselects all minions.
+			// In BUILD BLUEPRINT mode: standard Minecraft hit/break; rotation handled via R key or GUI.
 			if (client.player != null && client.options.attackKey.wasPressed()) {
 				ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
 				if (!heldScepter.isEmpty()) {
 					CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
-					boolean physicalSneak = client.options.sneakKey.isPressed() || client.player.isSneaking();
+					boolean cmdOrCtrlDown = isCommandOrControlModifierDown(client);
 
 					if (heldMode == CommandMode.DESIGN) {
 						long currentTick = client.world != null ? client.world.getTime() : 0L;
@@ -820,10 +818,10 @@ public class ExampleModClient implements ClientModInitializer {
 									try {
 										client.options.attackKey.setPressed(false);
 									} catch (Throwable ignored) {}
-									CommandScepterItem.handleDesignClick(client.player, client.world, heldScepter, effectiveClicked, physicalSneak);
+									CommandScepterItem.handleDesignClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
 								}
-							} else if (physicalSneak) {
-								// Open-air Shift + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
+							} else if (cmdOrCtrlDown) {
+								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
 								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
 									lastDesignClickTick = currentTick;
 									lastDesignClickTime = currentTime;
@@ -856,10 +854,10 @@ public class ExampleModClient implements ClientModInitializer {
 									try {
 										client.options.attackKey.setPressed(false);
 									} catch (Throwable ignored) {}
-									CommandScepterItem.handleMineClick(client.player, client.world, heldScepter, effectiveClicked, physicalSneak);
+									CommandScepterItem.handleMineClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
 								}
-							} else if (physicalSneak) {
-								// Open-air Shift + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
+							} else if (cmdOrCtrlDown) {
+								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
 								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
 									lastMineClickTick = currentTick;
 									lastMineClickTime = currentTime;
@@ -892,11 +890,11 @@ public class ExampleModClient implements ClientModInitializer {
 									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
 										? clicked
 										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, clicked, physicalSneak);
+									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, clicked, cmdOrCtrlDown);
 								} else {
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, physicalSneak);
+									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, cmdOrCtrlDown);
 								}
-							} else if (physicalSneak || (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK)) {
+							} else if (cmdOrCtrlDown || (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK)) {
 								// Open-air Left-Click:
 								lastBuildClickTick = currentTick;
 								lastBuildClickTime = currentTime;
@@ -904,7 +902,7 @@ public class ExampleModClient implements ClientModInitializer {
 								try {
 									client.options.attackKey.setPressed(false);
 								} catch (Throwable ignored) {}
-								if (physicalSneak) {
+								if (cmdOrCtrlDown) {
 									CommandScepterItem.handleBuildReset(client.player, client.world, heldScepter);
 								} else {
 									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, false);
@@ -932,10 +930,10 @@ public class ExampleModClient implements ClientModInitializer {
 									try {
 										client.options.attackKey.setPressed(false);
 									} catch (Throwable ignored) {}
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, physicalSneak);
+									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
 								}
-							} else if (physicalSneak) {
-								// Open-air Shift + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
+							} else if (cmdOrCtrlDown) {
+								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
 								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
 									lastBuildClickTick = currentTick;
 									lastBuildClickTime = currentTime;
@@ -947,7 +945,7 @@ public class ExampleModClient implements ClientModInitializer {
 								}
 							}
 						}
-					} else if (physicalSneak) {
+					} else if (cmdOrCtrlDown) {
 						ModClientNetworking.sendDeselectAllMinions();
 					}
 				}
@@ -1042,5 +1040,22 @@ public class ExampleModClient implements ClientModInitializer {
 				true
 			);
 		}
+	}
+
+	/**
+	 * Returns true if the platform command/control modifier ({@code Cmd} or {@code Ctrl} on macOS,
+	 * {@code Ctrl} on Windows/Linux) is currently held.
+	 */
+	public static boolean isCommandOrControlModifierDown(MinecraftClient client) {
+		if (client == null || client.getWindow() == null) {
+			return false;
+		}
+		long win = client.getWindow().getHandle();
+		return net.minecraft.client.gui.screen.Screen.hasControlDown()
+			|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_CONTROL)
+			|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_CONTROL)
+			|| (MinecraftClient.IS_SYSTEM_MAC
+				&& (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_SUPER)
+					|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_SUPER)));
 	}
 }

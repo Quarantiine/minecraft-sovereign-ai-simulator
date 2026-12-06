@@ -148,7 +148,7 @@ public class CommandScepterScreen extends Screen {
 				this.selectedBlueprintId = "";
 			}
 			this.selectedSquad = CommandScepterItem.getTargetSquad(scepterStack);
-			this.selectedRole = null;
+			this.selectedRole = CommandScepterItem.getTargetRole(scepterStack);
 			this.selectedRotation = CommandScepterItem.getRotationIndex(scepterStack);
 			int heldRoute = CommandScepterItem.getActivePatrolRoute(scepterStack);
 			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker
@@ -1011,6 +1011,12 @@ public class CommandScepterScreen extends Screen {
 		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
 			CommandScepterItem.setTargetRole(this.scepterStack, this.selectedRole);
 		}
+		if (this.client != null && this.client.player != null) {
+			ItemStack held = CommandScepterItem.getHeldScepter(this.client.player);
+			if (!held.isEmpty()) {
+				CommandScepterItem.setTargetRole(held, this.selectedRole);
+			}
+		}
 		syncToServer(false);
 		refreshButtonLabels();
 	}
@@ -1019,6 +1025,12 @@ public class CommandScepterScreen extends Screen {
 		this.selectedRole = role;
 		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
 			CommandScepterItem.setTargetRole(this.scepterStack, this.selectedRole);
+		}
+		if (this.client != null && this.client.player != null) {
+			ItemStack held = CommandScepterItem.getHeldScepter(this.client.player);
+			if (!held.isEmpty()) {
+				CommandScepterItem.setTargetRole(held, this.selectedRole);
+			}
 		}
 		syncToServer(false);
 		refreshButtonLabels();

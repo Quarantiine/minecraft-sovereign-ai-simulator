@@ -172,7 +172,12 @@ public final class ScepterTargetingAndRaycastHelper {
 		if (!heldSquad.isWildcard()) {
 			minion.setSquad(heldSquad);
 		}
-		minion.setRole(MinionRole.AUTO);
+		MinionRole heldRole = getHeldTargetRole(owner);
+		if (heldRole != null) {
+			minion.setRole(heldRole);
+		} else {
+			minion.setRole(MinionRole.AUTO);
+		}
 		minion.setSitting(true);
 		minion.setGuardAnchorPos(minion.getBlockPos());
 		minion.getNavigation().stop();
@@ -199,7 +204,7 @@ public final class ScepterTargetingAndRaycastHelper {
 
 		// 8. Visual and textual user feedback
 		String targetName = target.hasCustomName() ? target.getCustomName().getString() : target.getType().getName().getString();
-		owner.sendMessage(Text.literal("§d✦ Enthrallment successful! Bound " + targetName + " as your minion thrall!§r"), true);
+		owner.sendMessage(Text.literal("§d✦ Enthrallment successful! Bound " + targetName + " (" + minion.getRole().getFormattedName() + "§d) as your minion thrall!§r"), true);
 
 		return minion;
 	}

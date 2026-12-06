@@ -81,15 +81,12 @@ public final class BlockOrientationHelper {
 	 * Returns a UTF-8 directional arrow symbol for a horizontal direction.
 	 */
 	public static String getDirectionArrow(Direction dir) {
-		if (dir == null) return "⬆";
-		return switch (dir) {
-			case NORTH -> "⬆";
-			case EAST -> "➡";
-			case SOUTH -> "⬇";
-			case WEST -> "⬅";
-			case UP -> "▲";
-			case DOWN -> "▼";
-		};
+		if (dir == Direction.EAST) return "➡";
+		if (dir == Direction.SOUTH) return "⬇";
+		if (dir == Direction.WEST) return "⬅";
+		if (dir == Direction.UP) return "▲";
+		if (dir == Direction.DOWN) return "▼";
+		return "⬆";
 	}
 
 	/**

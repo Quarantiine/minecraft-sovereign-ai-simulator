@@ -212,7 +212,7 @@ public final class ScepterAreaSelectionHelper {
 	 * @param world      The world instance.
 	 * @param stack      The scepter ItemStack.
 	 * @param pos        The selected corner position.
-	 * @param isSneaking True if player is sneaking (Shift + Left-Click) to reset corners.
+	 * @param isSneaking True if Cmd/Ctrl + Left-Click reset modifier is held.
 	 * @return 1 if Pos1 was set, 2 if Pos2 was set, 0 if reset or null.
 	 */
 	public static int handleDesignClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {
@@ -621,7 +621,7 @@ public final class ScepterAreaSelectionHelper {
 	 * @param world      The world instance.
 	 * @param stack      The scepter ItemStack.
 	 * @param pos        The selected corner position.
-	 * @param isSneaking True if player is sneaking (Shift + Left-Click) to reset corners.
+	 * @param isSneaking True if Cmd/Ctrl + Left-Click reset modifier is held.
 	 * @return 1 if Pos1 was set, 2 if Pos2 was set, 0 if reset or null.
 	 */
 	public static int handleMineClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {

@@ -33,9 +33,14 @@ public class MinionTargetFilterModalScreenTest {
 		} catch (Throwable ignored) {}
 	}
 
+	@org.junit.jupiter.api.io.TempDir
+	java.nio.file.Path tempDir;
+
 	@BeforeEach
 	void setUp() {
 		ClientTargetFilterTracker.clear();
+		TargetFilterPresetManager.getInstance().setStoragePath(this.tempDir.resolve("presets.json"));
+		TargetFilterPresetManager.getInstance().clear();
 	}
 
 	@Test

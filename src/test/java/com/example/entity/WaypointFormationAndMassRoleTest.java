@@ -270,15 +270,15 @@ public class WaypointFormationAndMassRoleTest {
 			"StructureBlueprint must provide public StructureBlueprint rotate(int rotationIndex)"
 		);
 		Assertions.assertTrue(
-			bpContent.contains("CLOCKWISE_90 -> 1"),
+			bpContent.contains("BlockRotation.CLOCKWISE_90") && bpContent.contains("return 1"),
 			"getRotationIndex must map CLOCKWISE_90 to 1"
 		);
 		Assertions.assertTrue(
-			bpContent.contains("CLOCKWISE_180 -> 2"),
+			bpContent.contains("BlockRotation.CLOCKWISE_180") && bpContent.contains("return 2"),
 			"getRotationIndex must map CLOCKWISE_180 to 2"
 		);
 		Assertions.assertTrue(
-			bpContent.contains("COUNTERCLOCKWISE_90 -> 3"),
+			bpContent.contains("BlockRotation.COUNTERCLOCKWISE_90") && bpContent.contains("return 3"),
 			"getRotationIndex must map COUNTERCLOCKWISE_90 to 3"
 		);
 	}

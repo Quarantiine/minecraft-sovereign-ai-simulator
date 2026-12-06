@@ -175,12 +175,10 @@ public class StructureBlueprint {
 	 */
 	public int getRotationIndex() {
 		if (this.rotation == null) return 0;
-		return switch (this.rotation) {
-			case CLOCKWISE_90 -> 1;
-			case CLOCKWISE_180 -> 2;
-			case COUNTERCLOCKWISE_90 -> 3;
-			default -> 0;
-		};
+		if (this.rotation == BlockRotation.CLOCKWISE_90) return 1;
+		if (this.rotation == BlockRotation.CLOCKWISE_180) return 2;
+		if (this.rotation == BlockRotation.COUNTERCLOCKWISE_90) return 3;
+		return 0;
 	}
 
 	/**
@@ -212,23 +210,18 @@ public class StructureBlueprint {
 			int newZ;
 			int newY = oldPos.getY();
 
-			switch (rotation) {
-				case CLOCKWISE_90 -> {
-					newX = -oldPos.getZ();
-					newZ = oldPos.getX();
-				}
-				case CLOCKWISE_180 -> {
-					newX = -oldPos.getX();
-					newZ = -oldPos.getZ();
-				}
-				case COUNTERCLOCKWISE_90 -> {
-					newX = oldPos.getZ();
-					newZ = -oldPos.getX();
-				}
-				default -> {
-					newX = oldPos.getX();
-					newZ = oldPos.getZ();
-				}
+			if (rotation == BlockRotation.CLOCKWISE_90) {
+				newX = -oldPos.getZ();
+				newZ = oldPos.getX();
+			} else if (rotation == BlockRotation.CLOCKWISE_180) {
+				newX = -oldPos.getX();
+				newZ = -oldPos.getZ();
+			} else if (rotation == BlockRotation.COUNTERCLOCKWISE_90) {
+				newX = oldPos.getZ();
+				newZ = -oldPos.getX();
+			} else {
+				newX = oldPos.getX();
+				newZ = oldPos.getZ();
 			}
 
 			BlockPos newPos = new BlockPos(newX, newY, newZ);

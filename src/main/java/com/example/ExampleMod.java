@@ -164,11 +164,12 @@ public class ExampleMod implements ModInitializer {
 				}
 				if (mode == CommandMode.DESIGN) {
 					if (world.isClient()) {
-						boolean sneaking = player.isSneaking();
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
 						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
 							? pos
 							: ((direction != null) ? pos.offset(direction) : pos.up());
-						CommandScepterItem.handleDesignClick(player, world, stack, effectivePos, sneaking);
+						CommandScepterItem.handleDesignClick(player, world, stack, effectivePos, resetModifier);
 						if (CommandScepterItem.DESIGN_CLICK_CONSUMER != null) {
 							CommandScepterItem.DESIGN_CLICK_CONSUMER.run();
 						}
@@ -176,11 +177,12 @@ public class ExampleMod implements ModInitializer {
 					return ActionResult.SUCCESS;
 				} else if (mode == CommandMode.MINE && CommandScepterItem.getMiningMode(stack) == com.example.component.MiningMode.AREA) {
 					if (world.isClient()) {
-						boolean sneaking = player.isSneaking();
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
 						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
 							? pos
 							: ((direction != null) ? pos.offset(direction) : pos.up());
-						CommandScepterItem.handleMineClick(player, world, stack, effectivePos, sneaking);
+						CommandScepterItem.handleMineClick(player, world, stack, effectivePos, resetModifier);
 						if (CommandScepterItem.MINE_CLICK_CONSUMER != null) {
 							CommandScepterItem.MINE_CLICK_CONSUMER.run();
 						}
@@ -188,11 +190,12 @@ public class ExampleMod implements ModInitializer {
 					return ActionResult.SUCCESS;
 				} else if (mode == CommandMode.BUILD && (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA || CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER)) {
 					if (world.isClient()) {
-						boolean sneaking = player.isSneaking();
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
 						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
 							? pos
 							: ((direction != null) ? pos.offset(direction) : pos.up());
-						CommandScepterItem.handleBuildClick(player, world, stack, effectivePos, pos, sneaking);
+						CommandScepterItem.handleBuildClick(player, world, stack, effectivePos, pos, resetModifier);
 						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
 							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}
