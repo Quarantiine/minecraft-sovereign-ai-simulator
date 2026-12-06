@@ -359,12 +359,15 @@ public class MinionAutoPriorityAndHealingTest {
 			"MinionActiveTargetGoal.isEngageable must support HostileEntity as well as Monster"
 		);
 
-		// 4. Unreachable melee targets (pillar/cliff/water) are temporarily ignored so AUTO minions resume work instead of freezing
+		// 4. Unreachable melee targets (pillar/cliff/water) are tracked per-target, skipped in assault queue, cleared on 4-block return, and allow AUTO minions to resume work
 		Assertions.assertTrue(
 			minionEntitySource.contains("MinionEntity.this.markTargetTemporarilyUnreachable(target, UNREACHABLE_TARGET_COOLDOWN_TICKS);")
+				&& minionEntitySource.contains("private final java.util.Map<UUID, Long> unreachableTargetsUntil = new java.util.HashMap<>();")
+				&& minionEntitySource.contains("public static final double UNREACHABLE_REENGAGE_DISTANCE_SQ = 16.0D;")
+				&& minionEntitySource.contains("&& Math.abs(target.getY() - this.getY()) <= UNREACHABLE_REENGAGE_MAX_Y_DIFF")
 				&& minionEntitySource.contains("if (target != null && this.isTemporarilyUnreachable(target)) {")
 				&& minionEntitySource.contains("&& !this.isTemporarilyUnreachable(e)"),
-			"MinionEntity must flag no-progress melee chases as temporarily unreachable and exclude them from setTarget/evaluateAutoRole"
+			"MinionEntity must track multiple unreachable targets, re-engage within 4 blocks at reachable elevation, and exclude ignored targets from setTarget/evaluateAutoRole"
 		);
 		Assertions.assertTrue(
 			activeTargetSource.contains("if (minion.isTemporarilyUnreachable(target)) {"),

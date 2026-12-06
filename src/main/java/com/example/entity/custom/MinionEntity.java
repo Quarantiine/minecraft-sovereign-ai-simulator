@@ -318,44 +318,78 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	public static final int UNREACHABLE_CHASE_TICKS = 100;
 	/** Ticks a melee-only minion ignores a target it could not reach (10s), then retries. */
 	public static final int UNREACHABLE_TARGET_COOLDOWN_TICKS = 200;
+	/** Distance threshold (4 blocks squared) at which an ignored target returning on reachable height re-engages early. */
+	public static final double UNREACHABLE_REENGAGE_DISTANCE_SQ = 16.0D;
+	/** Max vertical delta for 4-block early re-engage so mobs on 3+ block pillars remain ignored. */
+	public static final double UNREACHABLE_REENGAGE_MAX_Y_DIFF = 1.75D;
 
-	private UUID unreachableTargetUuid = null;
-	private long unreachableUntilTick = 0L;
+	private final java.util.Map<UUID, Long> unreachableTargetsUntil = new java.util.HashMap<>();
 
 	/**
-	 * Temporarily flags a target as unreachable for melee pursuit (e.g. mob on a pillar, cliff, or across water)
-	 * and clears it, so AUTO minions resume building/mining instead of standing frozen.
+	 * Temporarily flags a target as unreachable for melee pursuit (e.g. mob on a pillar, cliff, or across water),
+	 * clears it, and chains to the next reachable assault target or resumes AUTO building/mining.
 	 */
 	public void markTargetTemporarilyUnreachable(LivingEntity target, int ticks) {
 		if (target == null || this.getWorld() == null) {
 			return;
 		}
-		this.unreachableTargetUuid = target.getUuid();
-		this.unreachableUntilTick = this.getWorld().getTime() + Math.max(1, ticks);
+		long now = this.getWorld().getTime();
+		this.unreachableTargetsUntil.entrySet().removeIf(entry -> entry.getValue() <= now);
+		this.unreachableTargetsUntil.put(target.getUuid(), now + Math.max(1, ticks));
 		if (this.getTarget() == target) {
 			super.setTarget(null);
 		}
 		this.getNavigation().stop();
+		if (this.hasAssaultTargets() && this.acquireNextAssaultTarget() != null) {
+			return;
+		}
 		if (this.getRole() == MinionRole.AUTO && !this.getWorld().isClient()) {
 			this.evaluateAutoRole();
 		}
 	}
 
 	/**
-	 * @return true if the target was recently flagged unreachable and this minion has no ranged weapon to engage it.
+	 * Clears a specific target from the temporary unreachable ignore map.
+	 */
+	public void clearUnreachableTarget(LivingEntity target) {
+		if (target != null) {
+			this.unreachableTargetsUntil.remove(target.getUuid());
+		}
+	}
+
+	/**
+	 * Clears all temporary unreachable target entries.
+	 */
+	public void clearUnreachableTargets() {
+		this.unreachableTargetsUntil.clear();
+	}
+
+	/**
+	 * @return true if the target was recently flagged unreachable, this minion has no ranged weapon,
+	 *         and the target has not returned within 4 blocks at reachable elevation (or melee swing reach).
 	 */
 	public boolean isTemporarilyUnreachable(LivingEntity target) {
-		if (target == null || this.unreachableTargetUuid == null || this.getWorld() == null) {
+		if (target == null || this.unreachableTargetsUntil.isEmpty() || this.getWorld() == null) {
 			return false;
 		}
-		if (this.getWorld().getTime() >= this.unreachableUntilTick) {
-			this.unreachableTargetUuid = null;
+		Long until = this.unreachableTargetsUntil.get(target.getUuid());
+		if (until == null) {
+			return false;
+		}
+		if (this.getWorld().getTime() >= until) {
+			this.unreachableTargetsUntil.remove(target.getUuid());
 			return false;
 		}
 		if (isRangedWeapon(this.getMainHandStack()) || isRangedWeapon(this.getOffHandStack())) {
 			return false;
 		}
-		return this.unreachableTargetUuid.equals(target.getUuid());
+		if (this.isInAttackRange(target)
+				|| (this.squaredDistanceTo(target) <= UNREACHABLE_REENGAGE_DISTANCE_SQ
+					&& Math.abs(target.getY() - this.getY()) <= UNREACHABLE_REENGAGE_MAX_Y_DIFF)) {
+			this.unreachableTargetsUntil.remove(target.getUuid());
+			return false;
+		}
+		return true;
 	}
 
 	@Override
@@ -1549,6 +1583,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (targets != null) {
 			for (LivingEntity target : targets) {
 				if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == this.getWorld()) {
+					this.clearUnreachableTarget(target);
 					if (!this.assaultTargets.contains(target)) {
 						this.assaultTargets.add(target);
 					}
@@ -1573,6 +1608,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (targets != null) {
 			for (LivingEntity target : targets) {
 				if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == this.getWorld()) {
+					this.clearUnreachableTarget(target);
 					if (!this.assaultTargets.contains(target)) {
 						this.assaultTargets.add(target);
 					}
@@ -1642,9 +1678,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return null;
 		}
 
-		// Prioritize closest valid living target in the assault queue within 48 blocks
+		// Prioritize closest valid, currently reachable living target in the assault queue within 48 blocks
 		LivingEntity nextTarget = this.assaultTargets.stream()
-			.filter(t -> this.squaredDistanceTo(t) <= 2304.0D && this.isTargetEntityAllowed(t)) // 48 blocks squared
+			.filter(t -> !this.isTemporarilyUnreachable(t)
+				&& this.squaredDistanceTo(t) <= 2304.0D
+				&& this.isTargetEntityAllowed(t)) // 48 blocks squared
 			.min(Comparator.comparingDouble(this::squaredDistanceTo))
 			.orElse(null);
 
@@ -2790,12 +2828,31 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		return this.squaredDistanceTo(attacker) <= 576.0D || this.getVisibilityCache().canSee(attacker);
 	}
 
+	/**
+	 * @return true if the assault queue currently contains at least one non-ignored, allowed target within 48 blocks.
+	 */
+	public boolean hasReachableAssaultTargets() {
+		if (!this.hasAssaultTargets()) {
+			return false;
+		}
+		for (LivingEntity target : this.assaultTargets) {
+			if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == this.getWorld()
+					&& !this.isTemporarilyUnreachable(target)
+					&& this.squaredDistanceTo(target) <= 2304.0D
+					&& this.isTargetEntityAllowed(target)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private boolean hasEngageableAssaultTargets(ServerWorld serverWorld) {
 		if (!this.hasAssaultTargets()) {
 			return false;
 		}
 		for (LivingEntity target : this.assaultTargets) {
 			if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == serverWorld
+					&& !this.isTemporarilyUnreachable(target)
 					&& this.squaredDistanceTo(target) <= 2304.0D) {
 				if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
 					if (com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, true)) {
@@ -2935,6 +2992,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.setNoGravity(false);
 			}
 			this.autoEquipFromInventory();
+			if (targetAdaptiveRole == MinionRole.WARRIOR && (this.getTarget() == null || !this.getTarget().isAlive())
+					&& this.hasAssaultTargets()) {
+				this.acquireNextAssaultTarget();
+			}
 		}
 	}
 

@@ -304,6 +304,7 @@ public final class ScepterCommandDirectiveHelper {
 			minion.setSitting(false);
 			minion.setGuardAnchorPos(null);
 			minion.clearAssaultTargets();
+			minion.clearUnreachableTargets();
 			minion.setTarget(null);
 			minion.getNavigation().startMovingTo(player, 1.35D);
 		} else {

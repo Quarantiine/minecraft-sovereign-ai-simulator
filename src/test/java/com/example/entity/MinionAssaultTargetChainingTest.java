@@ -309,5 +309,24 @@ public class MinionAssaultTargetChainingTest {
 			"MinionFormationFollowGoal must define ASSAULT_LEASH_OVERRIDE_SQ");
 		Assertions.assertTrue(content.contains("this.minion.hasAssaultTargets()"),
 			"MinionFormationFollowGoal must check hasAssaultTargets in canStart and shouldContinue");
+		Assertions.assertTrue(content.contains("this.minion.hasReachableAssaultTargets()"),
+			"MinionFormationFollowGoal must check hasReachableAssaultTargets so ignored targets do not freeze followers");
+	}
+
+	@Test
+	@DisplayName("Assault queue skips temporarily unreachable targets and resumes AUTO work when none remain reachable")
+	void testAssaultQueueSkipsTemporarilyUnreachableTargets() throws IOException {
+		String minionSource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+
+		Assertions.assertTrue(
+			minionSource.contains("!this.isTemporarilyUnreachable(t)")
+				&& minionSource.contains("public boolean hasReachableAssaultTargets()")
+				&& minionSource.contains("&& !this.isTemporarilyUnreachable(target)"),
+			"acquireNextAssaultTarget, hasReachableAssaultTargets, and hasEngageableAssaultTargets must filter out temporarily unreachable targets"
+		);
+		Assertions.assertTrue(
+			minionSource.contains("if (this.hasAssaultTargets() && this.acquireNextAssaultTarget() != null) {\n\t\t\treturn;\n\t\t}"),
+			"markTargetTemporarilyUnreachable must immediately chain to any remaining reachable assault target before falling back to BUILDER"
+		);
 	}
 }

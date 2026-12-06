@@ -108,9 +108,9 @@ public class MinionFormationFollowGoal extends Goal {
 			return false;
 		}
 
-		// During active mass assault, minions relentlessly pursue targets across the battlefield;
-		// do not disengage or return to formation until all targets are slain or minion is recalled/estranged (>48 blocks)
-		if (this.minion.hasAssaultTargets() && this.minion.squaredDistanceTo(owner) < ASSAULT_LEASH_OVERRIDE_SQ) {
+		// During active mass assault with reachable targets, minions pursue targets across the battlefield;
+		// do not disengage or return to formation until targets are slain, temporarily ignored, or minion is recalled (>48 blocks)
+		if (this.minion.hasAssaultTargets() && this.minion.hasReachableAssaultTargets() && this.minion.squaredDistanceTo(owner) < ASSAULT_LEASH_OVERRIDE_SQ) {
 			return false;
 		}
 
@@ -157,9 +157,9 @@ public class MinionFormationFollowGoal extends Goal {
 			return false;
 		}
 
-		// During active mass assault, minions relentlessly pursue targets across the battlefield;
-		// do not disengage or return to formation until all targets are slain or minion is recalled/estranged (>48 blocks)
-		if (this.minion.hasAssaultTargets() && this.minion.squaredDistanceTo(owner) < ASSAULT_LEASH_OVERRIDE_SQ) {
+		// During active mass assault with reachable targets, minions pursue targets across the battlefield;
+		// do not disengage or return to formation until targets are slain, temporarily ignored, or minion is recalled (>48 blocks)
+		if (this.minion.hasAssaultTargets() && this.minion.hasReachableAssaultTargets() && this.minion.squaredDistanceTo(owner) < ASSAULT_LEASH_OVERRIDE_SQ) {
 			return false;
 		}
 
