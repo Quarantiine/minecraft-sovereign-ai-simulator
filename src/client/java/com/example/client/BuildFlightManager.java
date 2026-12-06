@@ -69,7 +69,9 @@ public class BuildFlightManager {
 			heldStack = player.getOffHandStack();
 		}
 
-		boolean shouldFly = !heldStack.isEmpty() && (CommandScepterItem.getMode(heldStack) == CommandMode.BUILD || CommandScepterItem.getMode(heldStack) == CommandMode.MINE || CommandScepterItem.getMode(heldStack) == CommandMode.DESIGN);
+		boolean shouldFly = !heldStack.isEmpty()
+			&& (CommandScepterItem.getMode(heldStack) == CommandMode.BUILD || CommandScepterItem.getMode(heldStack) == CommandMode.MINE || CommandScepterItem.getMode(heldStack) == CommandMode.DESIGN)
+			&& com.example.client.config.ClientServerConfigTracker.isFlightAllowed(CommandScepterItem.getMode(heldStack));
 
 		boolean overWater = CommandScepterItem.isPlayerOverWater(world, player);
 		if (overWater && shouldFly) {

@@ -1,14 +1,28 @@
 package com.example.entity.custom;
 
+import com.example.config.MinionWorldProtectionHelper;
+import com.example.config.SovereignPermissions;
+import com.example.config.SovereignServerConfig;
 import com.example.entity.ModEntities;
+import com.example.targeting.MinionPvpTargetingHelper;
+import java.util.Optional;
+import java.util.UUID;
+import net.minecraft.block.BlockState;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.projectile.thrown.ThrownItemEntity;
+import net.minecraft.fluid.FluidState;
 import net.minecraft.item.Item;
 import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
+import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.hit.HitResult;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.BlockView;
 import net.minecraft.world.World;
+import net.minecraft.world.explosion.Explosion;
+import net.minecraft.world.explosion.ExplosionBehavior;
 
 /**
  * Custom projectile entity that launches like a thrown item (rendering as TNT),
@@ -53,14 +67,41 @@ public class TntProjectileEntity extends ThrownItemEntity {
 
 		// Handle explosion authoritatively on the server side to avoid desync
 		if (!this.getWorld().isClient()) {
-			this.getWorld().createExplosion(
-				this,
-				this.getX(),
-				this.getY(),
-				this.getZ(),
-				4.0F,
-				World.ExplosionSourceType.TNT
-			);
+			boolean allowed = SovereignServerConfig.getInstance().isAllowTntProjectiles();
+			if (allowed && this.getOwner() instanceof ServerPlayerEntity sp) {
+				allowed = SovereignPermissions.canUseTnt(sp);
+			}
+			if (allowed && this.getWorld() instanceof ServerWorld serverWorld) {
+				UUID ownerUuid = MinionPvpTargetingHelper.resolveOwnerPlayerUuid(this.getOwner());
+				ExplosionBehavior protectionBehavior = new ExplosionBehavior() {
+					@Override
+					public Optional<Float> getBlastResistance(Explosion explosion, BlockView blockView, BlockPos pos, BlockState state, FluidState fluid) {
+						if (!MinionWorldProtectionHelper.canModifyBlock(serverWorld, ownerUuid, pos)) {
+							return Optional.of(3600000.0F);
+						}
+						return super.getBlastResistance(explosion, blockView, pos, state, fluid);
+					}
+
+					@Override
+					public boolean canDestroyBlock(Explosion explosion, BlockView blockView, BlockPos pos, BlockState state, float power) {
+						if (!MinionWorldProtectionHelper.canModifyBlock(serverWorld, ownerUuid, pos)) {
+							return false;
+						}
+						return super.canDestroyBlock(explosion, blockView, pos, state, power);
+					}
+				};
+				serverWorld.createExplosion(
+					this,
+					null,
+					protectionBehavior,
+					this.getX(),
+					this.getY(),
+					this.getZ(),
+					4.0F,
+					false,
+					World.ExplosionSourceType.TNT
+				);
+			}
 			this.discard();
 		}
 	}

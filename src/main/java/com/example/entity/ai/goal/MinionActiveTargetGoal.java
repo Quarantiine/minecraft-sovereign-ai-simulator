@@ -55,15 +55,21 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 
 	/**
 	 * Determines whether a candidate may be acquired as an on-sight target:
-	 * it must be a hostile {@link Monster} (never another minion) whose entity type
-	 * is allowed by the owner's target filter.
+	 * either an allowed hostile {@link Monster}, OR a rival {@link PlayerEntity} /
+	 * rival {@link MinionEntity} opted into via the Targets filter when PvP is allowed.
 	 *
 	 * @param minion The scanning minion.
 	 * @param target The candidate target.
 	 * @return True if the minion may attack the candidate on sight.
 	 */
 	public static boolean isEngageable(MinionEntity minion, LivingEntity target) {
-		if (target == null || target instanceof MinionEntity || !(target instanceof Monster)) {
+		if (target == null) {
+			return false;
+		}
+		if (target instanceof net.minecraft.entity.player.PlayerEntity || target instanceof MinionEntity) {
+			return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(minion, target, true);
+		}
+		if (!(target instanceof Monster)) {
 			return false;
 		}
 		return minion.isTargetAllowed(target.getType());
@@ -126,6 +132,10 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 		}
 		LivingEntity target = this.minion.getTarget();
 		if (target == null || !target.isAlive()) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null
+				&& !com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this.minion, target, false)) {
 			return false;
 		}
 		if (target.getWorld() != null && !target.getWorld().isChunkLoaded(target.getBlockX() >> 4, target.getBlockZ() >> 4)) {
@@ -234,7 +244,10 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 					&& !ally.isActivelyBuilding()
 			);
 			for (MinionEntity ally : nearbyAllies) {
-				if (ally.getTarget() == null || !ally.getTarget().isAlive()) {
+				if ((ally.getTarget() == null || !ally.getTarget().isAlive())
+						&& ally.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+						&& ally.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE
+						&& ally.isTargetEntityAllowed(target)) {
 					ally.setTarget(target);
 					ally.setSitting(false);
 				}

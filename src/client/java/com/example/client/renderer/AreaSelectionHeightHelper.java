@@ -9,11 +9,18 @@ import net.minecraft.util.math.BlockPos;
  * layer shifts the top plane down once onto {@code baseY - 1} before expanding downward,
  * letting players cleanly target, skim, or replace the top ground layer on its own.
  */
-final class AreaSelectionHeightHelper {
+public final class AreaSelectionHeightHelper {
 
 	private AreaSelectionHeightHelper() {}
 
 	record CornerPair(BlockPos pos1, BlockPos pos2) {}
+
+	public static boolean isWithinConfiguredAreaLimits(int sizeX, int sizeY, int sizeZ, long volume) {
+		int maxDim = Math.min(ClientBuildCaptureTracker.MAX_DIMENSION, com.example.client.config.ClientServerConfigTracker.getMaxAreaDimension());
+		int maxH = Math.min(ClientBuildCaptureTracker.MAX_HEIGHT, com.example.client.config.ClientServerConfigTracker.getMaxAreaHeight());
+		int maxVol = Math.min(ClientBuildCaptureTracker.MAX_VOLUME, com.example.client.config.ClientServerConfigTracker.getMaxAreaVolume());
+		return sizeX <= maxDim && sizeY <= maxH && sizeZ <= maxDim && volume <= maxVol;
+	}
 
 	static int getWorldBottomY() {
 		try {

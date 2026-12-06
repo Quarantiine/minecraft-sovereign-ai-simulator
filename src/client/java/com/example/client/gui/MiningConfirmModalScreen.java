@@ -93,10 +93,7 @@ public class MiningConfirmModalScreen extends Screen {
 		int sy = Math.abs(this.pos1.getY() - this.pos2.getY()) + 1;
 		int sz = Math.abs(this.pos1.getZ() - this.pos2.getZ()) + 1;
 		long vol = (long) sx * sy * sz;
-		return sx <= ClientMiningCaptureTracker.MAX_DIMENSION
-			&& sy <= ClientMiningCaptureTracker.MAX_HEIGHT
-			&& sz <= ClientMiningCaptureTracker.MAX_DIMENSION
-			&& vol <= ClientMiningCaptureTracker.MAX_VOLUME;
+		return com.example.client.renderer.AreaSelectionHeightHelper.isWithinConfiguredAreaLimits(sx, sy, sz, vol);
 	}
 
 	public int getDimensionX() {

@@ -89,6 +89,12 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 
 		Entity target = entityHitResult.getEntity();
 		if (!this.getWorld().isClient() && target instanceof LivingEntity livingTarget) {
+			java.util.UUID attackerOwner = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(this.getOwner());
+			if (attackerOwner != null
+					&& com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(livingTarget) != null
+					&& !com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(this.getWorld(), attackerOwner, livingTarget)) {
+				return;
+			}
 			float directDamage = 3.0F;
 			// Vulnerability for fire elemental mobs (Blazes, Magma Cubes)
 			if (livingTarget instanceof BlazeEntity || livingTarget instanceof MagmaCubeEntity) {
@@ -105,11 +111,28 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 		if (!this.getWorld().isClient() && this.getWorld() instanceof ServerWorld serverWorld) {
 			Vec3d hitPos = hitResult.getPos();
 			BlockPos centerPos = BlockPos.ofFloored(hitPos);
+			Entity thrower = this.getOwner();
+			java.util.UUID ownerUuid = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(thrower);
+			boolean terrainAllowed = com.example.config.SovereignServerConfig.getInstance().isAllowFrostGrenadeTerrainGrief();
+			if (terrainAllowed && ownerUuid != null && serverWorld.getServer() != null) {
+				net.minecraft.server.network.ServerPlayerEntity ownerPlayer = serverWorld.getServer().getPlayerManager().getPlayer(ownerUuid);
+				if (ownerPlayer != null && !com.example.config.SovereignPermissions.canUseFrostTerrain(ownerPlayer)) {
+					terrainAllowed = false;
+				}
+			}
 
-			applyFluidAndFireTransmutation(serverWorld, centerPos);
-			transmuteBlocksToSnow(serverWorld, centerPos);
-			deployPowderSnowRing(serverWorld, centerPos);
-			applyEntityDebuffs(serverWorld, hitPos);
+			if (terrainAllowed) {
+				if (ownerUuid == null) {
+					applyFluidAndFireTransmutation(serverWorld, centerPos);
+					transmuteBlocksToSnow(serverWorld, centerPos);
+					deployPowderSnowRing(serverWorld, centerPos);
+				} else {
+					applyFluidAndFireTransmutation(serverWorld, centerPos, ownerUuid);
+					transmuteBlocksToSnow(serverWorld, centerPos, ownerUuid);
+					deployPowderSnowRing(serverWorld, centerPos, ownerUuid);
+				}
+			}
+			applyEntityDebuffs(serverWorld, hitPos, ownerUuid);
 			spawnDetonationVfxAndAudio(serverWorld, hitPos);
 
 			this.discard();
@@ -121,11 +144,18 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 	 * Causes zero block damage.
 	 */
 	public static void applyFluidAndFireTransmutation(ServerWorld world, BlockPos centerPos) {
+		applyFluidAndFireTransmutation(world, centerPos, null);
+	}
+
+	public static void applyFluidAndFireTransmutation(ServerWorld world, BlockPos centerPos, java.util.UUID ownerUuid) {
 		int r = (int) Math.ceil(FREEZE_RADIUS);
 		double maxDistSq = FREEZE_RADIUS * FREEZE_RADIUS;
 
 		for (BlockPos pos : BlockPos.iterate(centerPos.add(-r, -r, -r), centerPos.add(r, r, r))) {
 			if (pos.getSquaredDistance(centerPos) <= maxDistSq) {
+				if (!com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, pos)) {
+					continue;
+				}
 				BlockState state = world.getBlockState(pos);
 
 				// 1. Water -> Ice
@@ -170,12 +200,19 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 	 * fluids (handled separately), and existing ice/snow.
 	 */
 	public static int transmuteBlocksToSnow(ServerWorld world, BlockPos centerPos) {
+		return transmuteBlocksToSnow(world, centerPos, null);
+	}
+
+	public static int transmuteBlocksToSnow(ServerWorld world, BlockPos centerPos, java.util.UUID ownerUuid) {
 		int r = (int) Math.ceil(FREEZE_RADIUS);
 		double maxDistSq = FREEZE_RADIUS * FREEZE_RADIUS;
 		int transmutedCount = 0;
 
 		for (BlockPos pos : BlockPos.iterate(centerPos.add(-r, -r, -r), centerPos.add(r, r, r))) {
 			if (pos.getSquaredDistance(centerPos) <= maxDistSq) {
+				if (!com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, pos)) {
+					continue;
+				}
 				BlockState state = world.getBlockState(pos);
 
 				if (canTransmuteToSnowBlock(state, world, pos)) {
@@ -184,7 +221,8 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 
 					// If the block directly above is air or replaceable vegetation, coat it with a snow layer
 					BlockPos abovePos = pos.up();
-					if (abovePos.getSquaredDistance(centerPos) <= maxDistSq) {
+					if (abovePos.getSquaredDistance(centerPos) <= maxDistSq
+							&& com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, abovePos)) {
 						BlockState aboveState = world.getBlockState(abovePos);
 						if (aboveState.isAir() || (aboveState.isReplaceable() && !aboveState.isLiquid())) {
 							world.setBlockState(abovePos, Blocks.SNOW.getDefaultState(), Block.NOTIFY_ALL);
@@ -247,6 +285,10 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 	 * Only replaces air or non-solid replaceable blocks with a solid base underneath.
 	 */
 	public static void deployPowderSnowRing(ServerWorld world, BlockPos centerPos) {
+		deployPowderSnowRing(world, centerPos, null);
+	}
+
+	public static void deployPowderSnowRing(ServerWorld world, BlockPos centerPos, java.util.UUID ownerUuid) {
 		int maxR = (int) Math.ceil(RING_MAX_RADIUS);
 		double minRadiusSq = RING_MIN_RADIUS * RING_MIN_RADIUS;
 		double maxRadiusSq = RING_MAX_RADIUS * RING_MAX_RADIUS;
@@ -261,6 +303,9 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 					// Scan vertical window around impact center to locate ground level
 					for (int dy = 2; dy >= -2; dy--) {
 						BlockPos candidatePos = new BlockPos(x, centerPos.getY() + dy, z);
+						if (!com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, candidatePos)) {
+							continue;
+						}
 						BlockState state = world.getBlockState(candidatePos);
 
 						if (state.isAir() || (state.isReplaceable() && !state.isLiquid())) {
@@ -286,6 +331,10 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 	 * Inflicts freezing ticks and Slowness III on caught living entities, while extinguishing fires on them.
 	 */
 	public static void applyEntityDebuffs(ServerWorld world, Vec3d hitPos) {
+		applyEntityDebuffs(world, hitPos, null);
+	}
+
+	public static void applyEntityDebuffs(ServerWorld world, Vec3d hitPos, java.util.UUID attackerOwnerUuid) {
 		Box searchBox = new Box(
 				hitPos.x - ENTITY_EFFECT_RADIUS, hitPos.y - ENTITY_EFFECT_RADIUS, hitPos.z - ENTITY_EFFECT_RADIUS,
 				hitPos.x + ENTITY_EFFECT_RADIUS, hitPos.y + ENTITY_EFFECT_RADIUS, hitPos.z + ENTITY_EFFECT_RADIUS
@@ -302,6 +351,12 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 			// Extinguish any burning entities
 			if (target.isOnFire()) {
 				target.extinguishWithSound();
+			}
+
+			if (attackerOwnerUuid != null
+					&& com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null
+					&& !com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(world, attackerOwnerUuid, target)) {
+				continue;
 			}
 
 			// Freezing ticks (instantly triggers freeze vignette and cold damage if eligible)

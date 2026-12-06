@@ -43,6 +43,10 @@ public class SpatialBlueprintCaptureAndSortingTest {
 	@BeforeAll
 	static void initBootstrap() {
 		try {
+			net.minecraft.SharedConstants.createGameVersion();
+			net.minecraft.Bootstrap.initialize();
+		} catch (Throwable ignored) {}
+		try {
 			java.lang.reflect.Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
 			field.setAccessible(true);
 			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) field.get(null);

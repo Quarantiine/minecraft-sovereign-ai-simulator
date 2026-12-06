@@ -137,8 +137,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private static final TrackedData<Integer> ADAPTIVE_ROLE_ID = DataTracker.registerData(MinionEntity.class, TrackedDataHandlerRegistry.INTEGER);
 	private static final TrackedData<Integer> COMBAT_POLICY_ID = DataTracker.registerData(MinionEntity.class, TrackedDataHandlerRegistry.INTEGER);
 	private static final TrackedData<String> INDIVIDUAL_DISABLED_TARGETS = DataTracker.registerData(MinionEntity.class, TrackedDataHandlerRegistry.STRING);
+	private static final TrackedData<String> INDIVIDUAL_TARGETED_PLAYERS = DataTracker.registerData(MinionEntity.class, TrackedDataHandlerRegistry.STRING);
 
 	private final Set<Identifier> individualDisabledTargets = new LinkedHashSet<>();
+	private final Set<UUID> individualTargetedPlayers = new LinkedHashSet<>();
+	private long customTargetsEpoch = 0L;
 
 	private LivingEntity lastCombatTarget;
 	private int outOfCombatTicks = 0;
@@ -204,6 +207,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		builder.add(ADAPTIVE_ROLE_ID, MinionRole.WARRIOR.getId());
 		builder.add(COMBAT_POLICY_ID, MinionCombatPolicy.GLOBAL.getId());
 		builder.add(INDIVIDUAL_DISABLED_TARGETS, "");
+		builder.add(INDIVIDUAL_TARGETED_PLAYERS, "");
 	}
 
 	/**
@@ -284,8 +288,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.dataTracker.set(COMBAT_POLICY_ID, policy != null ? policy.getId() : MinionCombatPolicy.GLOBAL.getId());
 		if (policy == MinionCombatPolicy.PASSIVE) {
 			this.setTarget(null);
+			this.clearAssaultTargets();
 		} else if (this.getTarget() != null && !this.isTargetAllowed(this.getTarget().getType())) {
 			this.setTarget(null);
+		} else if (this.getTarget() != null && !this.isTargetEntityAllowed(this.getTarget())) {
+			this.setTarget(null);
+		}
+		if (policy == MinionCombatPolicy.DEFENSIVE) {
+			this.clearAssaultTargets();
+		} else if (policy != MinionCombatPolicy.PASSIVE) {
+			this.pruneAssaultTargetsForUncheckedPlayers();
 		}
 	}
 
@@ -296,6 +308,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return;
 		}
 		if (target != null && this.matchesRole(MinionRole.BUILDER)) {
+			super.setTarget(null);
+			return;
+		}
+		if (target != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null
+				&& !com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, false)) {
 			super.setTarget(null);
 			return;
 		}
@@ -316,6 +333,20 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 							if (id != null) {
 								this.individualDisabledTargets.add(id);
 							}
+						}
+					}
+				}
+			} catch (Throwable ignored) {}
+		} else if (INDIVIDUAL_TARGETED_PLAYERS.equals(data)) {
+			try {
+				String tracked = this.dataTracker.get(INDIVIDUAL_TARGETED_PLAYERS);
+				this.individualTargetedPlayers.clear();
+				if (tracked != null && !tracked.isEmpty()) {
+					for (String part : tracked.split(",")) {
+						if (!part.isBlank()) {
+							try {
+								this.individualTargetedPlayers.add(UUID.fromString(part.trim()));
+							} catch (IllegalArgumentException ignored) {}
 						}
 					}
 				}
@@ -360,6 +391,83 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.getTarget() != null && !this.isTargetAllowed(this.getTarget().getType())) {
 			this.setTarget(null);
 		}
+	}
+
+	public Set<UUID> getIndividualTargetedPlayers() {
+		try {
+			if (this.dataTracker != null) {
+				String tracked = this.dataTracker.get(INDIVIDUAL_TARGETED_PLAYERS);
+				if (tracked != null && !tracked.isEmpty()) {
+					Set<UUID> set = new LinkedHashSet<>();
+					for (String part : tracked.split(",")) {
+						if (!part.isBlank()) {
+							try {
+								set.add(UUID.fromString(part.trim()));
+							} catch (IllegalArgumentException ignored) {}
+						}
+					}
+					return Collections.unmodifiableSet(set);
+				}
+			}
+		} catch (Throwable ignored) {}
+		return Collections.unmodifiableSet(new LinkedHashSet<>(this.individualTargetedPlayers));
+	}
+
+	public long getCustomTargetsEpoch() {
+		return this.customTargetsEpoch;
+	}
+
+	public void setCustomTargetsEpoch(long epoch) {
+		this.customTargetsEpoch = Math.max(0L, epoch);
+	}
+
+	public void setIndividualTargetedPlayers(Collection<UUID> targeted) {
+		this.individualTargetedPlayers.clear();
+		UUID selfOwner = this.getOwnerUuid();
+		if (targeted != null) {
+			for (UUID uuid : targeted) {
+				if (uuid != null && !uuid.equals(selfOwner)) {
+					this.individualTargetedPlayers.add(uuid);
+				}
+			}
+		}
+		try {
+			if (this.dataTracker != null) {
+				String joined = this.individualTargetedPlayers.stream()
+					.map(UUID::toString)
+					.collect(java.util.stream.Collectors.joining(","));
+				this.dataTracker.set(INDIVIDUAL_TARGETED_PLAYERS, joined);
+			}
+		} catch (Throwable ignored) {}
+		if (this.getTarget() != null && !this.isTargetEntityAllowed(this.getTarget())) {
+			this.setTarget(null);
+		}
+		this.pruneAssaultTargetsForUncheckedPlayers();
+	}
+
+	public boolean isPlayerTargeted(UUID targetPlayerUuid) {
+		if (targetPlayerUuid == null || this.matchesRole(MinionRole.BUILDER)) {
+			return false;
+		}
+		UUID selfOwner = this.getOwnerUuid();
+		if (targetPlayerUuid.equals(selfOwner)) {
+			return false;
+		}
+		return switch (getCombatPolicy()) {
+			case PASSIVE, DEFENSIVE -> false;
+			case CUSTOM -> getIndividualTargetedPlayers().contains(targetPlayerUuid);
+			case GLOBAL -> com.example.targeting.MinionTargetFilterManager.getInstance().isPlayerTargeted(selfOwner, targetPlayerUuid);
+		};
+	}
+
+	public boolean isTargetEntityAllowed(LivingEntity target) {
+		if (target == null) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
+			return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, true);
+		}
+		return isTargetAllowed(target.getType());
 	}
 
 	/**
@@ -1426,20 +1534,38 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
+	 * Removes any queued assault targets owned by rival players who are no longer opted in.
+	 */
+	public void pruneAssaultTargetsForUncheckedPlayers() {
+		UUID selfOwner = this.getOwnerUuid();
+		this.assaultTargets.removeIf(e -> {
+			if (e == null || !e.isAlive() || e.isRemoved()) return true;
+			UUID targetOwner = com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(e);
+			return targetOwner != null && !targetOwner.equals(selfOwner) && !this.isPlayerTargeted(targetOwner);
+		});
+	}
+
+	/**
 	 * Acquires the next closest alive assault target from the queue, engages pathfinding,
 	 * and sets the entity target.
 	 *
 	 * @return The newly acquired assault target, or null if no valid targets remain.
 	 */
 	public LivingEntity acquireNextAssaultTarget() {
+		MinionCombatPolicy policy = this.getCombatPolicy();
+		if (policy == MinionCombatPolicy.PASSIVE || policy == MinionCombatPolicy.DEFENSIVE) {
+			this.assaultTargets.clear();
+			return null;
+		}
 		this.assaultTargets.removeIf(e -> e == null || !e.isAlive() || e.isRemoved() || e.getWorld() != this.getWorld());
+		this.pruneAssaultTargetsForUncheckedPlayers();
 		if (this.assaultTargets.isEmpty()) {
 			return null;
 		}
 
-		// Prioritize closest living target in the assault queue within 48 blocks
+		// Prioritize closest valid living target in the assault queue within 48 blocks
 		LivingEntity nextTarget = this.assaultTargets.stream()
-			.filter(t -> this.squaredDistanceTo(t) <= 2304.0D) // 48 blocks squared
+			.filter(t -> this.squaredDistanceTo(t) <= 2304.0D && this.isTargetEntityAllowed(t)) // 48 blocks squared
 			.min(Comparator.comparingDouble(this::squaredDistanceTo))
 			.orElse(null);
 
@@ -1564,7 +1690,14 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
 					return false;
 				}
-				return super.canStart();
+				if (!super.canStart()) {
+					return false;
+				}
+				LivingEntity ownerAttacker = MinionEntity.this.getOwner() != null ? MinionEntity.this.getOwner().getAttacker() : null;
+				if (ownerAttacker != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(ownerAttacker) != null) {
+					return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(MinionEntity.this, ownerAttacker, false);
+				}
+				return true;
 			}
 		});
 		this.targetSelector.add(2, new com.example.entity.ai.goal.AttackWithLeaderGoal(this));
@@ -1588,6 +1721,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					return false;
 				}
 				LivingEntity ownerAttacking = MinionEntity.this.getOwner() != null ? MinionEntity.this.getOwner().getAttacking() : null;
+				if (ownerAttacking != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(ownerAttacking) != null) {
+					return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(MinionEntity.this, ownerAttacking, false);
+				}
 				return ownerAttacking == null || MinionEntity.this.isTargetAllowed(ownerAttacking.getType());
 			}
 		});
@@ -1603,9 +1739,42 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(MinionEntity.this))) {
 					return false;
 				}
-				return super.canStart();
+				if (!super.canStart()) {
+					return false;
+				}
+				LivingEntity attacker = MinionEntity.this.getAttacker();
+				if (attacker != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(attacker) != null) {
+					return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(MinionEntity.this, attacker, false);
+				}
+				return true;
 			}
-		}.setGroupRevenge());
+
+			@Override
+			protected void callSameTypeForRevenge() {
+				LivingEntity attacker = MinionEntity.this.getAttacker();
+				UUID ownerUuid = MinionEntity.this.getOwnerUuid();
+				if (attacker == null || ownerUuid == null || !(MinionEntity.this.getWorld() instanceof ServerWorld serverWorld)) {
+					return;
+				}
+				List<MinionEntity> allies = serverWorld.getEntitiesByClass(
+					MinionEntity.class,
+					MinionEntity.this.getBoundingBox().expand(16.0D, 8.0D, 16.0D),
+					ally -> ally.isAlive()
+						&& ally != MinionEntity.this
+						&& Objects.equals(ownerUuid, ally.getOwnerUuid())
+						&& ally.getTarget() == null
+						&& !ally.matchesRole(MinionRole.BUILDER)
+						&& ally.getCombatPolicy() != MinionCombatPolicy.PASSIVE
+						&& !ally.isTeammate(attacker)
+				);
+				for (MinionEntity ally : allies) {
+					if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(attacker) == null
+							|| com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(ally, attacker, false)) {
+						ally.setTarget(attacker);
+					}
+				}
+			}
+		});
 		this.targetSelector.add(4, new MinionActiveTargetGoal(this, 24.0D));
 	}
 
@@ -1699,6 +1868,14 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 			// Builders do not fight
 			if (this.matchesRole(MinionRole.BUILDER) && currentTarget != null) {
+				this.setTarget(null);
+				currentTarget = null;
+			}
+
+			// Enforce live PvP, team alliance, and Creative/Spectator guards on active rival targets
+			if (currentTarget != null
+					&& com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(currentTarget) != null
+					&& !com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, currentTarget, false)) {
 				this.setTarget(null);
 				currentTarget = null;
 			}
@@ -2393,8 +2570,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			List<LivingEntity> nearbyHostiles = serverWorld.getEntitiesByClass(
 				LivingEntity.class,
 				this.getBoundingBox().expand(16.0D),
-				e -> e.isAlive() && (e instanceof net.minecraft.entity.mob.HostileEntity || e instanceof net.minecraft.entity.mob.Monster)
-						&& com.example.targeting.MinionTargetFilterManager.getInstance().isAllowed(this.getOwnerUuid(), e.getType())
+				e -> e.isAlive() && (
+					((e instanceof net.minecraft.entity.mob.HostileEntity || e instanceof net.minecraft.entity.mob.Monster)
+						&& com.example.targeting.MinionTargetFilterManager.getInstance().isAllowed(this.getOwnerUuid(), e.getType()))
+					|| com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, e, true)
+				)
 			);
 			if (!nearbyHostiles.isEmpty()) {
 				targetAdaptiveRole = MinionRole.WARRIOR;
@@ -2513,6 +2693,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			this.playSound(SoundEvents.ENTITY_SNOWBALL_THROW, 1.0F, 0.4F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
 			this.getWorld().spawnEntity(grenade);
 		} else if (weapon.isOf(ModItems.TNT_STICK) || weapon.getItem() instanceof TntStickItem) {
+			if (!com.example.config.SovereignServerConfig.getInstance().isAllowTntProjectiles()
+					|| (this.getOwner() instanceof ServerPlayerEntity sp && !com.example.config.SovereignPermissions.canUseTnt(sp))) {
+				return;
+			}
 			TntProjectileEntity tnt = new TntProjectileEntity(this.getWorld(), this);
 			tnt.setItem(new ItemStack(Items.TNT));
 			double dx = target.getX() - this.getX();
@@ -2718,6 +2902,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	@Override
 	public boolean tryAttack(Entity target) {
+		if (target != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null
+				&& !com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(this.getWorld(), this.getOwnerUuid(), target)) {
+			return false;
+		}
 		if (this.matchesRole(MinionRole.BUILDER)) {
 			return false;
 		}
@@ -2771,7 +2959,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (other == null) {
 			return false;
 		}
-		if (super.isTeammate(other)) {
+		UUID myOwner = this.getOwnerUuid();
+		UUID otherOwner = com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(other);
+		boolean sameOwner = myOwner != null && myOwner.equals(otherOwner);
+		if (sameOwner || (com.example.config.SovereignServerConfig.getInstance().isRespectVanillaTeamAlliances() && super.isTeammate(other))) {
 			return true;
 		}
 		if (other instanceof IronGolemEntity ironGolem) {
@@ -3268,6 +3459,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			customTargets.add(net.minecraft.nbt.NbtString.of(id.toString()));
 		}
 		nbt.put("IndividualDisabledTargets", customTargets);
+		net.minecraft.nbt.NbtList targetedPlayersNbt = new net.minecraft.nbt.NbtList();
+		for (UUID targetUuid : this.individualTargetedPlayers) {
+			if (targetUuid != null) {
+				targetedPlayersNbt.add(net.minecraft.nbt.NbtString.of(targetUuid.toString()));
+			}
+		}
+		nbt.put("IndividualTargetedPlayers", targetedPlayersNbt);
+		if (this.customTargetsEpoch > 0L) {
+			nbt.putLong("CustomTargetsEpoch", this.customTargetsEpoch);
+		}
 		if (this.guardAnchorPos != null) {
 			nbt.putLong("GuardAnchorPos", this.guardAnchorPos.asLong());
 		}
@@ -3305,6 +3506,29 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (id != null) {
 					this.individualDisabledTargets.add(id);
 				}
+			}
+		}
+		if (nbt.contains("CustomTargetsEpoch", NbtElement.LONG_TYPE)) {
+			this.customTargetsEpoch = Math.max(0L, nbt.getLong("CustomTargetsEpoch"));
+		}
+		if (nbt.contains("IndividualTargetedPlayers", NbtElement.LIST_TYPE)) {
+			net.minecraft.nbt.NbtList playersList = nbt.getList("IndividualTargetedPlayers", NbtElement.STRING_TYPE);
+			List<UUID> loadedPlayers = new ArrayList<>();
+			for (int i = 0; i < playersList.size(); i++) {
+				try {
+					loadedPlayers.add(UUID.fromString(playersList.getString(i)));
+				} catch (IllegalArgumentException ignored) {}
+			}
+			this.setIndividualTargetedPlayers(loadedPlayers);
+		}
+		if (!this.getWorld().isClient()) {
+			long activeEpoch = com.example.targeting.MinionTargetFilterManager.getInstance()
+				.getEffectiveCustomClearEpoch(this.getOwnerUuid());
+			if (this.customTargetsEpoch < activeEpoch) {
+				if (!this.individualTargetedPlayers.isEmpty()) {
+					this.setIndividualTargetedPlayers(List.of());
+				}
+				this.customTargetsEpoch = activeEpoch;
 			}
 		}
 		if (nbt.contains("MinionRoleId", NbtElement.INT_TYPE)) {

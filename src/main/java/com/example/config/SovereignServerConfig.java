@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -69,6 +70,55 @@ public final class SovereignServerConfig {
 			);
 		}
 	}
+
+	public record KeyMetadata(
+		String key,
+		String category,
+		boolean isBoolean,
+		int min,
+		int max,
+		String defaultValue,
+		String description
+	) {
+		public String formatRangeHint() {
+			if (this.isBoolean) {
+				return "true/false (default: " + this.defaultValue + ")";
+			}
+			if (this.min == 0 && (this.key.startsWith("maxMinions") || this.key.startsWith("maxActive") || this.key.startsWith("maxBarriers"))) {
+				return this.min + ".." + this.max + " (0 = unlimited, default: " + this.defaultValue + ")";
+			}
+			if (this.min == 0 && "importCooldownSeconds".equals(this.key)) {
+				return this.min + ".." + this.max + " (0 = none, default: " + this.defaultValue + ")";
+			}
+			return this.min + ".." + this.max + " (default: " + this.defaultValue + ")";
+		}
+	}
+
+	private static final List<KeyMetadata> KEY_METADATA = List.of(
+		new KeyMetadata("allowPlayerAndMinionPvp", "PvP", true, 0, 1, "true", "Master toggle for player-vs-player and minion-vs-rival PvP targeting."),
+		new KeyMetadata("respectVanillaTeamAlliances", "PvP", true, 0, 1, "true", "Protect players/minions sharing a vanilla scoreboard /team from targeting each other."),
+		new KeyMetadata("allowAttackingOfflinePlayerMinions", "PvP", true, 0, 1, "true", "Allow opted-in rivals to attack parked minions belonging to offline owners."),
+		new KeyMetadata("allowAttackingRivalBuilders", "PvP", true, 0, 1, "true", "Allow opted-in rivals to damage targeted enemies' Builder minions."),
+		new KeyMetadata("notifyDefendingCommanderOnRaid", "PvP", true, 0, 1, "true", "Send rate-limited chat alerts to commanders when rivals attack them or their minions."),
+		new KeyMetadata("maxMinionsPerPlayer", "Caps", false, 0, MAX_MINIONS_PER_PLAYER_LIMIT, "0", "Maximum loaded minions per player (0 = unlimited)."),
+		new KeyMetadata("maxMinionsServerWide", "Caps", false, 0, MAX_MINIONS_SERVER_WIDE_LIMIT, "0", "Maximum loaded minions across the entire server (0 = unlimited)."),
+		new KeyMetadata("maxActiveSessionsPerPlayer", "Caps", false, 0, MAX_SESSIONS_PER_PLAYER_LIMIT, "0", "Maximum concurrent build/mine sessions per player (0 = unlimited)."),
+		new KeyMetadata("maxBarriersPerPlayer", "Caps", false, 0, MAX_BARRIERS_PER_PLAYER_LIMIT, "0", "Maximum Sovereign Barrier zones per player (0 = unlimited)."),
+		new KeyMetadata("maxAreaDimension", "Area", false, MIN_AREA_DIMENSION, MAX_AREA_DIMENSION_LIMIT, String.valueOf(MAX_AREA_DIMENSION_LIMIT), "Maximum X/Z width of Build/Mine/Design selections."),
+		new KeyMetadata("maxAreaHeight", "Area", false, MIN_AREA_HEIGHT, MAX_AREA_HEIGHT_LIMIT, String.valueOf(MAX_AREA_HEIGHT_LIMIT), "Maximum vertical height of Build/Mine/Design selections."),
+		new KeyMetadata("maxAreaVolume", "Area", false, MIN_AREA_VOLUME, MAX_AREA_VOLUME_LIMIT, String.valueOf(MAX_AREA_VOLUME_LIMIT), "Maximum total block volume of Build/Mine/Design selections."),
+		new KeyMetadata("allowBuildFlight", "Capabilities", true, 0, 1, "true", "Allow Survival scepter flight while using Build mode."),
+		new KeyMetadata("allowMineFlight", "Capabilities", true, 0, 1, "true", "Allow Survival scepter flight while using Mine mode."),
+		new KeyMetadata("allowDesignFlight", "Capabilities", true, 0, 1, "true", "Allow Survival scepter flight while using Design capture mode."),
+		new KeyMetadata("allowAreaMining", "Capabilities", true, 0, 1, "true", "Allow Area Mine / Quarry demolition jobs."),
+		new KeyMetadata("allowAreaBuilding", "Capabilities", true, 0, 1, "true", "Allow Area Fill / Blueprint construction jobs."),
+		new KeyMetadata("allowMobRecruitment", "Capabilities", true, 0, 1, "true", "Allow recruiting minions from villagers or spawn eggs."),
+		new KeyMetadata("allowTntProjectiles", "Protection", true, 0, 1, "true", "Allow player TNT Sticks and minion-thrown TNT projectiles."),
+		new KeyMetadata("allowFrostGrenadeTerrainGrief", "Protection", true, 0, 1, "true", "Allow Frost Grenades to freeze/place ice on unprotected terrain."),
+		new KeyMetadata("allowBarriers", "Protection", true, 0, 1, "true", "Allow creating and using Sovereign Barrier protection zones."),
+		new KeyMetadata("allowCrossDimensionFollow", "Capabilities", true, 0, 1, "true", "Allow minions to follow commanders through portals across dimensions."),
+		new KeyMetadata("respectLandClaimProtection", "Protection", true, 0, 1, "true", "Honor server spawn protection and Fabric land-claim block hooks for minions and projectiles.")
+	);
 
 	private static final SovereignServerConfig INSTANCE = new SovereignServerConfig();
 
@@ -149,6 +199,10 @@ public final class SovereignServerConfig {
 		);
 	}
 
+	public synchronized void reload() {
+		loadOrCreate(this.activePath);
+	}
+
 	public synchronized void loadOrCreate() {
 		loadOrCreate(DEFAULT_CONFIG_PATH);
 	}
@@ -196,6 +250,7 @@ public final class SovereignServerConfig {
 			ExampleMod.LOGGER.warn("Failed to parse {}, falling back to defaults: {}", path, e.getMessage());
 			resetToDefaults();
 		}
+		writeAdminReadmeQuietly(path.getParent());
 	}
 
 	public synchronized void save() throws IOException {
@@ -233,6 +288,7 @@ public final class SovereignServerConfig {
 		obj.addProperty("allowCrossDimensionFollow", s.allowCrossDimensionFollow());
 		obj.addProperty("respectLandClaimProtection", s.respectLandClaimProtection());
 		Files.writeString(path, BlueprintJsonCodec.PRETTY_GSON.toJson(obj), StandardCharsets.UTF_8);
+		writeAdminReadmeQuietly(path.getParent());
 	}
 
 	/**
@@ -305,6 +361,23 @@ public final class SovereignServerConfig {
 		return out;
 	}
 
+	public static List<KeyMetadata> getAllKeyMetadata() {
+		return KEY_METADATA;
+	}
+
+	public static KeyMetadata getKeyMetadata(String key) {
+		if (key == null || key.isBlank()) {
+			return null;
+		}
+		String normalized = key.trim().toLowerCase(Locale.ROOT);
+		for (KeyMetadata meta : KEY_METADATA) {
+			if (meta.key().toLowerCase(Locale.ROOT).equals(normalized)) {
+				return meta;
+			}
+		}
+		return null;
+	}
+
 	private String findCanonicalKey(String lowerKey) {
 		for (String k : describeAll().keySet()) {
 			if (k.toLowerCase(Locale.ROOT).equals(lowerKey)) {
@@ -312,6 +385,49 @@ public final class SovereignServerConfig {
 			}
 		}
 		return lowerKey;
+	}
+
+	private void writeAdminReadmeQuietly(Path dir) {
+		if (dir == null) return;
+		try {
+			Files.createDirectories(dir);
+			StringBuilder sb = new StringBuilder();
+			sb.append("Sovereign AI Simulator - Server & SMP Admin Quick Reference\n");
+			sb.append("=========================================================\n\n");
+			sb.append("Files in this folder:\n");
+			sb.append("  - server_config.json        : Core PvP, caps, flight, and protection settings.\n");
+			sb.append("  - marketplace_server.json   : Cloud blueprint import toggle, block cap, and cooldown.\n\n");
+			sb.append("In-game / console commands (OP level 2 or LuckPerms node `sovereign.admin`):\n");
+			sb.append("  /sovereign help\n");
+			sb.append("  /sovereign config show [category]\n");
+			sb.append("  /sovereign config get <key>\n");
+			sb.append("  /sovereign config set <key> <value>   (saves + syncs live without restart)\n");
+			sb.append("  /sovereign config reload | reset\n");
+			sb.append("  /sovereign status [player]\n");
+			sb.append("  /sovereign sessions clear <all|player>\n");
+			sb.append("  /sovereign barriers clear <all|player>\n");
+			sb.append("  /sovereign targets clear <all|player>\n");
+			sb.append("  /sovereign minions dismiss <player>\n\n");
+			sb.append("Permission nodes (optional Fabric Permissions API / LuckPerms / FTB Ranks):\n");
+			sb.append("  sovereign.admin, sovereign.bypass.limits, sovereign.pvp,\n");
+			sb.append("  sovereign.flight.build, sovereign.flight.mine, sovereign.flight.design,\n");
+			sb.append("  sovereign.area.build, sovereign.area.mine, sovereign.recruit,\n");
+			sb.append("  sovereign.tnt, sovereign.frost_terrain, sovereign.barriers, sovereign.cross_dimension\n\n");
+			sb.append("server_config.json keys:\n");
+			for (KeyMetadata meta : KEY_METADATA) {
+				sb.append("  - ").append(meta.key())
+					.append(" [").append(meta.category()).append(", ").append(meta.formatRangeHint()).append("]\n")
+					.append("    ").append(meta.description()).append('\n');
+			}
+			sb.append("\nmarketplace_server.json keys (also editable via `/sovereign config set`):\n");
+			for (KeyMetadata meta : com.example.marketplace.MarketplaceServerConfig.getAllKeyMetadata()) {
+				sb.append("  - ").append(meta.key())
+					.append(" [").append(meta.category()).append(", ").append(meta.formatRangeHint()).append("]\n")
+					.append("    ").append(meta.description()).append('\n');
+			}
+			Files.writeString(dir.resolve("README_SERVER_ADMIN.txt"), sb.toString(), StandardCharsets.UTF_8);
+		} catch (Exception ignored) {
+		}
 	}
 
 	private void saveQuietly(Path path) {
@@ -330,14 +446,14 @@ public final class SovereignServerConfig {
 		return obj.has(key) && obj.get(key).isJsonPrimitive() ? obj.get(key).getAsInt() : def;
 	}
 
-	private static boolean parseBool(String raw) {
+	public static boolean parseBool(String raw) {
 		String s = raw.trim().toLowerCase(Locale.ROOT);
 		if ("true".equals(s) || "1".equals(s) || "yes".equals(s) || "on".equals(s)) return true;
 		if ("false".equals(s) || "0".equals(s) || "no".equals(s) || "off".equals(s)) return false;
 		throw new IllegalArgumentException("Expected boolean (true/false), got: " + raw);
 	}
 
-	private static int parseInt(String raw) {
+	public static int parseInt(String raw) {
 		try {
 			return Integer.parseInt(raw.trim());
 		} catch (NumberFormatException e) {

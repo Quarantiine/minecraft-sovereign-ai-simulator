@@ -31,14 +31,35 @@ public final class MinionWorldProtectionHelper {
 		if (BarrierManager.getInstance().isPositionProtected(world, pos, ownerUuid)) {
 			return false;
 		}
+		return canModifyClaimOrSpawn(world, ownerUuid, pos);
+	}
+
+	/**
+	 * Checks vanilla spawn protection and Fabric block-modification claim hooks without rejecting
+	 * intentional construction/quarry orders inside a player's own Sovereign Barrier.
+	 */
+	public static boolean canModifyClaimOrSpawn(ServerWorld world, UUID ownerUuid, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
 		if (!SovereignServerConfig.getInstance().isRespectLandClaimProtection()) {
 			return true;
 		}
-		if (ownerUuid == null || world.getServer() == null) {
+		if (world.getServer() == null) {
 			return true;
 		}
-		ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(ownerUuid);
+		ServerPlayerEntity owner = ownerUuid != null ? world.getServer().getPlayerManager().getPlayer(ownerUuid) : null;
 		if (owner == null) {
+			if (world.getRegistryKey() == net.minecraft.world.World.OVERWORLD
+					&& world.getServer().isDedicated()
+					&& world.getServer().getSpawnProtectionRadius() > 0) {
+				BlockPos spawnPos = world.getSpawnPos();
+				int dx = Math.abs(pos.getX() - spawnPos.getX());
+				int dz = Math.abs(pos.getZ() - spawnPos.getZ());
+				if (Math.max(dx, dz) <= world.getServer().getSpawnProtectionRadius()) {
+					return false;
+				}
+			}
 			return true;
 		}
 		if (!world.canPlayerModifyAt(owner, pos)) {

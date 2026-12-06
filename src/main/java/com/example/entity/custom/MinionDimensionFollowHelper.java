@@ -142,6 +142,9 @@ public final class MinionDimensionFollowHelper {
 		if (player.isSpectator() || !player.isAlive()) {
 			return;
 		}
+		if (!com.example.config.SovereignPermissions.canCrossDimensionFollow(player)) {
+			return;
+		}
 
 		List<? extends MinionEntity> allOriginMinions = origin.getEntitiesByType(ModEntities.MINION, m -> true);
 		if (allOriginMinions.isEmpty()) {

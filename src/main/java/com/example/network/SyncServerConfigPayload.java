@@ -3,6 +3,8 @@ package com.example.network;
 import com.example.ExampleMod;
 import com.example.config.SovereignPermissions;
 import com.example.config.SovereignServerConfig;
+import com.example.marketplace.MarketplaceConfig;
+import com.example.marketplace.MarketplaceServerConfig;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
 import net.minecraft.network.packet.CustomPayload;
@@ -18,8 +20,28 @@ public record SyncServerConfigPayload(
 	boolean serverPvpEnabled,
 	boolean effectiveBuildFlight,
 	boolean effectiveMineFlight,
-	boolean effectiveDesignFlight
+	boolean effectiveDesignFlight,
+	boolean allowCloudMarketplaceImports,
+	int maxServerImportBlocks
 ) implements CustomPayload {
+
+	public SyncServerConfigPayload(
+		SovereignServerConfig.Snapshot config,
+		boolean serverPvpEnabled,
+		boolean effectiveBuildFlight,
+		boolean effectiveMineFlight,
+		boolean effectiveDesignFlight
+	) {
+		this(
+			config,
+			serverPvpEnabled,
+			effectiveBuildFlight,
+			effectiveMineFlight,
+			effectiveDesignFlight,
+			true,
+			MarketplaceConfig.MAX_BLOCKS
+		);
+	}
 
 	public static final CustomPayload.Id<SyncServerConfigPayload> ID = new CustomPayload.Id<>(
 		Identifier.of(ExampleMod.MOD_ID, "sync_server_config")
@@ -58,6 +80,8 @@ public record SyncServerConfigPayload(
 			buf.writeBoolean(payload.effectiveBuildFlight());
 			buf.writeBoolean(payload.effectiveMineFlight());
 			buf.writeBoolean(payload.effectiveDesignFlight());
+			buf.writeBoolean(payload.allowCloudMarketplaceImports());
+			buf.writeVarInt(payload.maxServerImportBlocks());
 		}
 
 		@Override
@@ -92,7 +116,9 @@ public record SyncServerConfigPayload(
 				buf.readBoolean(),
 				buf.readBoolean(),
 				buf.readBoolean(),
-				buf.readBoolean()
+				buf.readBoolean(),
+				buf.readBoolean(),
+				buf.readVarInt()
 			);
 		}
 	};
@@ -103,7 +129,16 @@ public record SyncServerConfigPayload(
 		boolean buildFlight = SovereignPermissions.canUseFlight(player, com.example.component.CommandMode.BUILD);
 		boolean mineFlight = SovereignPermissions.canUseFlight(player, com.example.component.CommandMode.MINE);
 		boolean designFlight = SovereignPermissions.canUseFlight(player, com.example.component.CommandMode.DESIGN);
-		return new SyncServerConfigPayload(snap, pvp, buildFlight, mineFlight, designFlight);
+		MarketplaceServerConfig marketCfg = MarketplaceServerConfig.getInstance();
+		return new SyncServerConfigPayload(
+			snap,
+			pvp,
+			buildFlight,
+			mineFlight,
+			designFlight,
+			marketCfg.isAllowCloudMarketplaceImports(),
+			marketCfg.getMaxServerImportBlocks()
+		);
 	}
 
 	@Override

@@ -3,7 +3,10 @@ package com.example.targeting;
 import com.example.network.SyncTargetFilterPayload;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -13,22 +16,23 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.entity.EntityType;
 import net.minecraft.entity.SpawnGroup;
 import net.minecraft.registry.Registries;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.Identifier;
 import net.minecraft.world.PersistentStateManager;
 
 /**
- * Server-side singleton managing each commander's minion combat target filter, which controls
- * which hostile mob types AUTO, SENTINEL and WARRIOR minions may attack on sight.
+ * Server-side singleton managing each commander's minion combat target filter, which controls:
+ * <ol>
+ *   <li>Which hostile mob types AUTO, SENTINEL, and WARRIOR minions may attack on sight
+ *       (stored as an opt-out set of <b>disabled</b> entity types defaulting to {@link #DEFAULT_DISABLED}).</li>
+ *   <li>Which rival players' accounts and armies a commander's minions are authorized to engage on sight
+ *       in PvP worlds (stored as an opt-in set of <b>targeted</b> player UUIDs defaulting to empty).</li>
+ * </ol>
  * <p>
- * The filter is stored as a per-owner set of <b>disabled</b> entity types, so mob types added
- * later (e.g. by other mods) are engaged by default. Owners who never customized their filter
- * fall back to {@link #DEFAULT_DISABLED}, which preserves the legacy behavior of only engaging
- * {@code HostileEntity} mobs.
- * <p>
- * Only affects proactive on-sight acquisition; retaliation, owner-assist, leader-assist and
- * explicit scepter pings are never filtered.
+ * Targeted player selections persist across disconnects in {@link MinionTargetFilterPersistentState}
+ * so rivals cannot remove themselves from another commander's target list by logging out.
  */
 public class MinionTargetFilterManager {
 
@@ -49,9 +53,16 @@ public class MinionTargetFilterManager {
 	/** Hard cap on accepted identifiers per update to bound packet processing. */
 	public static final int MAX_FILTER_ENTRIES = 1024;
 
+	/** Hard cap on opted-in targeted player UUIDs per commander. */
+	public static final int MAX_TARGETED_PLAYERS = 128;
+
 	private static final MinionTargetFilterManager INSTANCE = new MinionTargetFilterManager();
 
 	private final Map<UUID, Set<Identifier>> disabledByOwner = new ConcurrentHashMap<>();
+	private final Map<UUID, Set<UUID>> targetedPlayersByOwner = new ConcurrentHashMap<>();
+	private final Map<UUID, String> knownPlayerNames = new ConcurrentHashMap<>();
+	private final Map<UUID, Long> customClearEpochByOwner = new ConcurrentHashMap<>();
+	private volatile long customClearEpochAll = 0L;
 	private MinionTargetFilterPersistentState persistentState = null;
 	private PersistentStateManager stateManager = null;
 
@@ -77,11 +88,24 @@ public class MinionTargetFilterManager {
 		for (Map.Entry<UUID, Set<Identifier>> entry : this.persistentState.getDisabledByOwner().entrySet()) {
 			this.disabledByOwner.put(entry.getKey(), new HashSet<>(entry.getValue()));
 		}
+		this.targetedPlayersByOwner.clear();
+		for (Map.Entry<UUID, Set<UUID>> entry : this.persistentState.getTargetedPlayersByOwner().entrySet()) {
+			if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+				this.targetedPlayersByOwner.put(entry.getKey(), ConcurrentHashMap.newKeySet());
+				this.targetedPlayersByOwner.get(entry.getKey()).addAll(entry.getValue());
+			}
+		}
+		this.knownPlayerNames.clear();
+		this.knownPlayerNames.putAll(this.persistentState.getKnownPlayerNames());
+		this.customClearEpochAll = this.persistentState.getCustomClearEpochAll();
+		this.customClearEpochByOwner.clear();
+		this.customClearEpochByOwner.putAll(this.persistentState.getCustomClearEpochByOwner());
 	}
 
 	/** Called during server shutdown to flush the persistent state. */
 	public void onServerStopping() {
 		if (this.persistentState != null) {
+			flushTargetsToPersistentState();
 			this.persistentState.markDirty();
 			if (this.stateManager != null) {
 				try {
@@ -91,6 +115,189 @@ public class MinionTargetFilterManager {
 				}
 			}
 		}
+	}
+
+	public long getEffectiveCustomClearEpoch(UUID ownerUuid) {
+		if (ownerUuid == null) {
+			return this.customClearEpochAll;
+		}
+		return Math.max(this.customClearEpochAll, this.customClearEpochByOwner.getOrDefault(ownerUuid, 0L));
+	}
+
+	public long bumpCustomClearEpoch(UUID ownerUuid) {
+		long next;
+		if (ownerUuid == null) {
+			next = ++this.customClearEpochAll;
+			if (this.persistentState != null) {
+				this.persistentState.setCustomClearEpochAll(next);
+				this.persistentState.markDirty();
+			}
+		} else {
+			next = getEffectiveCustomClearEpoch(ownerUuid) + 1L;
+			this.customClearEpochByOwner.put(ownerUuid, next);
+			if (this.persistentState != null) {
+				this.persistentState.getCustomClearEpochByOwner().put(ownerUuid, next);
+				this.persistentState.markDirty();
+			}
+		}
+		return next;
+	}
+
+	public UUID findKnownPlayerUuidByName(String name) {
+		if (name == null || name.isBlank()) {
+			return null;
+		}
+		for (Map.Entry<UUID, String> entry : this.knownPlayerNames.entrySet()) {
+			if (entry.getValue() != null && entry.getValue().equalsIgnoreCase(name.trim())) {
+				return entry.getKey();
+			}
+		}
+		return null;
+	}
+
+	private void flushTargetsToPersistentState() {
+		if (this.persistentState == null) return;
+		this.persistentState.getTargetedPlayersByOwner().clear();
+		for (Map.Entry<UUID, Set<UUID>> entry : this.targetedPlayersByOwner.entrySet()) {
+			if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+				this.persistentState.getTargetedPlayersByOwner().put(entry.getKey(), new HashSet<>(entry.getValue()));
+			}
+		}
+		this.persistentState.getKnownPlayerNames().clear();
+		this.persistentState.getKnownPlayerNames().putAll(this.knownPlayerNames);
+	}
+
+	public void recordPlayerName(UUID playerUuid, String username) {
+		if (playerUuid == null || username == null || username.isBlank()) {
+			return;
+		}
+		String previous = this.knownPlayerNames.put(playerUuid, username.trim());
+		if (!username.trim().equals(previous) && this.persistentState != null) {
+			this.persistentState.getKnownPlayerNames().put(playerUuid, username.trim());
+			this.persistentState.markDirty();
+		}
+	}
+
+	public String getKnownPlayerName(UUID playerUuid) {
+		if (playerUuid == null) return null;
+		return this.knownPlayerNames.get(playerUuid);
+	}
+
+	/**
+	 * @param ownerUuid Commander UUID (nullable).
+	 * @return Snapshot of opted-in targeted player UUIDs for this commander (empty by default).
+	 */
+	public Set<UUID> getTargetedPlayers(UUID ownerUuid) {
+		if (ownerUuid == null) {
+			return Collections.emptySet();
+		}
+		Set<UUID> targets = this.targetedPlayersByOwner.get(ownerUuid);
+		return targets != null ? new LinkedHashSet<>(targets) : Collections.emptySet();
+	}
+
+	/**
+	 * @return Total number of distinct targeted-player entries across all commanders.
+	 */
+	public int getTotalTargetedPlayerRelations() {
+		int count = 0;
+		for (Set<UUID> targets : this.targetedPlayersByOwner.values()) {
+			if (targets != null) count += targets.size();
+		}
+		return count;
+	}
+
+	/**
+	 * Checks whether {@code ownerUuid} has opted in to targeting {@code targetPlayerUuid}.
+	 */
+	public boolean isPlayerTargeted(UUID ownerUuid, UUID targetPlayerUuid) {
+		if (ownerUuid == null || targetPlayerUuid == null || ownerUuid.equals(targetPlayerUuid)) {
+			return false;
+		}
+		Set<UUID> targets = this.targetedPlayersByOwner.get(ownerUuid);
+		return targets != null && targets.contains(targetPlayerUuid);
+	}
+
+	/**
+	 * Replaces a commander's opt-in targeted player set (rejecting self-targeting) and persists it.
+	 */
+	public void setTargetedPlayers(UUID ownerUuid, Collection<UUID> targetUuids) {
+		if (ownerUuid == null) return;
+		Set<UUID> sanitized = ConcurrentHashMap.newKeySet();
+		if (targetUuids != null) {
+			for (UUID targetUuid : targetUuids) {
+				if (targetUuid != null && !ownerUuid.equals(targetUuid) && sanitized.size() < MAX_TARGETED_PLAYERS) {
+					sanitized.add(targetUuid);
+				}
+			}
+		}
+		if (sanitized.isEmpty()) {
+			this.targetedPlayersByOwner.remove(ownerUuid);
+		} else {
+			this.targetedPlayersByOwner.put(ownerUuid, sanitized);
+		}
+		if (this.persistentState != null) {
+			flushTargetsToPersistentState();
+			this.persistentState.markDirty();
+		}
+	}
+
+	/**
+	 * Clears all opted-in targeted players for a specific commander.
+	 */
+	public int clearTargetedPlayers(UUID ownerUuid) {
+		if (ownerUuid == null) return 0;
+		Set<UUID> removed = this.targetedPlayersByOwner.remove(ownerUuid);
+		if (removed == null || removed.isEmpty()) {
+			return 0;
+		}
+		if (this.persistentState != null) {
+			flushTargetsToPersistentState();
+			this.persistentState.markDirty();
+		}
+		return removed.size();
+	}
+
+	/**
+	 * Clears all opted-in targeted players for all commanders on the server.
+	 */
+	public int clearAllTargetedPlayers() {
+		int removed = getTotalTargetedPlayerRelations();
+		this.targetedPlayersByOwner.clear();
+		if (this.persistentState != null) {
+			flushTargetsToPersistentState();
+			this.persistentState.markDirty();
+		}
+		return removed;
+	}
+
+	/**
+	 * Sanitizes client-submitted targeted player UUIDs:
+	 * removes {@code null}, duplicates, self UUID, and enforces {@link #MAX_TARGETED_PLAYERS}.
+	 * When {@code onlinePlayerUuids} is non-null, rejects unknown arbitrary UUIDs unless already
+	 * present in the commander's saved targeted set (enabling in-game-only selection while preserving
+	 * ability to keep or uncheck disconnected targeted players).
+	 */
+	public List<UUID> sanitizeTargetedPlayers(
+		UUID ownerUuid,
+		Collection<UUID> requested,
+		Collection<UUID> onlinePlayerUuids
+	) {
+		List<UUID> result = new ArrayList<>();
+		if (ownerUuid == null || requested == null) {
+			return result;
+		}
+		Set<UUID> existingSaved = getTargetedPlayers(ownerUuid);
+		Set<UUID> onlineSet = onlinePlayerUuids != null ? new HashSet<>(onlinePlayerUuids) : null;
+		Set<UUID> seen = new HashSet<>();
+		for (UUID id : requested) {
+			if (id == null || ownerUuid.equals(id) || result.size() >= MAX_TARGETED_PLAYERS || !seen.add(id)) {
+				continue;
+			}
+			if (onlineSet == null || onlineSet.contains(id) || existingSaved.contains(id)) {
+				result.add(id);
+			}
+		}
+		return result;
 	}
 
 	/**
@@ -198,12 +405,32 @@ public class MinionTargetFilterManager {
 	}
 
 	/**
-	 * Sends the commander's saved filter to their client.
+	 * Sends the commander's saved mob filter, targeted player UUIDs, and known usernames to their client.
 	 *
 	 * @param player The commander to synchronize.
 	 */
 	public void syncToPlayer(ServerPlayerEntity player) {
 		if (player == null) return;
-		ServerPlayNetworking.send(player, new SyncTargetFilterPayload(new ArrayList<>(getDisabled(player.getUuid()))));
+		List<Identifier> disabled = new ArrayList<>(getDisabled(player.getUuid()));
+		List<UUID> targeted = new ArrayList<>(getTargetedPlayers(player.getUuid()));
+		Map<UUID, String> names = new HashMap<>();
+		MinecraftServer server = player.getServer();
+		for (UUID targetUuid : targeted) {
+			String name = null;
+			if (server != null) {
+				ServerPlayerEntity online = server.getPlayerManager().getPlayer(targetUuid);
+				if (online != null) {
+					name = online.getGameProfile().getName();
+					recordPlayerName(targetUuid, name);
+				}
+			}
+			if (name == null) {
+				name = getKnownPlayerName(targetUuid);
+			}
+			if (name != null && !name.isBlank()) {
+				names.put(targetUuid, name);
+			}
+		}
+		ServerPlayNetworking.send(player, new SyncTargetFilterPayload(disabled, targeted, names));
 	}
 }

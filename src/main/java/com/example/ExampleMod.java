@@ -43,6 +43,8 @@ public class ExampleMod implements ModInitializer {
 		ModScreenHandlers.registerScreenHandlers();
 		ModNetworking.registerC2SPayloads();
 		ModNetworking.registerServerReceivers();
+		net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback.EVENT.register(com.example.command.SovereignAdminCommands::register);
+		net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents.ALLOW_DAMAGE.register(com.example.targeting.MinionPvpTargetingHelper::allowServerDamage);
 
 		// Register server world load event to initialize persistent patrol routes and custom blueprints
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerWorldEvents.LOAD.register((server, world) -> {
@@ -57,6 +59,7 @@ public class ExampleMod implements ModInitializer {
 
 		// Register server started event as a guaranteed overworld init point
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STARTED.register(server -> {
+			com.example.config.SovereignServerConfig.getInstance().loadOrCreate();
 			com.example.marketplace.MarketplaceServerConfig.getInstance().loadOrCreate();
 			net.minecraft.server.world.ServerWorld overworld = server.getOverworld();
 			if (overworld != null) {
@@ -76,6 +79,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.barrier.BarrierManager.getInstance().onServerStopping();
 			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
 			MinionDimensionFollowHelper.clearAll();
+			com.example.targeting.MinionPvpTargetingHelper.clearAlertCache();
 			ModNetworking.onServerStopping();
 		});
 
@@ -86,11 +90,20 @@ public class ExampleMod implements ModInitializer {
 
 		// Register player connect event to sync saved patrol routes and custom blueprints immediately on world join
 		net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
-			com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer(handler.getPlayer());
-			com.example.blueprint.CustomBlueprintManager.getInstance().syncToPlayer(handler.getPlayer());
-			com.example.targeting.MinionTargetFilterManager.getInstance().syncToPlayer(handler.getPlayer());
-			com.example.barrier.BarrierManager.getInstance().syncToPlayer(handler.getPlayer());
+			net.minecraft.server.network.ServerPlayerEntity joinedPlayer = handler.getPlayer();
+			com.example.targeting.MinionTargetFilterManager.getInstance().recordPlayerName(
+				joinedPlayer.getUuid(),
+				joinedPlayer.getGameProfile().getName()
+			);
+			com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer(joinedPlayer);
+			com.example.blueprint.CustomBlueprintManager.getInstance().syncToPlayer(joinedPlayer);
+			com.example.targeting.MinionTargetFilterManager.getInstance().syncToPlayer(joinedPlayer);
+			com.example.barrier.BarrierManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.construction.ConstructionManager.getInstance().syncToPlayer(handler.getPlayer());
+			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
+				joinedPlayer,
+				com.example.network.SyncServerConfigPayload.forPlayer(joinedPlayer)
+			);
 		});
 
 		// Release per-player chunked blueprint buffers & cooldown state on disconnect

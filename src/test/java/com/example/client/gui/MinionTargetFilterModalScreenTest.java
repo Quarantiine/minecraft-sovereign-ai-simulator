@@ -217,4 +217,73 @@ public class MinionTargetFilterModalScreenTest {
 		Assertions.assertTrue(modal.isClosed());
 		Assertions.assertEquals(List.of(ZOMBIE), captured);
 	}
+
+	@Test
+	@DisplayName("Players tab searches by username or Profile ID (UUID), keeps players unselected by default, and emits players on submit")
+	void testPlayersTabSearchToggleAndSubmit() {
+		java.util.UUID aliceUuid = java.util.UUID.fromString("11111111-2222-3333-4444-555555555555");
+		java.util.UUID bobUuid = java.util.UUID.fromString("abcdef01-2345-6789-abcd-ef0123456789");
+		java.util.UUID offlineTargetedUuid = java.util.UUID.fromString("99999999-8888-7777-6666-555555555555");
+
+		List<MinionTargetFilterModalScreen.PlayerEntry> onlineCandidates = List.of(
+			new MinionTargetFilterModalScreen.PlayerEntry(aliceUuid, "AliceKnight", true),
+			new MinionTargetFilterModalScreen.PlayerEntry(bobUuid, "BobBuilder", true)
+		);
+
+		List<Identifier> capturedDisabledMobs = new java.util.ArrayList<>();
+		List<java.util.UUID> capturedPlayers = new java.util.ArrayList<>();
+
+		MinionTargetFilterModalScreen modal = new MinionTargetFilterModalScreen(
+			null,
+			CANDIDATES,
+			Set.of(),
+			Set.of(offlineTargetedUuid),
+			onlineCandidates,
+			(disabled, players) -> {
+				capturedDisabledMobs.addAll(disabled);
+				capturedPlayers.addAll(players);
+			}
+		);
+
+		// Default tab is MOBS; online players default to unselected while saved offline target stays checked
+		Assertions.assertEquals(MinionTargetFilterModalScreen.Tab.MOBS, modal.getActiveTab());
+		Assertions.assertFalse(modal.isPlayerTargeted(aliceUuid));
+		Assertions.assertFalse(modal.isPlayerTargeted(bobUuid));
+		Assertions.assertTrue(modal.isPlayerTargeted(offlineTargetedUuid));
+
+		// Selecting all mobs must never auto-select players
+		modal.selectAll();
+		Assertions.assertFalse(modal.isPlayerTargeted(aliceUuid));
+		Assertions.assertFalse(modal.isPlayerTargeted(bobUuid));
+
+		modal.setActiveTab(MinionTargetFilterModalScreen.Tab.PLAYERS);
+		Assertions.assertEquals(MinionTargetFilterModalScreen.Tab.PLAYERS, modal.getActiveTab());
+		Assertions.assertEquals(3, modal.getFilteredPlayerEntriesCount());
+
+		// Search by partial UUID (dashed)
+		modal.setSearchQuery("abcdef01-2345");
+		Assertions.assertEquals(1, modal.getFilteredPlayerEntriesCount());
+		Assertions.assertEquals(bobUuid, modal.getFilteredPlayerEntries().get(0).uuid());
+
+		// Search by undashed Profile ID substring
+		modal.setSearchQuery("111111112222");
+		Assertions.assertEquals(1, modal.getFilteredPlayerEntriesCount());
+		Assertions.assertEquals(aliceUuid, modal.getFilteredPlayerEntries().get(0).uuid());
+
+		// Search by username (case-insensitive)
+		modal.setSearchQuery("aliceknight");
+		Assertions.assertEquals(1, modal.getFilteredPlayerEntriesCount());
+
+		// Toggle Alice on and uncheck offline player
+		modal.togglePlayer(aliceUuid);
+		modal.togglePlayer(offlineTargetedUuid);
+		Assertions.assertTrue(modal.isPlayerTargeted(aliceUuid));
+		Assertions.assertFalse(modal.isPlayerTargeted(offlineTargetedUuid));
+
+		// Submit emits disabled mobs and targeted players cleanly
+		modal.submit();
+		Assertions.assertTrue(modal.isSubmitted());
+		Assertions.assertTrue(capturedDisabledMobs.isEmpty());
+		Assertions.assertEquals(List.of(aliceUuid), capturedPlayers);
+	}
 }

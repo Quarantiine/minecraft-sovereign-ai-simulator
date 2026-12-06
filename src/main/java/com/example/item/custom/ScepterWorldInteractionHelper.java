@@ -93,7 +93,8 @@ public final class ScepterWorldInteractionHelper {
 
 		if (entity instanceof net.minecraft.server.network.ServerPlayerEntity serverPlayer) {
 			java.util.UUID uuid = serverPlayer.getUuid();
-			if (isFlightMode) {
+			boolean flightPermitted = !isFlightMode || com.example.config.SovereignPermissions.canUseFlight(serverPlayer, getMode(stack));
+			if (isFlightMode && flightPermitted) {
 				// Water Flight Check: If player is flying or hovering over deep water in flight mode, exit flight mode (minions continue tasks)
 				if (isPlayerOverWater(world, serverPlayer)) {
 					setMode(stack, CommandMode.FOLLOW);
@@ -325,8 +326,7 @@ public final class ScepterWorldInteractionHelper {
 					}
 					return ActionResult.FAIL;
 				}
-			} else if (targetEntity.isAlive() && !(targetEntity instanceof MinionEntity minion && minion.isOwner(player)) && !(targetEntity instanceof PlayerEntity)) {
-				executeHostileEntityPing(player, world, targetEntity, squad);
+			} else if (ScepterCommandDirectiveHelper.tryPingTargetEntity(player, world, targetEntity, squad)) {
 				return ActionResult.success(world.isClient());
 			}
 		}

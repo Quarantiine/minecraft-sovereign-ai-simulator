@@ -473,6 +473,56 @@ public class BarrierManager {
 	}
 
 	/**
+	 * Returns total sealed Sovereign Barrier count across all players.
+	 */
+	public int getTotalSealedZoneCount() {
+		int count = 0;
+		for (List<BarrierZone> zones : this.playerZones.values()) {
+			if (zones == null) continue;
+			synchronized (zones) {
+				for (BarrierZone z : zones) {
+					if (z != null && z.isSealed() && z.getNodeCount() >= 2) {
+						count++;
+					}
+				}
+			}
+		}
+		return count;
+	}
+
+	/**
+	 * Clears all barrier zones belonging to a single player and returns how many were removed.
+	 */
+	public synchronized int clearZonesForOwner(UUID ownerUuid) {
+		if (ownerUuid == null) return 0;
+		List<BarrierZone> removed = this.playerZones.remove(ownerUuid);
+		if (removed == null || removed.isEmpty()) {
+			return 0;
+		}
+		int count = removed.size();
+		markDirty();
+		return count;
+	}
+
+	/**
+	 * Clears all barrier zones across all players and returns how many were removed.
+	 */
+	public synchronized int clearAllZones() {
+		int count = 0;
+		for (List<BarrierZone> zones : this.playerZones.values()) {
+			if (zones != null) {
+				count += zones.size();
+			}
+		}
+		if (count == 0) {
+			return 0;
+		}
+		this.playerZones.clear();
+		markDirty();
+		return count;
+	}
+
+	/**
 	 * Synchronizes all barrier zones for this player to their client.
 	 */
 	public void syncToPlayer(ServerPlayerEntity player) {

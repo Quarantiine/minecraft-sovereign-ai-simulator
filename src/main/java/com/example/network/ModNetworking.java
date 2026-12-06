@@ -72,6 +72,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(SyncResourceEstimationPayload.ID, SyncResourceEstimationPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncTargetFilterPayload.ID, SyncTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncBarrierZonesPayload.ID, SyncBarrierZonesPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncServerConfigPayload.ID, SyncServerConfigPayload.PACKET_CODEC);
 	}
 
 	/**
@@ -177,6 +178,21 @@ public class ModNetworking {
 		com.example.targeting.MinionTargetFilterManager manager = com.example.targeting.MinionTargetFilterManager.getInstance();
 		List<net.minecraft.util.Identifier> disabled = com.example.targeting.MinionTargetFilterManager.sanitize(payload.disabledTypes());
 		manager.setDisabled(player.getUuid(), disabled);
+
+		List<java.util.UUID> onlineUuids = new ArrayList<>();
+		if (player.getServer() != null) {
+			for (ServerPlayerEntity online : player.getServer().getPlayerManager().getPlayerList()) {
+				onlineUuids.add(online.getUuid());
+				manager.recordPlayerName(online.getUuid(), online.getGameProfile().getName());
+			}
+		}
+		List<java.util.UUID> sanitizedTargets = manager.sanitizeTargetedPlayers(
+			player.getUuid(),
+			payload.targetedPlayers(),
+			onlineUuids
+		);
+		manager.setTargetedPlayers(player.getUuid(), sanitizedTargets);
+		com.example.targeting.MinionPvpTargetingHelper.pruneUncheckedPlayerTargetsForOwner(player.getServer(), player.getUuid());
 		manager.syncToPlayer(player);
 
 		int total = com.example.targeting.MinionTargetFilterManager.getCandidateIds().size();
@@ -185,8 +201,11 @@ public class ModNetworking {
 			null, player.getX(), player.getY(), player.getZ(),
 			SoundEvents.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.4F
 		);
+		String playerSuffix = sanitizedTargets.isEmpty()
+			? ""
+			: " §8| §c" + sanitizedTargets.size() + " player target" + (sanitizedTargets.size() == 1 ? "" : "s");
 		player.sendMessage(
-			Text.literal("§a✔ Minion target filter updated: §e" + allowed + "§7/§e" + total + " §7mob types allowed on sight.§r"),
+			Text.literal("§a✔ Minion target filter updated: §e" + allowed + "§7/§e" + total + " §7mob types allowed on sight" + playerSuffix + ".§r"),
 			true
 		);
 	}
@@ -349,6 +368,18 @@ public class ModNetworking {
 			}
 			if (payload.disabledTargets() != null) {
 				minion.setIndividualDisabledTargets(payload.disabledTargets());
+			}
+			if (payload.targetedPlayers() != null) {
+				List<java.util.UUID> onlineUuids = new ArrayList<>();
+				if (player.getServer() != null) {
+					for (ServerPlayerEntity online : player.getServer().getPlayerManager().getPlayerList()) {
+						onlineUuids.add(online.getUuid());
+					}
+				}
+				List<java.util.UUID> sanitizedTargets = com.example.targeting.MinionTargetFilterManager.getInstance()
+					.sanitizeTargetedPlayers(player.getUuid(), payload.targetedPlayers(), onlineUuids);
+				minion.setIndividualTargetedPlayers(sanitizedTargets);
+				minion.setCustomTargetsEpoch(com.example.targeting.MinionTargetFilterManager.getInstance().getEffectiveCustomClearEpoch(player.getUuid()));
 			}
 
 			world.playSound(
@@ -1083,6 +1114,12 @@ public class ModNetworking {
 			player.sendMessage(Text.literal("§c⚠ Cannot capture structure: Target region is too far away!§r"), true);
 			return;
 		}
+		int capSizeX = Math.abs(pos1.getX() - pos2.getX()) + 1;
+		int capSizeY = Math.abs(pos1.getY() - pos2.getY()) + 1;
+		int capSizeZ = Math.abs(pos1.getZ() - pos2.getZ()) + 1;
+		if (!validateServerAreaCaps(player, capSizeX, capSizeY, capSizeZ, "capture", false)) {
+			return;
+		}
 
 		try {
 			// Strict non-block guardrail: validate block replacements
@@ -1168,8 +1205,39 @@ public class ModNetworking {
 	 * @param player  The commanding server player.
 	 * @param payload The start mining area payload containing pos1 and pos2.
 	 */
+	private static boolean validateServerAreaCaps(ServerPlayerEntity player, int sizeX, int sizeY, int sizeZ, String actionLabel, boolean checkSessionLimit) {
+		com.example.config.SovereignServerConfig cfg = com.example.config.SovereignServerConfig.getInstance();
+		if (com.example.config.SovereignPermissions.canBypassLimits(player)) {
+			return true;
+		}
+		int maxDim = Math.min(com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION, cfg.getMaxAreaDimension());
+		int maxH = Math.min(com.example.blueprint.StructureBlueprint.MAX_SPATIAL_HEIGHT, cfg.getMaxAreaHeight());
+		int maxVol = Math.min(com.example.blueprint.StructureBlueprint.MAX_SPATIAL_VOLUME, cfg.getMaxAreaVolume());
+		if (sizeX > maxDim || sizeY > maxH || sizeZ > maxDim) {
+			player.sendMessage(Text.literal("§c⚠ Cannot " + actionLabel + ": Exceeds server max dimensions of " + maxDim + "x" + maxH + "x" + maxDim + "§r"), true);
+			return false;
+		}
+		long volume = (long) sizeX * sizeY * sizeZ;
+		if (volume > maxVol) {
+			player.sendMessage(Text.literal("§c⚠ Cannot " + actionLabel + ": Volume exceeds server limit of " + maxVol + " blocks!§r"), true);
+			return false;
+		}
+		if (checkSessionLimit && cfg.getMaxActiveSessionsPerPlayer() > 0) {
+			int activeCount = com.example.construction.ConstructionManager.getInstance().getActiveSessionCountForOwner(player.getUuid());
+			if (activeCount >= cfg.getMaxActiveSessionsPerPlayer()) {
+				player.sendMessage(Text.literal("§c⚠ Active session limit reached (" + cfg.getMaxActiveSessionsPerPlayer() + " max)!§r"), true);
+				return false;
+			}
+		}
+		return true;
+	}
+
 	private static void handleStartMiningArea(ServerPlayerEntity player, StartMiningAreaPayload payload) {
 		if (player == null || payload == null || payload.pos1() == null || payload.pos2() == null) {
+			return;
+		}
+		if (!com.example.config.SovereignPermissions.canUseAreaMining(player)) {
+			player.sendMessage(Text.literal("§c⚠ Area mining is disabled by server config!§r"), true);
 			return;
 		}
 
@@ -1196,20 +1264,7 @@ public class ModNetworking {
 		int sizeY = maxY - minY + 1;
 		int sizeZ = maxZ - minZ + 1;
 
-		if (sizeX > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION ||
-			sizeY > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_HEIGHT ||
-			sizeZ > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION) {
-			player.sendMessage(Text.literal("§c⚠ Mining area exceeds maximum dimensions of " +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION + "x" +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_HEIGHT + "x" +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION + "§r"), true);
-			return;
-		}
-
-		long volume = (long) sizeX * sizeY * sizeZ;
-		if (volume > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_VOLUME) {
-			player.sendMessage(Text.literal("§c⚠ Mining area volume exceeds maximum limit of " +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_VOLUME + " blocks!§r"), true);
+		if (!validateServerAreaCaps(player, sizeX, sizeY, sizeZ, "start mining", true)) {
 			return;
 		}
 
@@ -1244,6 +1299,10 @@ public class ModNetworking {
 		if (player == null || payload == null || payload.pos1() == null || payload.pos2() == null || payload.blockId() == null) {
 			return;
 		}
+		if (!com.example.config.SovereignPermissions.canUseAreaBuilding(player)) {
+			player.sendMessage(Text.literal("§c⚠ Area building is disabled by server config!§r"), true);
+			return;
+		}
 
 		ServerWorld world = player.getServerWorld();
 		net.minecraft.util.math.BlockPos pos1 = payload.pos1();
@@ -1269,20 +1328,7 @@ public class ModNetworking {
 		int sizeY = maxY - minY + 1;
 		int sizeZ = maxZ - minZ + 1;
 
-		if (sizeX > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION ||
-			sizeY > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_HEIGHT ||
-			sizeZ > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION) {
-			player.sendMessage(Text.literal("§c⚠ Build area exceeds maximum dimensions of " +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION + "x" +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_HEIGHT + "x" +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_DIMENSION + "§r"), true);
-			return;
-		}
-
-		long volume = (long) sizeX * sizeY * sizeZ;
-		if (volume > com.example.blueprint.StructureBlueprint.MAX_SPATIAL_VOLUME) {
-			player.sendMessage(Text.literal("§c⚠ Build area volume exceeds maximum limit of " +
-				com.example.blueprint.StructureBlueprint.MAX_SPATIAL_VOLUME + " blocks!§r"), true);
+		if (!validateServerAreaCaps(player, sizeX, sizeY, sizeZ, "start building", true)) {
 			return;
 		}
 
@@ -1418,6 +1464,21 @@ public class ModNetworking {
 			return;
 		}
 		com.example.barrier.BarrierManager manager = com.example.barrier.BarrierManager.getInstance();
+		com.example.config.SovereignServerConfig cfg = com.example.config.SovereignServerConfig.getInstance();
+		boolean isCreateOrExpand = payload.action() == ModifyBarrierZonePayload.Action.ADD_NODE
+			|| payload.action() == ModifyBarrierZonePayload.Action.SEAL_ZONE
+			|| payload.action() == ModifyBarrierZonePayload.Action.EXPAND_ZONE;
+		if (isCreateOrExpand && !com.example.config.SovereignPermissions.canUseBarriers(player)) {
+			player.sendMessage(Text.literal("§c⚠ Sovereign Barriers are disabled by server config!§r"), true);
+			return;
+		}
+		if (payload.action() == ModifyBarrierZonePayload.Action.SEAL_ZONE
+				&& cfg.getMaxBarriersPerPlayer() > 0
+				&& !com.example.config.SovereignPermissions.canBypassLimits(player)
+				&& manager.getZones(player.getUuid()).size() >= cfg.getMaxBarriersPerPlayer()) {
+			player.sendMessage(Text.literal("§c⚠ Barrier limit reached (" + cfg.getMaxBarriersPerPlayer() + " max per player)!§r"), true);
+			return;
+		}
 		switch (payload.action()) {
 			case ADD_NODE -> {
 				if (payload.pos() != null) {

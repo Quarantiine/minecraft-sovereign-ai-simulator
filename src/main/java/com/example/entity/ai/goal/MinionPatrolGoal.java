@@ -162,7 +162,10 @@ public class MinionPatrolGoal extends Goal {
 				);
 
 				for (MinionEntity ally : nearbyAllies) {
-					if (ally.getTarget() == null || !ally.getTarget().isAlive()) {
+					if ((ally.getTarget() == null || !ally.getTarget().isAlive())
+							&& ally.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+							&& ally.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE
+							&& ally.isTargetEntityAllowed(target)) {
 						ally.setTarget(target);
 						ally.setSitting(false);
 						ally.getNavigation().startMovingTo(target, 1.35D);

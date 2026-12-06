@@ -94,7 +94,18 @@ public class ModClientNetworking {
 
 		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncTargetFilterPayload.ID,
-			(payload, context) -> context.client().execute(() -> com.example.client.targeting.ClientTargetFilterTracker.setDisabled(payload.disabledTypes()))
+			(payload, context) -> context.client().execute(() ->
+				com.example.client.targeting.ClientTargetFilterTracker.applySync(
+					payload.disabledTypes(),
+					payload.targetedPlayers(),
+					payload.knownPlayerNames()
+				)
+			)
+		);
+
+		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncServerConfigPayload.ID,
+			(payload, context) -> context.client().execute(() -> com.example.client.config.ClientServerConfigTracker.apply(payload))
 		);
 
 		ClientPlayNetworking.registerGlobalReceiver(
@@ -113,6 +124,7 @@ public class ModClientNetworking {
 			com.example.blueprint.BlueprintRegistry.clearCustomBlueprints();
 			com.example.client.resource.ClientResourceEstimatorTracker.clear();
 			com.example.client.targeting.ClientTargetFilterTracker.clear();
+			com.example.client.config.ClientServerConfigTracker.clear();
 			com.example.client.renderer.ClientBarrierTracker.clear();
 			com.example.client.renderer.ClientStagedBlueprintTracker.clear();
 		});
@@ -223,10 +235,20 @@ public class ModClientNetworking {
 	 * @param disabledTargets Custom disabled mob type IDs for this minion.
 	 */
 	public static void sendUpdateMinionCombatPolicy(int minionId, com.example.entity.custom.MinionCombatPolicy policy, List<net.minecraft.util.Identifier> disabledTargets) {
+		sendUpdateMinionCombatPolicy(minionId, policy, disabledTargets, List.of());
+	}
+
+	public static void sendUpdateMinionCombatPolicy(
+		int minionId,
+		com.example.entity.custom.MinionCombatPolicy policy,
+		List<net.minecraft.util.Identifier> disabledTargets,
+		List<java.util.UUID> targetedPlayers
+	) {
 		com.example.network.UpdateMinionCombatPolicyPayload payload = new com.example.network.UpdateMinionCombatPolicyPayload(
 			minionId,
 			policy,
-			disabledTargets != null ? disabledTargets : List.of()
+			disabledTargets != null ? disabledTargets : List.of(),
+			targetedPlayers != null ? targetedPlayers : List.of()
 		);
 		ClientPlayNetworking.send(payload);
 	}
@@ -597,7 +619,17 @@ public class ModClientNetworking {
 	 * @param disabledTypes Hostile mob type ids minions must NOT attack on sight (the unchecked mobs).
 	 */
 	public static void sendUpdateTargetFilter(java.util.List<net.minecraft.util.Identifier> disabledTypes) {
-		com.example.network.UpdateTargetFilterPayload payload = new com.example.network.UpdateTargetFilterPayload(disabledTypes);
+		sendUpdateTargetFilter(disabledTypes, List.of());
+	}
+
+	public static void sendUpdateTargetFilter(
+		java.util.List<net.minecraft.util.Identifier> disabledTypes,
+		java.util.List<java.util.UUID> targetedPlayers
+	) {
+		com.example.network.UpdateTargetFilterPayload payload = new com.example.network.UpdateTargetFilterPayload(
+			disabledTypes != null ? disabledTypes : List.of(),
+			targetedPlayers != null ? targetedPlayers : List.of()
+		);
 		ClientPlayNetworking.send(payload);
 	}
 }

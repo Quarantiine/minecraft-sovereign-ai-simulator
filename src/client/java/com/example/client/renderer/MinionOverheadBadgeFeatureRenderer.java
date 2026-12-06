@@ -107,7 +107,7 @@ public class MinionOverheadBadgeFeatureRenderer extends FeatureRenderer<MinionEn
 		if (squad == null) squad = SquadGroup.ALPHA;
 		if (role == null) role = MinionRole.WARRIOR;
 
-		Text squadBannerText = getSquadBanner(squad, entity.isSelected());
+		Text squadBannerText = resolveDisplayBanner(entity, squad);
 		Text roleCrestText = getRoleCrest(entity);
 		Text healthDisplayText = getHealthDisplay(entity.getHealth(), entity.getMaxHealth());
 
@@ -269,6 +269,35 @@ public class MinionOverheadBadgeFeatureRenderer extends FeatureRenderer<MinionEn
 	public static Text getSquadBanner(SquadGroup squad, boolean isSelected) {
 		String prefix = isSelected ? "§6★ " : "";
 		return Text.literal(prefix + squad.getColorCode() + squad.getSquadBanner());
+	}
+
+	/**
+	 * Formats an unmistakable hostile rival indicator for minions owned by a commander
+	 * opted into via the Targets filter.
+	 */
+	public static Text getHostileRivalBanner(String ownerName) {
+		String label = (ownerName != null && !ownerName.isBlank()) ? ownerName : "Rival";
+		return Text.literal("§c⚔ HOSTILE [" + label + "]");
+	}
+
+	private static Text resolveDisplayBanner(MinionEntity entity, SquadGroup squad) {
+		if (entity != null && entity.isTamed() && entity.getOwnerUuid() != null) {
+			MinecraftClient client = MinecraftClient.getInstance();
+			java.util.UUID localUuid = (client != null && client.player != null) ? client.player.getUuid() : null;
+			java.util.UUID ownerUuid = entity.getOwnerUuid();
+			if (localUuid != null && !localUuid.equals(ownerUuid)
+					&& com.example.client.targeting.ClientTargetFilterTracker.isPlayerTargeted(ownerUuid)) {
+				String ownerName = null;
+				if (client.getNetworkHandler() != null && client.getNetworkHandler().getPlayerListEntry(ownerUuid) != null) {
+					ownerName = client.getNetworkHandler().getPlayerListEntry(ownerUuid).getProfile().getName();
+				}
+				if (ownerName == null) {
+					ownerName = com.example.client.targeting.ClientTargetFilterTracker.getKnownPlayerNames().get(ownerUuid);
+				}
+				return getHostileRivalBanner(ownerName);
+			}
+		}
+		return getSquadBanner(squad, entity != null && entity.isSelected());
 	}
 
 	/**

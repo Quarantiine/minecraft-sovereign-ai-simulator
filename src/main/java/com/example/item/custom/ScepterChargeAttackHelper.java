@@ -262,8 +262,8 @@ public final class ScepterChargeAttackHelper {
 							player.sendMessage(Text.literal("§c✦ Cannot enthrall this entity! Only living non-minion mobs can be recruited.§r"), true);
 						}
 					}
-				} else if (targetEntity.isAlive() && !(targetEntity instanceof MinionEntity minion && minion.isOwner(player)) && !(targetEntity instanceof PlayerEntity)) {
-					executeHostileEntityPing(player, world, targetEntity, targetSquad);
+				} else {
+					ScepterCommandDirectiveHelper.tryPingTargetEntity(player, world, targetEntity, targetSquad);
 				}
 				return;
 			}

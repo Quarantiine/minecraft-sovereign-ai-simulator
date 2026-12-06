@@ -713,6 +713,23 @@ public class MinionBuildGoal extends Goal {
 		} else {
 			alreadyPlaced = ConstructionSession.isSatisfiedBlockState(serverWorld.getBlockState(targetPos), targetState);
 		}
+		if (!alreadyPlaced
+				&& !com.example.config.MinionWorldProtectionHelper.canModifyClaimOrSpawn(serverWorld, this.currentSession.getOwnerUuid(), targetPos)) {
+			this.currentSession.completeTask(this.currentTask, serverWorld);
+			this.workTicks = 0;
+			this.ticksNavigating = 0;
+			this.stallCollisionTicks = 0;
+			this.groundNavigationForced = false;
+			this.hoverStationVec = null;
+			if (!tryClaimTaskOrChainNextSession(serverWorld)) {
+				this.currentTask = null;
+				this.hoverStationVec = null;
+				if (!this.minion.isArcaneLevitating()) {
+					restoreHeldWeapon();
+				}
+			}
+			return;
+		}
 		boolean hasResources = false;
 		Item itemToConsume = requiredItem;
 
@@ -2160,8 +2177,9 @@ public class MinionBuildGoal extends Goal {
 			return;
 		}
 
-		// Strict safeguard: Indestructible blocks (hardness < 0.0F or Blocks.BEDROCK) must NEVER be broken!
-		if (isIndestructibleBlock(currentState, serverWorld, targetPos)) {
+		// Strict safeguard: Indestructible blocks (hardness < 0.0F or Blocks.BEDROCK) and protected claims/spawn must NEVER be broken!
+		if (isIndestructibleBlock(currentState, serverWorld, targetPos)
+				|| !com.example.config.MinionWorldProtectionHelper.canModifyClaimOrSpawn(serverWorld, this.currentSession.getOwnerUuid(), targetPos)) {
 			this.currentSession.completeTask(this.currentTask, serverWorld);
 			this.workTicks = 0;
 			this.ticksNavigating = 0;

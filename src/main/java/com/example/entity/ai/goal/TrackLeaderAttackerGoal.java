@@ -41,6 +41,11 @@ public class TrackLeaderAttackerGoal extends TrackTargetGoal {
 		if (i == this.lastAttackedTime || !this.canTrack(this.attacker, TargetPredicate.DEFAULT)) {
 			return false;
 		}
+		if (this.attacker != null
+				&& com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(this.attacker) != null
+				&& !com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this.minion, this.attacker, false)) {
+			return false;
+		}
 		// Combat leash check: only defend if within 16 blocks (256.0D sq) of leader and attacker
 		return this.minion.squaredDistanceTo(leader) <= 256.0D && this.minion.squaredDistanceTo(this.attacker) <= 256.0D;
 	}

@@ -568,16 +568,12 @@ public final class ScepterCommandDirectiveHelper {
 			minions.removeIf(m -> m.matchesRole(MinionRole.BUILDER));
 			minions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE);
 
-			// Query nearby clustered hostiles around the clicked target (within 16 blocks)
+			// Query nearby clustered hostiles or same-owner rival forces around the pinged target (within 16 blocks)
 			Box clusterBox = target.getBoundingBox().expand(16.0D, 8.0D, 16.0D);
 			List<LivingEntity> clusteredTargets = serverWorld.getEntitiesByClass(
 				LivingEntity.class,
 				clusterBox,
-				e -> e.isAlive() && !e.isRemoved() && e != target
-					&& (e instanceof net.minecraft.entity.mob.HostileEntity || e instanceof net.minecraft.entity.mob.Monster)
-					&& !(e instanceof MinionEntity)
-					&& !(e instanceof net.minecraft.entity.passive.TameableEntity tameable && tameable.isTamed())
-					&& com.example.targeting.MinionTargetFilterManager.getInstance().isAllowed(player.getUuid(), e.getType())
+				e -> com.example.targeting.MinionPvpTargetingHelper.matchesClusteredAssaultTarget(serverWorld, player, target, e)
 			);
 			// Sort nearby clustered hostiles by distance to the clicked primary target
 			clusteredTargets.sort(Comparator.comparingDouble(e -> e.squaredDistanceTo(target)));
@@ -793,6 +789,17 @@ public final class ScepterCommandDirectiveHelper {
 		broadcastAttack(player, world, getHeldTargetSquad(player));
 	}
 
+	public static boolean tryPingTargetEntity(PlayerEntity player, World world, LivingEntity targetEntity, SquadGroup targetSquad) {
+		if (player == null || world == null || targetEntity == null || !targetEntity.isAlive() || targetEntity.equals(player)
+				|| (targetEntity instanceof MinionEntity m && m.isOwner(player))) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.checkScepterPingAllowed(world, player, targetEntity)) {
+			executeHostileEntityPing(player, world, targetEntity, targetSquad);
+		}
+		return true;
+	}
+
 	public static void broadcastAttack(PlayerEntity player, World world, SquadGroup targetSquad) {
 		if (targetSquad == null) {
 			targetSquad = SquadGroup.ALL;
@@ -813,8 +820,8 @@ public final class ScepterCommandDirectiveHelper {
 				);
 			}
 
-			// Find hostiles within 64 blocks (MINION_COMMAND_RADIUS) sorted by crosshair vector proximity
-			MobEntity primaryTarget = findBestHostileTargetNear(world, player, player.getCameraPosVec(1.0F), MINION_COMMAND_RADIUS);
+			// Find hostiles or opted-in rival targets within 64 blocks sorted by crosshair vector proximity
+			LivingEntity primaryTarget = ScepterTargetingAndRaycastHelper.findBestCombatTargetNear(world, player, player.getCameraPosVec(1.0F), MINION_COMMAND_RADIUS);
 
 			String squadLabel = filterSquad.getFormattedName();
 			if (primaryTarget != null) {

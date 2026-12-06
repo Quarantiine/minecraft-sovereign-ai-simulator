@@ -186,10 +186,7 @@ public class ClientMiningCaptureTracker {
 
 	public static synchronized boolean isWithinLimit() {
 		if (!hasCompleteSelection()) return false;
-		return getSizeX() <= MAX_DIMENSION
-			&& getSizeY() <= MAX_HEIGHT
-			&& getSizeZ() <= MAX_DIMENSION
-			&& getVolume() <= MAX_VOLUME;
+		return AreaSelectionHeightHelper.isWithinConfiguredAreaLimits(getSizeX(), getSizeY(), getSizeZ(), getVolume());
 	}
 
 	public static synchronized BlockBox getBlockBox() {

@@ -258,8 +258,14 @@ public class MinionScreen extends HandledScreen<MinionScreenHandler> {
 	private void openTargetsModal() {
 		MinionEntity minion = this.handler != null ? this.handler.getMinion() : null;
 		java.util.Set<net.minecraft.util.Identifier> disabled = minion != null ? minion.getIndividualDisabledTargets() : java.util.Set.of();
-		if (disabled.isEmpty() && (minion == null || minion.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.GLOBAL)) {
-			disabled = com.example.client.targeting.ClientTargetFilterTracker.getDisabled();
+		java.util.Set<java.util.UUID> targetedPlayers = minion != null ? minion.getIndividualTargetedPlayers() : java.util.Set.of();
+		if (minion == null || minion.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.GLOBAL) {
+			if (disabled.isEmpty()) {
+				disabled = com.example.client.targeting.ClientTargetFilterTracker.getDisabled();
+			}
+			if (targetedPlayers.isEmpty()) {
+				targetedPlayers = com.example.client.targeting.ClientTargetFilterTracker.getTargetedPlayers();
+			}
 		}
 		int id = this.resolveMinionId();
 		if (this.client != null) {
@@ -267,14 +273,22 @@ public class MinionScreen extends HandledScreen<MinionScreenHandler> {
 				this,
 				com.example.targeting.MinionTargetFilterManager.getCandidateIds(),
 				disabled,
-				newDisabled -> {
+				targetedPlayers,
+				null,
+				(newDisabled, newPlayers) -> {
 					this.currentPolicy = com.example.entity.custom.MinionCombatPolicy.CUSTOM;
 					if (minion != null) {
 						minion.setCombatPolicy(com.example.entity.custom.MinionCombatPolicy.CUSTOM);
 						minion.setIndividualDisabledTargets(newDisabled);
+						minion.setIndividualTargetedPlayers(newPlayers);
 					}
 					if (id >= 0) {
-						ModClientNetworking.sendUpdateMinionCombatPolicy(id, com.example.entity.custom.MinionCombatPolicy.CUSTOM, new java.util.ArrayList<>(newDisabled));
+						ModClientNetworking.sendUpdateMinionCombatPolicy(
+							id,
+							com.example.entity.custom.MinionCombatPolicy.CUSTOM,
+							new java.util.ArrayList<>(newDisabled),
+							new java.util.ArrayList<>(newPlayers)
+						);
 					}
 					if (this.combatPolicyButton != null) {
 						this.combatPolicyButton.setValue(com.example.entity.custom.MinionCombatPolicy.CUSTOM);
@@ -294,7 +308,10 @@ public class MinionScreen extends HandledScreen<MinionScreenHandler> {
 			java.util.List<net.minecraft.util.Identifier> disabled = minion != null
 				? new java.util.ArrayList<>(minion.getIndividualDisabledTargets())
 				: java.util.List.of();
-			ModClientNetworking.sendUpdateMinionCombatPolicy(id, this.currentPolicy, disabled);
+			java.util.List<java.util.UUID> targetedPlayers = minion != null
+				? new java.util.ArrayList<>(minion.getIndividualTargetedPlayers())
+				: java.util.List.of();
+			ModClientNetworking.sendUpdateMinionCombatPolicy(id, this.currentPolicy, disabled, targetedPlayers);
 		}
 	}
 

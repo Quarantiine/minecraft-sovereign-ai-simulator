@@ -23,6 +23,7 @@ bin/
 
 # MISC
 notes.md
+logs/
 *.log
 .DS_Store
 .playwright-mcp/

@@ -42,8 +42,14 @@ public class AttackWithLeaderGoal extends TrackTargetGoal {
 		if (i == this.lastAttackTime || !this.canTrack(this.attacking, TargetPredicate.DEFAULT)) {
 			return false;
 		}
-		if (this.attacking != null && !this.minion.isTargetAllowed(this.attacking.getType())) {
-			return false;
+		if (this.attacking != null) {
+			if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(this.attacking) != null) {
+				if (!com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this.minion, this.attacking, true)) {
+					return false;
+				}
+			} else if (!this.minion.isTargetAllowed(this.attacking.getType())) {
+				return false;
+			}
 		}
 		// Combat leash check: only attack with leader if within 16 blocks (256.0D sq) of leader and target
 		return this.minion.squaredDistanceTo(leader) <= 256.0D && this.minion.squaredDistanceTo(this.attacking) <= 256.0D;

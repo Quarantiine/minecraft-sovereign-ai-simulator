@@ -1148,6 +1148,11 @@ public class MarketplaceScreen extends Screen {
 
 		boolean alreadyInWorld = this.importBtn.visible && isSelectedAlreadyInWorld();
 		boolean importPending = this.importBtn.visible && !alreadyInWorld && isSelectedImportPending();
+		boolean importsBlockedByServer = this.importBtn.visible && !com.example.client.config.ClientServerConfigTracker.isAllowCloudMarketplaceImports();
+		int serverMaxBlocks = com.example.client.config.ClientServerConfigTracker.getMaxServerImportBlocks();
+		boolean exceedsServerImportCap = this.importBtn.visible
+				&& this.loadedPreviewBlueprint != null
+				&& this.loadedPreviewBlueprint.getBlockCount() > serverMaxBlocks;
 		if (alreadyInWorld) {
 			this.importBtn.setMessage(Text.literal("§7✔ In Your World"));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Already saved in your world catalog (delete it to re-import)")));
@@ -1155,6 +1160,14 @@ public class MarketplaceScreen extends Screen {
 		} else if (importPending) {
 			this.importBtn.setMessage(Text.literal("§7⏳ Importing..."));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Sending blueprint to server...")));
+			this.importBtn.active = false;
+		} else if (importsBlockedByServer) {
+			this.importBtn.setMessage(Text.literal("§c🔒 Imports Disabled"));
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("§c⚠ Disabled by server configuration (allowCloudMarketplaceImports=false).")));
+			this.importBtn.active = false;
+		} else if (exceedsServerImportCap) {
+			this.importBtn.setMessage(Text.literal("§c🔒 Too Large"));
+			this.importBtn.setTooltip(Tooltip.of(Text.literal("§c⚠ Exceeds server import cap (§f" + this.loadedPreviewBlueprint.getBlockCount() + " §c/ §f" + serverMaxBlocks + " §cblocks).")));
 			this.importBtn.active = false;
 		} else if (missingReqs) {
 			List<String> missingNames = getMissingModDisplayNames(this.selectedSummary, this.loadedDecodeResult);

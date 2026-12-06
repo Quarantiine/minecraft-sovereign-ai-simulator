@@ -1056,6 +1056,77 @@ public class ConstructionManager {
 	}
 
 	/**
+	 * Returns count of active sessions owned by the specified player UUID.
+	 */
+	public int getActiveSessionCountForOwner(UUID ownerUuid) {
+		if (ownerUuid == null) return 0;
+		int count = 0;
+		for (ConstructionSession session : getSessionsForOwner(ownerUuid)) {
+			if (session != null && session.isActive()) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/**
+	 * Returns count of all active sessions on the server.
+	 */
+	public int getTotalActiveSessionCount() {
+		int count = 0;
+		for (ConstructionSession session : this.activeSessions.values()) {
+			if (session != null && session.isActive()) {
+				count++;
+			}
+		}
+		return count;
+	}
+
+	/**
+	 * Cancels all active construction/dismantle sessions across all worlds on the server.
+	 */
+	public int cancelAllSessions(net.minecraft.server.MinecraftServer server) {
+		if (server == null) return 0;
+		ServerWorld fallbackWorld = server.getOverworld();
+		if (fallbackWorld == null) return 0;
+		List<ConstructionSession> snapshot = new ArrayList<>(this.activeSessions.values());
+		int cancelled = 0;
+		for (ConstructionSession session : snapshot) {
+			if (session != null && session.isActive()) {
+				ServerWorld targetWorld = session.getDimension() != null ? server.getWorld(session.getDimension()) : fallbackWorld;
+				if (targetWorld == null) {
+					targetWorld = fallbackWorld;
+				}
+				cancelSession(session.getId(), targetWorld);
+				cancelled++;
+			}
+		}
+		return cancelled;
+	}
+
+	/**
+	 * Cancels all active construction/dismantle sessions for a given owner across all loaded server worlds.
+	 */
+	public int cancelSessionsForOwner(UUID ownerUuid, net.minecraft.server.MinecraftServer server) {
+		if (ownerUuid == null || server == null) return 0;
+		ServerWorld fallbackWorld = server.getOverworld();
+		if (fallbackWorld == null) return 0;
+		List<ConstructionSession> snapshot = new ArrayList<>(getSessionsForOwner(ownerUuid));
+		int cancelled = 0;
+		for (ConstructionSession session : snapshot) {
+			if (session != null && session.isActive()) {
+				ServerWorld targetWorld = session.getDimension() != null ? server.getWorld(session.getDimension()) : fallbackWorld;
+				if (targetWorld == null) {
+					targetWorld = fallbackWorld;
+				}
+				cancelSession(session.getId(), targetWorld);
+				cancelled++;
+			}
+		}
+		return cancelled;
+	}
+
+	/**
 	 * Checks if the given position falls within any active construction session's volume or tasks.
 	 */
 	public boolean isPositionInAnyActiveSession(BlockPos pos) {

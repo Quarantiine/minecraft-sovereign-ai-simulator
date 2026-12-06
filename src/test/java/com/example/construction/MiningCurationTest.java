@@ -20,6 +20,7 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.World;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -32,6 +33,14 @@ import org.junit.jupiter.api.Test;
  * - Source contract verification across ConstructionManager, ConstructionSession, and ModNetworking
  */
 public class MiningCurationTest {
+
+	@BeforeAll
+	static void initBootstrap() {
+		try {
+			net.minecraft.SharedConstants.createGameVersion();
+			net.minecraft.Bootstrap.initialize();
+		} catch (Throwable ignored) {}
+	}
 
 	private static BlockState createDummyBlockState() {
 		try {

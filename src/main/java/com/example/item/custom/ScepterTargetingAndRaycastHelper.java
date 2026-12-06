@@ -88,11 +88,48 @@ public final class ScepterTargetingAndRaycastHelper {
 	 * @param target The original mob being transfigured.
 	 * @return The newly spawned MinionEntity, or null if instantiation failed or target is a boss.
 	 */
+	public static boolean checkMinionCapAndRecruitmentAllowed(ServerWorld world, PlayerEntity owner, boolean isRecruitment) {
+		if (world == null || owner == null) {
+			return true;
+		}
+		com.example.config.SovereignServerConfig cfg = com.example.config.SovereignServerConfig.getInstance();
+		net.minecraft.server.network.ServerPlayerEntity serverPlayer =
+			owner instanceof net.minecraft.server.network.ServerPlayerEntity sp ? sp : null;
+		if (isRecruitment && (!cfg.isAllowMobRecruitment()
+				|| (serverPlayer != null && !com.example.config.SovereignPermissions.canRecruitMobs(serverPlayer)))) {
+			owner.sendMessage(Text.literal("§c✦ Mob recruitment is disabled by server config!§r"), true);
+			return false;
+		}
+		if (serverPlayer != null && com.example.config.SovereignPermissions.canBypassLimits(serverPlayer)) {
+			return true;
+		}
+		int maxPerPlayer = cfg.getMaxMinionsPerPlayer();
+		if (maxPerPlayer > 0 && world.getServer() != null) {
+			int owned = com.example.command.SovereignAdminCommands.countLoadedMinions(world.getServer(), owner.getUuid());
+			if (owned >= maxPerPlayer) {
+				owner.sendMessage(Text.literal("§c✦ Minion cap reached (" + maxPerPlayer + " max per player)!§r"), true);
+				return false;
+			}
+		}
+		int maxServerWide = cfg.getMaxMinionsServerWide();
+		if (maxServerWide > 0 && world.getServer() != null) {
+			int total = com.example.command.SovereignAdminCommands.countLoadedMinions(world.getServer(), null);
+			if (total >= maxServerWide) {
+				owner.sendMessage(Text.literal("§c✦ Server-wide minion cap reached (" + maxServerWide + ")!§r"), true);
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static MinionEntity transfigureEntityToMinion(ServerWorld world, PlayerEntity owner, MobEntity target) {
 		if (target == null || isBossEntity(target)) {
 			if (owner != null && target != null) {
 				owner.sendMessage(Text.literal("§c✦ Boss entities are too powerful to enthrall!§r"), true);
 			}
+			return null;
+		}
+		if (!checkMinionCapAndRecruitmentAllowed(world, owner, true)) {
 			return null;
 		}
 		MinionEntity minion = ModEntities.MINION.create(world);
@@ -169,8 +206,14 @@ public final class ScepterTargetingAndRaycastHelper {
 		if (entity instanceof MinionEntity minion && minion.isOwner(commander)) {
 			return false;
 		}
-		if (entity instanceof PlayerEntity) {
-			return false;
+		if (entity instanceof PlayerEntity || entity instanceof MinionEntity) {
+			if (commander != null && !commander.getWorld().isClient()) {
+				return com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(commander.getWorld(), commander.getUuid(), entity);
+			}
+			if (entity instanceof PlayerEntity rivalPlayer) {
+				return com.example.targeting.MinionPvpTargetingHelper.isAttackableRivalPlayer(rivalPlayer);
+			}
+			return true;
 		}
 		return entity instanceof LivingEntity;
 	}
@@ -364,5 +407,42 @@ public final class ScepterTargetingAndRaycastHelper {
 			.thenComparingDouble(mob -> mob.squaredDistanceTo(player))
 		);
 		return hostiles.get(0);
+	}
+
+	/**
+	 * Finds either a hostile mob OR an opted-in attackable rival player/minion near {@code origin}
+	 * when PvP targeting is permitted, sorted by alignment to the commander's crosshair vector.
+	 */
+	public static LivingEntity findBestCombatTargetNear(World world, PlayerEntity player, Vec3d origin, double searchRadius) {
+		Box searchBox = new Box(
+			origin.x - searchRadius, origin.y - searchRadius, origin.z - searchRadius,
+			origin.x + searchRadius, origin.y + searchRadius, origin.z + searchRadius
+		);
+		List<LivingEntity> candidates = world.getEntitiesByClass(
+			LivingEntity.class,
+			searchBox,
+			e -> {
+				if (!e.isAlive() || e.isRemoved() || e.equals(player)) {
+					return false;
+				}
+				java.util.UUID rivalOwner = com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(e);
+				if (rivalOwner != null) {
+					return !rivalOwner.equals(player.getUuid())
+						&& com.example.targeting.MinionTargetFilterManager.getInstance().isPlayerTargeted(player.getUuid(), rivalOwner)
+						&& com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(world, player.getUuid(), e);
+				}
+				return (e instanceof MobEntity) && isTargetableEntity(player, e);
+			}
+		);
+		if (candidates.isEmpty()) {
+			return null;
+		}
+		Vec3d rayStart = player.getCameraPosVec(1.0F);
+		Vec3d rayDir = player.getRotationVec(1.0F);
+		candidates.sort(Comparator
+			.comparingDouble((LivingEntity e) -> calculateDistanceSqToRay(rayStart, rayDir, MINION_COMMAND_RADIUS, getEntityCenter(e)))
+			.thenComparingDouble(e -> e.squaredDistanceTo(player))
+		);
+		return candidates.get(0);
 	}
 }

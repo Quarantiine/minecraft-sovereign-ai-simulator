@@ -15,6 +15,8 @@ public final class ClientServerConfigTracker {
 	private static volatile boolean effectiveBuildFlight = true;
 	private static volatile boolean effectiveMineFlight = true;
 	private static volatile boolean effectiveDesignFlight = true;
+	private static volatile boolean allowCloudMarketplaceImports = true;
+	private static volatile int maxServerImportBlocks = com.example.marketplace.MarketplaceConfig.MAX_BLOCKS;
 
 	private ClientServerConfigTracker() {}
 
@@ -28,6 +30,8 @@ public final class ClientServerConfigTracker {
 		effectiveBuildFlight = payload.effectiveBuildFlight();
 		effectiveMineFlight = payload.effectiveMineFlight();
 		effectiveDesignFlight = payload.effectiveDesignFlight();
+		allowCloudMarketplaceImports = payload.allowCloudMarketplaceImports();
+		maxServerImportBlocks = payload.maxServerImportBlocks();
 	}
 
 	public static void clear() {
@@ -36,6 +40,8 @@ public final class ClientServerConfigTracker {
 		effectiveBuildFlight = true;
 		effectiveMineFlight = true;
 		effectiveDesignFlight = true;
+		allowCloudMarketplaceImports = true;
+		maxServerImportBlocks = com.example.marketplace.MarketplaceConfig.MAX_BLOCKS;
 	}
 
 	public static SovereignServerConfig.Snapshot getSnapshot() {
@@ -70,5 +76,13 @@ public final class ClientServerConfigTracker {
 
 	public static int getMaxAreaVolume() {
 		return snapshot.maxAreaVolume();
+	}
+
+	public static boolean isAllowCloudMarketplaceImports() {
+		return allowCloudMarketplaceImports;
+	}
+
+	public static int getMaxServerImportBlocks() {
+		return maxServerImportBlocks;
 	}
 }

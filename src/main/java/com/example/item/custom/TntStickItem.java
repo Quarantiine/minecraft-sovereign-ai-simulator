@@ -27,6 +27,15 @@ public class TntStickItem extends Item {
 	@Override
 	public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
 		ItemStack itemStack = user.getStackInHand(hand);
+		if (!world.isClient()) {
+			boolean allowed = com.example.config.SovereignServerConfig.getInstance().isAllowTntProjectiles()
+				&& (!(user instanceof net.minecraft.server.network.ServerPlayerEntity sp)
+					|| com.example.config.SovereignPermissions.canUseTnt(sp));
+			if (!allowed) {
+				user.sendMessage(net.minecraft.text.Text.literal("§c✦ TNT projectiles are disabled by server config!§r"), true);
+				return TypedActionResult.fail(itemStack);
+			}
+		}
 
 		// Play TNT priming sound for auditory feedback
 		world.playSound(

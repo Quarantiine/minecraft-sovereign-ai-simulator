@@ -111,10 +111,7 @@ public class BlueprintCaptureModalScreen extends Screen {
 		int sy = Math.abs(this.pos1.getY() - this.pos2.getY()) + 1;
 		int sz = Math.abs(this.pos1.getZ() - this.pos2.getZ()) + 1;
 		long vol = (long) sx * sy * sz;
-		return sx <= ClientDesignCaptureTracker.MAX_DIMENSION
-			&& sy <= ClientDesignCaptureTracker.MAX_HEIGHT
-			&& sz <= ClientDesignCaptureTracker.MAX_DIMENSION
-			&& vol <= ClientDesignCaptureTracker.MAX_VOLUME;
+		return com.example.client.renderer.AreaSelectionHeightHelper.isWithinConfiguredAreaLimits(sx, sy, sz, vol);
 	}
 
 	public int getDimensionX() {

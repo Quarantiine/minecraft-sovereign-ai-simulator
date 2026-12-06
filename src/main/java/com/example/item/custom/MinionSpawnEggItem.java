@@ -78,6 +78,9 @@ public class MinionSpawnEggItem extends SpawnEggItem {
 
 		// Calculate spawn position based on collision shape
 		BlockPos spawnPos = blockState.getCollisionShape(world, blockPos).isEmpty() ? blockPos : blockPos.offset(direction);
+		if (!ScepterTargetingAndRaycastHelper.checkMinionCapAndRecruitmentAllowed(serverWorld, context.getPlayer(), false)) {
+			return ActionResult.FAIL;
+		}
 		EntityType<?> entityType = this.getEntityType(itemStack);
 		Entity entity = entityType.spawnFromItemStack(
 			serverWorld,
@@ -114,6 +117,9 @@ public class MinionSpawnEggItem extends SpawnEggItem {
 			return TypedActionResult.pass(itemStack);
 		}
 		if (!world.canPlayerModifyAt(user, blockPos) || !user.canPlaceOn(blockPos, hitResult.getSide(), itemStack)) {
+			return TypedActionResult.fail(itemStack);
+		}
+		if (!ScepterTargetingAndRaycastHelper.checkMinionCapAndRecruitmentAllowed(serverWorld, user, false)) {
 			return TypedActionResult.fail(itemStack);
 		}
 

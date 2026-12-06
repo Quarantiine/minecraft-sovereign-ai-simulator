@@ -1,5 +1,6 @@
 package com.example.client.gui;
 
+import com.example.client.config.ClientServerConfigTracker;
 import com.example.client.network.ModClientNetworking;
 import com.example.client.targeting.ClientTargetFilterTracker;
 import com.example.targeting.MinionTargetFilterManager;
@@ -8,16 +9,25 @@ import com.example.targeting.TargetFilterPresetManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.client.network.PlayerListEntry;
 import net.minecraft.client.sound.PositionedSoundInstance;
+import net.minecraft.component.DataComponentTypes;
+import net.minecraft.component.type.ProfileComponent;
 import net.minecraft.entity.EntityType;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -30,17 +40,12 @@ import net.minecraft.util.Identifier;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Client modal GUI screen letting the commander choose which hostile mobs their AUTO, SENTINEL
- * and WARRIOR minions are allowed to attack on sight.
- *
- * Features:
- * - Real-time mob search filter (`[ 🔍 Search mobs... ]`) supporting entity display names and IDs.
- * - Named Preset management (`[ 📋 Presets ]`, `[ 💾 Save ]`, `[ ✖ Delete ]`) persisted across game restarts.
- * - Scrollable grid of candidate hostile mob types, each with its spawn egg icon, name, and a checkbox.
- * - Checked = minions may attack the mob on sight; unchecked = minions leave it alone.
- * - Quick [Select All] / [Clear All] controls and a live allowed counter.
- * - Actions: [Submit] applies to global or custom minion callback; [Cancel] discards changes.
- * - Background blur suppression to preserve battlefield tactical visibility.
+ * Client modal GUI screen letting the commander choose:
+ * <ul>
+ *   <li><b>Mobs tab</b>: Which hostile mob types AUTO, SENTINEL and WARRIOR minions may attack on sight.</li>
+ *   <li><b>Players tab</b>: Which players in the same server/game (searched by username or Profile ID UUID)
+ *       minions should target along with all of that player's minions (opt-in; unselected by default).</li>
+ * </ul>
  */
 public class MinionTargetFilterModalScreen extends Screen {
 
@@ -50,22 +55,41 @@ public class MinionTargetFilterModalScreen extends Screen {
 	private static final int CELL_HEIGHT = 24;
 	private static final int SCROLLBAR_WIDTH = 6;
 
+	public enum Tab {
+		MOBS,
+		PLAYERS
+	}
+
 	public record Entry(Identifier id, Text name, ItemStack icon) {}
+	public record PlayerEntry(UUID uuid, String name, boolean online, ItemStack headIcon) {
+		public PlayerEntry(UUID uuid, String name, boolean online) {
+			this(uuid, name, online, null);
+		}
+	}
 
 	private final Screen parentScreen;
 	private final List<Identifier> candidateIds;
 	private final Set<Identifier> allowedIds = new LinkedHashSet<>();
-	private final Consumer<List<Identifier>> onSubmitCallback;
+	private final Set<UUID> targetedPlayerUuids = new LinkedHashSet<>();
+	private final List<PlayerEntry> explicitPlayerCandidates;
+	private final BiConsumer<List<Identifier>, List<UUID>> onSubmitCallback;
 
 	private final List<Entry> allEntries = new ArrayList<>();
 	private final List<Entry> filteredEntries = new ArrayList<>();
+	private final List<PlayerEntry> allPlayerEntries = new ArrayList<>();
+	private final List<PlayerEntry> filteredPlayerEntries = new ArrayList<>();
+	private final Set<UUID> selectablePlayerUuids = new LinkedHashSet<>();
+	private boolean playerEntriesInitialized = false;
 
 	private List<TargetFilterPreset> availablePresets = new ArrayList<>();
 	private int selectedPresetIndex = 0;
 
+	private Tab activeTab = Tab.MOBS;
 	private TextFieldWidget searchField;
 	private String searchQuery = "";
 
+	private ButtonWidget mobsTabButton;
+	private ButtonWidget playersTabButton;
 	private ButtonWidget presetCycleButton;
 	private ButtonWidget savePresetButton;
 	private ButtonWidget deletePresetButton;
@@ -90,12 +114,17 @@ public class MinionTargetFilterModalScreen extends Screen {
 	private boolean submitted = false;
 
 	/**
-	 * Opens the modal using every registered hostile mob type and the synchronized client filter.
-	 *
-	 * @param parentScreen Screen to return to on submit/cancel (nullable).
+	 * Opens the modal using every registered hostile mob type and the synchronized client filter + online players.
 	 */
 	public MinionTargetFilterModalScreen(Screen parentScreen) {
-		this(parentScreen, MinionTargetFilterManager.getCandidateIds(), ClientTargetFilterTracker.getDisabled(), null);
+		this(
+			parentScreen,
+			MinionTargetFilterManager.getCandidateIds(),
+			ClientTargetFilterTracker.getDisabled(),
+			ClientTargetFilterTracker.getTargetedPlayers(),
+			null,
+			(BiConsumer<List<Identifier>, List<UUID>>) null
+		);
 	}
 
 	/**
@@ -104,14 +133,11 @@ public class MinionTargetFilterModalScreen extends Screen {
 	 * @param disabledIds  Mob type ids currently forbidden (shown unchecked).
 	 */
 	public MinionTargetFilterModalScreen(Screen parentScreen, List<Identifier> candidateIds, Set<Identifier> disabledIds) {
-		this(parentScreen, candidateIds, disabledIds, null);
+		this(parentScreen, candidateIds, disabledIds, Set.of(), null, (BiConsumer<List<Identifier>, List<UUID>>) null);
 	}
 
 	/**
-	 * @param parentScreen     Screen to return to on submit/cancel (nullable).
-	 * @param candidateIds     All selectable hostile mob type ids.
-	 * @param disabledIds      Mob type ids currently forbidden (shown unchecked).
-	 * @param onSubmitCallback Optional consumer invoked with disabled mob IDs on submit.
+	 * Legacy 4-argument constructor preserving mob-only callback compatibility.
 	 */
 	public MinionTargetFilterModalScreen(
 		Screen parentScreen,
@@ -119,9 +145,31 @@ public class MinionTargetFilterModalScreen extends Screen {
 		Set<Identifier> disabledIds,
 		Consumer<List<Identifier>> onSubmitCallback
 	) {
+		this(
+			parentScreen,
+			candidateIds,
+			disabledIds,
+			Set.of(),
+			null,
+			onSubmitCallback != null ? (disabled, players) -> onSubmitCallback.accept(disabled) : null
+		);
+	}
+
+	/**
+	 * Full constructor supporting both hostile mob filtering and per-player PvP targeting.
+	 */
+	public MinionTargetFilterModalScreen(
+		Screen parentScreen,
+		List<Identifier> candidateIds,
+		Set<Identifier> disabledIds,
+		Set<UUID> initialTargetedPlayers,
+		List<PlayerEntry> explicitPlayerCandidates,
+		BiConsumer<List<Identifier>, List<UUID>> onSubmitCallback
+	) {
 		super(Text.translatable("gui.modid-mmcli-agent-modding.target_filter_modal.title"));
 		this.parentScreen = parentScreen;
 		this.candidateIds = new ArrayList<>(candidateIds != null ? candidateIds : List.of());
+		this.explicitPlayerCandidates = explicitPlayerCandidates != null ? new ArrayList<>(explicitPlayerCandidates) : null;
 		this.onSubmitCallback = onSubmitCallback;
 		Set<Identifier> disabled = disabledIds != null ? disabledIds : Set.of();
 		for (Identifier id : this.candidateIds) {
@@ -129,7 +177,25 @@ public class MinionTargetFilterModalScreen extends Screen {
 				this.allowedIds.add(id);
 			}
 		}
+		if (initialTargetedPlayers != null) {
+			UUID selfUuid = resolveLocalPlayerUuid();
+			for (UUID uuid : initialTargetedPlayers) {
+				if (uuid != null && !uuid.equals(selfUuid)) {
+					this.targetedPlayerUuids.add(uuid);
+				}
+			}
+		}
 		updateAvailablePresets();
+	}
+
+	private static UUID resolveLocalPlayerUuid() {
+		try {
+			MinecraftClient mc = MinecraftClient.getInstance();
+			if (mc != null && mc.player != null) {
+				return mc.player.getUuid();
+			}
+		} catch (Throwable ignored) {}
+		return null;
 	}
 
 	private void ensureEntriesInitialized() {
@@ -152,11 +218,102 @@ public class MinionTargetFilterModalScreen extends Screen {
 			}
 			this.allEntries.add(new Entry(id, name, icon));
 		}
-		this.allEntries.sort(Comparator.comparing(e -> e.name().getString().toLowerCase()));
+		this.allEntries.sort(Comparator.comparing(e -> e.name().getString().toLowerCase(Locale.ROOT)));
 		filterEntries();
 	}
 
-	// ---- Selection & Filtering logic (pure, unit-testable) ----
+	private void ensurePlayerEntriesInitialized() {
+		if (this.playerEntriesInitialized) {
+			return;
+		}
+		this.playerEntriesInitialized = true;
+		this.allPlayerEntries.clear();
+		this.selectablePlayerUuids.clear();
+
+		UUID selfUuid = resolveLocalPlayerUuid();
+		Map<UUID, PlayerEntry> byUuid = new HashMap<>();
+
+		if (this.explicitPlayerCandidates != null) {
+			for (PlayerEntry raw : this.explicitPlayerCandidates) {
+				if (raw == null || raw.uuid() == null || raw.uuid().equals(selfUuid)) {
+					continue;
+				}
+				String safeName = (raw.name() != null && !raw.name().isBlank()) ? raw.name() : shortUuid(raw.uuid());
+				byUuid.put(raw.uuid(), new PlayerEntry(raw.uuid(), safeName, raw.online(), raw.headIcon()));
+			}
+		} else {
+			try {
+				MinecraftClient mc = MinecraftClient.getInstance();
+				if (mc != null && mc.getNetworkHandler() != null) {
+					for (PlayerListEntry info : mc.getNetworkHandler().getPlayerList()) {
+						if (info == null || info.getProfile() == null || info.getProfile().getId() == null) {
+							continue;
+						}
+						UUID uuid = info.getProfile().getId();
+						if (uuid.equals(selfUuid)) {
+							continue;
+						}
+						String name = info.getProfile().getName();
+						if (name == null || name.isBlank()) {
+							name = shortUuid(uuid);
+						}
+						byUuid.put(uuid, new PlayerEntry(uuid, name, true, buildPlayerHead(info.getProfile())));
+					}
+				}
+			} catch (Throwable ignored) {}
+		}
+
+		// Retain already-targeted offline players so commanders can uncheck them if they choose to make peace
+		Map<UUID, String> knownNames = ClientTargetFilterTracker.getKnownPlayerNames();
+		for (UUID checkedUuid : this.targetedPlayerUuids) {
+			if (checkedUuid != null && !checkedUuid.equals(selfUuid) && !byUuid.containsKey(checkedUuid)) {
+				String fallbackName = knownNames.getOrDefault(checkedUuid, shortUuid(checkedUuid));
+				byUuid.put(checkedUuid, new PlayerEntry(checkedUuid, fallbackName, false, null));
+			}
+		}
+
+		this.allPlayerEntries.addAll(byUuid.values());
+		this.allPlayerEntries.sort(Comparator
+			.comparing(PlayerEntry::online).reversed()
+			.thenComparing(e -> e.name().toLowerCase(Locale.ROOT)));
+		for (PlayerEntry entry : this.allPlayerEntries) {
+			this.selectablePlayerUuids.add(entry.uuid());
+		}
+		filterEntries();
+	}
+
+	private static ItemStack buildPlayerHead(com.mojang.authlib.GameProfile profile) {
+		try {
+			ItemStack head = new ItemStack(Items.PLAYER_HEAD);
+			if (profile != null) {
+				head.set(DataComponentTypes.PROFILE, new ProfileComponent(profile));
+			}
+			return head;
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static String shortUuid(UUID uuid) {
+		String s = uuid.toString();
+		return s.length() > 13 ? s.substring(0, 8) + "…" + s.substring(s.length() - 4) : s;
+	}
+
+	// ---- Tab & Selection / Filtering logic (pure, unit-testable) ----
+
+	public Tab getActiveTab() {
+		return this.activeTab;
+	}
+
+	public void setActiveTab(Tab tab) {
+		if (tab == null || this.activeTab == tab) {
+			return;
+		}
+		this.activeTab = tab;
+		this.scrollOffset = 0.0D;
+		filterEntries();
+		updateTabWidgetState();
+	}
 
 	public boolean isAllowed(Identifier id) {
 		return this.allowedIds.contains(id);
@@ -171,13 +328,45 @@ public class MinionTargetFilterModalScreen extends Screen {
 		}
 	}
 
+	public boolean isPlayerTargeted(UUID playerUuid) {
+		return playerUuid != null && this.targetedPlayerUuids.contains(playerUuid);
+	}
+
+	public void togglePlayer(UUID playerUuid) {
+		ensurePlayerEntriesInitialized();
+		UUID selfUuid = resolveLocalPlayerUuid();
+		if (playerUuid == null || playerUuid.equals(selfUuid) || !this.selectablePlayerUuids.contains(playerUuid)) {
+			return;
+		}
+		if (!this.targetedPlayerUuids.remove(playerUuid)) {
+			this.targetedPlayerUuids.add(playerUuid);
+		}
+		updateTabWidgetState();
+	}
+
+	public void clearTargetedPlayers() {
+		this.targetedPlayerUuids.clear();
+		updateTabWidgetState();
+	}
+
+	public int getTargetedPlayerCount() {
+		return this.targetedPlayerUuids.size();
+	}
+
 	public void selectAll() {
+		// Always operates ONLY on MOBS — players are strictly opt-in and never auto-selected
 		this.allowedIds.clear();
 		this.allowedIds.addAll(this.candidateIds);
+		updateTabWidgetState();
 	}
 
 	public void clearAll() {
-		this.allowedIds.clear();
+		if (this.activeTab == Tab.PLAYERS) {
+			this.targetedPlayerUuids.clear();
+		} else {
+			this.allowedIds.clear();
+		}
+		updateTabWidgetState();
 	}
 
 	public int getAllowedCount() {
@@ -195,6 +384,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 	public void setSearchQuery(String query) {
 		this.searchQuery = query != null ? query.trim() : "";
 		ensureEntriesInitialized();
+		ensurePlayerEntriesInitialized();
 		filterEntries();
 	}
 
@@ -208,25 +398,54 @@ public class MinionTargetFilterModalScreen extends Screen {
 		return this.filteredEntries.size();
 	}
 
+	public List<PlayerEntry> getFilteredPlayerEntries() {
+		ensurePlayerEntriesInitialized();
+		return Collections.unmodifiableList(this.filteredPlayerEntries);
+	}
+
+	public int getFilteredPlayerEntriesCount() {
+		ensurePlayerEntriesInitialized();
+		return this.filteredPlayerEntries.size();
+	}
+
 	private void filterEntries() {
 		this.filteredEntries.clear();
 		if (this.searchQuery.isEmpty()) {
 			this.filteredEntries.addAll(this.allEntries);
 		} else {
-			String q = this.searchQuery.toLowerCase();
+			String q = this.searchQuery.toLowerCase(Locale.ROOT);
 			for (Entry entry : this.allEntries) {
-				String nameStr = entry.name().getString().toLowerCase();
-				String pathStr = entry.id().getPath().toLowerCase();
+				String nameStr = entry.name().getString().toLowerCase(Locale.ROOT);
+				String pathStr = entry.id().getPath().toLowerCase(Locale.ROOT);
 				if (nameStr.contains(q) || pathStr.contains(q)) {
 					this.filteredEntries.add(entry);
 				}
 			}
 		}
+
+		this.filteredPlayerEntries.clear();
+		if (this.searchQuery.isEmpty()) {
+			this.filteredPlayerEntries.addAll(this.allPlayerEntries);
+		} else {
+			String q = this.searchQuery.toLowerCase(Locale.ROOT);
+			String qUndashed = q.replace("-", "");
+			for (PlayerEntry entry : this.allPlayerEntries) {
+				String nameLower = entry.name().toLowerCase(Locale.ROOT);
+				String uuidLower = entry.uuid().toString().toLowerCase(Locale.ROOT);
+				String uuidUndashed = uuidLower.replace("-", "");
+				if (nameLower.contains(q)
+						|| uuidLower.contains(q)
+						|| (!qUndashed.isEmpty() && uuidUndashed.contains(qUndashed))) {
+					this.filteredPlayerEntries.add(entry);
+				}
+			}
+		}
+
 		this.scrollOffset = 0.0D;
 		clampScroll();
 	}
 
-	// ---- Preset operations (pure, unit-testable) ----
+	// ---- Preset operations (MOBS tab only, pure, unit-testable) ----
 
 	public void updateAvailablePresets() {
 		this.availablePresets = new ArrayList<>(TargetFilterPresetManager.getInstance().getAllPresets(this.candidateIds));
@@ -284,6 +503,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 				this.allowedIds.add(id);
 			}
 		}
+		updateTabWidgetState();
 	}
 
 	public void applyPreset(String title) {
@@ -343,6 +563,37 @@ public class MinionTargetFilterModalScreen extends Screen {
 		}
 	}
 
+	private void updateTabWidgetState() {
+		boolean playersTab = (this.activeTab == Tab.PLAYERS);
+		if (this.mobsTabButton != null) {
+			this.mobsTabButton.setMessage(Text.literal((!playersTab ? "§e▶ " : "§7") + "Mobs (" + getAllowedCount() + "/" + getTotalCount() + ")"));
+		}
+		if (this.playersTabButton != null) {
+			int pCount = getTargetedPlayerCount();
+			String countColor = pCount > 0 ? "§c" : "§7";
+			this.playersTabButton.setMessage(Text.literal((playersTab ? "§e▶ " : "§7") + "Players (" + countColor + pCount + (playersTab ? "§e)" : "§7)")));
+		}
+		if (this.presetCycleButton != null) this.presetCycleButton.visible = !playersTab;
+		if (this.savePresetButton != null) this.savePresetButton.visible = !playersTab;
+		if (this.deletePresetButton != null) this.deletePresetButton.visible = !playersTab;
+		if (this.selectAllButton != null) this.selectAllButton.visible = !playersTab;
+		if (this.clearAllButton != null) {
+			this.clearAllButton.setMessage(Text.literal(playersTab ? "§6✖ Clear Players" : "§6✖ Clear All"));
+			this.clearAllButton.setX(playersTab ? this.winX + 12 : this.winX + 94);
+			this.clearAllButton.setTooltip(Tooltip.of(Text.literal(
+				playersTab
+					? "§6Uncheck all targeted players"
+					: "§6Forbid minions from attacking any listed mob on sight"
+			)));
+		}
+		if (this.searchField != null) {
+			this.searchField.setWidth(playersTab ? WINDOW_WIDTH - 24 : 110);
+			this.searchField.setPlaceholder(Text.literal(
+				playersTab ? "§8🔍 Search username or Profile ID..." : "§8🔍 Search mobs..."
+			));
+		}
+	}
+
 	private static String truncate(String text, int maxLength) {
 		if (text == null) return "";
 		return text.length() <= maxLength ? text : text.substring(0, maxLength - 1) + "…";
@@ -362,18 +613,32 @@ public class MinionTargetFilterModalScreen extends Screen {
 	}
 
 	/**
+	 * @return Targeted rival player UUIDs (opt-in; empty by default).
+	 */
+	public List<UUID> computeTargetedPlayers() {
+		return new ArrayList<>(this.targetedPlayerUuids);
+	}
+
+	/**
 	 * Sends the filter to the server or callback, updates local cache, and closes the modal.
 	 */
 	public void submit() {
 		List<Identifier> disabled = computeDisabled();
+		List<UUID> targetedPlayers = computeTargetedPlayers();
 		this.submitted = true;
 		if (this.onSubmitCallback != null) {
-			this.onSubmitCallback.accept(disabled);
+			this.onSubmitCallback.accept(disabled, targetedPlayers);
 		} else {
 			try {
-				ModClientNetworking.sendUpdateTargetFilter(disabled);
+				ModClientNetworking.sendUpdateTargetFilter(disabled, targetedPlayers);
 			} catch (Throwable ignored) {}
-			ClientTargetFilterTracker.setDisabled(disabled);
+			Map<UUID, String> names = ClientTargetFilterTracker.getKnownPlayerNames();
+			for (PlayerEntry entry : this.allPlayerEntries) {
+				if (this.targetedPlayerUuids.contains(entry.uuid())) {
+					names.put(entry.uuid(), entry.name());
+				}
+			}
+			ClientTargetFilterTracker.applySync(disabled, targetedPlayers, names);
 		}
 		this.close();
 	}
@@ -392,6 +657,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 		super.init();
 
 		ensureEntriesInitialized();
+		ensurePlayerEntriesInitialized();
 		filterEntries();
 		updateAvailablePresets();
 
@@ -399,7 +665,18 @@ public class MinionTargetFilterModalScreen extends Screen {
 		this.winX = (this.width - WINDOW_WIDTH) / 2;
 		this.winY = (this.height - this.winH) / 2;
 
-		int controlsY = this.winY + 30;
+		int tabY = this.winY + 25;
+		int controlsY = this.winY + 46;
+
+		this.mobsTabButton = ButtonWidget.builder(Text.literal("Mobs"), b -> setActiveTab(Tab.MOBS))
+			.dimensions(this.winX + 12, tabY, 118, 17)
+			.build();
+		this.playersTabButton = ButtonWidget.builder(Text.literal("Players"), b -> setActiveTab(Tab.PLAYERS))
+			.dimensions(this.winX + 134, tabY, 118, 17)
+			.tooltip(Tooltip.of(Text.literal("§cTarget rival players & all of their minions\n§7Search by username or Profile ID (UUID)")))
+			.build();
+		this.addDrawableChild(this.mobsTabButton);
+		this.addDrawableChild(this.playersTabButton);
 
 		// 1. Search text field
 		this.searchField = new TextFieldWidget(this.textRenderer, this.winX + 12, controlsY, 110, 18, Text.literal("Search"));
@@ -453,13 +730,12 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 		updatePresetWidgets();
 
-		// 5. Scrollable grid bounds
+		// 5. Scrollable viewport bounds
 		this.listX = this.winX + 12;
-		this.listY = this.winY + 68;
+		this.listY = this.winY + 78;
 		this.listW = WINDOW_WIDTH - 24 - SCROLLBAR_WIDTH - 2;
-		this.listH = this.winH - 68 - 36;
+		this.listH = this.winH - 78 - 36;
 		this.cellW = this.listW / COLUMNS;
-		clampScroll();
 
 		// 6. Action buttons along bottom
 		int btnY = this.winY + this.winH - 28;
@@ -468,8 +744,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 			.tooltip(Tooltip.of(Text.literal("§aAllow minions to attack every listed mob on sight")))
 			.build();
 		this.clearAllButton = ButtonWidget.builder(Text.literal("§6✖ Clear All"), b -> clearAll())
-			.dimensions(this.winX + 94, btnY, 78, 20)
-			.tooltip(Tooltip.of(Text.literal("§6Forbid minions from attacking any listed mob on sight")))
+			.dimensions(this.winX + 94, btnY, 88, 20)
 			.build();
 		this.submitButton = ButtonWidget.builder(Text.literal("§a✔ Submit"), b -> submit())
 			.dimensions(this.winX + WINDOW_WIDTH - 12 - 70 - 6 - 84, btnY, 84, 20)
@@ -484,6 +759,9 @@ public class MinionTargetFilterModalScreen extends Screen {
 		this.addDrawableChild(this.clearAllButton);
 		this.addDrawableChild(this.submitButton);
 		this.addDrawableChild(this.cancelButton);
+
+		updateTabWidgetState();
+		clampScroll();
 	}
 
 	private static ItemStack iconFor(Identifier id, EntityType<?> type) {
@@ -505,6 +783,9 @@ public class MinionTargetFilterModalScreen extends Screen {
 	// ---- Scrolling / hit testing ----
 
 	private int rowCount() {
+		if (this.activeTab == Tab.PLAYERS) {
+			return this.filteredPlayerEntries.size();
+		}
 		return (this.filteredEntries.size() + COLUMNS - 1) / COLUMNS;
 	}
 
@@ -529,9 +810,15 @@ public class MinionTargetFilterModalScreen extends Screen {
 		if (!isInsideList(mouseX, mouseY)) {
 			return -1;
 		}
-		int col = (int) ((mouseX - this.listX) / this.cellW);
 		int row = (int) ((mouseY - this.listY + this.scrollOffset) / CELL_HEIGHT);
-		if (col < 0 || col >= COLUMNS || row < 0) {
+		if (row < 0) {
+			return -1;
+		}
+		if (this.activeTab == Tab.PLAYERS) {
+			return row < this.filteredPlayerEntries.size() ? row : -1;
+		}
+		int col = (int) ((mouseX - this.listX) / this.cellW);
+		if (col < 0 || col >= COLUMNS) {
 			return -1;
 		}
 		int index = row * COLUMNS + col;
@@ -562,7 +849,12 @@ public class MinionTargetFilterModalScreen extends Screen {
 			}
 			int index = entryIndexAt(mouseX, mouseY);
 			if (index >= 0) {
-				toggle(this.filteredEntries.get(index).id());
+				if (this.activeTab == Tab.PLAYERS) {
+					togglePlayer(this.filteredPlayerEntries.get(index).uuid());
+				} else {
+					toggle(this.filteredEntries.get(index).id());
+					updateTabWidgetState();
+				}
 				if (this.client != null) {
 					this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0F));
 				}
@@ -615,20 +907,27 @@ public class MinionTargetFilterModalScreen extends Screen {
 		context.drawBorder(this.winX, this.winY, WINDOW_WIDTH, this.winH, 0xFFE2B007);
 
 		// Framed header
-		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 26, 0xDD1B2A3A);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚔ MINION TARGET FILTER ⚔"), this.width / 2, this.winY + 8, 0xFFFFFF);
+		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 22, 0xDD1B2A3A);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§c⚔ MINION TARGET FILTER ⚔"), this.width / 2, this.winY + 7, 0xFFFFFF);
 		Text escText = Text.literal("§e[Esc] §7Cancel");
-		context.drawTextWithShadow(this.textRenderer, escText, this.winX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, this.winY + 8, 0xE0E0E0);
+		context.drawTextWithShadow(this.textRenderer, escText, this.winX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, this.winY + 7, 0xE0E0E0);
 
-		// Live counts & active search status
-		int allowed = getAllowedCount();
-		int total = getTotalCount();
-		int shown = getFilteredEntriesCount();
-		String countText = "§6Allowed: " + (allowed > 0 ? "§a" : "§c") + allowed + "§7/§f" + total;
-		if (shown < total) {
-			countText += " §8| §eShowing: §f" + shown;
+		// Live status strip
+		if (this.activeTab == Tab.PLAYERS) {
+			String statusLine = ClientServerConfigTracker.isPlayerPvpTargetingActive()
+				? "§cTargeted: §f" + getTargetedPlayerCount() + " §8| §7Engage player + all minions"
+				: "§e⚠ Server PvP disabled (selections saved safely)";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(statusLine), this.winX + 12, this.winY + 67, 0xFFD700);
+		} else {
+			int allowed = getAllowedCount();
+			int total = getTotalCount();
+			int shown = getFilteredEntriesCount();
+			String countText = "§6Allowed Mobs: " + (allowed > 0 ? "§a" : "§c") + allowed + "§7/§f" + total;
+			if (shown < total) {
+				countText += " §8| §eShowing: §f" + shown;
+			}
+			context.drawTextWithShadow(this.textRenderer, Text.literal(countText), this.winX + 12, this.winY + 67, 0xFFD700);
 		}
-		context.drawTextWithShadow(this.textRenderer, Text.literal(countText), this.winX + 12, this.winY + 54, 0xFFD700);
 
 		// List viewport
 		context.fill(this.listX - 1, this.listY - 1, this.listX + this.listW + 1, this.listY + this.listH + 1, 0xFF0B1118);
@@ -636,14 +935,39 @@ public class MinionTargetFilterModalScreen extends Screen {
 		int hoveredIndex = entryIndexAt(mouseX, mouseY);
 		int firstRow = (int) (this.scrollOffset / CELL_HEIGHT);
 		int lastRow = (int) ((this.scrollOffset + this.listH) / CELL_HEIGHT);
-		for (int row = firstRow; row <= lastRow; row++) {
-			for (int col = 0; col < COLUMNS; col++) {
-				int index = row * COLUMNS + col;
-				if (index >= this.filteredEntries.size()) {
-					break;
+		if (this.activeTab == Tab.PLAYERS) {
+			if (this.filteredPlayerEntries.isEmpty()) {
+				String emptyMsg = this.allPlayerEntries.isEmpty()
+					? "No other players in this game."
+					: "No matching players found.";
+				context.drawCenteredTextWithShadow(
+					this.textRenderer,
+					Text.literal("§7" + emptyMsg),
+					this.listX + this.listW / 2,
+					this.listY + this.listH / 2 - 4,
+					0x99AABB
+				);
+			} else {
+				for (int row = firstRow; row <= lastRow && row < this.filteredPlayerEntries.size(); row++) {
+					renderPlayerEntry(
+						context,
+						this.filteredPlayerEntries.get(row),
+						row == hoveredIndex,
+						this.listX,
+						this.listY + row * CELL_HEIGHT - (int) this.scrollOffset
+					);
 				}
-				renderEntry(context, this.filteredEntries.get(index), index == hoveredIndex,
-					this.listX + col * this.cellW, this.listY + row * CELL_HEIGHT - (int) this.scrollOffset);
+			}
+		} else {
+			for (int row = firstRow; row <= lastRow; row++) {
+				for (int col = 0; col < COLUMNS; col++) {
+					int index = row * COLUMNS + col;
+					if (index >= this.filteredEntries.size()) {
+						break;
+					}
+					renderEntry(context, this.filteredEntries.get(index), index == hoveredIndex,
+						this.listX + col * this.cellW, this.listY + row * CELL_HEIGHT - (int) this.scrollOffset);
+				}
 			}
 		}
 		context.disableScissor();
@@ -652,14 +976,26 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 		super.render(context, mouseX, mouseY, delta);
 
-		if (hoveredIndex >= 0 && hoveredIndex < this.filteredEntries.size()) {
-			Entry hovered = this.filteredEntries.get(hoveredIndex);
-			List<Text> tooltip = new ArrayList<>();
-			tooltip.add(hovered.name());
-			tooltip.add(Text.literal("§8" + hovered.id()));
-			tooltip.add(Text.literal(isAllowed(hovered.id()) ? "§a✔ Attacked on sight" : "§c✖ Left alone"));
-			tooltip.add(Text.literal("§eClick to toggle"));
-			context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
+		if (hoveredIndex >= 0) {
+			if (this.activeTab == Tab.PLAYERS && hoveredIndex < this.filteredPlayerEntries.size()) {
+				PlayerEntry hovered = this.filteredPlayerEntries.get(hoveredIndex);
+				List<Text> tooltip = new ArrayList<>();
+				tooltip.add(Text.literal("§f" + hovered.name() + (hovered.online() ? " §a[Online]" : " §7[Offline]")));
+				tooltip.add(Text.literal("§8Profile ID: §7" + hovered.uuid()));
+				tooltip.add(Text.literal(isPlayerTargeted(hovered.uuid())
+					? "§c⚔ Targeted (Player + all minions)"
+					: "§7✔ Neutral / ignored"));
+				tooltip.add(Text.literal("§eClick to toggle"));
+				context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
+			} else if (this.activeTab == Tab.MOBS && hoveredIndex < this.filteredEntries.size()) {
+				Entry hovered = this.filteredEntries.get(hoveredIndex);
+				List<Text> tooltip = new ArrayList<>();
+				tooltip.add(hovered.name());
+				tooltip.add(Text.literal("§8" + hovered.id()));
+				tooltip.add(Text.literal(isAllowed(hovered.id()) ? "§a✔ Attacked on sight" : "§c✖ Left alone"));
+				tooltip.add(Text.literal("§eClick to toggle"));
+				context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
+			}
 		}
 	}
 
@@ -687,6 +1023,34 @@ public class MinionTargetFilterModalScreen extends Screen {
 		String name = this.textRenderer != null ? this.textRenderer.trimToWidth(entry.name().getString(), this.cellW - 42) : entry.name().getString();
 		if (this.textRenderer != null) {
 			context.drawTextWithShadow(this.textRenderer, Text.literal((allowed ? "§f" : "§7") + name), x + 38, y + 8, 0xFFFFFF);
+		}
+	}
+
+	private void renderPlayerEntry(DrawContext context, PlayerEntry entry, boolean hovered, int x, int y) {
+		boolean targeted = isPlayerTargeted(entry.uuid());
+		int w = this.listW - 2;
+		int h = CELL_HEIGHT - 2;
+		int bg = hovered ? 0xCC352630 : (targeted ? 0xAA4A1C1C : 0xAA1B2230);
+		context.fill(x + 1, y + 1, x + 1 + w, y + 1 + h, bg);
+		context.drawBorder(x + 1, y + 1, w, h, targeted ? 0xFFCC4444 : 0xFF3A465A);
+
+		int cbX = x + 6;
+		int cbY = y + 7;
+		context.fill(cbX, cbY, cbX + 10, cbY + 10, 0xFF0B1118);
+		context.drawBorder(cbX, cbY, 10, 10, targeted ? 0xFFFF5555 : 0xFF8899AA);
+		if (targeted) {
+			context.fill(cbX + 2, cbY + 2, cbX + 8, cbY + 8, 0xFFFF5555);
+		}
+
+		if (entry.headIcon() != null) {
+			context.drawItem(entry.headIcon(), x + 20, y + 4);
+		}
+		if (this.textRenderer != null) {
+			String statusTag = entry.online() ? "§a● " : "§8[Offline] ";
+			String uuidShort = shortUuid(entry.uuid());
+			String line = statusTag + (targeted ? "§c" : "§f") + entry.name() + " §8(" + uuidShort + ")";
+			String trimmed = this.textRenderer.trimToWidth(line, w - 46);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(trimmed), x + 40, y + 8, 0xFFFFFF);
 		}
 	}
 
@@ -767,5 +1131,13 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 	public ButtonWidget getDeletePresetButton() {
 		return this.deletePresetButton;
+	}
+
+	public ButtonWidget getMobsTabButton() {
+		return this.mobsTabButton;
+	}
+
+	public ButtonWidget getPlayersTabButton() {
+		return this.playersTabButton;
 	}
 }

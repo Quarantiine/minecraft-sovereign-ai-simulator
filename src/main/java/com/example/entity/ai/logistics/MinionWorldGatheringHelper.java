@@ -664,6 +664,9 @@ public final class MinionWorldGatheringHelper {
 		if (world == null) {
 			return false;
 		}
+		if (!com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, pos)) {
+			return true;
+		}
 
 		BlockState state = world.getBlockState(pos);
 
