@@ -105,18 +105,31 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [33.1 Complete Vanilla Pass-Through Execution](#331-complete-vanilla-pass-through-execution)
     - [33.2 Dual-Hand Off-Hand & Main-Hand Invariance](#332-dual-hand-off-hand--main-hand-invariance)
     - [33.3 Standby Hub GUI Integration & Symmetrical 8-Mode Grid](#333-standby-hub-gui-integration--symmetrical-8-mode-grid)
-34. [Modpack Compatibility Pack (Cross-Mod Support)](#36-modpack-compatibility-pack-cross-mod-support)
+34. [Living Substrates, Organic Growth & Compound Survival Mechanics](#34-living-substrates-organic-growth--compound-survival-mechanics)
+    - [34.1 Survival Living Substrates (Grass Block & Mycelium Precursor Logic)](#341-survival-living-substrates-grass-block--mycelium-precursor-logic)
+    - [34.2 Bone Meal Spore & Mycelium Growth Catalysis](#342-bone-meal-spore--mycelium-growth-catalysis)
+    - [34.3 Compound Items, Potted Plants & Double-Block Assembly](#343-compound-items-potted-plants--double-block-assembly)
+    - [34.4 Dynamic BlockState Equality (`ConstructionSession.isSatisfiedBlockState`)](#344-dynamic-blockstate-equality-constructionsessionissatisfiedblockstate)
+    - [34.5 Survival Unobtainable Fallbacks](#345-survival-unobtainable-fallbacks)
+35. [Architect Design Flight & Airborne Minion Anti-Fall Ground-Tracking](#35-architect-design-flight--airborne-minion-anti-fall-ground-tracking)
+    - [35.1 Architect Aerial Flight in Design Mode (`DESIGN`)](#351-architect-aerial-flight-in-design-mode-design)
+    - [35.2 Minion Anti-Fall Teleportation & Airborne Ground-Tracking](#352-minion-anti-fall-teleportation--airborne-ground-tracking)
+36. [Modpack Compatibility Pack (Cross-Mod Support)](#36-modpack-compatibility-pack-cross-mod-support)
     - [36.1 Mod-Safe Registry-ID Blueprint Persistence](#361-mod-safe-registry-id-blueprint-persistence)
     - [36.2 Fabric Transfer API Modded Storage Integration](#362-fabric-transfer-api-modded-storage-integration)
     - [36.3 Dynamic RecipeManager Modded Auto-Crafting](#363-dynamic-recipemanager-modded-auto-crafting)
     - [36.4 Tag- & Component-Based Modded Gear, Weapons & Tools](#364-tag---component-based-modded-gear-weapons--tools)
-35. [Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-blueprint-marketplace-sbm--local-blueprint-sharing)
+37. [Blueprint Marketplace (SBM) & Local Blueprint Sharing](#37-blueprint-marketplace-sbm--local-blueprint-sharing)
     - [37.1 Marketplace Entry Points & 3D Preview Browser](#371-marketplace-entry-points--3d-preview-browser)
     - [37.2 Curated Category Taxonomy, Feed Filters & Searchable Dropdown](#372-curated-category-taxonomy-feed-filters--searchable-dropdown)
     - [37.3 Lossless Blueprint JSON Codec & Local .blueprint.json Exchange](#373-lossless-blueprint-json-codec--local-blueprintjson-exchange)
     - [37.4 Text-Only Creator Profiles, Badges, Allowlisted Handles & Top 3 Pins](#374-text-only-creator-profiles-badges-allowlisted-handles--top-3-pins)
-    - [37.5 In-Game 🔔 Notifications, Milestones & Deep Links](#375-in-game--notifications-milestones--deep-links)
+    - [37.5 In-Game 🔔 Notifications, 2-Stage Account Deletion, Milestones & Deep Links](#375-in-game--notifications-2-stage-account-deletion-milestones--deep-links)
     - [37.6 Bounded Hybrid Caching, Real-Time Writes & Privacy Compliance](#376-bounded-hybrid-caching-real-time-writes--privacy-compliance)
+38. [Server Administration, Permissions & Multiplayer Governance](#38-server-administration-permissions--multiplayer-governance)
+    - [38.1 Server Config (`SovereignServerConfig`) & S2C Sync (`SyncServerConfigPayload`)](#381-server-config-sovereignserverconfig--s2c-sync-syncserverconfigpayload)
+    - [38.2 Permissions (`SovereignPermissions`) & Land-Claim Protection (`MinionWorldProtectionHelper`)](#382-permissions-sovereignpermissions--land-claim-protection-minionworldprotectionhelper)
+    - [38.3 Audit-Logged `/sovereign` Admin Command Suite (`SovereignAdminCommands`) & `README_SERVER_ADMIN.txt`](#383-audit-logged-sovereign-admin-command-suite-sovereignadmincommands--readme_server_admtxt)
 
 ---
 
@@ -209,33 +222,33 @@ In `BUILD` mode, commanders can rotate structures prior to placement:
 
 ### Interaction Matrix
 
-| Interaction                     | Condition                             | Behavior                                                                                                                                                                                                    |
-| :------------------------------ | :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Left-Click**                  | `DESIGN` Mode (Air / Block / Entity)  | Sets sequential corner (`Pos1` on 1st click, `Pos2` on 2nd click, cycle on next click) without breaking blocks or attacking. Authoritative click handling prevents duplicate triggers.                      |
-| **Left-Click**                  | `MINE` Mode (`AREA` Sub-Mode)         | Sets sequential mining corner (`Pos1` on 1st click, `Pos2` on 2nd click, cycle on next click) with fiery orange/amber wireframes without breaking blocks.                                                   |
-| **Sneak + Left-Click**          | `DESIGN` Mode (Air / Block / Entity)  | Resets corners back to initial state (wipes `Pos1` & `Pos2`, plays bass tone, guarantees next click places `Pos1`).                                                                                         |
-| **Sneak + Left-Click**          | `MINE` Mode (`AREA` Sub-Mode)         | Resets mining corners back to initial state (wipes `Pos1` & `Pos2`, plays bass tone, guarantees next click places `Pos1`).                                                                                  |
-| **Right-Click (Quick Tap)**     | `DESIGN` Mode (with Pos1 & Pos2)      | Opens **Capture Custom Blueprint** modal (`BlueprintCaptureModalScreen`) on ground or air.                                                                                                                  |
-| **Right-Click (Quick Tap)**     | `MINE` Mode (`AREA` with Pos1 & Pos2) | Opens **Mining Area Confirmation** modal (`MiningConfirmModalScreen`) on ground or air.                                                                                                                     |
-| **Right-Click (Quick Tap)**     | `MINE` Mode (`DIRECT` Sub-Mode)       | Anchors point/structure dismantle session immediately up to 96m away.                                                                                                                                       |
-| **Right-Click (Quick Tap)**     | Hostile Mob ($\le 64\text{D}$)        | Focus-fire attack order; squad units focus target with drum cadence.                                                                                                                                        |
-| **Right-Click (Quick Tap)**     | Ground Block ($\le 64\text{D}$)       | Drops ground waypoint; selected squad units sprint, form up, hold station, and **automatically deselect**.                                                                                                  |
-| **Right-Click (Quick Tap)**     | Owned Minion ($\le 64\text{D}$)       | Toggles unit selection (chime/hearts vs bass/smoke).                                                                                                                                                        |
-| **Right-Click (Quick Tap)**     | Open Sky / Air                        | Broadcasts active directive (`FOLLOW`, `STAY`) to 64-block radius.                                                                                                                                          |
-| **Hold Right-Click (>8 ticks)** | Hostiles in Sector                    | Charges 90° forward sector; launches coordinated **Mass Attack** across enemy formation while strictly preserving minion hold positions, patrol routes, and roaming states without forcing units to follow. |
-| **Hold Right-Click (>8 ticks)** | Minions in Sector                     | Charges 90° forward sector; rallies, selects, and transfigures enclosed minions into primed role.                                                                                                           |
-| **Sneak + Right-Click**         | Aiming at Air                         | Cycles scepter command mode forward (`FOLLOW` → `STAY` → `MINE` → `BUILD` → `RECRUIT`).                                                                                                                     |
-| **Sneak + Right-Click**         | Owned Minion                          | Opens interactive **Minion Management GUI** (`MinionScreen`).                                                                                                                                               |
-| **Sneak + Left-Click**          | Non-`BUILD`/`DESIGN` Modes            | Deselects all active minions immediately with bass/smoke feedback.                                                                                                                                          |
-| **Left-Click**                  | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint (blueprint rotation is done via **`R`** key or GUI).                                                                                                       |
-| **Right-Click #1 / #2**         | `BUILD` Mode (`BLUEPRINT`)            | **Stage & Confirm**: #1 locks Sovereign Gold hologram + top-left HUD; #2 (after button release) confirms exact nudged anchor (`exactAnchor`).                                                                |
-| **Arrow Keys / `Cmd`/`Ctrl`+`↑↓`** | While Blueprint Staged             | **Facing-Relative Nudge**: `↑↓←→` shifts 1 block along `-X/+X/-Z/+Z` relative to viewer facing; `Cmd+↑↓` (macOS) / `Ctrl+↑↓` (Windows/Linux) adjusts `±Y`.                                               |
-| **`Esc` Key**                   | While Blueprint Staged                | **Cancel Staging**: Dismisses staged blueprint without opening the pause screen.                                                                                                                            |
-| **`Cmd + G` / `Ctrl + G`**      | Anytime / Command Hub                 | **Toggle Active Blueprint Grid**: Hides/shows 3D holograms strictly for active minion-built `BLUEPRINT` sessions (also **`▦ Grid: ON/OFF`** in Command Hub header).                                          |
-| **Shift + Left-Click**          | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint.                                                                                                                                                           |
-| **Press [V] Key**               | In-Game Hotkey                        | Opens the **Command Hub GUI** (`CommandScepterScreen`).                                                                                                                                                     |
-| **Press [R] Key**               | `BUILD` Mode                          | **Rotate Blueprint**: Rotates hologram 90° clockwise (0° → 90° → 180° → 270°).                                                                                                                              |
-| **Press [R] Key**               | Other Modes                           | **Tactical Panic Retreat**: Sounds warning bell, clears minion targets, and recalls all units to formation.                                                                                                 |
+| Interaction                        | Condition                             | Behavior                                                                                                                                                                                                    |
+| :--------------------------------- | :------------------------------------ | :---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Left-Click**                     | `DESIGN` Mode (Air / Block / Entity)  | Sets sequential corner (`Pos1` on 1st click, `Pos2` on 2nd click, cycle on next click) without breaking blocks or attacking. Authoritative click handling prevents duplicate triggers.                      |
+| **Left-Click**                     | `MINE` Mode (`AREA` Sub-Mode)         | Sets sequential mining corner (`Pos1` on 1st click, `Pos2` on 2nd click, cycle on next click) with fiery orange/amber wireframes without breaking blocks.                                                   |
+| **Sneak + Left-Click**             | `DESIGN` Mode (Air / Block / Entity)  | Resets corners back to initial state (wipes `Pos1` & `Pos2`, plays bass tone, guarantees next click places `Pos1`).                                                                                         |
+| **Sneak + Left-Click**             | `MINE` Mode (`AREA` Sub-Mode)         | Resets mining corners back to initial state (wipes `Pos1` & `Pos2`, plays bass tone, guarantees next click places `Pos1`).                                                                                  |
+| **Right-Click (Quick Tap)**        | `DESIGN` Mode (with Pos1 & Pos2)      | Opens **Capture Custom Blueprint** modal (`BlueprintCaptureModalScreen`) on ground or air.                                                                                                                  |
+| **Right-Click (Quick Tap)**        | `MINE` Mode (`AREA` with Pos1 & Pos2) | Opens **Mining Area Confirmation** modal (`MiningConfirmModalScreen`) on ground or air.                                                                                                                     |
+| **Right-Click (Quick Tap)**        | `MINE` Mode (`DIRECT` Sub-Mode)       | Anchors point/structure dismantle session immediately up to 96m away.                                                                                                                                       |
+| **Right-Click (Quick Tap)**        | Hostile Mob ($\le 64\text{D}$)        | Focus-fire attack order; squad units focus target with drum cadence.                                                                                                                                        |
+| **Right-Click (Quick Tap)**        | Ground Block ($\le 64\text{D}$)       | Drops ground waypoint; selected squad units sprint, form up, hold station, and **automatically deselect**.                                                                                                  |
+| **Right-Click (Quick Tap)**        | Owned Minion ($\le 64\text{D}$)       | Toggles unit selection (chime/hearts vs bass/smoke).                                                                                                                                                        |
+| **Right-Click (Quick Tap)**        | Open Sky / Air                        | Broadcasts active directive (`FOLLOW`, `STAY`) to 64-block radius.                                                                                                                                          |
+| **Hold Right-Click (>8 ticks)**    | Hostiles in Sector                    | Charges 90° forward sector; launches coordinated **Mass Attack** across enemy formation while strictly preserving minion hold positions, patrol routes, and roaming states without forcing units to follow. |
+| **Hold Right-Click (>8 ticks)**    | Minions in Sector                     | Charges 90° forward sector; rallies, selects, and transfigures enclosed minions into primed role.                                                                                                           |
+| **Sneak + Right-Click**            | Aiming at Air                         | Cycles scepter command mode forward (`FOLLOW` → `STAY` → `MINE` → `BUILD` → `RECRUIT`).                                                                                                                     |
+| **Sneak + Right-Click**            | Owned Minion                          | Opens interactive **Minion Management GUI** (`MinionScreen`).                                                                                                                                               |
+| **Sneak + Left-Click**             | Non-`BUILD`/`DESIGN` Modes            | Deselects all active minions immediately with bass/smoke feedback.                                                                                                                                          |
+| **Left-Click**                     | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint (blueprint rotation is done via **`R`** key or GUI).                                                                                                       |
+| **Right-Click #1 / #2**            | `BUILD` Mode (`BLUEPRINT`)            | **Stage & Confirm**: #1 locks Sovereign Gold hologram + top-left HUD; #2 (after button release) confirms exact nudged anchor (`exactAnchor`).                                                               |
+| **Arrow Keys / `Cmd`/`Ctrl`+`↑↓`** | While Blueprint Staged                | **Facing-Relative Nudge**: `↑↓←→` shifts 1 block along `-X/+X/-Z/+Z` relative to viewer facing; `Cmd+↑↓` (macOS) / `Ctrl+↑↓` (Windows/Linux) adjusts `±Y`.                                                  |
+| **`Esc` Key**                      | While Blueprint Staged                | **Cancel Staging**: Dismisses staged blueprint without opening the pause screen.                                                                                                                            |
+| **`Cmd + G` / `Ctrl + G`**         | Anytime / Command Hub                 | **Toggle Active Blueprint Grid**: Hides/shows 3D holograms strictly for active minion-built `BLUEPRINT` sessions (also **`▦ Grid: ON/OFF`** in Command Hub header).                                         |
+| **Shift + Left-Click**             | `BUILD` Mode                          | Standard attack/break; does not rotate blueprint.                                                                                                                                                           |
+| **Press [V] Key**                  | In-Game Hotkey                        | Opens the **Command Hub GUI** (`CommandScepterScreen`).                                                                                                                                                     |
+| **Press [R] Key**                  | `BUILD` Mode                          | **Rotate Blueprint**: Rotates hologram 90° clockwise (0° → 90° → 180° → 270°).                                                                                                                              |
+| **Press [R] Key**                  | Other Modes                           | **Tactical Panic Retreat**: Sounds warning bell, clears minion targets, and recalls all units to formation.                                                                                                 |
 
 ---
 
@@ -375,6 +388,10 @@ While both Warriors and Sentinels can engage hostile targets in melee combat, th
   - Engineered for pure offensive devastation. Powered by `MinionEntity.WARRIOR_ATTACK_DAMAGE_BONUS = 4.0D`, Warriors hit significantly harder whether fighting bare-fisted or wielding forged weaponry.
   - An unarmed Warrior punches for `9.0` damage—almost double a Sentinel's bare-handed `5.0` damage—allowing newly spawned or disarmed warriors to fend off zombies, skeletons, and spiders with lethal efficiency.
   - Armed with a Diamond Sword, a Warrior inflicts `16.0` damage per strike, cleaving through enemy formations with critical strike particle bursts (`ParticleTypes.CRIT`) and sharp knockback sound cues (`SoundEvents.ENTITY_PLAYER_ATTACK_KNOCKBACK`).
+- **Active Shield Defense, Axe Disables & Beacon Buff Sharing (`MinionEntity`)**:
+  - Minions carrying a Shield raise active shield blocking cleanly when threatened (`tickShieldBlocking`, gated at `<= 5m` for melee chase or `<= 10m` against ranged/recent hits so shields never slow distant pursuits), negate incoming non-bypassing hits (`tryShieldBlockDamage`) with authentic shield durability/audio, and enter a standard axe disable cooldown (`shieldDisableCooldownTicks`) when hit by axe attackers.
+  - Owned minions operating within active vanilla `BeaconBlockEntity` radii periodically inherit beacon status effects (`tickBeaconEffects`) matching players.
+  - Post-construction and post-mining idle roaming anchors around `postWorkAnchorPos` (`WanderAroundFarGoal` `14`-block radius cap) so free-roaming workers stay near completed bases rather than wandering across biomes.
   - Positioned at the vanguard ($+4.0\text{D}$ forward) in formation battle ranks to intercept threats before they can reach the commander or civilian builders.
 - **Defensive Perimeter Guardian & Combat Medic (`SENTINEL`)**:
   - Engineered for defense, tactical durability, and battlefield longevity. Sentinels remain at the standard `5.0` base physical damage, intentionally eschewing bonus attack damage to focus their operational priority on squad preservation.
@@ -478,6 +495,11 @@ Floating billboard badges render directly above each minion's head using exact L
   - Pass 2: High-contrast normal pass with full opacity text and transparent plate when in direct line of sight.
   - Rendered with `LightmapTextureManager.MAX_LIGHT_COORDINATE` for crisp, fullbright legibility in deep caves, underwater trenches, and midnight skirmishes.
 
+### In-World Tactical HUD Overlays (`BuildModeControlsHudRenderer`, `SquadCommandHudRenderer`)
+
+- **Build Mode Controls Card (`BuildModeControlsHudRenderer`)**: Whenever holding the Command Scepter in `BUILD` (`BLUEPRINT`, `AREA`, `BARRIER`), `DESIGN`, `MINE (AREA)`, or `PATHWAY` modes, a crisp compact top-right HUD card summarizes active mouse controls (`LC` / `RC`) and context-specific keyboard hotkeys (`Arrows`, `Cmd/Ctrl`, `[ / ]`, `R`, `Esc`, `Cmd/Ctrl + G`) with a bottom abbreviation legend (`LC=Left Click`, `RC=Right Click`, `Cmd=Command/Ctrl`).
+- **Hotbar Squad Channel Badge & Mismatch Warning (`SquadCommandHudRenderer`)**: Displays a live color-coded Squad badge (`ALL` white, `ALPHA` red, `BRAVO` blue, `CHARLIE` green, `DELTA` gold/orange via `SquadGroup.getFormatting()`) right beside the hotbar alongside explicit actionbar alerts if selected minions belong to a different squad channel than the scepter's active channel.
+
 ### Biped Player Model & Dynamic Arm Poses (`MinionEntityRenderer`, `MinionClothingFeatureRenderer`)
 
 - **Player Biped Model**: Renders using `PlayerEntityModel<MinionEntity>` with dual-layer armor trims and outer clothing layers.
@@ -548,7 +570,7 @@ Opened via **Shift + Right-Click** with the scepter or pressing the **`V`** key.
 ```
 
 - **Contextual Command Hub GUI Layout**:
-  - **Standard Modes (`FOLLOW`, `STAY`, `RECRUIT`)**: Displays the Mass Role Archetype selector (`⚔ Warrior`, `🛡 Sentinel`, `🔨 Builder`, `⚙ Auto`) for converting minions or priming channeled rally rings.
+  - **Standard Modes (`FOLLOW`, `STAY`, `RECRUIT`)**: Displays the Mass Role Archetype selector (`⚔ Warrior`, `🛡 Sentinel`, `🔨 Builder`, `⚙ Auto`) for converting minions, priming channeled rally rings, or pre-configuring the role applied when recruiting wild mobs (`transfigureEntityToMinion`, persisted across Command Hub close/reopen).
   - **No Preselected Default Archetype**: By default, no archetype is preselected (`selectedRole = null`). This protects players from unintentionally transfiguring their army when opening the Command Hub GUI or right-clicking without a deliberate selection.
   - **`BUILD` Mode Directives & Tabs**: Explicit **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs sit at the top of the right workspace; `Blueprint` exposes `[ 🛒 Market ]`, `[ 🔍 3D View ]`, `[ ↻ Rotate ]`, and `[ 📋 BOM ]`.
 - **Custom Blueprint Catalog, Readiness & Pagination**:
@@ -678,8 +700,7 @@ Commanders can customize the vertical height and underground depth of the constr
   - **Above Ground**: Scrolling or stepping upward increases vertical fill height ($+1 / +5$), clamped cleanly to `MAX_HEIGHT` and world build height. Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player started the selection.
   - **Surface-Layer Isolation & Underground Expansion**: Decreasing past height 1 at `initialBaseY` first shifts the 1-block selection slice down once onto the block layer beneath (`baseY - 1`), letting players replace only the top floor layer (e.g. changing layer `50` instead of adding blocks at `51`) before further downward steps expand the bottom deeper underground.
   - **Seamless Bi-Directional Crossover**: When underground, increasing height shrinks underground depth back to the single top ground layer (`baseY - 1`), pops back onto `initialBaseY`, and smoothly crosses over into above-ground expansion. (`setHeight` and confirmation modals preserve the `baseY - 1` cap while underground.)
-- **In-World Scroll Keybinds**: Holding **`Ctrl`/`Cmd` + Mouse Scroll** dynamically adjusts height and underground depth live in-world.
-- **Keyboard Shortcuts**: Pressing **`[`** / **`]`** or **`PageUp`** / **`PageDown`** steps bounds by $\pm 1$ block; holding **`Cmd`/`Ctrl` + `[`/`]`** accelerates adjustments by 5 blocks ($\pm 5$).
+- **Box Movement & Height Shortcuts**: With both `Pos1` and `Pos2` set in `BUILD -> AREA`, **`MINE -> AREA`**, or **`DESIGN`**, **Arrow Keys (`↑ ↓ ← →`)** move the selection horizontally relative to camera facing and **`Cmd/Ctrl + ↑/↓`** shifts it vertically (`±Y`) via `AreaSelectionHeightHelper.nudgeCornersRelative`. Pressing **`[`** / **`]`** or **`PageUp`** / **`PageDown`** adjusts height/depth by $\pm 1$ block; holding **`Cmd`/`Ctrl` + `[`/`]`** (or **`Cmd/Ctrl` + Scroll**) accelerates adjustments by $\pm 5$ blocks. (Top/Bottom half orientation in `AREA` is edited strictly via modal buttons rather than `Cmd/Ctrl + R`.)
 - **Live HUD Feedback**: The action bar displays real-time dimension feedback with depth indicator during adjustments (`✦ Build Area Height: H [↓ Xb deep] (WxHxL - V blocks)`).
 
 ### 6.4 In-World Ghost Grid Wireframes & Cyan/Aqua Highlighting (`BlueprintHologramRenderer`)
@@ -705,8 +726,9 @@ Right-clicking with both `Pos1` and `Pos2` armed opens the dedicated glassmorphi
 
 ### 6.6 Deterministic Bottom-Up Layer-by-Layer Topological Ordering
 
-- **Foundation-First Construction (`StructureBlueprint.createAreaFillBlueprint`)**:
+- **Foundation-First Construction & Automatic Enclosed Interior Clear (`StructureBlueprint.createAreaFillBlueprint`, `StructureBlueprint.findEnclosedInteriorOffsets`)**:
   - Generates an in-memory volumetric blueprint where block placement tasks are deterministically sorted bottom-to-top layer-by-layer ($Y = 0 \to H-1$), then along $Z$ and $X$.
+  - When placing hollow structures underground or inside solid terrain, `ConstructionManager` automatically schedules a top-down **enclosed interior clear** dismantle pre-pass (`blueprint_interior_clear_*`, skipping quarry wireframes) strictly for 6-connected enclosed interior rooms/cavities while leaving exterior dirt/stone untouched, ordered deterministically via `ConstructionSession.sequenceNumber` FIFO before the structure itself builds.
   - Guarantees that minions erect solid foundation layers first, enabling upper layers, walls, and ceilings to rest on completed substructures.
 - **Autonomous Supply Integration**: Builder minions leverage their autonomous quarrying, timber harvesting, on-demand crafting, and container scavenging to procure the designated fill blocks in Survival mode, or place them freely in Creative mode.
 
@@ -926,7 +948,7 @@ In **`AREA`** mining mode, commanders define the 3D excavation boundary using se
   - **Live Candidate Aiming Preview**: Aiming around the world with `Pos1` set projects a live candidate bounding wireframe and real-time ghost grid block outlines spanning from `Pos1` to the targeted crosshair block.
   - **2nd Left-Click (`Pos2`)**: Sets Corner 2 on the opposite diagonal, completing the 3D volume footprint. Emits sparkle particles, resonant note block chime (`1.4F` pitch), and actionbar confirmation: `§6✦ Mining Pos2: §f[X, Y, Z]`.
   - **Subsequent Left-Clicks (Cycle)**: Left-clicking with both corners set starts a new selection cycle (`Pos1` set to clicked block, `Pos2` cleared).
-  - **Shift + Left-Click (Reset)**: Instantly clears both `Pos1` and `Pos2` with a bass tone (`BLOCK_NOTE_BLOCK_BASS`), guaranteeing the next left-click begins anew at `Pos1`.
+  - **`Cmd/Ctrl` + Left-Click (Reset)**: Instantly clears both `Pos1` and `Pos2` anywhere (via `MouseMixin` / `ScepterAreaSelectionHelper`) with a bass tone (`BLOCK_NOTE_BLOCK_BASS`), guaranteeing the next left-click begins anew at `Pos1`.
 
 ### 7.3 Real-Time In-World Height & Depth Adjustment (Unified Bi-Directional Control)
 
@@ -1011,8 +1033,8 @@ The Mining Curation Modal brings the selective granular precision of `DESIGN` mo
     - **Specific Curation (e.g. 2 blocks)**: Only those selected block types render ghost grids; unselected blocks (and unselected fluids) are completely hidden from the grid overlay.
     - **Live Feedback**: Synchronizes live in real time as blocks are toggled inside the curation modal, with automatic revert if curation is canceled.
     - **Persistent In Active Excavation**: Once confirmed and mining begins, the ghost grid continues to highlight only the curated targets as minions break them.
-- **Fail-Safe Apply Contract**:
-  - If a player unchecks all blocks and hits **`[ ✔ Apply ]`**, the modal automatically triggers a fail-safe fallback that repopulates all detected blocks, ensuring minions are never dispatched with an empty task queue or locked out.
+- **Fail-Safe Apply vs. Skip-All Contract**:
+  - In default **`Mine✔`** mode, leaving 0 rows checked triggers the safety revert back to mining all blocks on `[ ✔ Apply ]` so players aren't locked out accidentally. In **`Skip✕`** exclude mode, skipping every detected block emits `SKIP_ALL_SENTINEL` and blocks starting an empty quarry in `MiningConfirmModalScreen` with a clear warning instead of silently reverting to mining all blocks!
 - **Accurate In-World Completion Contract**:
   - `ConstructionSession.hasRemainingBlocksInWorld()` only evaluates curated block IDs.
   - Minions excavate only whitelisted blocks (e.g., harvesting oak logs and leaves in a clearing, or removing water). Once all curated blocks are mined, the session completes cleanly, celebrates with fanfare, and dismisses the wireframe outline immediately even if hundreds of unselected dirt or stone blocks remain in the area.
@@ -1636,9 +1658,9 @@ The tactical retreat system (`RetreatPayload`, `ExampleModClient`, `CommandScept
   - Recalls units directly into their **structured formation stations** (Warriors front, Sentinels mid, Builders rear) calculated via `calculateFormationStation` rather than crowding onto a single block.
 - **Feedback**: Sounds a warning retreat bell (`SoundEvents.BLOCK_BELL_USE`) and displays action bar notification.
 
-### Tier 2: Emergency Citadel Call (`Shift + R`)
+### Tier 2: Emergency Citadel Call (`Cmd/Ctrl + R`)
 
-- **Execution**: Press **`Shift + R`** while holding the Command Scepter.
+- **Execution**: Press **`Cmd + R`** (macOS) or **`Ctrl + R`** (Windows/Linux) while holding the Command Scepter outside `BUILD (AREA)` box editing.
 - **Scope**: Fortress-wide emergency muster covering all owned minions within **128 blocks**.
 - **Action**:
   - Unbinds **all minions from patrol duty** (`patrolRouteId = -1`).
@@ -1760,14 +1782,14 @@ Commanders select the 3D spatial boundary volume using streamlined, single-butto
   - **Aiming Candidate Volume Preview**: As the player aims their crosshair around the world with `Pos1` set, the engine dynamically renders a candidate bounding box and live holographic ghost grid blocks spanning from `Pos1` to the targeted block (offset by hit face).
   - **2nd Left-Click (Corner 2 / `Pos2`)**: A second left-click on the opposite diagonal block automatically sets `Pos2`, completing the horizontal footprint and spatial volume. Sparkle particles erupt, a resonant note block chime sounds (`1.4F` pitch), and the action bar confirms: `§d✦ Design Pos2: §f[X, Y, Z]`.
   - **Subsequent Left-Clicks (Cycle / Reset)**: If both `Pos1` and `Pos2` are already defined, the next left-click automatically starts a new selection cycle: it sets `Pos1` to the clicked block and clears `Pos2`, enabling rapid re-selection without needing a separate reset action.
-- **Direct Right-Click Capture Trigger**:
-  - Once corners (`Pos1` and `Pos2`) are established, a standard **Right-Click** on the ground (or in the air) without needing Shift immediately launches the `BlueprintCaptureModalScreen` design modal to name, describe, and save the blueprint into the active catalog.
-  - **Shift + Right-Click** also acts as a modal launcher when corners are active, or opens the Command Hub when no corners are selected.
+- **Corner Selection Controls (`DESIGN`)**:
+  - **Direct Right-Click Capture Trigger**: Once corners (`Pos1` and `Pos2`) are established, a standard **Right-Click** on the ground or in open air immediately launches `BlueprintCaptureModalScreen` to name, describe, remap, and save the blueprint (while **Sneak + Right-Click** opens the Command Hub uniformly).
+  - **Arrow Keys / `Cmd/Ctrl + ↑/↓`**: Moves the complete `Pos1`/`Pos2` box horizontally relative to facing (`↑↓←→`) or vertically (`Cmd/Ctrl + ↑/↓`).
 - **Corner Invariance & Diagonal Independence**:
   - The bounding region is calculated analytically via $X \in [\min(x_1, x_2), \max(x_1, x_2)]$, $Y \in [\min(y_1, y_2), \max(y_1, y_2)]$, and $Z \in [\min(z_1, z_2), \max(z_1, z_2)]$.
   - Setting `Pos1` and `Pos2` in any diagonal permutation (e.g. top-north-west to bottom-south-east, or bottom-north-east to top-south-west) produces an identical normalized bounding volume.
 - **Bidirectional Corner Clearance & Pos1 Reset Guarantee**:
-  - **Shift + Left-Click**: Punching or clicking with Shift held in `DESIGN` mode (targeting a block or open air) executes `CommandScepterItem.handleDesignReset()`, immediately wiping both `Pos1` and `Pos2`, playing `BLOCK_NOTE_BLOCK_BASS`, and sending actionbar confirmation.
+  - **`Cmd/Ctrl` + Left-Click**: Clicking anywhere with `Cmd/Ctrl` held in `DESIGN` mode (even in open air, bypassing macOS `Ctrl+Click` -> Right-Click remapping via `MouseMixin`) executes `CommandScepterItem.handleDesignReset()`, wiping both `Pos1` and `Pos2` with `BLOCK_NOTE_BLOCK_BASS` and actionbar confirmation.
   - **GUI Reset Actions**: Clicking **`⌫ Reset`** in `CommandScepterScreen` or **Discard** in `BlueprintCaptureModalScreen` synchronizes the reset across both `ClientDesignCaptureTracker` and the held scepter item stack data components (`ModDataComponents.DESIGN_POS1` and `DESIGN_POS2`).
   - **Clean Cycle Guarantee**: Clearing corners resets the stepper state so that the very next left-click is mathematically guaranteed to register as `Pos1` (Step 1) rather than skipping or retaining previous corner coordinates.
 
@@ -2370,7 +2392,7 @@ The **Sovereign Barrier Mode** (`BuildingMode.BARRIER`) is a defensive territory
  • Ground / Blocks: Place Point 1..N                                 • Targeted Waypoint: Remove clicked node
  • Confirmed Waypoint: Extend barrier                                • Non-Waypoint / Air: Open Seal Modal
  • Snap to Point 1: Close loop & Seal                                  (Strictly requires ≥ 2 waypoints)
- • Shift + Left-Click: Reset Draft                                   • Shift + Right-Click: Open Command Hub
+ • Cmd/Ctrl + Left-Click: Reset Draft                                • Shift + Right-Click: Open Command Hub
 ```
 
 ### 29.1 Defensive Purpose & Autonomous Harvesting Immunity
@@ -2408,7 +2430,7 @@ The **Sovereign Barrier Mode** (`BuildingMode.BARRIER`) is a defensive territory
   - **Protected Storage Control (`🔒 Lock Chests`)**: Toggle **`🔒 Lock Chests`** in `BUILD -> BARRIER` (or hold **`Cmd/Ctrl + Right-Click`** on a Chest, Trapped Chest, Barrel, Shulker Box, or modded storage container) to lock/unlock it (`ProtectedStorageManager`). Locked containers render red/gold lock wireframes with `[🔒 Protected]` badges and are ignored by minion scavenging and offloading; Furnaces, Hoppers, Dispensers, and Droppers are strictly excluded from minion storage.
   - **Direct Floating Box Raycasting & Move/Merge**: Left-clicking and Right-clicking raycast directly against 3D waypoint `Box` volumes (`ClientBarrierTracker.raycastBestNode`), allowing floating sky waypoints to be moved, extended, merged, or removed cleanly even without solid terrain behind them.
   - **Close & Seal Perimeter**: Left-clicking Point 1 or any waypoint while drafting snaps the circuit closed with a vibrant pulsing emerald beacon (`§a✦ [ Left-Click to Close & Seal ] ✦`) and immediately opens the `BarrierConfirmModalScreen`.
-  - **Shift + Left-Click (Reset)**: Clears all unsealed draft waypoints.
+  - **`Cmd/Ctrl` + Left-Click (Reset)**: Clears all unsealed draft waypoints (also works in open air via `MouseMixin`).
 - **Right-Click (Removal & Modal Trigger)**:
   - **Remove Specific Node**: Right-clicking any targeted barrier waypoint (pending or confirmed) deletes **only that specific clicked node**, preserving all other connected waypoints.
   - **Open Seal Modal**: Right-clicking on **anything else** (regular ground terrain, interior land, solid blocks, or open air) opens the **Confirm Sovereign Barrier Modal** **strictly when at least 2 waypoints have been placed down**. If 0 or 1 waypoints exist, right-clicking non-waypoints does nothing until the second waypoint is placed down.
@@ -2894,7 +2916,7 @@ Sovereign AI Simulator includes an integrated **Blueprint Marketplace (`Marketpl
 
 ### 37.4 Text-Only Creator Profiles, Badges, Allowlisted Handles & Top 3 Pins
 
-- **Clean Text-Only Identity (`CreatorProfileScreen`, `CreatorProfileEditScreen`)**: Displays read-only Mojang account usernames without skin/head texture fetching, distinct gold **`[♛ Mod Founder]`** (`is_founder`) and green **`[✔ Official]`** (`is_official`) creator badges, private per-world **`✔`** icons on Pinned Top Builds and All Builds rows indicating builds already in the viewer's current world catalog (with hover tooltips), own-profile live **Account Standing / Strike Tier (`Tier X/5`)** readout with expiry & 30-day decay tooltip (from `GET /api/v1/creators/me/status`), editable custom **Bio** (with `bioHiddenPendingReview` and dynamic profile-lock redaction support), **📌 Top 3 Pinned Blueprints**, **Follow** toggle, **`[ 📋 Copy Profile ID ]`** on your own profile, dedicated **Account Banned** card (showing ban reason, permanent-UUID tombstone notice if user data was purged, **`[ 📋 Copy Profile ID ]`**, and **`[ 🔗 Submit Appeal ]`**), **Account Deleted (7-Day Cooldown)** card with real-time 5s profile status polling, active self-service deletion countdown banner with **`[ ✖ Cancel Delete ]`**, and paginated builds with real-time `[ ✏ Edit ]` (`PATCH`) and `[ 🗑 Delete ]` (`DELETE`) actions for the signed-in creator. Opening your own profile triggers silent on-demand Mojang verification in the background to unlock personal notifications, disclaimer sync, and profile editing, while `MarketplaceScreen`'s top-bar profile pill reflects `⚠ Banned` / `🗑 Deleted` status live.
+- **Clean Text-Only Identity (`CreatorProfileScreen`, `CreatorProfileEditScreen`)**: Displays read-only Mojang account usernames without skin/head texture fetching, distinct gold **`[♛ Mod Founder]`** (`is_founder`) and green **`[✔ Official]`** (`is_official`) creator badges, private per-world **`✔`** icons on Pinned Top Builds and All Builds rows indicating builds already in the viewer's current world catalog (with hover tooltips), own-profile live **Account Standing / Strike Tier (`Tier X/5`)** readout with expiry & 30-day decay tooltip (from `GET /api/v1/creators/me/status`), editable custom **Bio** (with `bioHiddenPendingReview` and dynamic profile-lock redaction support), **📌 Top 3 Pinned Blueprints**, **Follow** toggle, **`[ 📋 Copy Profile ID ]`** on your own profile, dedicated **Account Banned** card (showing ban reason, permanent-UUID tombstone notice if user data was purged, **`[ 📋 Copy Profile ID ]`**, and **`[ 🔗 Submit Appeal ]`**), **Account Deleted (7-Day Cooldown)** card with real-time 5s profile status polling, active self-service deletion countdown banner with **`[ ✖ Cancel Delete ]`**, and paginated builds with real-time `[ ✏ Edit ]` (`PATCH`) and `[ 🗑 Delete ]` (`CreatorBlueprintDeleteModalScreen`, offering **`📦 Archive` / `♻ Unarchive`** via `PATCH` `archived: true|false` to hide/restore builds from public feeds without losing download counts, or **`🗑 Delete Forever`** via `DELETE`) actions for the signed-in creator. Opening your own profile triggers silent on-demand Mojang verification in the background to unlock personal notifications, disclaimer sync, and profile editing, while `MarketplaceScreen`'s top-bar profile pill reflects `⚠ Banned` / `🗑 Deleted` status live.
 - **Creator Folders / Bundles (`BundleDropdownWidget`, `CreatorFoldersModalScreen`, `CreatorFolderDeleteModalScreen`)**: Creators can create flat profile folders (no per-creator folder cap, 1 folder per blueprint, no nested folders), assign or move blueprints into/out of folders from `MarketplacePublishModalScreen` (both on initial Publish and real-time `✏ Edit`), filter creator profiles by folder or `Ungrouped`, and inspect a clickable **`📁 Bundle: <Name>`** label inside `MarketplaceScreen` that jumps straight to the creator's folder view (while keeping single-blueprint viewing and `📥 Add to My World` downloads unchanged). Deleting a non-empty folder presents both safe **`[ 📂 Ungroup All & Delete Folder ]`** (keeping all blueprints published) and destructive **`[ 🗑 Delete Folder & N Blueprint(s) ]`** gated by exact phrase confirmation (`"I am deleting this folder and N blueprint(s)"`).
 - **7 Strictly Allowlisted Social Platforms (`MarketplaceSocialPlatform`)**: Stores verified handles only (never raw URLs, link shorteners, or Discord invites) validated by per-platform regexes (`YouTube`, `Twitch`, `BuyMeACoffee`, `CurseForge`, `X`, `TikTok`, `Instagram`), reconstructing canonical HTTPS URLs before handing off to Minecraft's native `ConfirmLinkScreen` (legacy `modrinth` keys are ignored cleanly).
 - **Downloads-Only Discovery, Moderation & Appeals**: Community feeds (`🔥 Trending`, `✨ Newest`, `🏆 Most DL`, `👥 Following`, `✦ Featured`) and `🏆 Creators` leaderboard rank strictly by downloads and followers (`📥` / `👥` counters, zero like buttons), paired with `MarketplaceReportModalScreen` for in-game blueprint/profile reporting, a 5-tier escalating strike ladder (`24h → 72h → 7d → 30d → Permanent Mute`) with 30-day clean step-down decay, non-destructive account bans and profile locks, permanent `banned_uuids` ban tombstones + 7-day `deleted_uuid_cooldowns` on user purge/deletion, hard-delete SHA-256 hash blocklisting, and Profile ID-verified (`/feedback?type=APPEAL&profileId=...`, including purged `banned_uuids` accounts) Moderation Appeals.
@@ -2934,6 +2956,7 @@ Persists to `config/sovereign-sim/server_config.json`, loads on server startup, 
 ### 38.3 Audit-Logged `/sovereign` Admin Command Suite (`SovereignAdminCommands`) & `README_SERVER_ADMIN.txt`
 
 Available to OP level 2 or `sovereign.admin` with structured `[SovereignAdmin]` console audit logging, live `<value>` tab-completion hints, and a companion `config/sovereign-sim/README_SERVER_ADMIN.txt` guide generated automatically beside `server_config.json`:
+
 - `/sovereign` | `/sovereign help` — categorized command, config-file, and permission cheat-sheet
 - `/sovereign config show [category]` — grouped listing (optionally filtered by `pvp`, `caps`, `area`, `capabilities`, `protection`, or `marketplace`)
 - `/sovereign config get <key>` — inspect current value, valid range/default, and plain-English explanation

@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
+> **Verified Test Suite**: `907` passing automated tests across `107` test suites (`./gradlew clean test build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+
 #### Added
 
 - **Mining Curation Skip/Invert Controls & `AUTO` Combat-Build Transition Stability (`MiningCurationModalScreen`, `ClientMiningCaptureTracker`, `MiningConfirmModalScreen`, `MinionBuildGoal`, `MinionEntity`, `MinionActiveTargetGoal`, `MinionRangedAttackGoal`)**:
