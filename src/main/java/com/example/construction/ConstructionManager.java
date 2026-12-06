@@ -307,9 +307,10 @@ public class ConstructionManager {
 
 		BlockPos immutableAnchor = anchorPos.toImmutable();
 
-		// Only replace an active session if it shares the exact same anchor and operational mode
+		// Cancel any existing active session at this anchor matching mode (plus prior interior-clear pre-pass when rebuilding)
 		ConstructionSession existing = this.sessionsByAnchor.get(immutableAnchor);
-		if (existing != null && existing.isActive() && existing.getMode() == mode) {
+		if (existing != null && existing.isActive()
+				&& (existing.getMode() == mode || (mode == ConstructionSession.SessionMode.BUILD && existing.isBlueprintInteriorClear()))) {
 			existing.cancel();
 			removeSession(existing);
 			EndConstructionSessionPayload endPayload = new EndConstructionSessionPayload(existing.getId());
@@ -321,7 +322,8 @@ public class ConstructionManager {
 		List<ConstructionSession> ownerSessions = this.sessionsByOwner.get(owner.getUuid());
 		if (ownerSessions != null) {
 			for (ConstructionSession s : new ArrayList<>(ownerSessions)) {
-				if (s.isActive() && s.getAnchorPos().equals(immutableAnchor) && s.getMode() == mode) {
+				if (s.isActive() && s.getAnchorPos().equals(immutableAnchor)
+						&& (s.getMode() == mode || (mode == ConstructionSession.SessionMode.BUILD && s.isBlueprintInteriorClear()))) {
 					s.cancel();
 					removeSession(s);
 					EndConstructionSessionPayload endPayload = new EndConstructionSessionPayload(s.getId());
@@ -332,6 +334,76 @@ public class ConstructionManager {
 			}
 		}
 
+		// When placing a structure blueprint in BUILD mode, check for enclosed interior terrain blocks
+		// and queue an automatic top-down DISMANTLE clear pass right before construction begins.
+		if (mode == ConstructionSession.SessionMode.BUILD && shouldAutoClearEnclosedInterior(blueprint)) {
+			List<BlueprintBlock> interiorBlocks = collectEnclosedInteriorWorldBlocks(world, immutableAnchor, blueprint, owner.getUuid());
+			if (!interiorBlocks.isEmpty()) {
+				StructureBlueprint.Builder rmBuilder = StructureBlueprint.builder(
+					"blueprint_interior_clear_" + System.currentTimeMillis(),
+					blueprint.getName() + " (Interior)"
+				);
+				for (BlueprintBlock block : interiorBlocks) {
+					rmBuilder.addBlock(block.offset(), block.state());
+				}
+				StructureBlueprint clearBlueprint = rmBuilder.buildWithBounds(blueprint.getBoundingBox());
+				registerAndStartSession(world, immutableAnchor, clearBlueprint, owner, ConstructionSession.SessionMode.DISMANTLE, Collections.emptySet());
+			}
+		}
+
+		return registerAndStartSession(world, immutableAnchor, blueprint, owner, mode, curatedBlockIds);
+	}
+
+	private static boolean shouldAutoClearEnclosedInterior(StructureBlueprint blueprint) {
+		if (blueprint == null || blueprint.getBlocks() == null || blueprint.getBlocks().isEmpty()) {
+			return false;
+		}
+		String id = blueprint.getId();
+		if (id != null && (id.startsWith("custom_area_") || id.startsWith("build_area_") || id.startsWith("blueprint_interior_clear_"))) {
+			return false;
+		}
+		return true;
+	}
+
+	private static List<BlueprintBlock> collectEnclosedInteriorWorldBlocks(
+		ServerWorld world,
+		BlockPos anchorPos,
+		StructureBlueprint blueprint,
+		UUID ownerUuid
+	) {
+		List<BlockPos> interiorOffsets = blueprint.findEnclosedInteriorOffsets();
+		if (interiorOffsets.isEmpty()) {
+			return Collections.emptyList();
+		}
+		List<BlueprintBlock> toClear = new ArrayList<>();
+		for (BlockPos offset : interiorOffsets) {
+			BlockPos worldPos = anchorPos.add(offset);
+			if (!world.isChunkLoaded(worldPos.getX() >> 4, worldPos.getZ() >> 4)) {
+				continue;
+			}
+			BlockState state = world.getBlockState(worldPos);
+			if (state == null || state.isAir() || isIndestructible(state, world, worldPos)) {
+				continue;
+			}
+			if (ConstructionSession.isFluid(state) && !state.getFluidState().isStill()) {
+				continue;
+			}
+			if (!com.example.config.MinionWorldProtectionHelper.canModifyClaimOrSpawn(world, ownerUuid, worldPos)) {
+				continue;
+			}
+			toClear.add(new BlueprintBlock(offset, state));
+		}
+		return toClear;
+	}
+
+	private ConstructionSession registerAndStartSession(
+		ServerWorld world,
+		BlockPos immutableAnchor,
+		StructureBlueprint blueprint,
+		PlayerEntity owner,
+		ConstructionSession.SessionMode mode,
+		Set<Identifier> curatedBlockIds
+	) {
 		boolean creative = owner.getAbilities().creativeMode;
 		ConstructionSession session = new ConstructionSession(
 			owner.getUuid(),
@@ -371,45 +443,55 @@ public class ConstructionManager {
 
 		if (session.isDismantle()) {
 			if (session.getTotalBlocks() == 0) {
-				owner.sendMessage(
-					Text.literal("§e⚠ No dismantleable blocks found for §f" + blueprint.getName() +
-						" §e(all blocks are indestructible bedrock or already cleared).§r"),
-					false
-				);
+				if (!session.isBlueprintInteriorClear()) {
+					owner.sendMessage(
+						Text.literal("§e⚠ No dismantleable blocks found for §f" + blueprint.getName() +
+							" §e(all blocks are indestructible bedrock or already cleared).§r"),
+						false
+					);
+				}
 				completeSession(session, world);
 				return session;
 			}
 
-			// Deconstruction initiation feedback
-			world.playSound(
-				null,
-				immutableAnchor.getX() + 0.5,
-				immutableAnchor.getY() + 0.5,
-				immutableAnchor.getZ() + 0.5,
-				SoundEvents.BLOCK_ANVIL_DESTROY,
-				SoundCategory.BLOCKS,
-				1.0F,
-				1.2F
-			);
+			if (session.isBlueprintInteriorClear()) {
+				owner.sendMessage(
+					Text.literal("§e⛏ Excavating enclosed interior (§f" + session.getTotalBlocks() +
+						" blocks§e) before raising §f" + blueprint.getName() + "§e...§r"),
+					false
+				);
+			} else {
+				// Deconstruction initiation feedback
+				world.playSound(
+					null,
+					immutableAnchor.getX() + 0.5,
+					immutableAnchor.getY() + 0.5,
+					immutableAnchor.getZ() + 0.5,
+					SoundEvents.BLOCK_ANVIL_DESTROY,
+					SoundCategory.BLOCKS,
+					1.0F,
+					1.2F
+				);
 
-			world.spawnParticles(
-				ParticleTypes.FLAME,
-				immutableAnchor.getX() + 0.5,
-				immutableAnchor.getY() + 1.0,
-				immutableAnchor.getZ() + 0.5,
-				40,
-				0.5,
-				1.0,
-				0.5,
-				0.1
-			);
+				world.spawnParticles(
+					ParticleTypes.FLAME,
+					immutableAnchor.getX() + 0.5,
+					immutableAnchor.getY() + 1.0,
+					immutableAnchor.getZ() + 0.5,
+					40,
+					0.5,
+					1.0,
+					0.5,
+					0.1
+				);
 
-			owner.sendMessage(
-				Text.literal("§c✦ Initiated deconstruction: §f" + blueprint.getName() + " §cat §e[" +
-					immutableAnchor.getX() + ", " + immutableAnchor.getY() + ", " + immutableAnchor.getZ() + "] " +
-					"§c(§e" + session.getTotalBlocks() + " blocks to dismantle§c)§r"),
-				false
-			);
+				owner.sendMessage(
+					Text.literal("§c✦ Initiated deconstruction: §f" + blueprint.getName() + " §cat §e[" +
+						immutableAnchor.getX() + ", " + immutableAnchor.getY() + ", " + immutableAnchor.getZ() + "] " +
+						"§c(§e" + session.getTotalBlocks() + " blocks to dismantle§c)§r"),
+					false
+				);
+			}
 		} else {
 			// Construction start feedback
 			world.playSound(
@@ -489,46 +571,49 @@ public class ConstructionManager {
 			this.constructedStructureBounds.add(box);
 		}
 
-		// Triumphant sound at structure center
-		double centerX = (box.getMinX() + box.getMaxX()) / 2.0;
-		double centerY = (box.getMinY() + box.getMaxY()) / 2.0;
-		double centerZ = (box.getMinZ() + box.getMaxZ()) / 2.0;
+		// Skip full victory fireworks/toast when completing an automatic interior excavation pre-pass
+		if (!session.isBlueprintInteriorClear()) {
+			// Triumphant sound at structure center
+			double centerX = (box.getMinX() + box.getMaxX()) / 2.0;
+			double centerY = (box.getMinY() + box.getMaxY()) / 2.0;
+			double centerZ = (box.getMinZ() + box.getMaxZ()) / 2.0;
 
-		world.playSound(
-			null,
-			centerX,
-			centerY,
-			centerZ,
-			SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
-			SoundCategory.PLAYERS,
-			1.5F,
-			1.0F
-		);
+			world.playSound(
+				null,
+				centerX,
+				centerY,
+				centerZ,
+				SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+				SoundCategory.PLAYERS,
+				1.5F,
+				1.0F
+			);
 
-		// Grand celebratory particle eruption across structure perimeter
-		world.spawnParticles(
-			ParticleTypes.HAPPY_VILLAGER,
-			centerX,
-			centerY,
-			centerZ,
-			80,
-			(box.getMaxX() - box.getMinX()) / 2.0,
-			(box.getMaxY() - box.getMinY()) / 2.0,
-			(box.getMaxZ() - box.getMinZ()) / 2.0,
-			0.2
-		);
+			// Grand celebratory particle eruption across structure perimeter
+			world.spawnParticles(
+				ParticleTypes.HAPPY_VILLAGER,
+				centerX,
+				centerY,
+				centerZ,
+				80,
+				(box.getMaxX() - box.getMinX()) / 2.0,
+				(box.getMaxY() - box.getMinY()) / 2.0,
+				(box.getMaxZ() - box.getMinZ()) / 2.0,
+				0.2
+			);
 
-		world.spawnParticles(
-			ParticleTypes.TOTEM_OF_UNDYING,
-			centerX,
-			centerY + 1.0,
-			centerZ,
-			50,
-			1.0,
-			2.0,
-			1.0,
-			0.3
-		);
+			world.spawnParticles(
+				ParticleTypes.TOTEM_OF_UNDYING,
+				centerX,
+				centerY + 1.0,
+				centerZ,
+				50,
+				1.0,
+				2.0,
+				1.0,
+				0.3
+			);
+		}
 
 		// Signal only builder/miner minions that actually participated in this construction session to complete,
 		// station at perimeter waypoints, and egress the structure.
@@ -815,7 +900,7 @@ public class ConstructionManager {
 
 		// Notify owner player if online
 		ServerPlayerEntity player = world.getServer().getPlayerManager().getPlayer(session.getOwnerUuid());
-		if (player != null) {
+		if (player != null && !session.isBlueprintInteriorClear()) {
 			if (session.isDismantle()) {
 				player.sendMessage(
 					Text.literal("§a✔ Deconstruction Complete! §f" + session.getBlueprint().getName() +
@@ -1230,7 +1315,7 @@ public class ConstructionManager {
 		for (ConstructionSession older : ownerSessions) {
 			if (older != session && older.isActive() && older.getDimension().equals(session.getDimension())) {
 				boolean isOlder = older.getCreatedTick() < session.getCreatedTick()
-					|| (older.getCreatedTick() == session.getCreatedTick() && older.getId().compareTo(session.getId()) < 0);
+					|| (older.getCreatedTick() == session.getCreatedTick() && older.getSequenceNumber() < session.getSequenceNumber());
 				if (isOlder) {
 					BlockBox olderBox = older.getWorldBoundingBox();
 					if (olderBox != null && thisBox.intersects(olderBox)) {
@@ -1476,7 +1561,9 @@ public class ConstructionManager {
 			}
 
 			// Do not render hologram particles for Area Fill sessions (not needed / visual clutter)
-			if (session.getBlueprint() != null && session.getBlueprint().getId() != null && session.getBlueprint().getId().startsWith("build_area_")) {
+			if (session.getBlueprint() != null && session.getBlueprint().getId() != null
+					&& (session.getBlueprint().getId().startsWith("build_area_")
+						|| session.getBlueprint().getId().startsWith("custom_area_sbuild_"))) {
 				continue;
 			}
 

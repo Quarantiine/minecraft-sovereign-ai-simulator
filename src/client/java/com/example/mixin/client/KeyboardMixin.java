@@ -2,9 +2,14 @@ package com.example.mixin.client;
 
 import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBlueprintGridConfig;
+import com.example.client.renderer.ClientBuildCaptureTracker;
 import com.example.client.renderer.ClientDesignCaptureTracker;
+import com.example.client.renderer.ClientMiningCaptureTracker;
+import com.example.client.renderer.ClientPatrolRouteTracker;
 import com.example.client.renderer.ClientStagedBlueprintTracker;
+import com.example.component.BuildingMode;
 import com.example.component.CommandMode;
+import com.example.component.MiningMode;
 import com.example.item.custom.CommandScepterItem;
 import net.minecraft.client.Keyboard;
 import net.minecraft.client.MinecraftClient;
@@ -57,10 +62,15 @@ public class KeyboardMixin {
 			return;
 		}
 
-		// Cancel active Barrier waypoint move cleanly on ESC (before Pause screen opens!)
-		if (key == GLFW.GLFW_KEY_ESCAPE && ClientBarrierTracker.isMovingNode()) {
+		// Cancel active Barrier or Pathway waypoint move cleanly on ESC (before Pause screen opens!)
+		if (key == GLFW.GLFW_KEY_ESCAPE && (ClientBarrierTracker.isMovingNode() || ClientPatrolRouteTracker.isMovingNode())) {
 			if (action == GLFW.GLFW_PRESS) {
-				ClientBarrierTracker.cancelMovingNode();
+				if (ClientBarrierTracker.isMovingNode()) {
+					ClientBarrierTracker.cancelMovingNode();
+				}
+				if (ClientPatrolRouteTracker.isMovingNode()) {
+					ClientPatrolRouteTracker.cancelMovingNode();
+				}
 				client.player.sendMessage(Text.literal("§e✦ Waypoint move cancelled."), true);
 				client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.8F);
 			}
@@ -70,50 +80,49 @@ public class KeyboardMixin {
 
 		if (!ClientStagedBlueprintTracker.isActiveForPlayer(client.player)) {
 			net.minecraft.item.ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
-			if (!heldScepter.isEmpty()
-				&& CommandScepterItem.getMode(heldScepter) == CommandMode.DESIGN
-				&& ClientDesignCaptureTracker.hasCompleteSelection()) {
-				ClientStagedBlueprintTracker.NudgeKey designNudgeKey = switch (key) {
-					case GLFW.GLFW_KEY_UP -> ClientStagedBlueprintTracker.NudgeKey.UP;
-					case GLFW.GLFW_KEY_DOWN -> ClientStagedBlueprintTracker.NudgeKey.DOWN;
-					case GLFW.GLFW_KEY_LEFT -> ClientStagedBlueprintTracker.NudgeKey.LEFT;
-					case GLFW.GLFW_KEY_RIGHT -> ClientStagedBlueprintTracker.NudgeKey.RIGHT;
-					default -> null;
-				};
-				if (designNudgeKey != null) {
-					if (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_REPEAT) {
-						boolean verticalModifierDown = isPlatformCommandOrCtrlDown(window, modifiers);
-						Direction cameraFacing = client.gameRenderer != null && client.gameRenderer.getCamera() != null && client.gameRenderer.getCamera().isReady()
-							? Direction.fromRotation(client.gameRenderer.getCamera().getYaw())
-							: client.player.getHorizontalFacing();
-						boolean moved = ClientDesignCaptureTracker.nudgeBoxRelative(
-							cameraFacing,
-							designNudgeKey,
-							verticalModifierDown,
-							client.world.getBottomY(),
-							client.world.getTopY() - 1
-						);
-						if (moved) {
-							BlockPos minPos = new BlockPos(
-								Math.min(ClientDesignCaptureTracker.getPos1().getX(), ClientDesignCaptureTracker.getPos2().getX()),
-								Math.min(ClientDesignCaptureTracker.getPos1().getY(), ClientDesignCaptureTracker.getPos2().getY()),
-								Math.min(ClientDesignCaptureTracker.getPos1().getZ(), ClientDesignCaptureTracker.getPos2().getZ())
-							);
-							BlockPos maxPos = new BlockPos(
-								Math.max(ClientDesignCaptureTracker.getPos1().getX(), ClientDesignCaptureTracker.getPos2().getX()),
-								Math.max(ClientDesignCaptureTracker.getPos1().getY(), ClientDesignCaptureTracker.getPos2().getY()),
-								Math.max(ClientDesignCaptureTracker.getPos1().getZ(), ClientDesignCaptureTracker.getPos2().getZ())
-							);
-							client.player.sendMessage(
-								Text.literal("§d✦ Design Box Nudged: §f[" + minPos.toShortString() + "] → [" + maxPos.toShortString() + "]"),
-								true
-							);
-							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.45F, verticalModifierDown ? 1.35F : 1.15F);
-						} else {
-							client.player.sendMessage(Text.literal("§c⚠ Design box vertical limit reached."), true);
-						}
+			if (!heldScepter.isEmpty()) {
+				CommandMode scepterMode = CommandScepterItem.getMode(heldScepter);
+				if (scepterMode == CommandMode.DESIGN && ClientDesignCaptureTracker.hasCompleteSelection()) {
+					if (handleCaptureBoxArrowNudge(
+							client, window, key, action, modifiers,
+							"§d✦ Design Box Nudged",
+							"§c⚠ Design box vertical limit reached.",
+							ClientDesignCaptureTracker::getPos1,
+							ClientDesignCaptureTracker::getPos2,
+							ClientDesignCaptureTracker::nudgeBoxRelative
+					)) {
+						ci.cancel();
 					}
-					ci.cancel();
+					return;
+				}
+				if (scepterMode == CommandMode.BUILD
+						&& CommandScepterItem.getBuildingMode(heldScepter) == BuildingMode.AREA
+						&& ClientBuildCaptureTracker.hasCompleteSelection()) {
+					if (handleCaptureBoxArrowNudge(
+							client, window, key, action, modifiers,
+							"§3✦ Area Box Moved",
+							"§c⚠ Area box vertical limit reached.",
+							ClientBuildCaptureTracker::getPos1,
+							ClientBuildCaptureTracker::getPos2,
+							ClientBuildCaptureTracker::nudgeBoxRelative
+					)) {
+						ci.cancel();
+					}
+					return;
+				}
+				if (scepterMode == CommandMode.MINE
+						&& CommandScepterItem.getMiningMode(heldScepter) == MiningMode.AREA
+						&& ClientMiningCaptureTracker.hasCompleteSelection()) {
+					if (handleCaptureBoxArrowNudge(
+							client, window, key, action, modifiers,
+							"§6✦ Quarry Box Moved",
+							"§c⚠ Quarry box vertical limit reached.",
+							ClientMiningCaptureTracker::getPos1,
+							ClientMiningCaptureTracker::getPos2,
+							ClientMiningCaptureTracker::nudgeBoxRelative
+					)) {
+						ci.cancel();
+					}
 					return;
 				}
 			}
@@ -181,6 +190,74 @@ public class KeyboardMixin {
 			}
 		}
 		ci.cancel();
+	}
+
+	@FunctionalInterface
+	private interface CaptureBoxNudger {
+		boolean nudge(Direction cameraFacing, ClientStagedBlueprintTracker.NudgeKey key, boolean verticalModifierDown, int worldMinY, int worldMaxY);
+	}
+
+	private static boolean handleCaptureBoxArrowNudge(
+		MinecraftClient client,
+		long window,
+		int key,
+		int action,
+		int modifiers,
+		String movedPrefix,
+		String limitMessage,
+		java.util.function.Supplier<BlockPos> pos1Supplier,
+		java.util.function.Supplier<BlockPos> pos2Supplier,
+		CaptureBoxNudger nudger
+	) {
+		ClientStagedBlueprintTracker.NudgeKey nudgeKey = resolveArrowNudgeKey(key);
+		if (nudgeKey == null) {
+			return false;
+		}
+		if (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_REPEAT) {
+			boolean verticalModifierDown = isPlatformCommandOrCtrlDown(window, modifiers);
+			Direction cameraFacing = client.gameRenderer != null && client.gameRenderer.getCamera() != null && client.gameRenderer.getCamera().isReady()
+				? Direction.fromRotation(client.gameRenderer.getCamera().getYaw())
+				: client.player.getHorizontalFacing();
+			boolean moved = nudger.nudge(
+				cameraFacing,
+				nudgeKey,
+				verticalModifierDown,
+				client.world.getBottomY(),
+				client.world.getTopY() - 1
+			);
+			if (moved) {
+				BlockPos p1 = pos1Supplier.get();
+				BlockPos p2 = pos2Supplier.get();
+				BlockPos minPos = new BlockPos(
+					Math.min(p1.getX(), p2.getX()),
+					Math.min(p1.getY(), p2.getY()),
+					Math.min(p1.getZ(), p2.getZ())
+				);
+				BlockPos maxPos = new BlockPos(
+					Math.max(p1.getX(), p2.getX()),
+					Math.max(p1.getY(), p2.getY()),
+					Math.max(p1.getZ(), p2.getZ())
+				);
+				client.player.sendMessage(
+					Text.literal(movedPrefix + ": §f[" + minPos.toShortString() + "] → [" + maxPos.toShortString() + "]"),
+					true
+				);
+				client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.45F, verticalModifierDown ? 1.35F : 1.15F);
+			} else if (!verticalModifierDown || nudgeKey == ClientStagedBlueprintTracker.NudgeKey.UP || nudgeKey == ClientStagedBlueprintTracker.NudgeKey.DOWN) {
+				client.player.sendMessage(Text.literal(limitMessage), true);
+			}
+		}
+		return true;
+	}
+
+	private static ClientStagedBlueprintTracker.NudgeKey resolveArrowNudgeKey(int key) {
+		return switch (key) {
+			case GLFW.GLFW_KEY_UP -> ClientStagedBlueprintTracker.NudgeKey.UP;
+			case GLFW.GLFW_KEY_DOWN -> ClientStagedBlueprintTracker.NudgeKey.DOWN;
+			case GLFW.GLFW_KEY_LEFT -> ClientStagedBlueprintTracker.NudgeKey.LEFT;
+			case GLFW.GLFW_KEY_RIGHT -> ClientStagedBlueprintTracker.NudgeKey.RIGHT;
+			default -> null;
+		};
 	}
 
 	private static boolean isPlatformCommandOrCtrlDown(long window, int modifiers) {

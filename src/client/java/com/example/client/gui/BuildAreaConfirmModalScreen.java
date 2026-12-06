@@ -279,7 +279,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 					halfLabel = this.invertedHalf ? "Top" : "Bottom";
 				}
 				this.halfButton.setMessage(Text.literal("§b⬍ " + halfLabel));
-				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half: §f" + halfLabel + "\n§7(Hotkey: [Cmd/Ctrl+R] in-world)")));
+				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half: §f" + halfLabel)));
 
 				if (hasFacing) {
 					this.halfButton.setX(startX + 180);
@@ -430,31 +430,30 @@ public class BuildAreaConfirmModalScreen extends Screen {
 
 		// Framed Header
 		context.fill(startX + 1, startY + 1, startX + WINDOW_WIDTH - 1, startY + 24, 0xDD102A38);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§3✦ CONFIRM AREA FILL ✦"), this.width / 2, startY + 7, 0xFFFFFF);
+		Text escText = Text.literal("§e[Esc]");
+		int escW = this.textRenderer.getWidth(escText);
+		context.drawTextWithShadow(this.textRenderer, escText, startX + WINDOW_WIDTH - escW - 10, startY + 7, 0xE0E0E0);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§3✦ CONFIRM AREA FILL ✦"), startX + 12, startY + 7, 0xFFFFFF);
 
-		Text escText = Text.literal("§e[Esc] §7Close");
-		context.drawTextWithShadow(this.textRenderer, escText, startX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, startY + 7, 0xE0E0E0);
+		int maxContentW = WINDOW_WIDTH - 32;
 
 		// Spatial Dimension & Volume info bar
 		if (this.pos1 != null && this.pos2 != null) {
-			String p1Str = "P1: [" + this.pos1.getX() + ", " + this.pos1.getY() + ", " + this.pos1.getZ() + "]";
-			String p2Str = "P2: [" + this.pos2.getX() + ", " + this.pos2.getY() + ", " + this.pos2.getZ() + "]";
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7" + p1Str + "  " + p2Str), startX + 16, startY + 30, 0xAAAAAA);
+			String coordsStr = "§7P1: " + this.pos1.getX() + "," + this.pos1.getY() + "," + this.pos1.getZ()
+				+ "  P2: " + this.pos2.getX() + "," + this.pos2.getY() + "," + this.pos2.getZ();
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(coordsStr, maxContentW)), startX + 16, startY + 30, 0xAAAAAA);
 
 			boolean valid = hasValidGeometry();
 			long volume = getVolume();
-			String geomText;
-			if (!valid) {
-				geomText = "§c⚠ Exceeds volume limits (max 64x96x64, 393216b)";
-			} else {
-				geomText = "§3Size: §f" + getDimensionX() + "x" + getDimensionY() + "x" + getDimensionZ() + " §8| §e" + volume + " blocks";
-			}
-			context.drawTextWithShadow(this.textRenderer, Text.literal(geomText), startX + 16, startY + 43, valid ? 0x00D4FF : 0xFF5555);
+			String geomText = !valid
+				? "§c⚠ Exceeds area size/volume limit"
+				: "§3Size: §f" + getDimensionX() + "x" + getDimensionY() + "x" + getDimensionZ() + " §8| §e" + volume + " blocks";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(geomText, maxContentW)), startX + 16, startY + 43, valid ? 0x00D4FF : 0xFF5555);
 
-			// Height adjustment label in dedicated row
+			// Height adjustment label in dedicated row (clamped before -5 button at startX + 184)
 			boolean underground = ClientBuildCaptureTracker.isUnderground();
-			String hLabel = underground ? "§eHeight / Depth: §c[↓ " + ClientBuildCaptureTracker.getUndergroundDepth() + "b deep]" : "§eAdjust Height:";
-			context.drawTextWithShadow(this.textRenderer, Text.literal(hLabel), startX + 16, startY + 62, 0xFFD700);
+			String hLabel = underground ? "§eDepth: §c[↓ " + ClientBuildCaptureTracker.getUndergroundDepth() + "b deep]" : "§eAdjust Height:";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(hLabel, 162)), startX + 16, startY + 62, 0xFFD700);
 
 			// Fill Material Section
 			int matY = startY + 84;
@@ -470,10 +469,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			if (blockItem != null) {
 				ItemStack iconStack = new ItemStack(blockItem);
 				context.drawItem(iconStack, slotX + 1, slotY + 1);
-				String blockName = iconStack.getName().getString();
-				if (blockName.length() > 14) {
-					blockName = blockName.substring(0, 13) + "…";
-				}
+				String blockName = this.textRenderer.trimToWidth(iconStack.getName().getString(), (startX + WINDOW_WIDTH - 100) - (slotX + 24));
 				context.drawTextWithShadow(this.textRenderer, Text.literal("§f" + blockName), slotX + 24, matY + 4, 0xFFFFFF);
 			}
 
@@ -484,11 +480,13 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			}
 
 			// Instruction / Description lines
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§eMethod: §fBottom-to-Top Layer Construction"), startX + 16, startY + 134, 0x00E5FF);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Use 3D Area Editor below to protect/remove specific blocks."), startX + 16, startY + 148, 0xAAAAAA);
+			String methodLine = this.textRenderer.trimToWidth("§eMethod: §fBottom-to-Top Layers", maxContentW);
+			String editorHintLine = this.textRenderer.trimToWidth("§7Use 3D Editor to filter types, fill air, or paint.", maxContentW);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(methodLine), startX + 16, startY + 134, 0x00E5FF);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, startY + 148, 0xAAAAAA);
 		} else {
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)"), startX + 16, startY + 34, 0xFF5555);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Left-click blocks in AREA mode to set Pos1 and Pos2."), startX + 16, startY + 54, 0xAAAAAA);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Left-click blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

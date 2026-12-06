@@ -26,6 +26,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
+import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.ingame.HandledScreens;
@@ -248,6 +249,7 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+
 		com.example.item.custom.ScepterWorldInteractionHelper.BARRIER_MOVE_CANCELLER = () -> {
 			if (com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
 				com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
@@ -260,6 +262,7 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+
 		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER =
 			() -> isCommandOrControlModifierDown(MinecraftClient.getInstance());
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER = clickedPos -> {
@@ -297,6 +300,7 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+
 		CommandScepterItem.BARRIER_RESUMER = (targetPos, clickedPos) -> {
 			if (!com.example.client.renderer.ClientBarrierTracker.hasPendingNodes()) {
 				BlockPos matchedNode = com.example.client.renderer.ClientBarrierTracker.findConfirmedNodeAt(targetPos, clickedPos);
@@ -312,6 +316,7 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+
 		CommandScepterItem.BARRIER_REMOVER = (targetPos, clickedPos) -> {
 			MinecraftClient client = MinecraftClient.getInstance();
 			boolean tactical = com.example.client.camera.TacticalBuildCameraController.isEnabled();
@@ -330,6 +335,140 @@ public class ExampleModClient implements ClientModInitializer {
 			if (removedNode != null) {
 				if (client.player != null) {
 					client.player.sendMessage(Text.literal("§c✦ Removed Barrier Node at [" + removedNode.toShortString() + "]§r"), true);
+					client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 1.0F, 0.8F);
+				}
+				return true;
+			}
+			return false;
+		};
+
+		// Hook client-side patrol route callbacks into CommandScepterItem for Option A PATHWAY parity
+		CommandScepterItem.PATHWAY_NODE_APPENDER = com.example.client.renderer.ClientPatrolRouteTracker::addPendingNode;
+		CommandScepterItem.PATHWAY_RESETTER = com.example.client.renderer.ClientPatrolRouteTracker::clearPendingNodes;
+		CommandScepterItem.PATHWAY_PENDING_COUNT = com.example.client.renderer.ClientPatrolRouteTracker::getPendingNodeCount;
+		CommandScepterItem.PATHWAY_MODAL_OPENER = (player, hand, stack) -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			client.execute(() -> {
+				if (com.example.client.renderer.ClientPatrolRouteTracker.getPendingNodeCount() >= 2) {
+					client.setScreen(new com.example.client.gui.PathwayConfirmModalScreen(stack));
+				}
+			});
+		};
+		com.example.item.custom.ScepterWorldInteractionHelper.PATHWAY_NODE_MOVER = (targetPos, clickedPos) -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()) {
+				BlockPos dest = targetPos != null ? targetPos : clickedPos;
+				com.example.client.renderer.ClientBarrierTracker.MoveCommitResult res =
+					com.example.client.renderer.ClientPatrolRouteTracker.commitMoveNode(dest);
+				if (client.player != null) {
+					switch (res) {
+						case MOVED -> {
+							client.player.sendMessage(Text.literal("§a✦ Patrol waypoint moved to [" + dest.toShortString() + "]!"), true);
+							client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.25F);
+						}
+						case SAME_POS -> {
+							client.player.sendMessage(Text.literal("§7✦ Waypoint kept at original position."), true);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.9F);
+						}
+						case DUPLICATE_IN_ZONE -> {
+							client.player.sendMessage(Text.literal("§c⚠ Another waypoint already exists there! Pick a different block or press Esc to cancel."), true);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.8F, 0.7F);
+						}
+						default -> {}
+					}
+				}
+				return true;
+			}
+
+			if (com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes()) {
+				com.example.client.renderer.ClientPatrolRouteTracker.SpliceResult splice =
+					com.example.client.renderer.ClientPatrolRouteTracker.trySpliceWithConfirmedRoute(targetPos, clickedPos);
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§a✦ Connected to " + splice.route().getFormattedName() + "§a! Click a 2nd waypoint on it to splice/expand, or Right-Click to seal separately."),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.2F);
+					}
+					return true;
+				}
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.SAME_ANCHOR) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§e⚠ Click a DIFFERENT waypoint on " + splice.route().getFormattedName() + "§e to merge!"),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.8F, 0.8F);
+					}
+					return true;
+				}
+				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.MERGED) {
+					if (client.player != null) {
+						client.player.sendMessage(
+							Text.literal("§3✦ Spliced into " + splice.route().getFormattedName() + "§3 (" + splice.route().waypoints().size() + " waypoints)!"),
+							true
+						);
+						client.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, 1.0F, 1.4F);
+					}
+					return true;
+				}
+				return false;
+			}
+
+			if (com.example.client.renderer.ClientPatrolRouteTracker.tryStartMoveConfirmedNode(targetPos, clickedPos)) {
+				if (client.player != null) {
+					int idx = com.example.client.renderer.ClientPatrolRouteTracker.getMovingNodeIndex();
+					client.player.sendMessage(
+						Text.literal("§b✦ Moving Patrol Waypoint #" + (idx + 1) + " — Left-Click new block to place, Esc to cancel."),
+						true
+					);
+					client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, 0.9F, 1.3F);
+				}
+				return true;
+			}
+			return false;
+		};
+		com.example.item.custom.ScepterWorldInteractionHelper.PATHWAY_MOVE_CANCELLER = () -> {
+			if (com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()) {
+				com.example.client.renderer.ClientPatrolRouteTracker.cancelMovingNode();
+				MinecraftClient client = MinecraftClient.getInstance();
+				if (client.player != null) {
+					client.player.sendMessage(Text.literal("§e✦ Waypoint move cancelled."), true);
+					client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F, 0.8F);
+				}
+				return true;
+			}
+			return false;
+		};
+		CommandScepterItem.PATHWAY_CLOSER = (targetPos, clickedPos) -> {
+			BlockPos closeTarget = com.example.client.renderer.ClientPatrolRouteTracker.findCloseTarget(targetPos, clickedPos);
+			if (closeTarget != null) {
+				if (!com.example.client.renderer.ClientPatrolRouteTracker.containsPendingNode(closeTarget)) {
+					com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(closeTarget);
+				}
+				return true;
+			}
+			return false;
+		};
+		CommandScepterItem.PATHWAY_REMOVER = (targetPos, clickedPos) -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			boolean tactical = com.example.client.camera.TacticalBuildCameraController.isEnabled();
+			net.minecraft.util.math.Vec3d eyePos = null;
+			net.minecraft.util.math.Vec3d lookVec = null;
+			if (tactical && client.gameRenderer != null && client.gameRenderer.getCamera() != null && client.gameRenderer.getCamera().isReady()) {
+				net.minecraft.client.render.Camera cam = client.gameRenderer.getCamera();
+				eyePos = cam.getPos();
+				lookVec = net.minecraft.util.math.Vec3d.fromPolar(cam.getPitch(), cam.getYaw());
+			} else if (client.player != null) {
+				eyePos = client.player.getEyePos();
+				lookVec = client.player.getRotationVec(1.0F);
+			}
+
+			BlockPos removedNode = com.example.client.renderer.ClientPatrolRouteTracker.removeNodeFromAnyRoute(targetPos, clickedPos, eyePos, lookVec, tactical ? 96.0D : 16.0D);
+			if (removedNode != null) {
+				if (client.player != null) {
+					client.player.sendMessage(Text.literal("§c✦ Removed Patrol Waypoint at [" + removedNode.toShortString() + "]§r"), true);
 					client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 1.0F, 0.8F);
 				}
 				return true;
@@ -424,6 +563,39 @@ public class ExampleModClient implements ClientModInitializer {
 				handleClientBlueprintRightClick(client, player, hand, stack, hitResult);
 				return ActionResult.SUCCESS;
 			}
+			if (CommandScepterItem.getMode(stack) == CommandMode.PATHWAY && hitResult != null) {
+				BlockPos clickedPos = hitResult.getBlockPos();
+				BlockPos targetPos = world.getBlockState(clickedPos).isReplaceable()
+					? clickedPos
+					: (hitResult.getSide() != null ? clickedPos.offset(hitResult.getSide()) : clickedPos.up());
+				if (tryHandleClientPathwayRightClick(player, hand, stack, targetPos, clickedPos)) {
+					return ActionResult.CONSUME;
+				}
+			}
+			return ActionResult.PASS;
+		});
+
+		// Prevent right-clicking owned minions while actively moving/drafting a PATHWAY route
+		// from assigning them on the server before client cancels/seals.
+		UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
+			if (!world.isClient()) {
+				return ActionResult.PASS;
+			}
+			ItemStack stack = player.getStackInHand(hand);
+			if (!stack.isOf(ModItems.COMMAND_SCEPTER) || CommandScepterItem.getMode(stack) != CommandMode.PATHWAY) {
+				return ActionResult.PASS;
+			}
+			boolean isSneakDown = player.isSneaking() || MinecraftClient.getInstance().options.sneakKey.isPressed();
+			if (isSneakDown) {
+				return ActionResult.PASS;
+			}
+			if (com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()
+				|| com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes()) {
+				BlockPos ePos = entity != null ? entity.getBlockPos() : null;
+				if (tryHandleClientPathwayRightClick(player, hand, stack, ePos, ePos)) {
+					return ActionResult.CONSUME;
+				}
+			}
 			return ActionResult.PASS;
 		});
 
@@ -439,20 +611,8 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 
 			// Sneak-right-click is reserved for Command Hub GUI (checks physical sneak key to work in flight)
-			// Bypasses GUI if aiming directly at an existing waypoint in PATHWAY mode to allow deletion
 			boolean isSneakDown = player.isSneaking() || MinecraftClient.getInstance().options.sneakKey.isPressed();
 			if (isSneakDown) {
-				CommandMode mode = CommandScepterItem.getMode(stack);
-				if (mode == CommandMode.PATHWAY) {
-					HitResult hit = MinecraftClient.getInstance().crosshairTarget;
-					if (hit instanceof BlockHitResult blockHit && blockHit.getType() == HitResult.Type.BLOCK) {
-						BlockPos clicked = blockHit.getBlockPos();
-						BlockPos top = clicked.offset(blockHit.getSide());
-						if (CommandScepterItem.isClientWaypoint(stack, clicked) || CommandScepterItem.isClientWaypoint(stack, top) || CommandScepterItem.isClientWaypoint(stack, clicked.up())) {
-							return TypedActionResult.pass(stack);
-						}
-					}
-				}
 				MinecraftClient.getInstance().setScreen(new CommandScepterScreen(hand, stack));
 				return TypedActionResult.success(stack);
 			}
@@ -539,6 +699,22 @@ public class ExampleModClient implements ClientModInitializer {
 					return TypedActionResult.success(stack);
 				}
 			}
+			if (mode == CommandMode.PATHWAY) {
+				BlockHitResult tacticalHit = CommandScepterItem.CLIENT_TARGET_RESOLVER != null
+					? CommandScepterItem.CLIENT_TARGET_RESOLVER.getTarget(player)
+					: null;
+				BlockPos clickedPos = null;
+				BlockPos targetPos = null;
+				if (tacticalHit != null && tacticalHit.getType() == HitResult.Type.BLOCK) {
+					clickedPos = tacticalHit.getBlockPos();
+					targetPos = world.getBlockState(clickedPos).isReplaceable()
+						? clickedPos
+						: (tacticalHit.getSide() != null ? clickedPos.offset(tacticalHit.getSide()) : clickedPos.up());
+				}
+				if (tryHandleClientPathwayRightClick(player, hand, stack, targetPos, clickedPos)) {
+					return TypedActionResult.success(stack);
+				}
+			}
 
 			return TypedActionResult.pass(stack);
 		});
@@ -580,6 +756,14 @@ public class ExampleModClient implements ClientModInitializer {
 					com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
 				}
 			}
+			if (com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()) {
+				ItemStack held = client.player != null ? CommandScepterItem.getHeldScepter(client.player) : ItemStack.EMPTY;
+				boolean inPathway = !held.isEmpty()
+					&& CommandScepterItem.getMode(held) == CommandMode.PATHWAY;
+				if (client.player == null || !client.player.isAlive() || client.player.isSpectator() || !inPathway) {
+					com.example.client.renderer.ClientPatrolRouteTracker.cancelMovingNode();
+				}
+			}
 
 			while (tacticalCameraKey.wasPressed()) {
 				com.example.client.camera.TacticalBuildCameraController.cycleZoomPreset();
@@ -606,16 +790,8 @@ public class ExampleModClient implements ClientModInitializer {
 							false
 						);
 					} else if (!heldScepter.isEmpty() && CommandScepterItem.getMode(heldScepter) == CommandMode.BUILD && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA) {
-						// In BUILD (AREA) mode: pressing R cycles block facing 90° clockwise; Cmd/Ctrl+R toggles Half/Axis!
-						boolean cmdOrCtrlDown = isCommandOrControlModifierDown(client);
-						if (cmdOrCtrlDown) {
-							com.example.client.renderer.ClientBuildCaptureTracker.toggleInvertedHalf();
-							boolean inverted = com.example.client.renderer.ClientBuildCaptureTracker.isInvertedHalf();
-							client.player.sendMessage(
-								Text.literal("§3⬍ Area Fill Half: " + (inverted ? "§eTop / Inverted (Roof)" : "§aBottom / Normal (Step)")),
-								true
-							);
-						} else {
+						// In BUILD (AREA) mode: plain R cycles block facing 90° clockwise; Top/Bottom half is adjusted strictly via the Area menu buttons.
+						if (!isCommandOrControlModifierDown(client)) {
 							com.example.client.renderer.ClientBuildCaptureTracker.cycleFacing();
 							net.minecraft.util.math.Direction facing = com.example.client.renderer.ClientBuildCaptureTracker.getFacing();
 							String dirName = facing.asString().substring(0, 1).toUpperCase() + facing.asString().substring(1);
@@ -624,8 +800,8 @@ public class ExampleModClient implements ClientModInitializer {
 								Text.literal("§3⟳ Area Fill Facing: §e" + dirName + " " + arrow),
 								true
 							);
+							client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
 						}
-						client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
 					} else {
 						boolean isEmergency = isCommandOrControlModifierDown(client);
 						com.example.component.SquadGroup squad = !heldScepter.isEmpty() ? CommandScepterItem.getTargetSquad(heldScepter) : com.example.component.SquadGroup.ALL;
@@ -786,167 +962,167 @@ public class ExampleModClient implements ClientModInitializer {
 					}
 				}
 			}
+		});
 
-			// Left-click / Attack key handling:
-			// In DESIGN / MINE AREA / BUILD AREA / BUILD BARRIER modes: Cmd/Ctrl + Left-Click resets corners/draft.
-			// In other modes: Cmd/Ctrl + Left-Click deselects all minions.
-			// In BUILD BLUEPRINT mode: standard Minecraft hit/break; rotation handled via R key or GUI.
-			if (client.player != null && client.options.attackKey.wasPressed()) {
-				ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
-				if (!heldScepter.isEmpty()) {
-					CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
-					boolean cmdOrCtrlDown = isCommandOrControlModifierDown(client);
+		// Handle left-click / attack key BEFORE vanilla handleInputEvents() drains attackKey.wasPressed():
+		// Enables Cmd/Ctrl + LC resets anywhere (ground, open air, entity, tactical camera),
+		// floating 3D Barrier waypoint selection in open air, and long-range Tactical Camera corner clicks.
+		ClientTickEvents.START_CLIENT_TICK.register(client -> {
+			if (client.player == null || client.world == null || client.currentScreen != null) {
+				return;
+			}
+			if (!client.options.attackKey.wasPressed()) {
+				return;
+			}
+			ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
+			if (heldScepter.isEmpty()) {
+				return;
+			}
 
-					if (heldMode == CommandMode.DESIGN) {
-						long currentTick = client.world != null ? client.world.getTime() : 0L;
-						long currentTime = System.currentTimeMillis();
-						if (currentTick == lastDesignClickTick || (currentTime - lastDesignClickTime) < 350L || CommandScepterItem.isDesignClickDebounced()) {
-							while (client.options.attackKey.wasPressed()) {}
+			CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
+			boolean cmdOrCtrlDown = isCommandOrControlModifierDown(client);
+
+			if (cmdOrCtrlDown) {
+				while (client.options.attackKey.wasPressed()) {}
+				try {
+					client.options.attackKey.setPressed(false);
+				} catch (Throwable ignored) {}
+				handleCommandModifierLeftClickReset(client, heldScepter);
+				return;
+			}
+
+			if (heldMode == CommandMode.DESIGN) {
+				long currentTick = client.world.getTime();
+				long currentTime = System.currentTimeMillis();
+				if (currentTick == lastDesignClickTick || (currentTime - lastDesignClickTime) < 350L || CommandScepterItem.isDesignClickDebounced()) {
+					while (client.options.attackKey.wasPressed()) {}
+				} else if (com.example.client.camera.TacticalBuildCameraController.isEnabled()) {
+					BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+					if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+						BlockPos clicked = hit.getBlockPos();
+						BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
+							? clicked
+							: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+						lastDesignClickTick = currentTick;
+						lastDesignClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						CommandScepterItem.handleDesignClick(client.player, client.world, heldScepter, effectiveClicked, false);
+					}
+				}
+			} else if (heldMode == CommandMode.MINE && CommandScepterItem.getMiningMode(heldScepter) == com.example.component.MiningMode.AREA) {
+				long currentTick = client.world.getTime();
+				long currentTime = System.currentTimeMillis();
+				if (currentTick == lastMineClickTick || (currentTime - lastMineClickTime) < 350L || CommandScepterItem.isMineClickDebounced()) {
+					while (client.options.attackKey.wasPressed()) {}
+				} else if (com.example.client.camera.TacticalBuildCameraController.isEnabled()) {
+					BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+					if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+						BlockPos clicked = hit.getBlockPos();
+						BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
+							? clicked
+							: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+						lastMineClickTick = currentTick;
+						lastMineClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						CommandScepterItem.handleMineClick(client.player, client.world, heldScepter, effectiveClicked, false);
+					}
+				}
+			} else if (heldMode.ordinal() == CommandMode.BUILD.ordinal() && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
+				long currentTick = client.world.getTime();
+				long currentTime = System.currentTimeMillis();
+				if (currentTick == lastBuildClickTick || (currentTime - lastBuildClickTime) < 350L || CommandScepterItem.isBuildClickDebounced()) {
+					while (client.options.attackKey.wasPressed()) {}
+				} else {
+					boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
+					if (tacticalActive) {
+						BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+						lastBuildClickTick = currentTick;
+						lastBuildClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+							BlockPos clicked = hit.getBlockPos();
+							BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
+								? clicked
+								: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+							CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, clicked, false);
 						} else {
-							// Tactical camera extended-range raycasting (blocks beyond normal reach)
-							boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
-							if (tacticalActive) {
-								BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-								if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-									BlockPos clicked = hit.getBlockPos();
-									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-										? clicked
-										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									lastDesignClickTick = currentTick;
-									lastDesignClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleDesignClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
-								}
-							} else if (cmdOrCtrlDown) {
-								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
-								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
-									lastDesignClickTick = currentTick;
-									lastDesignClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleDesignReset(client.player, client.world, heldScepter);
-								}
-							}
+							CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, false);
 						}
-					} else if (heldMode == CommandMode.MINE && CommandScepterItem.getMiningMode(heldScepter) == com.example.component.MiningMode.AREA) {
-						long currentTick = client.world != null ? client.world.getTime() : 0L;
-						long currentTime = System.currentTimeMillis();
-						if (currentTick == lastMineClickTick || (currentTime - lastMineClickTime) < 350L || CommandScepterItem.isMineClickDebounced()) {
-							while (client.options.attackKey.wasPressed()) {}
+					} else if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
+						// Open-air Left-Click in BARRIER mode: allow picking floating 3D waypoint boxes directly
+						lastBuildClickTick = currentTick;
+						lastBuildClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, false);
+					}
+				}
+			} else if (heldMode == CommandMode.PATHWAY) {
+				long currentTick = client.world.getTime();
+				long currentTime = System.currentTimeMillis();
+				if (currentTick == lastBuildClickTick || (currentTime - lastBuildClickTime) < 350L || CommandScepterItem.isBuildClickDebounced()) {
+					while (client.options.attackKey.wasPressed()) {}
+				} else {
+					boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
+					if (tacticalActive) {
+						BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+						lastBuildClickTick = currentTick;
+						lastBuildClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+							BlockPos clicked = hit.getBlockPos();
+							BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
+								? clicked
+								: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+							CommandScepterItem.handlePathwayClick(client.player, client.world, heldScepter, effectiveClicked, clicked, false);
 						} else {
-							// Tactical camera extended-range raycasting (blocks beyond normal reach)
-							boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
-							if (tacticalActive) {
-								BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-								if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-									BlockPos clicked = hit.getBlockPos();
-									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-										? clicked
-										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									lastMineClickTick = currentTick;
-									lastMineClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleMineClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
-								}
-							} else if (cmdOrCtrlDown) {
-								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
-								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
-									lastMineClickTick = currentTick;
-									lastMineClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleMineReset(client.player, client.world, heldScepter);
-								}
-							}
+							CommandScepterItem.handlePathwayClick(client.player, client.world, heldScepter, null, null, false);
 						}
-					} else if (heldMode.ordinal() == CommandMode.BUILD.ordinal() && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
-						long currentTick = client.world != null ? client.world.getTime() : 0L;
-						long currentTime = System.currentTimeMillis();
-						if (currentTick == lastBuildClickTick || (currentTime - lastBuildClickTime) < 350L || CommandScepterItem.isBuildClickDebounced()) {
-							while (client.options.attackKey.wasPressed()) {}
-						} else {
-							// Tactical camera extended-range raycasting
-							boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
-							if (tacticalActive) {
-								BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-								lastBuildClickTick = currentTick;
-								lastBuildClickTime = currentTime;
-								while (client.options.attackKey.wasPressed()) {}
-								try {
-									client.options.attackKey.setPressed(false);
-								} catch (Throwable ignored) {}
-								if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-									BlockPos clicked = hit.getBlockPos();
-									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-										? clicked
-										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, clicked, cmdOrCtrlDown);
-								} else {
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, cmdOrCtrlDown);
-								}
-							} else if (cmdOrCtrlDown || (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK)) {
-								// Open-air Left-Click:
-								lastBuildClickTick = currentTick;
-								lastBuildClickTime = currentTime;
-								while (client.options.attackKey.wasPressed()) {}
-								try {
-									client.options.attackKey.setPressed(false);
-								} catch (Throwable ignored) {}
-								if (cmdOrCtrlDown) {
-									CommandScepterItem.handleBuildReset(client.player, client.world, heldScepter);
-								} else {
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, false);
-								}
-							}
-						}
-					} else if (heldMode.ordinal() == CommandMode.BUILD.ordinal() && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA) {
-						long currentTick = client.world != null ? client.world.getTime() : 0L;
-						long currentTime = System.currentTimeMillis();
-						if (currentTick == lastBuildClickTick || (currentTime - lastBuildClickTime) < 350L || CommandScepterItem.isBuildClickDebounced()) {
-							while (client.options.attackKey.wasPressed()) {}
-						} else {
-							// Tactical camera extended-range raycasting (blocks beyond normal reach)
-							boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
-							if (tacticalActive) {
-								BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-								if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-									BlockPos clicked = hit.getBlockPos();
-									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-										? clicked
-										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									lastBuildClickTick = currentTick;
-									lastBuildClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, cmdOrCtrlDown);
-								}
-							} else if (cmdOrCtrlDown) {
-								// Open-air Cmd/Ctrl + Left-Click reset (AttackBlockCallback only fires for targeted blocks)
-								if (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK) {
-									lastBuildClickTick = currentTick;
-									lastBuildClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
-									CommandScepterItem.handleBuildReset(client.player, client.world, heldScepter);
-								}
-							}
-						}
-					} else if (cmdOrCtrlDown) {
-						ModClientNetworking.sendDeselectAllMinions();
+					} else if (client.crosshairTarget == null || client.crosshairTarget.getType() == HitResult.Type.MISS) {
+						// Open-air Left-Click in PATHWAY mode: allow picking floating 3D waypoint boxes directly,
+						// while preserving HitResult.Type.ENTITY so clicking owned minions still selects/deselects them.
+						lastBuildClickTick = currentTick;
+						lastBuildClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						CommandScepterItem.handlePathwayClick(client.player, client.world, heldScepter, null, null, false);
+					}
+				}
+			} else if (heldMode.ordinal() == CommandMode.BUILD.ordinal() && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA) {
+				long currentTick = client.world.getTime();
+				long currentTime = System.currentTimeMillis();
+				if (currentTick == lastBuildClickTick || (currentTime - lastBuildClickTime) < 350L || CommandScepterItem.isBuildClickDebounced()) {
+					while (client.options.attackKey.wasPressed()) {}
+				} else if (com.example.client.camera.TacticalBuildCameraController.isEnabled()) {
+					BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+					if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+						BlockPos clicked = hit.getBlockPos();
+						BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
+							? clicked
+							: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+						lastBuildClickTick = currentTick;
+						lastBuildClickTime = currentTime;
+						while (client.options.attackKey.wasPressed()) {}
+						try {
+							client.options.attackKey.setPressed(false);
+						} catch (Throwable ignored) {}
+						CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, false);
 					}
 				}
 			}
@@ -1036,10 +1212,108 @@ public class ExampleModClient implements ClientModInitializer {
 			client.world.playSound(player, baseAnchor, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.BLOCKS, 0.9F, 1.15F);
 			String verticalMod = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
 			player.sendMessage(
-				Text.literal("§6✦ Blueprint staged! §eArrows §7to move, §e" + verticalMod + "+↑/↓ §7height, §eRMB §7confirm, §cEsc §7cancel."),
+				Text.literal("§6✦ Blueprint staged! §eArrows §7to move, §e" + verticalMod + "+↑/↓ §7height, §eRC §7confirm, §cEsc §7cancel."),
 				true
 			);
 		}
+	}
+
+	/**
+	 * Intercepts client-side PATHWAY Right-Clicks for active Option A operations
+	 * (cancel move, remove single waypoint, open confirm modal >=2, or warn at 1 draft point)
+	 * so vanilla block interactions and idle server route-cycling never trigger prematurely.
+	 *
+	 * @return {@code true} if consumed, {@code false} when completely idle (allows minion assign / route cycling).
+	 */
+	private static boolean tryHandleClientPathwayRightClick(
+		net.minecraft.entity.player.PlayerEntity player,
+		net.minecraft.util.Hand hand,
+		ItemStack stack,
+		BlockPos targetPos,
+		BlockPos clickedPos
+	) {
+		if (player == null) return false;
+		boolean hasActiveDraftOrMove = com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()
+			|| com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes();
+		if (CommandScepterItem.isBuildClickDebounced()) {
+			return hasActiveDraftOrMove;
+		}
+		if (com.example.item.custom.ScepterWorldInteractionHelper.PATHWAY_MOVE_CANCELLER != null
+			&& com.example.item.custom.ScepterWorldInteractionHelper.PATHWAY_MOVE_CANCELLER.getAsBoolean()) {
+			CommandScepterItem.recordBuildClick();
+			return true;
+		}
+		if (!com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes()) {
+			var entityHit = com.example.item.custom.ScepterTargetingAndRaycastHelper.raycastEntityTarget(player, 128.0D);
+			if (entityHit != null
+				&& entityHit.getEntity() instanceof com.example.entity.custom.MinionEntity minion
+				&& minion.isOwner(player)) {
+				return false;
+			}
+		}
+		if (CommandScepterItem.PATHWAY_REMOVER != null && CommandScepterItem.PATHWAY_REMOVER.removeBarrierAt(targetPos, clickedPos)) {
+			CommandScepterItem.recordBuildClick();
+			return true;
+		}
+		int count = CommandScepterItem.PATHWAY_PENDING_COUNT != null ? CommandScepterItem.PATHWAY_PENDING_COUNT.getAsInt() : 0;
+		if (count >= 2 && CommandScepterItem.PATHWAY_MODAL_OPENER != null) {
+			CommandScepterItem.recordBuildClick();
+			CommandScepterItem.PATHWAY_MODAL_OPENER.openBarrierModal(player, hand, stack);
+			return true;
+		}
+		if (count == 1) {
+			CommandScepterItem.recordBuildClick();
+			player.sendMessage(
+				Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."),
+				true
+			);
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Executes a {@code Cmd/Ctrl + Left-Click} reset/deselect action anywhere (sky, air, entity,
+	 * distant block, or nearby block) for the held Command Scepter.
+	 *
+	 * @return {@code true} if the click was handled and should not pass to vanilla/callback handlers.
+	 */
+	public static boolean handleCommandModifierLeftClickReset(MinecraftClient client, ItemStack heldScepter) {
+		if (client == null || client.player == null || client.world == null || heldScepter == null || heldScepter.isEmpty()) {
+			return false;
+		}
+		CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
+		long currentTick = client.world.getTime();
+		long currentTime = System.currentTimeMillis();
+
+		if (heldMode == CommandMode.DESIGN) {
+			lastDesignClickTick = currentTick;
+			lastDesignClickTime = currentTime;
+			CommandScepterItem.handleDesignReset(client.player, client.world, heldScepter);
+			return true;
+		}
+		if (heldMode == CommandMode.MINE && CommandScepterItem.getMiningMode(heldScepter) == com.example.component.MiningMode.AREA) {
+			lastMineClickTick = currentTick;
+			lastMineClickTime = currentTime;
+			CommandScepterItem.handleMineReset(client.player, client.world, heldScepter);
+			return true;
+		}
+		if (heldMode.ordinal() == CommandMode.BUILD.ordinal()
+			&& (CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA
+				|| CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER)) {
+			lastBuildClickTick = currentTick;
+			lastBuildClickTime = currentTime;
+			CommandScepterItem.handleBuildReset(client.player, client.world, heldScepter);
+			return true;
+		}
+		if (heldMode == CommandMode.PATHWAY) {
+			lastBuildClickTick = currentTick;
+			lastBuildClickTime = currentTime;
+			CommandScepterItem.handlePathwayReset(client.player, client.world, heldScepter);
+			return true;
+		}
+		ModClientNetworking.sendDeselectAllMinions();
+		return true;
 	}
 
 	/**

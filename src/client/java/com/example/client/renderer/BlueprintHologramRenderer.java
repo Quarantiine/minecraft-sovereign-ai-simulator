@@ -222,7 +222,8 @@ public class BlueprintHologramRenderer {
 				} else if (showActiveBlueprintGrid) {
 					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false);
 				}
-			} else if (sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0) {
+			} else if (sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0
+					&& (sessionData.blueprintId() == null || !sessionData.blueprintId().startsWith("blueprint_interior_clear_"))) {
 				// Persistent fiery quarry wireframe outline & ghost grid for active area mining sessions
 				int minX = sessionData.anchorPos().getX();
 				int minY = sessionData.anchorPos().getY();

@@ -277,7 +277,7 @@ public class ClientBarrierTracker {
 		return null;
 	}
 
-	private static net.minecraft.util.math.Vec3d[] resolveClientRay() {
+	public static net.minecraft.util.math.Vec3d[] resolveClientRay() {
 		try {
 			net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
 			if (mc == null || mc.player == null) {
@@ -297,7 +297,7 @@ public class ClientBarrierTracker {
 		}
 	}
 
-	private static double resolveClientRayReach() {
+	public static double resolveClientRayReach() {
 		try {
 			return com.example.client.camera.TacticalBuildCameraController.isEnabled() ? 96.0D : 16.0D;
 		} catch (Throwable ignored) {

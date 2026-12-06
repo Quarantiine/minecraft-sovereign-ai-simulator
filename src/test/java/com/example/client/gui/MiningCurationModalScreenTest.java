@@ -243,4 +243,83 @@ public class MiningCurationModalScreenTest {
 		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(oakLog));
 		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(stone));
 	}
+
+	@Test
+	@DisplayName("Invert & Skip Mode: selecting blocks to NOT mine excludes them cleanly and preserves exclusions on resize")
+	void testInvertAndExcludeModeAndResizeRecompute() {
+		com.example.client.renderer.ClientMiningCaptureTracker.clear();
+
+		Identifier stone = Identifier.of("minecraft", "stone");
+		Identifier dirt = Identifier.of("minecraft", "dirt");
+		Identifier ironOre = Identifier.of("minecraft", "iron_ore");
+		Identifier deepslate = Identifier.of("minecraft", "deepslate");
+
+		java.util.concurrent.atomic.AtomicReference<Set<Identifier>> applied = new java.util.concurrent.atomic.AtomicReference<>();
+
+		MiningCurationModalScreen modal = new MiningCurationModalScreen(
+			new BlockPos(0, 0, 0),
+			new BlockPos(5, 5, 5),
+			Collections.emptySet(),
+			null,
+			applied::set
+		);
+		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(stone, null, null, null, "Stone", 40));
+		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(dirt, null, null, null, "Dirt", 20));
+		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(ironOre, null, null, null, "Iron Ore", 8));
+
+		// User clears, checks stone & dirt intending to exclude them, then clicks Invert -> excludes stone & dirt
+		modal.selectAll(false);
+		modal.toggleEntry(stone);
+		modal.toggleEntry(dirt);
+		modal.invertSelection();
+
+		Assertions.assertTrue(modal.isExcludeMode(), "Inverting partial manual selection should enable Exclude Mode");
+		Assertions.assertEquals(Set.of(ironOre), modal.getSelectedBlockIds());
+		Assertions.assertEquals(Set.of(stone, dirt), modal.getExcludedBlockIds());
+
+		modal.applyAndClose();
+		Assertions.assertEquals(Set.of(ironOre), applied.get());
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(stone));
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(dirt));
+		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(ironOre));
+
+		// When expanding the quarry deeper exposes deepslate, Exclude Mode keeps stone/dirt skipped and mines deepslate + iron_ore
+		com.example.client.renderer.ClientMiningCaptureTracker.applyExclusionsToDetectedBlocks(
+			Set.of(stone, dirt, ironOre, deepslate)
+		);
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(stone));
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(dirt));
+		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(ironOre));
+		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(deepslate));
+	}
+
+	@Test
+	@DisplayName("Skip Mode: skipping every detected block emits SKIP_ALL_SENTINEL instead of reverting to mining all blocks")
+	void testExcludeModeSkipAllDoesNotMineEverything() {
+		com.example.client.renderer.ClientMiningCaptureTracker.clear();
+
+		Identifier stone = Identifier.of("minecraft", "stone");
+		Identifier dirt = Identifier.of("minecraft", "dirt");
+		java.util.concurrent.atomic.AtomicReference<Set<Identifier>> applied = new java.util.concurrent.atomic.AtomicReference<>();
+
+		MiningCurationModalScreen modal = new MiningCurationModalScreen(
+			new BlockPos(0, 0, 0),
+			new BlockPos(5, 5, 5),
+			Collections.emptySet(),
+			null,
+			applied::set
+		);
+		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(stone, null, null, null, "Stone", 40));
+		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(dirt, null, null, null, "Dirt", 20));
+
+		modal.setExcludeMode(true);
+		modal.toggleEntry(stone);
+		modal.toggleEntry(dirt);
+		modal.applyAndClose();
+
+		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isSkipAllSelection(applied.get()),
+			"Skipping every block in Exclude Mode must send SKIP_ALL_SENTINEL rather than empty=all");
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(stone));
+		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(dirt));
+	}
 }

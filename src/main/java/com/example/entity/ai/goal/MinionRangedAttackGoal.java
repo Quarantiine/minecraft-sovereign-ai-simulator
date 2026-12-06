@@ -157,6 +157,10 @@ public class MinionRangedAttackGoal extends Goal {
 	public void start() {
 		super.start();
 		this.minion.setAttacking(true);
+		this.minion.setArcaneLevitating(false);
+		if (!this.minion.hasVehicle()) {
+			this.minion.setNoGravity(false);
+		}
 	}
 
 	@Override
@@ -175,14 +179,17 @@ public class MinionRangedAttackGoal extends Goal {
 		if (target == null) {
 			return;
 		}
+		if (this.minion.hasNoGravity() && !this.minion.isArcaneLevitating() && !this.minion.hasVehicle()) {
+			this.minion.setNoGravity(false);
+		}
 
 		double distSq = this.minion.squaredDistanceTo(target.getX(), target.getY(), target.getZ());
 		boolean canSee = this.minion.getVisibilityCache().canSee(target);
 
 		if (canSee) {
-			this.targetSeeingTicker++;
+			this.targetSeeingTicker = Math.max(0, this.targetSeeingTicker) + 1;
 		} else {
-			this.targetSeeingTicker = 0;
+			this.targetSeeingTicker = Math.min(0, this.targetSeeingTicker) - 1;
 		}
 
 		ItemStack heldWeapon = this.minion.getStackInHand(this.getHoldingHand());

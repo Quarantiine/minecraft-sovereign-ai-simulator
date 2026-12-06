@@ -255,6 +255,10 @@ public class MiningConfirmModalScreen extends Screen {
 		ClientMiningCaptureTracker.adjustHeight(delta);
 		this.pos1 = ClientMiningCaptureTracker.getPos1();
 		this.pos2 = ClientMiningCaptureTracker.getPos2();
+		if (ClientMiningCaptureTracker.hasCuratedBlocks()) {
+			this.curatedBlockIds.clear();
+			this.curatedBlockIds.addAll(ClientMiningCaptureTracker.getCuratedBlockIds());
+		}
 		updateStartButtonState();
 	}
 
@@ -282,6 +286,15 @@ public class MiningConfirmModalScreen extends Screen {
 
 	public void startMiningArea() {
 		if (!hasValidGeometry() || this.pos1 == null || this.pos2 == null) {
+			return;
+		}
+		if (ClientMiningCaptureTracker.isSkipAllSelection(this.curatedBlockIds)) {
+			if (this.client != null && this.client.player != null) {
+				this.client.player.sendMessage(
+					Text.literal("§c⚠ All detected block types are marked ✕ Don't Mine! Adjust Curate Blocks first.§r"),
+					true
+				);
+			}
 			return;
 		}
 
@@ -344,50 +357,56 @@ public class MiningConfirmModalScreen extends Screen {
 
 		// Framed Header
 		context.fill(startX + 1, startY + 1, startX + WINDOW_WIDTH - 1, startY + 26, 0xDD1B2A3A);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal("§6✦ CONFIRM MINING AREA ✦"), this.width / 2, startY + 8, 0xFFFFFF);
-
-		Text escText = Text.literal("§e[Esc] §7Close");
+		Text escText = Text.literal("§e[Esc]");
 		context.drawTextWithShadow(this.textRenderer, escText, startX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, startY + 8, 0xE0E0E0);
+		context.drawTextWithShadow(this.textRenderer, Text.literal("§6✦ CONFIRM MINING AREA ✦"), startX + 12, startY + 8, 0xFFFFFF);
+
+		int maxContentW = WINDOW_WIDTH - 32;
 
 		// Spatial Dimension & Volume info bar
 		if (this.pos1 != null && this.pos2 != null) {
-			String p1Str = "P1: [" + this.pos1.getX() + ", " + this.pos1.getY() + ", " + this.pos1.getZ() + "]";
-			String p2Str = "P2: [" + this.pos2.getX() + ", " + this.pos2.getY() + ", " + this.pos2.getZ() + "]";
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7" + p1Str + "  " + p2Str), startX + 16, startY + 34, 0xAAAAAA);
+			String coordsStr = "§7P1: " + this.pos1.getX() + "," + this.pos1.getY() + "," + this.pos1.getZ()
+				+ "  P2: " + this.pos2.getX() + "," + this.pos2.getY() + "," + this.pos2.getZ();
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(coordsStr, maxContentW)), startX + 16, startY + 34, 0xAAAAAA);
 
 			boolean valid = hasValidGeometry();
 			int destructibleBlocks = getDestructibleBlockCount();
 			String geomText;
 			if (!valid) {
-				geomText = "§c⚠ Exceeds volume limits (max 64x96x64, 393216b)";
+				geomText = "§c⚠ Exceeds area size/volume limit";
 			} else if (destructibleBlocks == 0) {
-				geomText = "§e⚠ 0 destructible blocks in selection (all air or bedrock)";
+				geomText = "§e⚠ 0 destructible blocks (air/bedrock)";
 			} else {
-				geomText = "§6Size: §f" + getDimensionX() + "x" + getDimensionY() + "x" + getDimensionZ() + " §8| §e" + destructibleBlocks + " blocks §8(§7" + getVolume() + "b§8)";
+				geomText = "§6Size: §f" + getDimensionX() + "x" + getDimensionY() + "x" + getDimensionZ() + " §8| §e" + destructibleBlocks + "b §8(§7" + getVolume() + "b§8)";
 			}
-			context.drawTextWithShadow(this.textRenderer, Text.literal(geomText), startX + 16, startY + 48, valid && destructibleBlocks > 0 ? 0xFFA500 : 0xFF5555);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(geomText, maxContentW)), startX + 16, startY + 48, valid && destructibleBlocks > 0 ? 0xFFA500 : 0xFF5555);
 
-			// Height adjustment label in dedicated row
+			// Height adjustment label in dedicated row (clamped before -5 button at startX + 184)
 			boolean underground = ClientMiningCaptureTracker.isUnderground();
-			String hLabel = underground ? "§eHeight / Depth: §c[↓ " + ClientMiningCaptureTracker.getUndergroundDepth() + "b deep]" : "§eAdjust Height:";
-			context.drawTextWithShadow(this.textRenderer, Text.literal(hLabel), startX + 16, startY + 68, 0xFFD700);
+			String hLabel = underground ? "§eDepth: §c[↓ " + ClientMiningCaptureTracker.getUndergroundDepth() + "b deep]" : "§eAdjust Height:";
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(hLabel, 162)), startX + 16, startY + 68, 0xFFD700);
 
 			// Curation summary label in dedicated row
+			int skippedTypes = ClientMiningCaptureTracker.getExcludedBlockIds().size();
 			String curLabel;
-			if (this.curatedBlockIds.isEmpty()) {
+			if (ClientMiningCaptureTracker.isSkipAllSelection(this.curatedBlockIds)) {
+				curLabel = "§cTargets: §fAll Skipped §8(§c0b§8)";
+			} else if (this.curatedBlockIds.isEmpty()) {
 				curLabel = "§eTargets: §aAll Types §8(§f" + destructibleBlocks + "b§8)";
+			} else if (skippedTypes > 0) {
+				curLabel = "§eMine: §d" + this.curatedBlockIds.size() + " §8| §cSkip: §f" + skippedTypes + " §8(§a" + destructibleBlocks + "b§8)";
 			} else {
 				curLabel = "§eTargets: §d" + this.curatedBlockIds.size() + " Types §8(§a" + destructibleBlocks + "b§8)";
 			}
-			context.drawTextWithShadow(this.textRenderer, Text.literal(curLabel), startX + 16, startY + 90, 0xFFD700);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(curLabel, 166)), startX + 16, startY + 90, 0xFFD700);
 
 			// Instruction / Description lines
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§eExcavation Method: §fTop-to-Bottom Reverse Topological"), startX + 16, startY + 112, 0xFFD700);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Minions will systematically dismantle this 3D quarry."), startX + 16, startY + 126, 0xAAAAAA);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§8Bedrock & unselected blocks are safeguarded."), startX + 16, startY + 140, 0x888888);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§eMethod: §fTop-to-Bottom Quarry", maxContentW)), startX + 16, startY + 112, 0xFFD700);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Minions systematically mine this 3D quarry.", maxContentW)), startX + 16, startY + 126, 0xAAAAAA);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§8Bedrock & unselected types are skipped.", maxContentW)), startX + 16, startY + 140, 0x888888);
 		} else {
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)"), startX + 16, startY + 34, 0xFF5555);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Left-click blocks in AREA mode to set Pos1 and Pos2."), startX + 16, startY + 54, 0xAAAAAA);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Left-click blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

@@ -65,7 +65,10 @@ public class ConstructionSession {
 		DISMANTLE
 	}
 
+	private static final java.util.concurrent.atomic.AtomicLong SEQUENCE_GENERATOR = new java.util.concurrent.atomic.AtomicLong(0L);
+
 	private final UUID id;
+	private final long sequenceNumber;
 	private final UUID ownerUuid;
 	private final RegistryKey<World> dimension;
 	private final BlockPos anchorPos;
@@ -167,6 +170,7 @@ public class ConstructionSession {
 		Set<Identifier> curatedBlockIds
 	) {
 		this.id = UUID.randomUUID();
+		this.sequenceNumber = SEQUENCE_GENERATOR.incrementAndGet();
 		this.ownerUuid = Objects.requireNonNull(ownerUuid, "ownerUuid cannot be null");
 		this.dimension = Objects.requireNonNull(dimension, "dimension cannot be null");
 		this.anchorPos = Objects.requireNonNull(anchorPos, "anchorPos cannot be null").toImmutable();
@@ -260,11 +264,19 @@ public class ConstructionSession {
 		return true;
 	}
 
+	public boolean isBlueprintInteriorClear() {
+		return this.mode == SessionMode.DISMANTLE
+			&& this.blueprint != null
+			&& this.blueprint.getId() != null
+			&& this.blueprint.getId().startsWith("blueprint_interior_clear_");
+	}
+
 	private boolean isTargetedExactDismantle() {
 		return this.mode == SessionMode.DISMANTLE
 			&& this.blueprint != null
 			&& this.blueprint.getId() != null
-			&& this.blueprint.getId().startsWith("custom_area_remove_");
+			&& (this.blueprint.getId().startsWith("custom_area_remove_")
+				|| this.blueprint.getId().startsWith("blueprint_interior_clear_"));
 	}
 
 	private List<ConstructionTask> scanDismantleTasksFromWorld(World world) {
@@ -504,6 +516,10 @@ public class ConstructionSession {
 
 	public long getCreatedTick() {
 		return this.createdTick;
+	}
+
+	public long getSequenceNumber() {
+		return this.sequenceNumber;
 	}
 
 	public long getLastActivityTick() {

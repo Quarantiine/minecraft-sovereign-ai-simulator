@@ -712,24 +712,45 @@ public class PatrolRouteAndHierarchyTest {
 	}
 
 	@Test
-	@DisplayName("Source contract: CommandScepterItem and ExampleMod use universal findWaypoint for zero-overlap and cross-channel removal")
+	@DisplayName("Source contract: Option A Pathway Barrier parity across Scepter, ExampleMod, Client Tracker, Keyboard, Renderer, and Modal")
 	void testCrossChannelZeroOverlapSourceContracts() throws java.io.IOException {
 		String scepterContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		Assertions.assertTrue(
-			scepterContent.contains("PatrolRouteManager.getInstance().findWaypoint("),
-			"CommandScepterItem.useOnBlock must call findWaypoint across all channels"
+			scepterContent.contains("PATHWAY_NODE_MOVER")
+				&& scepterContent.contains("PATHWAY_MOVE_CANCELLER")
+				&& scepterContent.contains("PATHWAY_REMOVER")
+				&& scepterContent.contains("PATHWAY_MODAL_OPENER"),
+			"ScepterWorldInteractionHelper must route PATHWAY interactions through Option A Barrier parity callbacks"
+		);
+
+		String areaHelperContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterAreaSelectionHelper.java"));
+		Assertions.assertTrue(
+			areaHelperContent.contains("handlePathwayClick(") && areaHelperContent.contains("handlePathwayReset("),
+			"ScepterAreaSelectionHelper must define handlePathwayClick and handlePathwayReset"
 		);
 
 		String exampleModContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/ExampleMod.java"));
 		Assertions.assertTrue(
-			exampleModContent.contains("com.example.patrol.PatrolRouteManager.getInstance().findWaypoint("),
-			"ExampleMod.AttackBlockCallback must call findWaypoint across all channels"
+			exampleModContent.contains("CommandScepterItem.handlePathwayClick(player, world, stack"),
+			"ExampleMod must dispatch PATHWAY Left-Clicks to CommandScepterItem.handlePathwayClick"
 		);
 
 		String clientContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(
-			clientContent.contains("ClientPatrolRouteTracker.isAnyWaypoint(pos)"),
-			"ExampleModClient must use isAnyWaypoint to recognize waypoints across all channels"
+			clientContent.contains("CommandScepterItem.PATHWAY_NODE_APPENDER")
+				&& clientContent.contains("CommandScepterItem.PATHWAY_MODAL_OPENER")
+				&& clientContent.contains("CommandScepterItem.PATHWAY_REMOVER")
+				&& clientContent.contains("ScepterWorldInteractionHelper.PATHWAY_NODE_MOVER")
+				&& clientContent.contains("ClientPatrolRouteTracker.isMovingNode()")
+				&& clientContent.contains("CommandScepterItem.handlePathwayReset("),
+			"ExampleModClient must wire all Option A PATHWAY client hooks and resets"
+		);
+
+		String keyboardContent = java.nio.file.Files.readString(java.nio.file.Path.of("src/client/java/com/example/mixin/client/KeyboardMixin.java"));
+		Assertions.assertTrue(
+			keyboardContent.contains("ClientPatrolRouteTracker.isMovingNode()")
+				&& keyboardContent.contains("ClientPatrolRouteTracker.cancelMovingNode()"),
+			"KeyboardMixin must cancel active PATHWAY waypoint move cleanly on ESC"
 		);
 	}
 
@@ -1051,6 +1072,8 @@ public class PatrolRouteAndHierarchyTest {
 			+ "\n"
 			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterStateHelper.java"))
 			+ "\n"
+			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"))
+			+ "\n"
 			+ java.nio.file.Files.readString(java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		Assertions.assertTrue(
 			scepterContent.contains("public static RouteListProvider CLIENT_ROUTE_PROVIDER = null;"),
@@ -1143,6 +1166,192 @@ public class PatrolRouteAndHierarchyTest {
 		Assertions.assertEquals(1, otherRoutes.size(), "Uninitialized player must have only 1 default route");
 		Assertions.assertEquals(0, otherRoutes.get(0).routeId());
 		Assertions.assertNull(manager.getRoute(otherPlayerId, 1), "Other player route 1 must not exist");
+	}
+
+	@Test
+	@DisplayName("PatrolRoute withMovedWaypoint and withWaypoints preserve sequence order immutably")
+	void testPatrolRouteImmutabilityWithMovedAndReplacedWaypoints() {
+		BlockPos p1 = new BlockPos(1, 64, 1);
+		BlockPos p2 = new BlockPos(5, 64, 1);
+		BlockPos p3 = new BlockPos(5, 64, 5);
+		BlockPos movedP2 = new BlockPos(6, 65, 2);
+
+		PatrolRoute route = new PatrolRoute(0, "Perimeter", 0xFFD700, List.of(p1, p2, p3), PatrolRoute.PatrolMode.LOOP);
+		PatrolRoute moved = route.withMovedWaypoint(1, movedP2);
+
+		Assertions.assertEquals(List.of(p1, p2, p3), route.waypoints(), "Original route must stay immutable");
+		Assertions.assertEquals(List.of(p1, movedP2, p3), moved.waypoints(), "Moved route must preserve sequence order in-place");
+		Assertions.assertNull(route.withMovedWaypoint(99, movedP2), "Out-of-bounds index must return null safely");
+
+		PatrolRoute replaced = route.withWaypoints(List.of(p3, p1));
+		Assertions.assertEquals(List.of(p3, p1), replaced.waypoints());
+	}
+
+	@Test
+	@DisplayName("PatrolRouteManager moveWaypoint and setRouteWaypoints support in-place updates and new route sealing")
+	void testPatrolRouteManagerMoveAndSetWaypoints() {
+		PatrolRouteManager manager = PatrolRouteManager.getInstance();
+		UUID playerId = UUID.randomUUID();
+
+		BlockPos a = new BlockPos(10, 64, 10);
+		BlockPos b = new BlockPos(20, 64, 10);
+		BlockPos c = new BlockPos(20, 64, 20);
+		BlockPos bMoved = new BlockPos(25, 65, 12);
+
+		PatrolRoute created = manager.setRouteWaypoints(
+			playerId, 0, "Main Gate", 0xFFD700, PatrolRoute.PatrolMode.PING_PONG, List.of(a, b, c), false, null
+		);
+		Assertions.assertNotNull(created);
+		Assertions.assertEquals(0, created.routeId());
+		Assertions.assertEquals("Main Gate", created.name());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, created.patrolMode());
+		Assertions.assertEquals(List.of(a, b, c), created.waypoints());
+
+		// Move index 1 -> bMoved
+		PatrolRoute moved = manager.moveWaypoint(playerId, 0, 1, bMoved);
+		Assertions.assertEquals(List.of(a, bMoved, c), moved.waypoints());
+
+		// Moving onto an existing vertex on same route must be rejected cleanly
+		PatrolRoute duplicateAttempt = manager.moveWaypoint(playerId, 0, 1, c);
+		Assertions.assertNull(duplicateAttempt);
+		Assertions.assertEquals(List.of(a, bMoved, c), manager.getRoute(playerId, 0).waypoints());
+
+		// Sealing with createNew = true creates a brand-new route prepended newest-first
+		PatrolRoute second = manager.setRouteWaypoints(
+			playerId, 0, "Wall Walk", 0x00E5FF, PatrolRoute.PatrolMode.LOOP, List.of(new BlockPos(30, 64, 30), new BlockPos(40, 64, 30)), true, null
+		);
+		Assertions.assertNotNull(second);
+		Assertions.assertNotEquals(0, second.routeId());
+		Assertions.assertEquals(second.routeId(), manager.getAllRoutes(playerId).get(0).routeId());
+	}
+
+	@Test
+	@DisplayName("ClientPatrolRouteTracker supports Option A drafting, closing, moving, splicing, and single-node removal")
+	void testClientPatrolRouteTrackerOptionAWorkflow() {
+		com.example.client.renderer.ClientPatrolRouteTracker.clear();
+		PatrolRoute baseRoute = new PatrolRoute(0, "Route 1", 0xFFD700, List.of(), PatrolRoute.PatrolMode.LOOP);
+		com.example.client.renderer.ClientPatrolRouteTracker.setRoutes(List.of(baseRoute));
+
+		BlockPos n1 = new BlockPos(0, 64, 0);
+		BlockPos n2 = new BlockPos(10, 64, 0);
+		BlockPos n3 = new BlockPos(10, 64, 10);
+		BlockPos n4 = new BlockPos(0, 64, 10);
+
+		Assertions.assertEquals(1, com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(n1));
+		Assertions.assertEquals(1, com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(n1), "Duplicate pending node ignored");
+		Assertions.assertNull(com.example.client.renderer.ClientPatrolRouteTracker.findCloseTarget(n1, n1), "Need >=2 pending nodes to close on Point 1");
+
+		Assertions.assertEquals(2, com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(n2));
+		Assertions.assertEquals(n1, com.example.client.renderer.ClientPatrolRouteTracker.findCloseTarget(n1, n1));
+		Assertions.assertEquals(3, com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(n3));
+		Assertions.assertEquals(4, com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(n4));
+
+		// Seal draft onto active Route 0
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.sealDraft(0, "Citadel Loop", PatrolRoute.PatrolMode.LOOP, false));
+		Assertions.assertFalse(com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes());
+		Assertions.assertEquals(List.of(n1, n2, n3, n4), com.example.client.renderer.ClientPatrolRouteTracker.getRoute(0).waypoints());
+
+		// Pick up n2 and move it in-place (preserving sequence order)
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.tryStartMoveConfirmedNode(n2, n2));
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode());
+		Assertions.assertEquals(1, com.example.client.renderer.ClientPatrolRouteTracker.getMovingNodeIndex());
+
+		BlockPos n2Moved = new BlockPos(12, 65, 2);
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.MoveCommitResult.DUPLICATE_IN_ZONE,
+			com.example.client.renderer.ClientPatrolRouteTracker.commitMoveNode(n3),
+			"Must reject moving onto existing waypoint in same route"
+		);
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode());
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.MoveCommitResult.MOVED,
+			com.example.client.renderer.ClientPatrolRouteTracker.commitMoveNode(n2Moved)
+		);
+		Assertions.assertFalse(com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode());
+		Assertions.assertEquals(List.of(n1, n2Moved, n3, n4), com.example.client.renderer.ClientPatrolRouteTracker.getRoute(0).waypoints());
+
+		// Option A splice: draw from n1 through extra point nMid and attach back to n3
+		BlockPos nMid = new BlockPos(18, 64, 5);
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(2, 64, -4));
+		var firstAnchor = com.example.client.renderer.ClientPatrolRouteTracker.trySpliceWithConfirmedRoute(n1, n1);
+		Assertions.assertEquals(com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED, firstAnchor.status());
+
+		var sameAnchor = com.example.client.renderer.ClientPatrolRouteTracker.trySpliceWithConfirmedRoute(n1, n1);
+		Assertions.assertEquals(com.example.client.renderer.ClientBarrierTracker.SpliceStatus.SAME_ANCHOR, sameAnchor.status());
+
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(nMid);
+		var merged = com.example.client.renderer.ClientPatrolRouteTracker.trySpliceWithConfirmedRoute(n3, n3);
+		Assertions.assertEquals(com.example.client.renderer.ClientBarrierTracker.SpliceStatus.MERGED, merged.status());
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.getRoute(0).waypoints().contains(nMid));
+		Assertions.assertFalse(com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes());
+
+		// Remove a single node from confirmed route
+		BlockPos removed = com.example.client.renderer.ClientPatrolRouteTracker.removeNodeFromAnyRoute(nMid, nMid, null, null, 16.0D);
+		Assertions.assertEquals(nMid, removed);
+		Assertions.assertFalse(com.example.client.renderer.ClientPatrolRouteTracker.getRoute(0).waypoints().contains(nMid));
+
+		com.example.client.renderer.ClientPatrolRouteTracker.clear();
+	}
+
+	@Test
+	@DisplayName("Option A Pathway edge cases: cross-channel zero-overlap on move/seal and stale move cancellation")
+	void testOptionAPathwayEdgeCases() {
+		PatrolRouteManager manager = PatrolRouteManager.getInstance();
+		UUID playerId = UUID.randomUUID();
+		BlockPos r0a = new BlockPos(10, 64, 10);
+		BlockPos r0b = new BlockPos(20, 64, 10);
+		BlockPos r1a = new BlockPos(30, 64, 30);
+		BlockPos r1b = new BlockPos(40, 64, 30);
+
+		PatrolRoute r0 = manager.setRouteWaypoints(playerId, 0, "Gold", 0xFFD700, PatrolRoute.PatrolMode.LOOP, List.of(r0a, r0b), false, null);
+		PatrolRoute r1 = manager.setRouteWaypoints(playerId, 0, "Cyan", 0x00E5FF, PatrolRoute.PatrolMode.LOOP, List.of(r1a, r1b), true, null);
+
+		// Moving Route 1 waypoint onto Route 0 waypoint must be rejected server-side & client-side
+		Assertions.assertNull(manager.moveWaypoint(playerId, r1.routeId(), 0, r0a), "Server moveWaypoint must forbid cross-channel overlap");
+
+		com.example.client.renderer.ClientPatrolRouteTracker.clear();
+		com.example.client.renderer.ClientPatrolRouteTracker.setRoutes(List.of(r1, r0));
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.tryStartMoveConfirmedNode(r1a, r1a));
+		Assertions.assertEquals(
+			com.example.client.renderer.ClientBarrierTracker.MoveCommitResult.DUPLICATE_IN_ZONE,
+			com.example.client.renderer.ClientPatrolRouteTracker.commitMoveNode(r0a),
+			"Client commitMoveNode must reject moving onto another route's waypoint"
+		);
+		Assertions.assertTrue(com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode());
+
+		// S2C sync changing the moving waypoint's coordinates must cancel stale move state safely
+		com.example.client.renderer.ClientPatrolRouteTracker.setRoutes(List.of(r1.withMovedWaypoint(0, new BlockPos(31, 64, 31)), r0));
+		Assertions.assertFalse(com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode());
+
+		// Drafting overlapping node + insufficient unique points returns null cleanly from sealDraftAndGetRoute
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(r0a);
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(50, 64, 50));
+		Assertions.assertNull(com.example.client.renderer.ClientPatrolRouteTracker.sealDraftAndGetRoute(0, "Invalid", PatrolRoute.PatrolMode.LOOP, true));
+		com.example.client.renderer.ClientPatrolRouteTracker.clear();
+	}
+
+	@Test
+	@DisplayName("BuildModeControlsHudRenderer renders PATHWAY controls card and cyan border")
+	void testBuildModeControlsHudRendererPathwayCard() {
+		List<String> lines = com.example.client.renderer.BuildModeControlsHudRenderer.buildControlLines(
+			com.example.component.CommandMode.PATHWAY,
+			com.example.component.BuildingMode.BLUEPRINT,
+			com.example.component.MiningMode.AREA,
+			false,
+			false,
+			false
+		);
+		Assertions.assertFalse(lines.isEmpty(), "PATHWAY mode must display controls HUD card");
+		Assertions.assertTrue(lines.get(0).contains("PATHWAY: PATROL ROUTE"));
+		Assertions.assertTrue(lines.stream().anyMatch(l -> l.contains("Click Box to Move")));
+		Assertions.assertEquals(
+			0xFF00E5FF,
+			com.example.client.renderer.BuildModeControlsHudRenderer.resolveBorderColor(
+				com.example.component.CommandMode.PATHWAY,
+				com.example.component.BuildingMode.BLUEPRINT,
+				false
+			)
+		);
 	}
 }
 

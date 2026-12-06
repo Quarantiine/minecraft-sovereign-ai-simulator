@@ -247,12 +247,14 @@ public class MinionBuildGoal extends Goal {
 
 	@Override
 	public void stop() {
-		if (this.currentTask != null && !this.currentTask.isCompleted() && this.currentSession != null) {
-			this.currentSession.releaseTask(this.currentTask, this.minion.getUuid());
+		ConstructionSession prevSession = this.currentSession;
+		if (this.currentTask != null && !this.currentTask.isCompleted() && prevSession != null) {
+			prevSession.releaseTask(this.currentTask, this.minion.getUuid());
 		}
 
-		BlockBox sessionBox = this.currentSession != null ? this.currentSession.getWorldBoundingBox() : null;
-		BlockPos sessionAnchor = this.currentSession != null ? this.currentSession.getAnchorPos() : null;
+		BlockBox sessionBox = prevSession != null ? prevSession.getWorldBoundingBox() : null;
+		BlockPos sessionAnchor = prevSession != null ? prevSession.getAnchorPos() : null;
+		boolean isBuilder = prevSession != null && !prevSession.isDismantle();
 
 		this.currentTask = null;
 		this.pendingNextTask = null;
@@ -270,22 +272,26 @@ public class MinionBuildGoal extends Goal {
 		// Restore held weapon when stopping
 		restoreHeldWeapon();
 
+		// If the minion stopped because they are sitting or switched out of BUILDER (e.g. AUTO -> WARRIOR/SENTINEL
+		// for combat or healing), restore normal gravity immediately so combat navigation never freezes in midair.
+		if (this.minion.isSitting() || !this.minion.matchesRole(MinionRole.BUILDER)) {
+			if (this.minion.isArcaneLevitating()) {
+				this.minion.setArcaneLevitating(false);
+			}
+			this.minion.setNoGravity(false);
+			return;
+		}
+
 		// For BUILD sessions: if inside the completed structure, phase through walls to exit.
 		// For DISMANTLE (mining) sessions: skip wall-phasing egress entirely — the "exterior" of a
 		// mined cave may be solid rock. Just let tickGentleDescent float them to the cave floor.
-		boolean isBuilder = this.currentSession != null && !this.currentSession.isDismantle();
 		boolean hasChainedSession = false;
 		if (this.minion.getWorld() instanceof ServerWorld sw && this.minion.getOwnerUuid() != null) {
 			hasChainedSession = ConstructionManager.getInstance().findNearestSessionForMinion(
 				sw, this.minion.getBlockPos(), this.minion.getOwnerUuid(), 128.0D, this.minion.getEffectiveRole()
 			).filter(ConstructionSession::isActive).isPresent();
 		}
-		if (this.minion.isSitting()) {
-			if (this.minion.isArcaneLevitating()) {
-				this.minion.setArcaneLevitating(false);
-			}
-			this.minion.setNoGravity(false);
-		} else if (!hasChainedSession && isBuilder && sessionBox != null && sessionAnchor != null && this.minion.isInsideStructure(sessionBox)) {
+		if (!hasChainedSession && isBuilder && sessionBox != null && sessionAnchor != null && this.minion.isInsideStructure(sessionBox)) {
 			this.minion.startEgressFromStructure(sessionBox, sessionAnchor, null);
 		} else if (!this.minion.isExitingBuilding()) {
 			BlockPos footPos = this.minion.getBlockPos();
@@ -308,9 +314,6 @@ public class MinionBuildGoal extends Goal {
 		}
 
 		if (this.minion.getRole() == MinionRole.AUTO) {
-			if (this.minion.age % 5 == 0) {
-				this.minion.evaluateAutoRole();
-			}
 			if (!this.minion.matchesRole(MinionRole.BUILDER)) {
 				this.stop();
 				return;

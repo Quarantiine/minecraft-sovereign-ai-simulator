@@ -37,7 +37,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 	private int warriorUnseenTicks = 0;
 
 	public MinionActiveTargetGoal(MinionEntity minion, double scanDistance) {
-		super(minion, LivingEntity.class, 10, false, false, target -> isEngageable(minion, target));
+		super(minion, LivingEntity.class, 2, false, false, target -> isEngageable(minion, target));
 		this.minion = minion;
 		this.scanDistance = scanDistance;
 
@@ -66,10 +66,13 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 		if (target == null) {
 			return false;
 		}
+		if (minion.isTemporarilyUnreachable(target)) {
+			return false;
+		}
 		if (target instanceof net.minecraft.entity.player.PlayerEntity || target instanceof MinionEntity) {
 			return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(minion, target, true);
 		}
-		if (!(target instanceof Monster)) {
+		if (!(target instanceof Monster) && !(target instanceof net.minecraft.entity.mob.HostileEntity)) {
 			return false;
 		}
 		return minion.isTargetAllowed(target.getType());

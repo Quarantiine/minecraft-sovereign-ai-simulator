@@ -66,7 +66,7 @@ public class SentinelHealAllyGoal extends Goal {
 		}
 
 		long currentTime = this.minion.getWorld().getTime();
-		if (currentTime < this.lastHealTime + HEAL_COOLDOWN_TICKS) {
+		if (!this.isOffCooldown(currentTime)) {
 			return false;
 		}
 
@@ -243,10 +243,18 @@ public class SentinelHealAllyGoal extends Goal {
 	}
 
 	/**
-	 * Finds the allied player or minion with the lowest health ratio under 70% within healing range.
+	 * @param currentWorldTime Current world game time in ticks.
+	 * @return true if the Sentinel heal cooldown has expired and healing can trigger immediately.
+	 */
+	public boolean isOffCooldown(long currentWorldTime) {
+		return currentWorldTime >= this.lastHealTime + HEAL_COOLDOWN_TICKS;
+	}
+
+	/**
+	 * Finds the allied player, minion, golem, or villager with the lowest health ratio under 70% within healing range.
 	 * Prioritizes the player commander if wounded.
 	 */
-	private LivingEntity findMostWoundedAlly() {
+	public LivingEntity findMostWoundedAlly() {
 		LivingEntity bestRecipient = null;
 		float lowestRatio = ALLY_HEALTH_THRESHOLD;
 
@@ -312,6 +320,7 @@ public class SentinelHealAllyGoal extends Goal {
 							&& p.isAlive()
 							&& !p.isSpectator()
 							&& p != owner
+							&& !this.minion.isPlayerTargeted(p.getUuid())
 							&& this.minion.squaredDistanceTo(p) <= HEAL_RANGE_SQ
 							&& p.getHealth() < p.getMaxHealth() * ALLY_HEALTH_THRESHOLD
 			);

@@ -200,7 +200,15 @@ public final class ScepterCommandDirectiveHelper {
 
 		World world = player.getWorld();
 		int routeId = getActivePatrolRoute(stack);
-		PatrolRoute route = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
+		PatrolRoute targetRoute = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
+		if (targetRoute == null) {
+			List<PatrolRoute> allRoutes = PatrolRouteManager.getInstance().getAllRoutes(player.getUuid());
+			if (!allRoutes.isEmpty()) {
+				targetRoute = allRoutes.get(0);
+				routeId = targetRoute.routeId();
+			}
+		}
+		PatrolRoute route = targetRoute;
 		if (route == null || route.waypoints().isEmpty()) {
 			if (!world.isClient()) {
 				player.sendMessage(Text.literal("§c⚠ Cannot assign minion to " + (route != null ? route.getFormattedName() : "Route") + " — no waypoints placed yet!"), true);

@@ -51,6 +51,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(RetreatPayload.ID, RetreatPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(AnchorConstructionPayload.ID, AnchorConstructionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ModifyPatrolRoutePayload.ID, ModifyPatrolRoutePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(SealPatrolRoutePayload.ID, SealPatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ConfigurePatrolRoutePayload.ID, ConfigurePatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(CreateCustomBlueprintPayload.ID, CreateCustomBlueprintPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ChunkedBlueprintUploadPayload.ID, ChunkedBlueprintUploadPayload.PACKET_CODEC);
@@ -122,6 +123,10 @@ public class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(ModifyPatrolRoutePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleModifyPatrolRoute(player, payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SealPatrolRoutePayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> handleSealPatrolRoute(player, payload));
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ConfigurePatrolRoutePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
@@ -916,6 +921,52 @@ public class ModNetworking {
 					player.sendMessage(Text.literal("§6✦ Set " + updated.getFormattedName() + " to §b" + updated.patrolMode().getFormattedLabel()), true);
 				}
 			}
+			case MOVE_WAYPOINT -> {
+				if (payload.pos() != null) {
+					int wpIndex = payload.minionId();
+					com.example.patrol.PatrolRoute moved = com.example.patrol.PatrolRouteManager.getInstance().moveWaypoint(
+						player.getUuid(), payload.routeId(), wpIndex, payload.pos()
+					);
+					if (moved != null) {
+						com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer(player);
+						world.playSound(null, payload.pos().getX(), payload.pos().getY(), payload.pos().getZ(),
+							SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.1F, 1.25F);
+						world.spawnParticles(ParticleTypes.ENCHANT, payload.pos().getX() + 0.5D, payload.pos().getY() + 1.0D, payload.pos().getZ() + 0.5D, 10, 0.2D, 0.2D, 0.2D, 0.08D);
+						player.sendMessage(Text.literal("§6✦ Moved " + moved.getFormattedName() + " Waypoint #" + (wpIndex + 1) + " to [" + payload.pos().toShortString() + "]"), true);
+					}
+				}
+			}
+		}
+	}
+
+	private static void handleSealPatrolRoute(ServerPlayerEntity player, SealPatrolRoutePayload payload) {
+		if (player == null || payload == null) return;
+		ServerWorld world = player.getServerWorld();
+		com.example.patrol.PatrolRoute saved = com.example.patrol.PatrolRouteManager.getInstance().setRouteWaypoints(
+			player.getUuid(),
+			payload.routeId(),
+			payload.name(),
+			payload.colorRgb(),
+			payload.patrolMode(),
+			payload.waypoints(),
+			payload.createNew(),
+			world
+		);
+		if (saved != null) {
+			ItemStack held = CommandScepterItem.getHeldScepter(player);
+			if (!held.isEmpty()) {
+				CommandScepterItem.setActivePatrolRoute(held, saved.routeId());
+			}
+			com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer(player);
+			world.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.PLAYERS, 1.1F, 1.45F);
+			for (BlockPos p : saved.waypoints()) {
+				world.spawnParticles(ParticleTypes.TOTEM_OF_UNDYING, p.getX() + 0.5D, p.getY() + 1.0D, p.getZ() + 0.5D, 6, 0.2D, 0.2D, 0.2D, 0.05D);
+			}
+			player.sendMessage(
+				Text.literal("§6✦ " + saved.getFormattedName() + " Sealed! (" + saved.waypoints().size() + " waypoints, " + saved.patrolMode().getFormattedLabel() + ")§r"),
+				true
+			);
 		}
 	}
 
@@ -1476,7 +1527,7 @@ public class ModNetworking {
 				com.example.construction.ConstructionManager.getInstance().startSession(
 					world,
 					anchorPos,
-					rmBuilder.build(),
+					rmBuilder.buildWithBounds(sizeX, sizeY, sizeZ),
 					player,
 					com.example.construction.ConstructionSession.SessionMode.DISMANTLE
 				);
@@ -1494,7 +1545,7 @@ public class ModNetworking {
 				com.example.construction.ConstructionManager.getInstance().startSession(
 					world,
 					anchorPos,
-					plBuilder.build(),
+					plBuilder.buildWithBounds(sizeX, sizeY, sizeZ),
 					player,
 					com.example.construction.ConstructionSession.SessionMode.BUILD
 				);

@@ -372,6 +372,93 @@ public class PatrolRouteManager {
 	}
 
 	/**
+	 * Relocates a single waypoint at {@code index} on {@code routeId} to {@code newPos} without altering sequence order,
+	 * enforcing cross-channel zero-overlap across all routes owned by the player.
+	 */
+	public PatrolRoute moveWaypoint(UUID playerUuid, int routeId, int index, BlockPos newPos) {
+		if (newPos == null) {
+			return null;
+		}
+		PatrolRoute current = getRoute(playerUuid, routeId);
+		if (current == null) {
+			return null;
+		}
+		BlockPos imm = newPos.toImmutable();
+		WaypointMatch crossMatch = findWaypoint(playerUuid, imm);
+		if (crossMatch != null && crossMatch.routeId() != routeId) {
+			return null;
+		}
+		PatrolRoute updated = current.withMovedWaypoint(index, imm);
+		if (updated == null) {
+			return null;
+		}
+		setRoute(playerUuid, updated);
+		return updated;
+	}
+
+	/**
+	 * Atomically creates a new route or replaces the waypoints and configuration of an existing route.
+	 * Enforces duplicate-free waypoints and cross-channel zero-overlap, and clamps minion waypoint indices cleanly.
+	 */
+	public PatrolRoute setRouteWaypoints(
+		UUID playerUuid,
+		int routeId,
+		String name,
+		int colorRgb,
+		PatrolRoute.PatrolMode mode,
+		List<BlockPos> waypoints,
+		boolean createNew,
+		ServerWorld world
+	) {
+		int targetId = createNew ? getNextAvailableRouteId(playerUuid) : routeId;
+		PatrolRoute existing = createNew ? null : getRoute(playerUuid, targetId);
+		List<BlockPos> clean = new ArrayList<>();
+		if (waypoints != null) {
+			for (BlockPos p : waypoints) {
+				if (p != null) {
+					BlockPos imm = p.toImmutable();
+					WaypointMatch other = findWaypoint(playerUuid, imm);
+					if (other != null && other.routeId() != targetId) {
+						continue;
+					}
+					if (!clean.contains(imm)) {
+						clean.add(imm);
+					}
+				}
+			}
+		}
+		String finalName = (name != null && !name.isBlank())
+			? name.trim()
+			: (existing != null ? existing.name() : ("Patrol Route #" + (targetId + 1)));
+		int finalColor = (existing != null && colorRgb < 0)
+			? existing.colorRgb()
+			: ((colorRgb >= 0 ? colorRgb : PatrolRoute.CHANNEL_COLORS[Math.floorMod(targetId, PatrolRoute.CHANNEL_COLORS.length)]) & 0xFFFFFF);
+		PatrolRoute.PatrolMode finalMode = mode != null
+			? mode
+			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.LOOP);
+
+		PatrolRoute updated = new PatrolRoute(targetId, finalName, finalColor, clean, finalMode);
+		setRoute(playerUuid, updated);
+
+		if (world != null && playerUuid != null) {
+			List<MinionEntity> routeMinions = world.getEntitiesByClass(
+				MinionEntity.class,
+				new net.minecraft.util.math.Box(-30000000, -64, -30000000, 30000000, 320, 30000000),
+				m -> m.isAlive() && playerUuid.equals(m.getOwnerUuid()) && m.getPatrolRouteId() == targetId
+			);
+			for (MinionEntity m : routeMinions) {
+				if (clean.isEmpty()) {
+					m.setPatrolRouteId(-1);
+					m.getNavigation().stop();
+				} else if (m.getCurrentWaypointIndex() >= clean.size()) {
+					m.setCurrentWaypointIndex(0);
+				}
+			}
+		}
+		return updated;
+	}
+
+	/**
 	 * Clears all waypoints from the specified route.
 	 *
 	 * @param playerUuid The commanding player.

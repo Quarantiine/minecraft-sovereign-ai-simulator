@@ -1,23 +1,44 @@
 package com.example.client.gui;
 
 import com.example.network.StartCustomAreaEditPayload;
+import java.io.InputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.FluidBlock;
+import net.minecraft.block.StainedGlassPaneBlock;
+import net.minecraft.block.TranslucentBlock;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.color.world.BiomeColors;
 import net.minecraft.client.font.TextRenderer;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.render.RenderLayer;
 import net.minecraft.client.render.VertexConsumer;
+import net.minecraft.client.render.block.BlockRenderManager;
+import net.minecraft.client.render.model.BakedModel;
+import net.minecraft.client.render.model.BakedQuad;
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.texture.Sprite;
 import net.minecraft.registry.Registries;
+import net.minecraft.resource.Resource;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.MathHelper;
+import net.minecraft.util.math.random.Random;
 import net.minecraft.world.World;
 import org.joml.Matrix4f;
 import org.lwjgl.glfw.GLFW;
@@ -25,9 +46,10 @@ import org.lwjgl.glfw.GLFW;
 /**
  * Interactive 3D voxel area editor for {@code BUILD -> AREA} mode.
  * <p>
- * Samples live world blocks inside {@code [pos1, pos2]} (defaulting every cell to {@link #ACTION_PLACE}),
- * supports 6-directional interior culling, Y-layer slicing, air-cell visualization, single-click and
- * 2-click sub-box multi-selection, and direct brush painting for Place / Leave Untouched / Remove (Air).
+ * Renders non-air world blocks in their actual Minecraft textures/biome tints (leaving air invisible
+ * unless {@link #setFillAirEnabled(boolean, BlockState)} is enabled), supports click-and-drag voxel
+ * multi-selection on blocks (while dragging on empty space orbits), block-type checklist filtering,
+ * Y-layer slicing, and Place / Leave Untouched / Remove (Air) assignments per cell.
  */
 public class Area3DEditorWidget {
 
@@ -35,42 +57,51 @@ public class Area3DEditorWidget {
 	public static final byte ACTION_REMOVE = 1;
 	public static final byte ACTION_PLACE = 2;
 
-	public enum Tool {
-		SELECT("Select"),
-		BOX_SELECT("Box 2-Pt"),
-		PAINT_UNTOUCHED("Untouched"),
-		PAINT_PLACE("Place"),
-		PAINT_REMOVE("Remove");
-
-		private final String label;
-
-		Tool(String label) {
-			this.label = label;
-		}
-
-		public String getLabel() {
-			return this.label;
-		}
-	}
-
 	private static final int[][] NORMALS = {
 		{0, 1, 0}, {0, -1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}
 	};
 
+	private static final Direction[] FACE_DIRS = {
+		Direction.UP, Direction.DOWN, Direction.EAST, Direction.WEST, Direction.SOUTH, Direction.NORTH
+	};
+
+	private static final Map<Identifier, Integer> SPRITE_AVG_ARGB_CACHE = new ConcurrentHashMap<>();
+
+	public static final class BlockTypeEntry {
+		public final Block block;
+		public final Identifier id;
+		public final String displayName;
+		public final int count;
+		public boolean checked;
+
+		BlockTypeEntry(Block block, Identifier id, String displayName, int count) {
+			this.block = block;
+			this.id = id;
+			this.displayName = displayName;
+			this.count = count;
+		}
+	}
+
 	private final int minX, minY, minZ;
 	private final int sizeX, sizeY, sizeZ;
 	private final int totalCells;
+	private final World world;
 
 	private final BlockState[] worldStates;
 	private final byte[] actions;
 	private final BlockState[] targetStates;
 	private final boolean[] selected;
+	private final List<BlockTypeEntry> blockTypes;
+	private final int worldAirCount;
 
-	private boolean showAirCells = false;
-	private int sliceY; // relative [0..sizeY-1], or sizeY-1 for all layers
-	private Tool activeTool = Tool.SELECT;
-	private int boxAnchorCell = -1;
-	private int lastClickedCell = -1;
+	private boolean fillAirEnabled = false;
+	private int sliceY;
+
+	private static final int MAX_UNDO_HISTORY = 32;
+	private final Deque<EditorSnapshot> undoStack = new ArrayDeque<>();
+	private final Deque<EditorSnapshot> redoStack = new ArrayDeque<>();
+
+	private record EditorSnapshot(byte[] actions, BlockState[] targetStates, boolean fillAirEnabled) {}
 
 	private boolean meshDirty = true;
 	private Face[] cachedFaces = new Face[0];
@@ -90,7 +121,13 @@ public class Area3DEditorWidget {
 	private boolean orbiting = false;
 	private boolean panning = false;
 
+	private boolean dragSelecting = false;
+	private boolean dragTargetValue = true;
+	private double dragPrevX = 0.0D;
+	private double dragPrevY = 0.0D;
+
 	public Area3DEditorWidget(BlockPos pos1, BlockPos pos2, World world, BlockState defaultFillState) {
+		this.world = world;
 		this.minX = Math.min(pos1.getX(), pos2.getX());
 		this.minY = Math.min(pos1.getY(), pos2.getY());
 		this.minZ = Math.min(pos1.getZ(), pos2.getZ());
@@ -108,13 +145,16 @@ public class Area3DEditorWidget {
 		this.selected = new boolean[this.totalCells];
 		this.sliceY = this.sizeY - 1;
 
-		BlockState safeFill = defaultFillState != null ? defaultFillState : Blocks.STONE_BRICKS.getDefaultState();
+		BlockState safeFill = defaultFillState != null ? defaultFillState : safeDefaultBrickState();
+		BlockState safeAir = safeDefaultAirState();
+		Map<Block, Integer> counts = new LinkedHashMap<>();
+		int airCount = 0;
 		BlockPos.Mutable mut = new BlockPos.Mutable();
 		for (int y = 0; y < this.sizeY; y++) {
 			for (int x = 0; x < this.sizeX; x++) {
 				for (int z = 0; z < this.sizeZ; z++) {
 					int idx = cellIndex(x, y, z);
-					BlockState ws = Blocks.AIR.getDefaultState();
+					BlockState ws = safeAir;
 					if (world != null) {
 						mut.set(this.minX + x, this.minY + y, this.minZ + z);
 						BlockState s = world.getBlockState(mut);
@@ -123,10 +163,96 @@ public class Area3DEditorWidget {
 						}
 					}
 					this.worldStates[idx] = ws;
-					this.actions[idx] = ACTION_PLACE;
+					this.actions[idx] = ACTION_UNTOUCHED;
 					this.targetStates[idx] = safeFill;
+					if (isAirState(ws)) {
+						airCount++;
+					} else {
+						counts.merge(ws.getBlock(), 1, Integer::sum);
+					}
 				}
 			}
+		}
+		this.worldAirCount = airCount;
+		this.blockTypes = new ArrayList<>();
+		rebuildBlockTypes();
+	}
+
+	private Block effectiveListBlock(int idx) {
+		byte act = this.actions[idx];
+		if (act == ACTION_PLACE && this.targetStates[idx] != null && !isAirState(this.targetStates[idx])) {
+			try {
+				return this.targetStates[idx].getBlock();
+			} catch (Throwable ignored) {
+				return null;
+			}
+		}
+		if (!isAirState(this.worldStates[idx])) {
+			try {
+				return this.worldStates[idx].getBlock();
+			} catch (Throwable ignored) {
+				return null;
+			}
+		}
+		return null;
+	}
+
+	private void rebuildBlockTypes() {
+		Map<Block, Integer> counts = new LinkedHashMap<>();
+		for (int i = 0; i < this.totalCells; i++) {
+			Block b = effectiveListBlock(i);
+			if (b != null) {
+				counts.merge(b, 1, Integer::sum);
+			}
+		}
+		List<BlockTypeEntry> scanned = new ArrayList<>(counts.size());
+		for (Map.Entry<Block, Integer> entry : counts.entrySet()) {
+			Block block = entry.getKey();
+			Identifier id = null;
+			try {
+				id = Registries.BLOCK.getId(block);
+			} catch (Throwable ignored) {}
+			String name;
+			try {
+				name = block.getName().getString();
+			} catch (Throwable ignored) {
+				name = id != null ? id.getPath() : "Block";
+			}
+			BlockTypeEntry item = new BlockTypeEntry(block, id, name, entry.getValue());
+			boolean hasMatch = false;
+			boolean allSelected = true;
+			for (int i = 0; i < this.totalCells; i++) {
+				if (effectiveListBlock(i) == block) {
+					hasMatch = true;
+					if (!this.selected[i]) {
+						allSelected = false;
+						break;
+					}
+				}
+			}
+			item.checked = hasMatch && allSelected;
+			scanned.add(item);
+		}
+		scanned.sort(Comparator.comparingInt((BlockTypeEntry e) -> e.count).reversed()
+			.thenComparing(e -> e.displayName));
+		this.blockTypes.clear();
+		this.blockTypes.addAll(scanned);
+	}
+
+	private void syncBlockTypeCheckboxes() {
+		for (BlockTypeEntry item : this.blockTypes) {
+			boolean hasMatch = false;
+			boolean allSelected = true;
+			for (int i = 0; i < this.totalCells; i++) {
+				if (effectiveListBlock(i) == item.block) {
+					hasMatch = true;
+					if (!this.selected[i]) {
+						allSelected = false;
+						break;
+					}
+				}
+			}
+			item.checked = hasMatch && allSelected;
 		}
 	}
 
@@ -153,18 +279,9 @@ public class Area3DEditorWidget {
 	public int getMinX() { return this.minX; }
 	public int getMinY() { return this.minY; }
 	public int getMinZ() { return this.minZ; }
-
-	public Tool getActiveTool() { return this.activeTool; }
-	public void setActiveTool(Tool tool) {
-		this.activeTool = tool != null ? tool : Tool.SELECT;
-		this.boxAnchorCell = -1;
-	}
-
-	public boolean isShowAirCells() { return this.showAirCells; }
-	public void toggleShowAirCells() {
-		this.showAirCells = !this.showAirCells;
-		this.meshDirty = true;
-	}
+	public int getWorldAirCount() { return this.worldAirCount; }
+	public List<BlockTypeEntry> getBlockTypes() { return this.blockTypes; }
+	public boolean isFillAirEnabled() { return this.fillAirEnabled; }
 
 	public int getSliceY() { return this.sliceY; }
 	public void stepSlice(int delta) {
@@ -187,12 +304,132 @@ public class Area3DEditorWidget {
 		this.panY = 0.0F;
 	}
 
+	public boolean canUndo() { return !this.undoStack.isEmpty(); }
+	public boolean canRedo() { return !this.redoStack.isEmpty(); }
+
+	private void pushUndoSnapshot() {
+		if (this.undoStack.size() >= MAX_UNDO_HISTORY) {
+			this.undoStack.removeLast();
+		}
+		this.undoStack.push(new EditorSnapshot(
+			this.actions.clone(),
+			this.targetStates.clone(),
+			this.fillAirEnabled
+		));
+		this.redoStack.clear();
+	}
+
+	public boolean undo() {
+		if (this.undoStack.isEmpty()) {
+			return false;
+		}
+		this.redoStack.push(new EditorSnapshot(
+			this.actions.clone(),
+			this.targetStates.clone(),
+			this.fillAirEnabled
+		));
+		EditorSnapshot prev = this.undoStack.pop();
+		System.arraycopy(prev.actions(), 0, this.actions, 0, Math.min(prev.actions().length, this.totalCells));
+		System.arraycopy(prev.targetStates(), 0, this.targetStates, 0, Math.min(prev.targetStates().length, this.totalCells));
+		this.fillAirEnabled = prev.fillAirEnabled();
+		clearSelection();
+		rebuildBlockTypes();
+		this.meshDirty = true;
+		return true;
+	}
+
+	public boolean redo() {
+		if (this.redoStack.isEmpty()) {
+			return false;
+		}
+		this.undoStack.push(new EditorSnapshot(
+			this.actions.clone(),
+			this.targetStates.clone(),
+			this.fillAirEnabled
+		));
+		EditorSnapshot next = this.redoStack.pop();
+		System.arraycopy(next.actions(), 0, this.actions, 0, Math.min(next.actions().length, this.totalCells));
+		System.arraycopy(next.targetStates(), 0, this.targetStates, 0, Math.min(next.targetStates().length, this.totalCells));
+		this.fillAirEnabled = next.fillAirEnabled();
+		clearSelection();
+		rebuildBlockTypes();
+		this.meshDirty = true;
+		return true;
+	}
+
+	public void setFillAirEnabled(boolean enabled, BlockState fillState) {
+		if (this.fillAirEnabled == enabled) {
+			return;
+		}
+		pushUndoSnapshot();
+		this.fillAirEnabled = enabled;
+		BlockState safe = fillState != null ? fillState : safeDefaultBrickState();
+		for (int i = 0; i < this.totalCells; i++) {
+			if (isAirState(this.worldStates[i])) {
+				if (enabled) {
+					this.actions[i] = ACTION_PLACE;
+					this.targetStates[i] = safe;
+				} else {
+					this.actions[i] = ACTION_UNTOUCHED;
+					this.selected[i] = false;
+				}
+			}
+		}
+		rebuildBlockTypes();
+		this.meshDirty = true;
+	}
+
+	public void updateFillAirBlockState(BlockState newState) {
+		if (!this.fillAirEnabled || newState == null || isAirState(newState)) {
+			return;
+		}
+		boolean anyChange = false;
+		for (int i = 0; i < this.totalCells; i++) {
+			if (isAirState(this.worldStates[i]) && this.actions[i] == ACTION_PLACE && !Objects.equals(this.targetStates[i], newState)) {
+				anyChange = true;
+				break;
+			}
+		}
+		if (!anyChange) {
+			return;
+		}
+		pushUndoSnapshot();
+		for (int i = 0; i < this.totalCells; i++) {
+			if (isAirState(this.worldStates[i]) && this.actions[i] == ACTION_PLACE && !Objects.equals(this.targetStates[i], newState)) {
+				this.targetStates[i] = newState;
+			}
+		}
+		rebuildBlockTypes();
+		this.meshDirty = true;
+	}
+
+	public void selectCell(int idx, boolean value) {
+		if (idx < 0 || idx >= this.totalCells) return;
+		this.selected[idx] = value;
+		this.meshDirty = true;
+	}
+
+	public void toggleBlockTypeSelection(int typeIndex) {
+		if (typeIndex < 0 || typeIndex >= this.blockTypes.size()) {
+			return;
+		}
+		BlockTypeEntry entry = this.blockTypes.get(typeIndex);
+		entry.checked = !entry.checked;
+		for (int i = 0; i < this.totalCells; i++) {
+			if (effectiveListBlock(i) == entry.block) {
+				this.selected[i] = entry.checked;
+			}
+		}
+		this.meshDirty = true;
+	}
+
 	public void setCellAction(int idx, byte action, BlockState fillState) {
 		if (idx < 0 || idx >= this.totalCells) return;
 		this.actions[idx] = action;
 		if (action == ACTION_PLACE && fillState != null) {
 			this.targetStates[idx] = fillState;
 		}
+		rebuildBlockTypes();
 		this.meshDirty = true;
 	}
 
@@ -224,57 +461,27 @@ public class Area3DEditorWidget {
 		return c;
 	}
 
-	public void selectAll() {
-		Arrays.fill(this.selected, true);
-		this.meshDirty = true;
-	}
-
 	public void clearSelection() {
 		Arrays.fill(this.selected, false);
-		this.boxAnchorCell = -1;
-		this.meshDirty = true;
-	}
-
-	public void selectSolidWorld() {
-		for (int i = 0; i < this.totalCells; i++) {
-			this.selected[i] = !isAirState(this.worldStates[i]);
-		}
-		this.meshDirty = true;
-	}
-
-	public void selectAirWorld() {
-		for (int i = 0; i < this.totalCells; i++) {
-			this.selected[i] = isAirState(this.worldStates[i]);
-		}
-		this.meshDirty = true;
-	}
-
-	public void invertSelection() {
-		for (int i = 0; i < this.totalCells; i++) {
-			this.selected[i] = !this.selected[i];
-		}
-		this.meshDirty = true;
-	}
-
-	public void selectBox(int idxA, int idxB) {
-		if (idxA < 0 || idxA >= this.totalCells || idxB < 0 || idxB >= this.totalCells) return;
-		int x0 = Math.min(cellX(idxA), cellX(idxB));
-		int x1 = Math.max(cellX(idxA), cellX(idxB));
-		int y0 = Math.min(cellY(idxA), cellY(idxB));
-		int y1 = Math.max(cellY(idxA), cellY(idxB));
-		int z0 = Math.min(cellZ(idxA), cellZ(idxB));
-		int z1 = Math.max(cellZ(idxA), cellZ(idxB));
-		for (int y = y0; y <= y1; y++) {
-			for (int x = x0; x <= x1; x++) {
-				for (int z = z0; z <= z1; z++) {
-					this.selected[cellIndex(x, y, z)] = true;
-				}
-			}
+		for (BlockTypeEntry e : this.blockTypes) {
+			e.checked = false;
 		}
 		this.meshDirty = true;
 	}
 
 	public int applyActionToSelection(byte action, BlockState fillState) {
+		boolean anyChange = false;
+		for (int i = 0; i < this.totalCells; i++) {
+			if (!this.selected[i]) continue;
+			if (this.actions[i] != action || (action == ACTION_PLACE && fillState != null && !Objects.equals(this.targetStates[i], fillState))) {
+				anyChange = true;
+				break;
+			}
+		}
+		if (!anyChange) {
+			return 0;
+		}
+		pushUndoSnapshot();
 		int updated = 0;
 		for (int i = 0; i < this.totalCells; i++) {
 			if (this.selected[i]) {
@@ -286,33 +493,10 @@ public class Area3DEditorWidget {
 			}
 		}
 		if (updated > 0) {
+			rebuildBlockTypes();
 			this.meshDirty = true;
 		}
 		return updated;
-	}
-
-	public void applyActionToAll(byte action, BlockState fillState) {
-		for (int i = 0; i < this.totalCells; i++) {
-			this.actions[i] = action;
-			if (action == ACTION_PLACE && fillState != null) {
-				this.targetStates[i] = fillState;
-			}
-		}
-		this.meshDirty = true;
-	}
-
-	public void fillAirOnly(BlockState fillState) {
-		for (int i = 0; i < this.totalCells; i++) {
-			if (isAirState(this.worldStates[i])) {
-				this.actions[i] = ACTION_PLACE;
-				if (fillState != null) {
-					this.targetStates[i] = fillState;
-				}
-			} else {
-				this.actions[i] = ACTION_UNTOUCHED;
-			}
-		}
-		this.meshDirty = true;
 	}
 
 	/**
@@ -362,7 +546,7 @@ public class Area3DEditorWidget {
 			return -1;
 		}
 		if (mouseX < this.lastVpX + 1 || mouseX >= this.lastVpX + this.lastVpW - 1
-				|| mouseY < this.lastVpY + 18 || mouseY >= this.lastVpY + this.lastVpH - 1) {
+				|| mouseY < this.lastVpY + 16 || mouseY >= this.lastVpY + this.lastVpH - 13) {
 			return -1;
 		}
 		for (int i = this.lastSurvivorCount - 1; i >= 0; i--) {
@@ -387,7 +571,13 @@ public class Area3DEditorWidget {
 		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
 			int cell = pickHoveredCell(mouseX, mouseY);
 			if (cell >= 0) {
-				handleCellClick(cell, shiftDown, activeBrushState);
+				this.dragSelecting = true;
+				this.dragTargetValue = !this.selected[cell];
+				this.dragPrevX = mouseX;
+				this.dragPrevY = mouseY;
+				this.selected[cell] = this.dragTargetValue;
+				syncBlockTypeCheckboxes();
+				this.meshDirty = true;
 				return true;
 			}
 			// Clicking empty background in viewport orbits smoothly
@@ -409,44 +599,29 @@ public class Area3DEditorWidget {
 		return false;
 	}
 
-	private void handleCellClick(int cell, boolean shiftDown, BlockState activeBrushState) {
-		switch (this.activeTool) {
-			case SELECT -> {
-				if (shiftDown && this.lastClickedCell >= 0) {
-					selectBox(this.lastClickedCell, cell);
-				} else {
-					this.selected[cell] = !this.selected[cell];
-					this.meshDirty = true;
+	public boolean mouseDragged(double mouseX, double mouseY, int button, double deltaX, double deltaY) {
+		if (this.dragSelecting) {
+			double dx = mouseX - this.dragPrevX;
+			double dy = mouseY - this.dragPrevY;
+			double dist = Math.hypot(dx, dy);
+			int steps = Math.max(1, (int) Math.ceil(dist / 3.0D));
+			boolean changed = false;
+			for (int s = 1; s <= steps; s++) {
+				double t = (double) s / steps;
+				int cell = pickHoveredCell(this.dragPrevX + dx * t, this.dragPrevY + dy * t);
+				if (cell >= 0 && this.selected[cell] != this.dragTargetValue) {
+					this.selected[cell] = this.dragTargetValue;
+					changed = true;
 				}
-				this.lastClickedCell = cell;
 			}
-			case BOX_SELECT -> {
-				if (this.boxAnchorCell < 0) {
-					this.boxAnchorCell = cell;
-					this.selected[cell] = true;
-					this.meshDirty = true;
-				} else {
-					selectBox(this.boxAnchorCell, cell);
-					this.boxAnchorCell = -1;
-				}
-				this.lastClickedCell = cell;
+			this.dragPrevX = mouseX;
+			this.dragPrevY = mouseY;
+			if (changed) {
+				syncBlockTypeCheckboxes();
+				this.meshDirty = true;
 			}
-			case PAINT_UNTOUCHED -> {
-				setCellAction(cell, ACTION_UNTOUCHED, activeBrushState);
-				this.lastClickedCell = cell;
-			}
-			case PAINT_PLACE -> {
-				setCellAction(cell, ACTION_PLACE, activeBrushState);
-				this.lastClickedCell = cell;
-			}
-			case PAINT_REMOVE -> {
-				setCellAction(cell, ACTION_REMOVE, activeBrushState);
-				this.lastClickedCell = cell;
-			}
+			return true;
 		}
-	}
-
-	public boolean mouseDragged(double deltaX, double deltaY) {
 		if (this.orbiting) {
 			this.yaw += (float) (deltaX * 0.02F);
 			float twoPi = (float) (Math.PI * 2);
@@ -463,7 +638,15 @@ public class Area3DEditorWidget {
 		return false;
 	}
 
+	public boolean mouseDragged(double deltaX, double deltaY) {
+		return mouseDragged(this.dragPrevX, this.dragPrevY, 0, deltaX, deltaY);
+	}
+
 	public boolean mouseReleased(int button) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && this.dragSelecting) {
+			this.dragSelecting = false;
+			return true;
+		}
 		if ((button == GLFW.GLFW_MOUSE_BUTTON_1 || button == GLFW.GLFW_MOUSE_BUTTON_2) && this.orbiting) {
 			this.orbiting = false;
 			return true;
@@ -500,14 +683,11 @@ public class Area3DEditorWidget {
 			case ACTION_REMOVE -> "§cRemove (Clear to Air)";
 			default -> "§7Leave Untouched";
 		};
-		List<Text> lines = new ArrayList<>(4);
+		List<Text> lines = new ArrayList<>(3);
 		lines.add(Text.literal("§e[" + wx + ", " + wy + ", " + wz + "] §7World: §f" + worldName));
-		lines.add(Text.literal("§7Action: " + plan));
+		lines.add(Text.literal("§7Plan: " + plan));
 		if (this.selected[cell]) {
 			lines.add(Text.literal("§6✔ Selected"));
-		}
-		if (this.activeTool == Tool.BOX_SELECT && this.boxAnchorCell >= 0) {
-			lines.add(Text.literal("§eClick 2nd corner to select sub-box"));
 		}
 		return lines;
 	}
@@ -515,8 +695,11 @@ public class Area3DEditorWidget {
 	public void render(DrawContext context, TextRenderer textRenderer, int vpX, int vpY, int vpW, int vpH, int hoveredCell) {
 		context.fill(vpX, vpY, vpX + vpW, vpY + vpH, 0xFF0A0F16);
 		context.drawBorder(vpX, vpY, vpW, vpH, 0xFF2A3D54);
-		String title = "§33D Area Editor §8(" + this.sizeX + "×" + this.sizeY + "×" + this.sizeZ + ")";
+		String layerTxt = "§e" + getSliceLabel();
+		int layerW = textRenderer.getWidth(layerTxt);
+		String title = textRenderer.trimToWidth("§33D Area §8(" + this.sizeX + "×" + this.sizeY + "×" + this.sizeZ + ")", vpW - layerW - 18);
 		context.drawTextWithShadow(textRenderer, Text.literal(title), vpX + 6, vpY + 5, 0xFFFFFF);
+		context.drawTextWithShadow(textRenderer, Text.literal(layerTxt), vpX + vpW - layerW - 6, vpY + 5, 0xFFFF55);
 
 		if (this.meshDirty) {
 			rebuildFaces();
@@ -552,12 +735,12 @@ public class Area3DEditorWidget {
 			if (rnz2 <= 0.001) continue;
 
 			double dot = nx * sunX + ny * sunY + nz * sunZ;
-			float brightness = (float) MathHelper.clamp(0.58 + 0.42 * Math.max(0.0, dot), 0.42, 1.25);
+			float brightness = (float) MathHelper.clamp(0.72 + 0.28 * Math.max(0.0, dot), 0.65, 1.12);
 			int baseCol = face.baseColor;
 			if (face.cellIndex == hoveredCell) {
-				baseCol = blendColor(baseCol, 0xFFFFFFFF, 0.45F);
-			} else if (this.selected[face.cellIndex] || face.cellIndex == this.boxAnchorCell) {
-				baseCol = blendColor(baseCol, 0xFFFFD54F, 0.50F);
+				baseCol = blendColor(baseCol, 0xFFFFFFFF, 0.38F);
+			} else if (this.selected[face.cellIndex]) {
+				baseCol = blendColor(baseCol, 0xFFFFD54F, 0.48F);
 			}
 			int shadedColor = shadeColor(baseCol, brightness);
 
@@ -597,12 +780,17 @@ public class Area3DEditorWidget {
 		}
 		context.draw();
 
-		String guide = "§8LMB: " + this.activeTool.getLabel() + " • RMB Drag: Orbit • Scroll: Zoom";
+		String guide = textRenderer.trimToWidth("§8LC Block+Drag: Select • LC Empty+Drag: Orbit • Scroll: Zoom", vpW - 12);
 		context.drawTextWithShadow(textRenderer, Text.literal(guide), vpX + 6, vpY + vpH - 12, 0x778899);
-		String layerTxt = "§e" + getSliceLabel();
-		context.drawTextWithShadow(textRenderer, Text.literal(layerTxt), vpX + vpW - textRenderer.getWidth(layerTxt) - 6, vpY + 5, 0xFFFF55);
 
 		context.disableScissor();
+	}
+
+	private BlockState renderedStateForCell(int idx) {
+		if (this.actions[idx] == ACTION_PLACE && this.targetStates[idx] != null && !isAirState(this.targetStates[idx])) {
+			return this.targetStates[idx];
+		}
+		return this.worldStates[idx];
 	}
 
 	private void rebuildFaces() {
@@ -618,21 +806,24 @@ public class Area3DEditorWidget {
 					int idx = cellIndex(x, y, z);
 					byte act = this.actions[idx];
 					boolean worldSolid = !isAirState(this.worldStates[idx]);
-					boolean isAirCell = !worldSolid && act == ACTION_UNTOUCHED;
-					boolean showAsAirLayer = this.showAirCells && (y == this.sliceY || this.totalCells <= 4096);
-					boolean vis = (act != ACTION_UNTOUCHED) || worldSolid || this.selected[idx] || idx == this.boxAnchorCell || (isAirCell && showAsAirLayer);
+					// Air blocks never appear unless actively filled (ACTION_PLACE with non-air target)
+					boolean vis = worldSolid || (act == ACTION_PLACE && this.targetStates[idx] != null && !isAirState(this.targetStates[idx]));
 					visible[idx] = vis;
-					opaque[idx] = vis && (act == ACTION_PLACE || (act == ACTION_UNTOUCHED && worldSolid));
+					opaque[idx] = vis && act != ACTION_REMOVE && !isNonOpaqueOrNonFull(renderedStateForCell(idx));
 				}
 			}
 		}
 
+		BlockPos.Mutable worldMut = new BlockPos.Mutable();
 		List<Face> list = new ArrayList<>(Math.min(65536, this.totalCells * 2));
 		for (int y = 0; y <= this.sliceY && y < this.sizeY; y++) {
 			for (int x = 0; x < this.sizeX; x++) {
 				for (int z = 0; z < this.sizeZ; z++) {
 					int idx = cellIndex(x, y, z);
 					if (!visible[idx]) continue;
+
+					BlockState selfState = renderedStateForCell(idx);
+					worldMut.set(this.minX + x, this.minY + y, this.minZ + z);
 
 					double relX = x - cx;
 					double relY = y - cy;
@@ -642,11 +833,13 @@ public class Area3DEditorWidget {
 						int nx = x + norm[0], ny = y + norm[1], nz = z + norm[2];
 						if (nx >= 0 && nx < this.sizeX && ny >= 0 && ny <= this.sliceY && nz >= 0 && nz < this.sizeZ) {
 							int nIdx = cellIndex(nx, ny, nz);
-							if (opaque[idx] && opaque[nIdx] && !this.selected[idx] && this.actions[idx] == this.actions[nIdx]) {
+							if (opaque[idx] && opaque[nIdx] && !this.selected[idx] && !this.selected[nIdx]
+									&& this.actions[idx] == this.actions[nIdx]
+									&& Objects.equals(selfState, renderedStateForCell(nIdx))) {
 								continue;
 							}
 						}
-						int col = resolveCellFaceColor(idx, f);
+						int col = resolveCellFaceColor(idx, f, worldMut);
 						double[][] c = getFaceCorners(f);
 						list.add(new Face(
 							idx, (byte) f, col,
@@ -663,20 +856,152 @@ public class Area3DEditorWidget {
 		this.cachedFaces = list.toArray(new Face[0]);
 	}
 
-	private int resolveCellFaceColor(int idx, int face) {
+	private int resolveCellFaceColor(int idx, int face, BlockPos worldPos) {
 		byte act = this.actions[idx];
 		if (act == ACTION_REMOVE) {
-			return 0xDDE53935;
+			int worldCol = resolveRealBlockColor(this.worldStates[idx], face, worldPos);
+			return blendColor(worldCol, 0xFFE53935, 0.65F);
 		}
-		if (act == ACTION_PLACE) {
-			int targetCol = getBlockColor(this.targetStates[idx], face);
-			return blendColor(targetCol, 0xFF00E5FF, 0.14F);
+		if (act == ACTION_PLACE && this.targetStates[idx] != null && !isAirState(this.targetStates[idx])) {
+			return resolveRealBlockColor(this.targetStates[idx], face, worldPos);
 		}
-		BlockState ws = this.worldStates[idx];
-		if (isAirState(ws)) {
-			return 0x44455A64;
+		return resolveRealBlockColor(this.worldStates[idx], face, worldPos);
+	}
+
+	/**
+	 * Resolves a block's authentic in-world appearance by sampling its baked model sprite
+	 * texture + {@code BlockColors} biome tint when running in the Minecraft client, with
+	 * accurate fallback colors for headless tests.
+	 */
+	public int resolveRealBlockColor(BlockState state, int face, BlockPos worldPos) {
+		if (state == null || isAirState(state)) {
+			return 0xFF888888;
 		}
-		return blendColor(getBlockColor(ws, face), 0xFF1E293B, 0.28F);
+		try {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client != null && client.getBlockRenderManager() != null && client.getResourceManager() != null) {
+				BlockRenderManager brm = client.getBlockRenderManager();
+				BakedModel model = brm.getModel(state);
+				if (model != null) {
+					Direction dir = FACE_DIRS[MathHelper.clamp(face, 0, FACE_DIRS.length - 1)];
+					Random rnd = Random.create(42L);
+					List<BakedQuad> quads = model.getQuads(state, dir, rnd);
+					if (quads.isEmpty()) {
+						quads = model.getQuads(state, null, rnd);
+					}
+					BakedQuad quad = !quads.isEmpty() ? quads.get(0) : null;
+					Sprite sprite = quad != null ? quad.getSprite() : model.getParticleSprite();
+					if (sprite != null && sprite.getContents() != null) {
+						Identifier spriteId = sprite.getContents().getId();
+						int argb = sampleSpriteArgb(client, spriteId);
+						if (argb != 0) {
+							if (state.isOf(Blocks.WATER)) {
+								int waterTint = this.world != null ? BiomeColors.getWaterColor(this.world, worldPos) : 0x3F76E4;
+								argb = (0xAA << 24) | (multiplyColor(argb, waterTint) & 0xFFFFFF);
+							} else if (quad != null && quad.hasColor() && client.getBlockColors() != null) {
+								int tint = client.getBlockColors().getColor(state, this.world, worldPos, quad.getColorIndex());
+								if (tint != -1) {
+									argb = multiplyColor(argb, tint);
+								}
+							}
+							if (isTranslucentMaterial(state)) {
+								int alpha = state.isOf(Blocks.WATER) ? 0xAA : 0xBB;
+								argb = (alpha << 24) | (argb & 0xFFFFFF);
+							} else {
+								argb = 0xFF000000 | (argb & 0xFFFFFF);
+							}
+							return argb;
+						}
+					}
+				}
+			}
+		} catch (Throwable ignored) {}
+		return getFallbackBlockColor(state, face);
+	}
+
+	private static int sampleSpriteArgb(MinecraftClient client, Identifier spriteId) {
+		if (spriteId == null) return 0;
+		Integer cached = SPRITE_AVG_ARGB_CACHE.get(spriteId);
+		if (cached != null) return cached;
+
+		int computed = 0;
+		try {
+			Identifier texId = Identifier.of(spriteId.getNamespace(), "textures/" + spriteId.getPath() + ".png");
+			Optional<Resource> res = client.getResourceManager().getResource(texId);
+			if (res.isPresent()) {
+				try (InputStream is = res.get().getInputStream(); NativeImage img = NativeImage.read(is)) {
+					int w = img.getWidth();
+					int h = Math.min(w, img.getHeight());
+					long rSum = 0, gSum = 0, bSum = 0, aSum = 0;
+					int count = 0;
+					for (int py = 0; py < h; py++) {
+						for (int px = 0; px < w; px++) {
+							int a = img.getOpacity(px, py) & 0xFF;
+							if (a > 24) {
+								rSum += img.getRed(px, py) & 0xFF;
+								gSum += img.getGreen(px, py) & 0xFF;
+								bSum += img.getBlue(px, py) & 0xFF;
+								aSum += a;
+								count++;
+							}
+						}
+					}
+					if (count > 0) {
+						int avgR = (int) (rSum / count);
+						int avgG = (int) (gSum / count);
+						int avgB = (int) (bSum / count);
+						int avgA = MathHelper.clamp((int) (aSum / count), 150, 255);
+						computed = (avgA << 24) | (avgR << 16) | (avgG << 8) | avgB;
+					}
+				}
+			}
+		} catch (Throwable ignored) {}
+		if (computed != 0) {
+			SPRITE_AVG_ARGB_CACHE.put(spriteId, computed);
+		}
+		return computed;
+	}
+
+	private static int multiplyColor(int baseArgb, int tintRgb) {
+		int a = (baseArgb >> 24) & 0xFF;
+		int br = (baseArgb >> 16) & 0xFF;
+		int bg = (baseArgb >> 8) & 0xFF;
+		int bb = baseArgb & 0xFF;
+		int tr = (tintRgb >> 16) & 0xFF;
+		int tg = (tintRgb >> 8) & 0xFF;
+		int tb = tintRgb & 0xFF;
+		return (a << 24) | (((br * tr) / 255) << 16) | (((bg * tg) / 255) << 8) | ((bb * tb) / 255);
+	}
+
+	private static int getFallbackBlockColor(BlockState state, int face) {
+		if (state == null) return 0xFF888888;
+		try {
+			Block block = state.getBlock();
+			int mapRgb = block.getDefaultMapColor().color & 0xFFFFFF;
+			if (mapRgb != 0) {
+				return 0xFF000000 | mapRgb;
+			}
+			String id = Registries.BLOCK.getId(block).getPath().toLowerCase(Locale.ROOT);
+			if (id.equals("grass_block")) return face == 0 ? 0xFF5B8C32 : 0xFF866043;
+			if (id.contains("dirt") || id.contains("mud")) return 0xFF866043;
+			if (id.contains("leaves") || id.contains("moss")) return id.contains("cherry") ? 0xFFF48FB1 : 0xE63E7525;
+			if (id.contains("sandstone") || id.contains("sand")) return id.contains("red") ? 0xFFD9651E : 0xFFD8CB9B;
+			if (id.contains("spruce")) return 0xFF6B5030;
+			if (id.contains("birch")) return 0xFFD7C58D;
+			if (id.contains("oak") || id.contains("plank") || id.contains("log")) return 0xFFB8945F;
+			if (id.contains("glass")) return 0xAA80D8FF;
+			if (id.contains("water")) return 0xAA1E88E5;
+			if (id.contains("lava")) return 0xFFFF5722;
+			if (id.contains("torch") || id.contains("lantern") || id.contains("glowstone")) return 0xFFFFD54F;
+			if (id.contains("redstone")) return 0xFFD50000;
+			if (id.contains("amethyst")) return 0xFF9C27B0;
+			if (id.contains("brick")) return 0xFF964C3B;
+			if (id.contains("rail") || id.contains("ladder") || id.contains("scaffolding")) return 0xFFB8945F;
+			if (id.contains("flower") || id.contains("poppy") || id.contains("rose")) return 0xFFE53935;
+			if (id.contains("dandelion") || id.contains("sunflower")) return 0xFFFDD835;
+			if (id.contains("sapling") || id.contains("vine") || id.contains("kelp") || id.contains("seagrass")) return 0xFF43A047;
+		} catch (Throwable ignored) {}
+		return 0xFF888888;
 	}
 
 	private void projectVertex(
@@ -702,6 +1027,47 @@ public class Area3DEditorWidget {
 		}
 	}
 
+	private static boolean isNonOpaqueOrNonFull(BlockState state) {
+		if (state == null) return false;
+		if (isTranslucentMaterial(state)) return true;
+		try {
+			return !state.isOpaque();
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	private static boolean isTranslucentMaterial(BlockState state) {
+		if (state == null) return false;
+		try {
+			Block b = state.getBlock();
+			return b instanceof TranslucentBlock
+				|| b instanceof StainedGlassPaneBlock
+				|| (b instanceof FluidBlock && !state.isOf(Blocks.LAVA))
+				|| state.isOf(Blocks.WATER)
+				|| state.isOf(Blocks.ICE)
+				|| state.isOf(Blocks.FROSTED_ICE);
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	private static BlockState safeDefaultAirState() {
+		try {
+			return Blocks.AIR.getDefaultState();
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static BlockState safeDefaultBrickState() {
+		try {
+			return Blocks.STONE_BRICKS.getDefaultState();
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
 	private static boolean isAirState(BlockState state) {
 		if (state == null) return true;
 		try {
@@ -720,28 +1086,6 @@ public class Area3DEditorWidget {
 			case 4 -> new double[][]{{-0.48, -0.48, 0.48}, {0.48, -0.48, 0.48}, {0.48, 0.48, 0.48}, {-0.48, 0.48, 0.48}};
 			default -> new double[][]{{0.48, -0.48, -0.48}, {-0.48, -0.48, -0.48}, {-0.48, 0.48, -0.48}, {0.48, 0.48, -0.48}};
 		};
-	}
-
-	private static int getBlockColor(BlockState state, int face) {
-		if (state == null) return 0xFF888888;
-		try {
-			Block block = state.getBlock();
-			String id = Registries.BLOCK.getId(block).getPath().toLowerCase(Locale.ROOT);
-			if (id.equals("grass_block") || id.equals("grass")) return face == 0 ? 0xFF5B8C32 : (face == 1 ? 0xFF866043 : 0xFF6A7B38);
-			if (id.contains("dirt") || id.contains("mud") || id.contains("farmland")) return 0xFF866043;
-			if (id.contains("leaves") || id.contains("moss")) return 0xE63E7525;
-			if (id.contains("oak") || id.contains("plank") || id.contains("log")) return 0xFFB8945F;
-			if (id.contains("glass")) return 0xAA80D8FF;
-			if (id.contains("water")) return 0x991E88E5;
-			if (id.contains("lava")) return 0xFFFF5722;
-			if (id.contains("deepslate") || id.contains("blackstone")) return 0xFF3E3E42;
-			if (id.contains("sand")) return 0xFFD8CB9B;
-			if (id.contains("cobble") || id.contains("stone")) return 0xFF888888;
-			if (id.contains("brick")) return 0xFF964C3B;
-			int mapRgb = block.getDefaultMapColor().color & 0xFFFFFF;
-			if (mapRgb != 0) return 0xFF000000 | mapRgb;
-		} catch (Throwable ignored) {}
-		return 0xFF7F8C8D;
 	}
 
 	private static int blendColor(int base, int overlay, float t) {

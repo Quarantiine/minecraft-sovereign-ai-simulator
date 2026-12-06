@@ -150,6 +150,110 @@ public class StructureBlueprint {
 	}
 
 	/**
+	 * Computes all local empty (non-blueprint) coordinates strictly enclosed inside this blueprint's
+	 * bounding volume via a 6-connected exterior flood-fill from a 1-block padded outer shell.
+	 * Open air outside walls, under roof eaves/overhangs, and exterior corners remain excluded.
+	 *
+	 * @return List of enclosed interior local {@link BlockPos} offsets in top-down order.
+	 */
+	public List<BlockPos> findEnclosedInteriorOffsets() {
+		if (this.blocks == null || this.blocks.isEmpty() || this.boundingBox == null) {
+			return Collections.emptyList();
+		}
+		int minX = this.boundingBox.getMinX();
+		int minY = this.boundingBox.getMinY();
+		int minZ = this.boundingBox.getMinZ();
+		int maxX = this.boundingBox.getMaxX();
+		int maxY = this.boundingBox.getMaxY();
+		int maxZ = this.boundingBox.getMaxZ();
+
+		int spanX = maxX - minX + 1;
+		int spanY = maxY - minY + 1;
+		int spanZ = maxZ - minZ + 1;
+		if (spanX < 3 || spanY < 3 || spanZ < 3) {
+			return Collections.emptyList();
+		}
+
+		int padX = spanX + 2;
+		int padY = spanY + 2;
+		int padZ = spanZ + 2;
+		long totalCellsLong = (long) padX * (long) padY * (long) padZ;
+		if (totalCellsLong <= 0L || totalCellsLong > 2_000_000L) {
+			return Collections.emptyList();
+		}
+		int totalCells = (int) totalCellsLong;
+		boolean[] occupied = new boolean[totalCells];
+		boolean[] visited = new boolean[totalCells];
+
+		for (BlueprintBlock block : this.blocks) {
+			if (block == null || block.offset() == null || block.state() == null || block.state().isAir()) {
+				continue;
+			}
+			int gx = block.offset().getX() - minX + 1;
+			int gy = block.offset().getY() - minY + 1;
+			int gz = block.offset().getZ() - minZ + 1;
+			if (gx >= 1 && gx <= spanX && gy >= 1 && gy <= spanY && gz >= 1 && gz <= spanZ) {
+				occupied[(gx * padY + gy) * padZ + gz] = true;
+			}
+		}
+
+		int[] queue = new int[totalCells];
+		int head = 0;
+		int tail = 0;
+		visited[0] = true;
+		queue[tail++] = 0;
+
+		final int strideX = padY * padZ;
+		final int strideY = padZ;
+
+		while (head < tail) {
+			int idx = queue[head++];
+			int gx = idx / strideX;
+			int rem = idx - (gx * strideX);
+			int gy = rem / strideY;
+			int gz = rem - (gy * strideY);
+
+			if (gx > 0) {
+				int n = idx - strideX;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+			if (gx + 1 < padX) {
+				int n = idx + strideX;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+			if (gy > 0) {
+				int n = idx - strideY;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+			if (gy + 1 < padY) {
+				int n = idx + strideY;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+			if (gz > 0) {
+				int n = idx - 1;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+			if (gz + 1 < padZ) {
+				int n = idx + 1;
+				if (!occupied[n] && !visited[n]) { visited[n] = true; queue[tail++] = n; }
+			}
+		}
+
+		List<BlockPos> interior = new ArrayList<>();
+		for (int gy = padY - 2; gy >= 1; gy--) {
+			for (int gx = 1; gx <= spanX; gx++) {
+				for (int gz = 1; gz <= spanZ; gz++) {
+					int idx = (gx * padY + gy) * padZ + gz;
+					if (!occupied[idx] && !visited[idx]) {
+						interior.add(new BlockPos(minX + gx - 1, minY + gy - 1, minZ + gz - 1));
+					}
+				}
+			}
+		}
+		return interior;
+	}
+
+	/**
 	 * Returns an unmodifiable list of relative BlockPos offsets for lower door blocks in this blueprint.
 	 * Used for door beacon particle alignment and entrance guide indicators.
 	 *
@@ -1026,6 +1130,38 @@ public class StructureBlueprint {
 				sortedBlocks,
 				itemCounts,
 				box
+			);
+		}
+
+		/**
+		 * Builds the blueprint while preserving an explicit outer {@code (0, 0, 0) -> (sizeX-1, sizeY-1, sizeZ-1)}
+		 * bounding volume (used by 3D Area Editor sessions so active ghost borders span the full selected area).
+		 */
+		public StructureBlueprint buildWithBounds(int explicitSizeX, int explicitSizeY, int explicitSizeZ) {
+			int sx = Math.max(1, explicitSizeX);
+			int sy = Math.max(1, explicitSizeY);
+			int sz = Math.max(1, explicitSizeZ);
+			return buildWithBounds(new BlockBox(0, 0, 0, sx - 1, sy - 1, sz - 1));
+		}
+
+		public StructureBlueprint buildWithBounds(BlockBox explicitBox) {
+			StructureBlueprint built = build();
+			if (explicitBox == null) {
+				return built;
+			}
+			int sx = Math.max(1, explicitBox.getMaxX() - explicitBox.getMinX() + 1);
+			int sy = Math.max(1, explicitBox.getMaxY() - explicitBox.getMinY() + 1);
+			int sz = Math.max(1, explicitBox.getMaxZ() - explicitBox.getMinZ() + 1);
+			return new StructureBlueprint(
+				built.getId(),
+				built.getName(),
+				built.getDescription(),
+				sx,
+				sy,
+				sz,
+				built.getBlocks(),
+				built.getRequiredItems(),
+				explicitBox
 			);
 		}
 	}

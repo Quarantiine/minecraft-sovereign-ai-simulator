@@ -53,49 +53,55 @@ public final class BuildModeControlsHudRenderer {
 					if (isStaged) {
 						lines.add("§6✦ BLUEPRINT [STAGED]");
 						lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
-						lines.add("§eR §7Rotate 90°   §aRMB §7Confirm");
+						lines.add("§eR §7Rotate 90°   §aRC §7Confirm");
 						lines.add("§e" + modKey + "+G §7Grid   §cEsc §7Cancel");
 					} else if (!hasBlueprintSelected) {
 						lines.add("§b✦ BUILD: UNSELECTED");
-						lines.add("§7RMB passes through to vanilla");
-						lines.add("§eV / Shift+RMB §7Pick Blueprint");
+						lines.add("§7RC passes through to vanilla");
+						lines.add("§eV / Shift+RC §7Pick Blueprint");
 					} else {
 						lines.add("§b✦ BUILD: BLUEPRINT");
-						lines.add("§aRMB §7Stage Preview   §eR §7Rotate");
+						lines.add("§aRC §7Stage Preview   §eR §7Rotate");
 						lines.add("§e" + modKey + "+G §7Grid   §eV §7Hub / Unselect");
 					}
 				}
 				case AREA -> {
 					lines.add("§3✦ BUILD: AREA MODE");
-					lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
+					lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
+					lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 					lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-					lines.add("§eR / " + modKey + "+R §7Facing / Top-Bot");
-					lines.add("§aRMB §7Confirm & 3D Editor");
+					lines.add("§eR §7Rotate Facing   §aRC §7Confirm & 3D");
 				}
 				case BARRIER -> {
 					lines.add("§6✦ BUILD: BARRIER");
-					lines.add("§eLMB §7Place / Click Box to Move");
-					lines.add("§c" + modKey + "+LMB §7Reset   §e" + modKey + "+RMB §7Lock Chest");
-					lines.add("§eRMB §7Remove Box / Seal (≥2)");
+					lines.add("§eLC §7Place / Click Box to Move");
+					lines.add("§c" + modKey + "+LC §7Reset   §e" + modKey + "+RC §7Lock Chest");
+					lines.add("§eRC §7Remove Box / Seal (≥2)");
 					lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5");
 				}
 			}
 		} else if (mode == CommandMode.DESIGN) {
 			lines.add("§d✦ DESIGN CAPTURE");
-			lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
+			lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
 			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-			lines.add("§aRMB §7Capture Blueprint");
+			lines.add("§aRC §7Capture Blueprint");
 		} else if (mode == CommandMode.MINE && miningMode == MiningMode.AREA) {
 			lines.add("§e✦ MINE: AREA QUARRY");
-			lines.add("§eLMB §7Set Pos1/Pos2   §c" + modKey + "+LMB §7Reset");
+			lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
+			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-			lines.add("§aRMB §7Curate & Confirm Quarry");
+			lines.add("§aRC §7Curate & Confirm Quarry");
+		} else if (mode == CommandMode.PATHWAY) {
+			lines.add("§3✦ PATHWAY: PATROL ROUTE");
+			lines.add("§eLC §7Place / Click Box to Move");
+			lines.add("§c" + modKey + "+LC §7Reset   §eRC §7Remove / Seal (≥2)");
+			lines.add("§eMinion RC §7Assign Route   §eIdle RC Air §7Cycle");
 		}
 
 		if (!lines.isEmpty()) {
 			String modDesc = isMac ? "Cmd=Command/Ctrl" : "Ctrl=Control Key";
-			lines.add("§8LMB=Left Click  RMB=Right Click  " + modDesc);
+			lines.add("§8LC=Left Click  RC=Right Click  " + modDesc);
 		}
 
 		return lines;
@@ -104,6 +110,7 @@ public final class BuildModeControlsHudRenderer {
 	public static int resolveBorderColor(CommandMode mode, BuildingMode buildingMode, boolean isStaged) {
 		if (mode == CommandMode.DESIGN) return 0xFFD946EF;
 		if (mode == CommandMode.MINE) return 0xFFFF9800;
+		if (mode == CommandMode.PATHWAY) return 0xFF00E5FF;
 		if (mode == CommandMode.BUILD) {
 			if (buildingMode == BuildingMode.AREA) return 0xFF00E5FF;
 			if (buildingMode == BuildingMode.BARRIER) return 0xFFE2B007;

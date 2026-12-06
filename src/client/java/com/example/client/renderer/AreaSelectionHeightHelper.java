@@ -2,6 +2,7 @@ package com.example.client.renderer;
 
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 
 /**
  * Shared vertical bounds calculation helpers for Build Area and Mine Area selections.
@@ -20,6 +21,60 @@ public final class AreaSelectionHeightHelper {
 		int maxH = Math.min(ClientBuildCaptureTracker.MAX_HEIGHT, com.example.client.config.ClientServerConfigTracker.getMaxAreaHeight());
 		int maxVol = Math.min(ClientBuildCaptureTracker.MAX_VOLUME, com.example.client.config.ClientServerConfigTracker.getMaxAreaVolume());
 		return sizeX <= maxDim && sizeY <= maxH && sizeZ <= maxDim && volume <= maxVol;
+	}
+
+	/**
+	 * Translates both corners together by 1 block in camera-relative XZ (or vertical Y when
+	 * {@code verticalModifierDown} is true), clamped cleanly within {@code [worldMinY, worldMaxY]}.
+	 *
+	 * @return Shifted corner pair, or {@code null} if blocked by vertical limits or invalid inputs.
+	 */
+	static CornerPair nudgeCornersRelative(
+		BlockPos pos1,
+		BlockPos pos2,
+		Direction cameraFacing,
+		ClientStagedBlueprintTracker.NudgeKey key,
+		boolean verticalModifierDown,
+		int worldMinY,
+		int worldMaxY
+	) {
+		if (pos1 == null || pos2 == null || key == null) {
+			return null;
+		}
+		int dx = 0;
+		int dy = 0;
+		int dz = 0;
+		if (verticalModifierDown) {
+			if (key == ClientStagedBlueprintTracker.NudgeKey.UP) {
+				dy = 1;
+			} else if (key == ClientStagedBlueprintTracker.NudgeKey.DOWN) {
+				dy = -1;
+			} else {
+				return null;
+			}
+		} else {
+			Direction forward = (cameraFacing != null && cameraFacing.getAxis().isHorizontal())
+				? cameraFacing
+				: Direction.NORTH;
+			Direction moveDir = switch (key) {
+				case UP -> forward;
+				case DOWN -> forward.getOpposite();
+				case RIGHT -> forward.rotateYClockwise();
+				case LEFT -> forward.rotateYCounterclockwise();
+			};
+			dx = moveDir.getOffsetX();
+			dz = moveDir.getOffsetZ();
+		}
+
+		int nextY1 = pos1.getY() + dy;
+		int nextY2 = pos2.getY() + dy;
+		int minNextY = Math.min(nextY1, nextY2);
+		int maxNextY = Math.max(nextY1, nextY2);
+		if (minNextY < worldMinY || maxNextY > worldMaxY) {
+			return null;
+		}
+
+		return new CornerPair(pos1.add(dx, dy, dz).toImmutable(), pos2.add(dx, dy, dz).toImmutable());
 	}
 
 	static int getWorldBottomY() {

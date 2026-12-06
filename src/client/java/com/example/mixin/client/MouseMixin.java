@@ -1,5 +1,6 @@
 package com.example.mixin.client;
 
+import com.example.client.ExampleModClient;
 import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBuildCaptureTracker;
 import com.example.client.renderer.ClientDesignCaptureTracker;
@@ -22,11 +23,38 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Injects into mouse scroll handling to adjust DESIGN mode and MINE AREA mode selection height
- * when holding Ctrl without cycling hotbar item slots.
+ * Injects into mouse button & scroll handling so Cmd/Ctrl + Left-Click resets work anywhere
+ * (even in open air, beyond block reach, or on macOS where Ctrl+Click is remapped to Right-Click)
+ * and Cmd/Ctrl + Scroll adjusts selection height without cycling hotbar slots.
  */
 @Mixin(Mouse.class)
 public class MouseMixin {
+
+	@Inject(method = "onMouseButton", at = @At("HEAD"), cancellable = true)
+	private void onMouseButton(long window, int button, int action, int mods, CallbackInfo ci) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.player == null || client.world == null || client.currentScreen != null) {
+			return;
+		}
+		if (window != client.getWindow().getHandle()
+			|| action != GLFW.GLFW_PRESS
+			|| button != GLFW.GLFW_MOUSE_BUTTON_LEFT
+			|| !client.mouse.isCursorLocked()) {
+			return;
+		}
+
+		ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
+		if (heldScepter.isEmpty()) {
+			return;
+		}
+
+		boolean cmdOrCtrlPressed = (mods & GLFW.GLFW_MOD_CONTROL) != 0
+			|| (MinecraftClient.IS_SYSTEM_MAC && (mods & GLFW.GLFW_MOD_SUPER) != 0)
+			|| ExampleModClient.isCommandOrControlModifierDown(client);
+		if (cmdOrCtrlPressed && ExampleModClient.handleCommandModifierLeftClickReset(client, heldScepter)) {
+			ci.cancel();
+		}
+	}
 
 	@Inject(method = "onMouseScroll", at = @At("HEAD"), cancellable = true)
 	private void onMouseScroll(long window, double horizontal, double vertical, CallbackInfo ci) {

@@ -173,24 +173,27 @@ public class BuilderNoCombatTest {
 		Path minionEntityPath = Path.of("src/main/java/com/example/entity/custom/MinionEntity.java");
 		String minionContent = Files.readString(minionEntityPath);
 
-		// 1. evaluateAutoRole checks self health (< 85% peaceful / < 50% combat override) for Sentinel
+		// 1. evaluateAutoRole aligns self/ally healing checks with SentinelHealAllyGoal (< 70% HP, 10m range, off cooldown)
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.85F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
-			"evaluateAutoRole must check minion's own health (< 85% HP) for Sentinel medic role"
+			minionContent.contains("this.getHealth() < this.getMaxHealth() * SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD")
+				&& minionContent.contains("this.sentinelHealGoal.findMostWoundedAlly() != null"),
+			"evaluateAutoRole must match SentinelHealAllyGoal's 70% HP threshold and recipient check"
 		);
 
-		// 2. evaluateAutoRole checks attacker or nearby hostiles for Warrior
+		// 2. evaluateAutoRole checks valid attacker or line-of-sight nearby hostiles for Warrior
 		Assertions.assertTrue(
-			minionContent.contains("else if (this.getAttacker() != null && this.getAttacker().isAlive()) {\n\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;\n\t\t}"),
-			"evaluateAutoRole must switch to WARRIOR if actively attacked"
+			minionContent.contains("combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())")
+				&& minionContent.contains("targetAdaptiveRole = MinionRole.WARRIOR;"),
+			"evaluateAutoRole must switch to WARRIOR if validly attacked"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("if (!nearbyHostiles.isEmpty()) {\n\t\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
-			"evaluateAutoRole must switch to WARRIOR if hostiles are within 16m"
+			minionContent.contains("this.getVisibilityCache().canSee(e)")
+				&& minionContent.contains("if (!nearbyHostiles.isEmpty()) {\n\t\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
+			"evaluateAutoRole must switch to WARRIOR if visible hostiles are within 16m"
 		);
 		Assertions.assertTrue(
 			minionContent.contains("VillagerEntity.class"),
-			"evaluateAutoRole must query and heal VillagerEntity under 70% HP"
+			"MinionEntity must query and heal VillagerEntity under 70% HP"
 		);
 
 		// 3. damage() immediately triggers evaluateAutoRole for AUTO minions

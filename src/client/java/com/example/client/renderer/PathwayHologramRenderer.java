@@ -75,7 +75,14 @@ public class PathwayHologramRenderer {
 
 		int activeRouteId = CommandScepterItem.getActivePatrolRoute(scepterStack);
 		Collection<PatrolRoute> routes = ClientPatrolRouteTracker.getAllRoutes();
-		if (routes.isEmpty()) {
+		List<BlockPos> pending = ClientPatrolRouteTracker.getPendingNodes();
+		boolean isMovingNode = ClientPatrolRouteTracker.isMovingNode();
+		List<com.example.entity.custom.MinionEntity> nearbyMinions = client.world.getEntitiesByClass(
+			com.example.entity.custom.MinionEntity.class,
+			player.getBoundingBox().expand(64.0D),
+			m -> m.isAlive() && m.hasLeader()
+		);
+		if (routes.isEmpty() && pending.isEmpty() && !isMovingNode && nearbyMinions.isEmpty()) {
 			return;
 		}
 
@@ -93,10 +100,37 @@ public class PathwayHologramRenderer {
 		VertexConsumer buffer = consumers.getBuffer(RenderLayer.getLines());
 		MatrixStack.Entry entry = matrices.peek();
 
+		BlockPos movingCursorTarget = null;
+		if (isMovingNode) {
+			net.minecraft.util.hit.HitResult moveHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+			if (!(moveHit instanceof net.minecraft.util.hit.BlockHitResult bhr) || bhr.getType() != net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				moveHit = client.crosshairTarget;
+			}
+			if (moveHit instanceof net.minecraft.util.hit.BlockHitResult bHit && bHit.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				BlockPos clicked = bHit.getBlockPos();
+				movingCursorTarget = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+					? clicked
+					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+			}
+		}
+
 		for (PatrolRoute route : routes) {
-			List<BlockPos> waypoints = route.waypoints();
-			if (waypoints.isEmpty()) {
+			List<BlockPos> rawWaypoints = route.waypoints();
+			if (rawWaypoints.isEmpty()) {
 				continue;
+			}
+
+			boolean routeBeingMoved = isMovingNode
+				&& route.routeId() == ClientPatrolRouteTracker.getMovingRouteId()
+				&& movingCursorTarget != null;
+			List<BlockPos> waypoints = rawWaypoints;
+			if (routeBeingMoved) {
+				List<BlockPos> preview = new java.util.ArrayList<>(rawWaypoints);
+				int moveIdx = ClientPatrolRouteTracker.getMovingNodeIndex();
+				if (moveIdx >= 0 && moveIdx < preview.size()) {
+					preview.set(moveIdx, movingCursorTarget);
+				}
+				waypoints = preview;
 			}
 
 			boolean isActiveChannel = (route.routeId() == activeRouteId);
@@ -106,7 +140,7 @@ public class PathwayHologramRenderer {
 			float g = ((colorRgb >> 8) & 0xFF) / 255.0F;
 			float b = (colorRgb & 0xFF) / 255.0F;
 
-			float alpha = isActiveChannel ? 0.90F : 0.65F;
+			float alpha = routeBeingMoved ? 0.92F : (isActiveChannel ? 0.90F : 0.65F);
 			if (isActiveChannel) {
 				float pulse = MathHelper.sin(client.player.age * 0.15F) * 0.10F;
 				alpha = MathHelper.clamp(alpha + pulse, 0.40F, 1.0F);
@@ -135,6 +169,20 @@ public class PathwayHologramRenderer {
 				}
 			}
 
+			if (routeBeingMoved) {
+				BlockPos renderCursor = (client.world != null && !client.world.getBlockState(movingCursorTarget).isReplaceable())
+					? movingCursorTarget.up()
+					: movingCursorTarget;
+				WorldRenderer.drawBox(matrices, buffer, new Box(renderCursor).expand(0.06D), 0.20F, 0.95F, 1.0F, 1.0F);
+				BlockPos origPos = ClientPatrolRouteTracker.getMovingOriginalPos();
+				if (origPos != null) {
+					BlockPos renderOrig = (client.world != null && !client.world.getBlockState(origPos).isReplaceable())
+						? origPos.up()
+						: origPos;
+					WorldRenderer.drawBox(matrices, buffer, new Box(renderOrig).expand(0.02D), 1.0F, 0.35F, 0.35F, 0.65F);
+				}
+			}
+
 			// 2. Draw direct 3D laser tether lines between consecutive waypoints (elevated on top of blocks)
 			if (waypoints.size() > 1) {
 				boolean isLoop = (route.patrolMode() == PatrolRoute.PatrolMode.LOOP);
@@ -154,13 +202,101 @@ public class PathwayHologramRenderer {
 			}
 		}
 
-		// 3. Render Escort Arcane Tether Beams connecting escorts to their squad leaders
-		List<com.example.entity.custom.MinionEntity> nearbyMinions = client.world.getEntitiesByClass(
-			com.example.entity.custom.MinionEntity.class,
-			player.getBoundingBox().expand(64.0D),
-			m -> m.isAlive() && m.hasLeader()
-		);
+		// 2B. Render active Option A draft pending waypoints + crosshair ghost tether + snap beacon
+		boolean snapToClose = false;
+		BlockPos snapPoint0 = null;
+		float draftPulse = MathHelper.sin(client.player.age * 0.15F);
+		float draftAlpha = MathHelper.clamp(0.88F + draftPulse * 0.12F, 0.50F, 1.0F);
+		if (!pending.isEmpty()) {
+			PatrolRoute activeRoute = ClientPatrolRouteTracker.getRoute(activeRouteId);
+			int draftRgb = (activeRoute != null) ? activeRoute.colorRgb() : PatrolRoute.CHANNEL_COLORS[Math.floorMod(activeRouteId, PatrolRoute.CHANNEL_COLORS.length)];
+			float dr = ((draftRgb >> 16) & 0xFF) / 255.0F;
+			float dg = ((draftRgb >> 8) & 0xFF) / 255.0F;
+			float db = (draftRgb & 0xFF) / 255.0F;
 
+			for (int i = 0; i < pending.size(); i++) {
+				BlockPos rawPos = pending.get(i);
+				BlockPos renderPos = (client.world != null && !client.world.getBlockState(rawPos).isReplaceable()) ? rawPos.up() : rawPos;
+				Box box = new Box(renderPos).expand(0.03D);
+				WorldRenderer.drawBox(matrices, buffer, box, dr, dg, db, draftAlpha);
+				Box groundPad = new Box(
+					renderPos.getX() + 0.05D, renderPos.getY() + 0.02D, renderPos.getZ() + 0.05D,
+					renderPos.getX() + 0.95D, renderPos.getY() + 0.10D, renderPos.getZ() + 0.95D
+				);
+				WorldRenderer.drawBox(matrices, buffer, groundPad, 0.2F, 0.95F, 1.0F, draftAlpha * 0.85F);
+			}
+			for (int i = 0; i < pending.size() - 1; i++) {
+				BlockPos p1 = pending.get(i);
+				BlockPos p2 = pending.get(i + 1);
+				double y1 = (client.world != null && !client.world.getBlockState(p1).isReplaceable()) ? p1.getY() + 1.15D : p1.getY() + 0.15D;
+				double y2 = (client.world != null && !client.world.getBlockState(p2).isReplaceable()) ? p2.getY() + 1.15D : p2.getY() + 0.15D;
+				drawVectorLine(entry, buffer, new Vec3d(p1.getX() + 0.5D, y1, p1.getZ() + 0.5D), new Vec3d(p2.getX() + 0.5D, y2, p2.getZ() + 0.5D), dr, dg, db, draftAlpha);
+			}
+
+			BlockPos lastPos = pending.get(pending.size() - 1);
+			double startY = (client.world != null && !client.world.getBlockState(lastPos).isReplaceable()) ? lastPos.getY() + 1.15D : lastPos.getY() + 0.15D;
+			Vec3d startVec = new Vec3d(lastPos.getX() + 0.5D, startY, lastPos.getZ() + 0.5D);
+			Vec3d ghostTarget = null;
+			net.minecraft.util.hit.HitResult crossHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+			if (!(crossHit instanceof net.minecraft.util.hit.BlockHitResult bhr) || bhr.getType() != net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				crossHit = client.crosshairTarget;
+			}
+			if (crossHit instanceof net.minecraft.util.hit.BlockHitResult bHit && bHit.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				BlockPos clicked = bHit.getBlockPos();
+				BlockPos target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+					? clicked
+					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+				double ty = (client.world != null && !client.world.getBlockState(target).isReplaceable()) ? target.getY() + 1.15D : target.getY() + 0.15D;
+				ghostTarget = new Vec3d(target.getX() + 0.5D, ty, target.getZ() + 0.5D);
+
+				BlockPos closeTarget = ClientPatrolRouteTracker.findCloseTarget(target, clicked);
+				if (closeTarget != null) {
+					snapToClose = true;
+					snapPoint0 = closeTarget;
+					double cy = (client.world != null && !client.world.getBlockState(closeTarget).isReplaceable()) ? closeTarget.getY() + 1.15D : closeTarget.getY() + 0.15D;
+					ghostTarget = new Vec3d(closeTarget.getX() + 0.5D, cy, closeTarget.getZ() + 0.5D);
+				}
+			} else {
+				Vec3d eye = player.getEyePos();
+				Vec3d rot = player.getRotationVec(1.0F);
+				ghostTarget = eye.add(rot.multiply(6.0D));
+			}
+
+			if (ghostTarget != null) {
+				if (snapToClose && snapPoint0 != null) {
+					float snapAlpha = MathHelper.clamp(0.85F + MathHelper.sin(player.age * 0.25F) * 0.2F, 0.4F, 1.0F);
+					drawVectorLine(entry, buffer, startVec, ghostTarget, 0.2F, 1.0F, 0.4F, snapAlpha);
+					BlockPos snapRender = (client.world != null && !client.world.getBlockState(snapPoint0).isReplaceable()) ? snapPoint0.up() : snapPoint0;
+					WorldRenderer.drawBox(matrices, buffer, new Box(snapRender).expand(0.08D), 0.2F, 1.0F, 0.4F, snapAlpha);
+				} else {
+					drawVectorLine(entry, buffer, startVec, ghostTarget, 0.20F, 0.90F, 1.0F, 0.55F + draftPulse * 0.15F);
+				}
+			}
+		}
+
+		// 2C. Idle hover highlight when hovering over a confirmed patrol waypoint to move/remove
+		BlockPos hoveredConfirmed = null;
+		if (pending.isEmpty() && !isMovingNode) {
+			BlockPos clicked = null;
+			BlockPos target = null;
+			net.minecraft.util.hit.HitResult hoverHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+			if (!(hoverHit instanceof net.minecraft.util.hit.BlockHitResult bhr) || bhr.getType() != net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				hoverHit = client.crosshairTarget;
+			}
+			if (hoverHit instanceof net.minecraft.util.hit.BlockHitResult bHit && bHit.getType() == net.minecraft.util.hit.HitResult.Type.BLOCK) {
+				clicked = bHit.getBlockPos();
+				target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+					? clicked
+					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+			}
+			hoveredConfirmed = ClientPatrolRouteTracker.findConfirmedNodeAt(target, clicked);
+			if (hoveredConfirmed != null) {
+				BlockPos hoverRender = (client.world != null && !client.world.getBlockState(hoveredConfirmed).isReplaceable()) ? hoveredConfirmed.up() : hoveredConfirmed;
+				WorldRenderer.drawBox(matrices, buffer, new Box(hoverRender).expand(0.08D), 1.0F, 0.65F, 0.0F, 0.85F);
+			}
+		}
+
+		// 3. Render Escort Arcane Tether Beams connecting escorts to their squad leaders
 		for (com.example.entity.custom.MinionEntity escort : nearbyMinions) {
 			java.util.UUID leaderUuid = escort.getLeaderMinionUuid();
 			if (leaderUuid == null) continue;
@@ -188,12 +324,21 @@ public class PathwayHologramRenderer {
 		}
 
 		// -------------------------------------------------------------
-		// PASS 2: Floating Billboarding Number Badges (TextRenderer)
+		// PASS 2: Floating Billboarding Number Badges & Action Prompts
 		// -------------------------------------------------------------
 		for (PatrolRoute route : routes) {
-			List<BlockPos> waypoints = route.waypoints();
-			if (waypoints.isEmpty()) {
+			List<BlockPos> rawWaypoints = route.waypoints();
+			if (rawWaypoints.isEmpty()) {
 				continue;
+			}
+			List<BlockPos> waypoints = rawWaypoints;
+			if (isMovingNode && route.routeId() == ClientPatrolRouteTracker.getMovingRouteId() && movingCursorTarget != null) {
+				List<BlockPos> preview = new java.util.ArrayList<>(rawWaypoints);
+				int moveIdx = ClientPatrolRouteTracker.getMovingNodeIndex();
+				if (moveIdx >= 0 && moveIdx < preview.size()) {
+					preview.set(moveIdx, movingCursorTarget);
+				}
+				waypoints = preview;
 			}
 			int colorRgb = route.colorRgb();
 
@@ -226,6 +371,49 @@ public class PathwayHologramRenderer {
 
 				matrices.pop();
 			}
+		}
+
+		// Draft node number badges
+		for (int i = 0; i < pending.size(); i++) {
+			BlockPos pos = pending.get(i);
+			double badgeY = (client.world != null && !client.world.getBlockState(pos).isReplaceable()) ? pos.getY() + 1.60D : pos.getY() + 1.25D;
+			matrices.push();
+			matrices.translate(pos.getX() + 0.5D, badgeY, pos.getZ() + 0.5D);
+			matrices.multiply(camera.getRotation());
+			matrices.scale(-0.025F, -0.025F, 0.025F);
+			Matrix4f matrix = matrices.peek().getPositionMatrix();
+			Text label = Text.literal("§b§l[ " + (i + 1) + " ]");
+			float xOffset = -client.textRenderer.getWidth(label) / 2.0F;
+			client.textRenderer.draw(label, xOffset, 0, 0xFF00E5FF, false, matrix, consumers, TextRenderer.TextLayerType.SEE_THROUGH, 0x40000000, 0xF000F0);
+			matrices.pop();
+		}
+
+		// Snap-to-close prompt
+		if (snapToClose && snapPoint0 != null) {
+			double promptY = (client.world != null && !client.world.getBlockState(snapPoint0).isReplaceable()) ? snapPoint0.getY() + 2.05D : snapPoint0.getY() + 1.70D;
+			matrices.push();
+			matrices.translate(snapPoint0.getX() + 0.5D, promptY, snapPoint0.getZ() + 0.5D);
+			matrices.multiply(camera.getRotation());
+			matrices.scale(-0.02F, -0.02F, 0.02F);
+			Matrix4f matrix = matrices.peek().getPositionMatrix();
+			Text prompt = Text.literal("§a✦ [ Left-Click to Close & Seal ] ✦");
+			float xOffset = -client.textRenderer.getWidth(prompt) / 2.0F;
+			client.textRenderer.draw(prompt, xOffset, 0, 0xFF4ADE80, false, matrix, consumers, TextRenderer.TextLayerType.SEE_THROUGH, 0x70000000, 0xF000F0);
+			matrices.pop();
+		}
+
+		// Idle hover action prompt on confirmed node
+		if (hoveredConfirmed != null) {
+			double promptY = (client.world != null && !client.world.getBlockState(hoveredConfirmed).isReplaceable()) ? hoveredConfirmed.getY() + 2.05D : hoveredConfirmed.getY() + 1.70D;
+			matrices.push();
+			matrices.translate(hoveredConfirmed.getX() + 0.5D, promptY, hoveredConfirmed.getZ() + 0.5D);
+			matrices.multiply(camera.getRotation());
+			matrices.scale(-0.018F, -0.018F, 0.018F);
+			Matrix4f matrix = matrices.peek().getPositionMatrix();
+			Text prompt = Text.literal("§6✦ [ Left-Click: Move | Right-Click: Remove ] ✦");
+			float xOffset = -client.textRenderer.getWidth(prompt) / 2.0F;
+			client.textRenderer.draw(prompt, xOffset, 0, 0xFFFFAA00, false, matrix, consumers, TextRenderer.TextLayerType.SEE_THROUGH, 0x70000000, 0xF000F0);
+			matrices.pop();
 		}
 
 		matrices.pop();

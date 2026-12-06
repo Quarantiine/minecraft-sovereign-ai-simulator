@@ -173,6 +173,14 @@ public class CommandScepterItem extends Item {
 	public static BarrierResumer BARRIER_RESUMER = null;
 	public static java.util.function.IntSupplier BARRIER_PENDING_COUNT = null;
 
+	public static BarrierNodeAppender PATHWAY_NODE_APPENDER = null;
+	public static BarrierResetter PATHWAY_RESETTER = null;
+	public static BarrierModalOpener PATHWAY_MODAL_OPENER = null;
+	public static BarrierRemover PATHWAY_REMOVER = null;
+	public static BarrierCloser PATHWAY_CLOSER = null;
+	public static BarrierResumer PATHWAY_RESUMER = null;
+	public static java.util.function.IntSupplier PATHWAY_PENDING_COUNT = null;
+
 	@FunctionalInterface
 	public interface ClientTargetResolver {
 		BlockHitResult getTarget(PlayerEntity player);
@@ -300,181 +308,52 @@ public class CommandScepterItem extends Item {
 		ScepterAreaSelectionHelper.setDesignCorners(stack, p1, p2);
 	}
 
-	public static void clearDesignCorners(ItemStack stack) {
-		ScepterAreaSelectionHelper.clearDesignCorners(stack);
-	}
-
-	public static boolean hasCompleteDesignSelection(ItemStack stack) {
-		return ScepterAreaSelectionHelper.hasCompleteDesignSelection(stack);
-	}
-
-	public static void handleDesignPos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleDesignPos1(player, world, stack, pos);
-	}
-
-	public static boolean isDesignClickDebounced() {
-		return ScepterAreaSelectionHelper.isDesignClickDebounced();
-	}
-
-	public static void recordDesignClick() {
-		ScepterAreaSelectionHelper.recordDesignClick();
-	}
-
-	public static void resetDesignClickDebounce() {
-		ScepterAreaSelectionHelper.resetDesignClickDebounce();
-	}
-
-	public static int handleDesignClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {
-		return ScepterAreaSelectionHelper.handleDesignClick(player, world, stack, pos, isSneaking);
-	}
-
-	public static int handleDesignClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		return ScepterAreaSelectionHelper.handleDesignClick(player, world, stack, pos);
-	}
-
-	public static void handleDesignReset(PlayerEntity player, World world, ItemStack stack) {
-		ScepterAreaSelectionHelper.handleDesignReset(player, world, stack);
-	}
-
-	public static void handleDesignPos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleDesignPos2(player, world, stack, pos);
-	}
-
-	public static BlockPos getMinePos1(ItemStack stack) {
-		return ScepterAreaSelectionHelper.getMinePos1(stack);
-	}
-
-	public static void setMinePos1(ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.setMinePos1(stack, pos);
-	}
-
-	public static BlockPos getMinePos2(ItemStack stack) {
-		return ScepterAreaSelectionHelper.getMinePos2(stack);
-	}
-
-	public static void setMinePos2(ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.setMinePos2(stack, pos);
-	}
-
-	public static void setMineCorners(ItemStack stack, BlockPos p1, BlockPos p2) {
-		ScepterAreaSelectionHelper.setMineCorners(stack, p1, p2);
-	}
-
-	public static void clearMineCorners(ItemStack stack) {
-		ScepterAreaSelectionHelper.clearMineCorners(stack);
-	}
-
-	public static boolean hasCompleteMineSelection(ItemStack stack) {
-		return ScepterAreaSelectionHelper.hasCompleteMineSelection(stack);
-	}
-
-	public static void handleMinePos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleMinePos1(player, world, stack, pos);
-	}
-
-	public static void handleMinePos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleMinePos2(player, world, stack, pos);
-	}
-
-	public static boolean isMineClickDebounced() {
-		return ScepterAreaSelectionHelper.isMineClickDebounced();
-	}
-
-	public static void recordMineClick() {
-		ScepterAreaSelectionHelper.recordMineClick();
-	}
-
-	public static void resetMineClickDebounce() {
-		ScepterAreaSelectionHelper.resetMineClickDebounce();
-	}
-
-	public static int handleMineClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {
-		return ScepterAreaSelectionHelper.handleMineClick(player, world, stack, pos, isSneaking);
-	}
-
-	public static int handleMineClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		return ScepterAreaSelectionHelper.handleMineClick(player, world, stack, pos);
-	}
-
-	public static void handleMineReset(PlayerEntity player, World world, ItemStack stack) {
-		ScepterAreaSelectionHelper.handleMineReset(player, world, stack);
-	}
-
-	public static BlockPos getBuildPos1(ItemStack stack) {
-		return ScepterAreaSelectionHelper.getBuildPos1(stack);
-	}
-
-	public static void setBuildPos1(ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.setBuildPos1(stack, pos);
-	}
-
-	public static BlockPos getBuildPos2(ItemStack stack) {
-		return ScepterAreaSelectionHelper.getBuildPos2(stack);
-	}
-
-	public static void setBuildPos2(ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.setBuildPos2(stack, pos);
-	}
-
-	public static void setBuildCorners(ItemStack stack, BlockPos p1, BlockPos p2) {
-		ScepterAreaSelectionHelper.setBuildCorners(stack, p1, p2);
-	}
-
-	public static void clearBuildCorners(ItemStack stack) {
-		ScepterAreaSelectionHelper.clearBuildCorners(stack);
-	}
-
-	public static boolean hasCompleteBuildSelection(ItemStack stack) {
-		return ScepterAreaSelectionHelper.hasCompleteBuildSelection(stack);
-	}
-
-	public static void handleBuildPos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleBuildPos1(player, world, stack, pos);
-	}
-
-	public static void handleBuildPos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		ScepterAreaSelectionHelper.handleBuildPos2(player, world, stack, pos);
-	}
-
-	public static boolean isBuildClickDebounced() {
-		return ScepterAreaSelectionHelper.isBuildClickDebounced();
-	}
-
-	public static void recordBuildClick() {
-		ScepterAreaSelectionHelper.recordBuildClick();
-	}
-
-	public static void resetBuildClickDebounce() {
-		ScepterAreaSelectionHelper.resetBuildClickDebounce();
-	}
-
-	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {
-		return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, pos, isSneaking);
-	}
-
-	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos targetPos, BlockPos clickedPos, boolean isSneaking) {
-		return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, targetPos, clickedPos, isSneaking);
-	}
-
-	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
-		return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, pos);
-	}
-
-	public static void handleBuildReset(PlayerEntity player, World world, ItemStack stack) {
-		ScepterAreaSelectionHelper.handleBuildReset(player, world, stack);
-	}
-
-	public static int getActivePatrolRoute(ItemStack stack) {
-		return ScepterStateHelper.getActivePatrolRoute(stack);
-	}
-
-	public static void setActivePatrolRoute(ItemStack stack, int routeId) {
-		ScepterStateHelper.setActivePatrolRoute(stack, routeId);
-	}
-
-	public static int cyclePatrolRoute(ItemStack stack, PlayerEntity player) {
-		return ScepterStateHelper.cyclePatrolRoute(stack, player);
-	}
+	public static void clearDesignCorners(ItemStack stack) { ScepterAreaSelectionHelper.clearDesignCorners(stack); }
+	public static boolean hasCompleteDesignSelection(ItemStack stack) { return ScepterAreaSelectionHelper.hasCompleteDesignSelection(stack); }
+	public static void handleDesignPos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleDesignPos1(player, world, stack, pos); }
+	public static boolean isDesignClickDebounced() { return ScepterAreaSelectionHelper.isDesignClickDebounced(); }
+	public static void recordDesignClick() { ScepterAreaSelectionHelper.recordDesignClick(); }
+	public static void resetDesignClickDebounce() { ScepterAreaSelectionHelper.resetDesignClickDebounce(); }
+	public static int handleDesignClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) { return ScepterAreaSelectionHelper.handleDesignClick(player, world, stack, pos, isSneaking); }
+	public static int handleDesignClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { return ScepterAreaSelectionHelper.handleDesignClick(player, world, stack, pos); }
+	public static void handleDesignReset(PlayerEntity player, World world, ItemStack stack) { ScepterAreaSelectionHelper.handleDesignReset(player, world, stack); }
+	public static void handleDesignPos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleDesignPos2(player, world, stack, pos); }
+	public static BlockPos getMinePos1(ItemStack stack) { return ScepterAreaSelectionHelper.getMinePos1(stack); }
+	public static void setMinePos1(ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.setMinePos1(stack, pos); }
+	public static BlockPos getMinePos2(ItemStack stack) { return ScepterAreaSelectionHelper.getMinePos2(stack); }
+	public static void setMinePos2(ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.setMinePos2(stack, pos); }
+	public static void setMineCorners(ItemStack stack, BlockPos p1, BlockPos p2) { ScepterAreaSelectionHelper.setMineCorners(stack, p1, p2); }
+	public static void clearMineCorners(ItemStack stack) { ScepterAreaSelectionHelper.clearMineCorners(stack); }
+	public static boolean hasCompleteMineSelection(ItemStack stack) { return ScepterAreaSelectionHelper.hasCompleteMineSelection(stack); }
+	public static void handleMinePos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleMinePos1(player, world, stack, pos); }
+	public static void handleMinePos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleMinePos2(player, world, stack, pos); }
+	public static boolean isMineClickDebounced() { return ScepterAreaSelectionHelper.isMineClickDebounced(); }
+	public static void recordMineClick() { ScepterAreaSelectionHelper.recordMineClick(); }
+	public static void resetMineClickDebounce() { ScepterAreaSelectionHelper.resetMineClickDebounce(); }
+	public static int handleMineClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) { return ScepterAreaSelectionHelper.handleMineClick(player, world, stack, pos, isSneaking); }
+	public static int handleMineClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { return ScepterAreaSelectionHelper.handleMineClick(player, world, stack, pos); }
+	public static void handleMineReset(PlayerEntity player, World world, ItemStack stack) { ScepterAreaSelectionHelper.handleMineReset(player, world, stack); }
+	public static BlockPos getBuildPos1(ItemStack stack) { return ScepterAreaSelectionHelper.getBuildPos1(stack); }
+	public static void setBuildPos1(ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.setBuildPos1(stack, pos); }
+	public static BlockPos getBuildPos2(ItemStack stack) { return ScepterAreaSelectionHelper.getBuildPos2(stack); }
+	public static void setBuildPos2(ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.setBuildPos2(stack, pos); }
+	public static void setBuildCorners(ItemStack stack, BlockPos p1, BlockPos p2) { ScepterAreaSelectionHelper.setBuildCorners(stack, p1, p2); }
+	public static void clearBuildCorners(ItemStack stack) { ScepterAreaSelectionHelper.clearBuildCorners(stack); }
+	public static boolean hasCompleteBuildSelection(ItemStack stack) { return ScepterAreaSelectionHelper.hasCompleteBuildSelection(stack); }
+	public static void handleBuildPos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleBuildPos1(player, world, stack, pos); }
+	public static void handleBuildPos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { ScepterAreaSelectionHelper.handleBuildPos2(player, world, stack, pos); }
+	public static boolean isBuildClickDebounced() { return ScepterAreaSelectionHelper.isBuildClickDebounced(); }
+	public static void recordBuildClick() { ScepterAreaSelectionHelper.recordBuildClick(); }
+	public static void resetBuildClickDebounce() { ScepterAreaSelectionHelper.resetBuildClickDebounce(); }
+	public static int handlePathwayClick(PlayerEntity player, World world, ItemStack stack, BlockPos targetPos, BlockPos clickedPos, boolean isSneaking) { return ScepterAreaSelectionHelper.handlePathwayClick(player, world, stack, targetPos, clickedPos, isSneaking); }
+	public static void handlePathwayReset(PlayerEntity player, World world, ItemStack stack) { ScepterAreaSelectionHelper.handlePathwayReset(player, world, stack); }
+	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) { return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, pos, isSneaking); }
+	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos targetPos, BlockPos clickedPos, boolean isSneaking) { return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, targetPos, clickedPos, isSneaking); }
+	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos) { return ScepterAreaSelectionHelper.handleBuildClick(player, world, stack, pos); }
+	public static void handleBuildReset(PlayerEntity player, World world, ItemStack stack) { ScepterAreaSelectionHelper.handleBuildReset(player, world, stack); }
+	public static int getActivePatrolRoute(ItemStack stack) { return ScepterStateHelper.getActivePatrolRoute(stack); }
+	public static void setActivePatrolRoute(ItemStack stack, int routeId) { ScepterStateHelper.setActivePatrolRoute(stack, routeId); }
+	public static int cyclePatrolRoute(ItemStack stack, PlayerEntity player) { return ScepterStateHelper.cyclePatrolRoute(stack, player); }
 
 	public static void primeEscortMinion(PlayerEntity player, MinionEntity minion) {
 		ScepterCommandDirectiveHelper.primeEscortMinion(player, minion);
@@ -828,7 +707,8 @@ public class CommandScepterItem extends Item {
 
 		if (mode == CommandMode.PATHWAY) {
 			int routeId = getActivePatrolRoute(stack);
-			tooltip.add(Text.literal("§7Active Route: " + PatrolRoute.CHANNEL_FORMATTED_NAMES[routeId]));
+			tooltip.add(Text.literal("§7Active Route: " + PatrolRoute.CHANNEL_FORMATTED_NAMES[Math.floorMod(routeId, PatrolRoute.CHANNEL_FORMATTED_NAMES.length)]));
+			tooltip.add(Text.literal("§8Left-Click: Add/Move Waypoints | Right-Click: Remove/Seal"));
 		}
 
 		tooltip.add(Text.empty());
@@ -837,12 +717,12 @@ public class CommandScepterItem extends Item {
 		tooltip.add(Text.literal("§8• Right-Click Minion: Select / Deselect Unit (Squad Glowing Outline)"));
 		tooltip.add(Text.literal("§8• Right-Click Ground: 32b Waypoint Ping (Selected Units Move & Hold)"));
 		tooltip.add(Text.literal("§8• Right-Click Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
-		tooltip.add(Text.literal("§8• Cmd/Ctrl + Left-Click: Deselect All Minions"));
+		tooltip.add(Text.literal("§8• Cmd/Ctrl + Left-Click: Deselect All Minions / Reset Draft"));
 		tooltip.add(Text.literal("§8• Press [R]: Rotate Active Blueprint 90° (Build Mode)"));
 		tooltip.add(Text.literal("§8• Shift + Left-Click Minion: Prime as Escort (Right-Click leader to bind)"));
 		tooltip.add(Text.literal("§8• DESIGN: Left-Click for Pos1 then Pos2, Right-Click to Capture Blueprint"));
-		tooltip.add(Text.literal("§8• PATHWAY: Right-Click block to add waypoint, Sneak + Right-Click to remove"));
-		tooltip.add(Text.literal("§8• PATHWAY: Right-Click minion to assign to route, Right-Click air to cycle route"));
+		tooltip.add(Text.literal("§8• PATHWAY: Left-Click to Add/Move Waypoints, Right-Click to Remove/Seal"));
+		tooltip.add(Text.literal("§8• PATHWAY: Right-Click minion to assign to route, Right-Click air (idle) to cycle route"));
 		tooltip.add(Text.literal("§8• Right-Click Ground (Build): Anchor Construction (Retains Blueprint)"));
 		tooltip.add(Text.literal("§8• Right-Click Mob (Recruit): Enthrall into Minion"));
 	}

@@ -153,6 +153,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private Vec3d activeTraversalDestination = null;
 	private boolean activelyBuilding = false;
 	private boolean activelyHealing = false;
+	private SentinelHealAllyGoal sentinelHealGoal = null;
 	private boolean exitingBuilding = false;
 	private Vec3d structureExitVec = null;
 	private BlockBox lastStructureBox = null;
@@ -313,8 +314,55 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 	}
 
+	/** Ticks without closing distance before a melee chase target is considered unreachable. */
+	public static final int UNREACHABLE_CHASE_TICKS = 100;
+	/** Ticks a melee-only minion ignores a target it could not reach (10s), then retries. */
+	public static final int UNREACHABLE_TARGET_COOLDOWN_TICKS = 200;
+
+	private UUID unreachableTargetUuid = null;
+	private long unreachableUntilTick = 0L;
+
+	/**
+	 * Temporarily flags a target as unreachable for melee pursuit (e.g. mob on a pillar, cliff, or across water)
+	 * and clears it, so AUTO minions resume building/mining instead of standing frozen.
+	 */
+	public void markTargetTemporarilyUnreachable(LivingEntity target, int ticks) {
+		if (target == null || this.getWorld() == null) {
+			return;
+		}
+		this.unreachableTargetUuid = target.getUuid();
+		this.unreachableUntilTick = this.getWorld().getTime() + Math.max(1, ticks);
+		if (this.getTarget() == target) {
+			super.setTarget(null);
+		}
+		this.getNavigation().stop();
+		if (this.getRole() == MinionRole.AUTO && !this.getWorld().isClient()) {
+			this.evaluateAutoRole();
+		}
+	}
+
+	/**
+	 * @return true if the target was recently flagged unreachable and this minion has no ranged weapon to engage it.
+	 */
+	public boolean isTemporarilyUnreachable(LivingEntity target) {
+		if (target == null || this.unreachableTargetUuid == null || this.getWorld() == null) {
+			return false;
+		}
+		if (this.getWorld().getTime() >= this.unreachableUntilTick) {
+			this.unreachableTargetUuid = null;
+			return false;
+		}
+		if (isRangedWeapon(this.getMainHandStack()) || isRangedWeapon(this.getOffHandStack())) {
+			return false;
+		}
+		return this.unreachableTargetUuid.equals(target.getUuid());
+	}
+
 	@Override
 	public void setTarget(@org.jetbrains.annotations.Nullable LivingEntity target) {
+		if (target != null && this.isTemporarilyUnreachable(target)) {
+			return;
+		}
 		if (target != null && this.getCombatPolicy() == MinionCombatPolicy.PASSIVE) {
 			super.setTarget(null);
 			return;
@@ -483,14 +531,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
-	 * Determines whether a candidate entity type may be engaged by this minion,
-	 * taking into account its individual combat policy and target filter rules.
-	 *
-	 * @param type Hostile mob entity type.
-	 * @return True if permitted to attack.
+	 * Determines whether a hostile mob entity type is permitted by this minion's combat policy
+	 * and target filter rules, independent of its current Builder/Warrior/Sentinel role state.
 	 */
-	public boolean isTargetAllowed(EntityType<?> type) {
-		if (type == null || this.matchesRole(MinionRole.BUILDER)) {
+	public boolean isEntityTypeAllowedByPolicy(EntityType<?> type) {
+		if (type == null) {
 			return false;
 		}
 		MinionCombatPolicy policy = getCombatPolicy();
@@ -507,6 +552,20 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 			case GLOBAL -> com.example.targeting.MinionTargetFilterManager.getInstance().isAllowed(getOwnerUuid(), type);
 		};
+	}
+
+	/**
+	 * Determines whether a candidate entity type may be engaged by this minion,
+	 * taking into account its individual combat policy and target filter rules.
+	 *
+	 * @param type Hostile mob entity type.
+	 * @return True if permitted to attack.
+	 */
+	public boolean isTargetAllowed(EntityType<?> type) {
+		if (type == null || this.matchesRole(MinionRole.BUILDER)) {
+			return false;
+		}
+		return isEntityTypeAllowedByPolicy(type);
 	}
 
 	public void setCurrentWaypointIndex(int index) {
@@ -828,6 +887,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (!this.exitingBuilding || !(this.getWorld() instanceof ServerWorld serverWorld)) {
 			return;
 		}
+		if (!this.matchesRole(MinionRole.BUILDER)) {
+			finishBuildingEgress(serverWorld);
+			return;
+		}
 		this.egressTicks++;
 		this.noClip = true;
 		this.setNoGravity(true);
@@ -922,12 +985,15 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				|| !serverWorld.getFluidState(feetPos.down()).isEmpty();
 		boolean overSolid = (this.isOnGround() || this.hasSolidGroundBeneath(serverWorld))
 				&& !inOrOverFluid && isSafeStandingPosition(serverWorld, feetPos);
-		if (overSolid) {
-			// Already on safe dry solid ground — clean stop
+		if (!this.matchesRole(MinionRole.BUILDER) || overSolid) {
+			// Already on safe dry solid ground or switched to combat/medic — clean stop with gravity restored
 			this.setArcaneLevitating(false);
 			this.setNoGravity(false);
-			this.setVelocity(0.0D, 0.0D, 0.0D);
-			this.velocityModified = true;
+			this.fallDistance = 0.0F;
+			if (overSolid) {
+				this.setVelocity(0.0D, 0.0D, 0.0D);
+				this.velocityModified = true;
+			}
 		} else {
 			// Still airborne or over fluid — keep levitation active, MinionBuildGoal.tick() calls tickGentleDescent() each tick
 			this.setArcaneLevitating(true);
@@ -1633,12 +1699,29 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.goalSelector.add(1, new SitGoal(this));
 		this.goalSelector.add(2, new LongDoorInteractGoal(this, true));
 		this.goalSelector.add(3, new SentinelGuardGoal(this));
-		this.goalSelector.add(3, new SentinelHealAllyGoal(this));
+		this.sentinelHealGoal = new SentinelHealAllyGoal(this);
+		this.goalSelector.add(3, this.sentinelHealGoal);
 		this.goalSelector.add(3, new WaypointHoldGoal(this));
 		this.goalSelector.add(3, new MinionBuildGoal(this));
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionPatrolGoal(this));
 		this.goalSelector.add(4, new MinionRangedAttackGoal(this, 1.25D, 20));
 		this.goalSelector.add(5, new MeleeAttackGoal(this, 1.35D, true) {
+			private int unpathableChaseTicks = 0;
+			private int noProgressTicks = 0;
+			private double bestChaseDistSq = Double.MAX_VALUE;
+
+			@Override
+			public void start() {
+				super.start();
+				this.unpathableChaseTicks = 0;
+				this.noProgressTicks = 0;
+				this.bestChaseDistSq = Double.MAX_VALUE;
+				MinionEntity.this.setArcaneLevitating(false);
+				if (!MinionEntity.this.hasVehicle()) {
+					MinionEntity.this.setNoGravity(false);
+				}
+			}
+
 			@Override
 			public boolean canStart() {
 				if (MinionEntity.this.matchesRole(MinionRole.BUILDER)) {
@@ -1653,7 +1736,14 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
 					return false;
 				}
-				return super.canStart();
+				if (super.canStart()) {
+					return true;
+				}
+				// Recover from vanilla MeleeAttackGoal 20-tick / findPathTo==null lockouts mid-fight
+				LivingEntity target = MinionEntity.this.getTarget();
+				return target != null && target.isAlive() && !MinionEntity.this.isSitting()
+					&& MinionEntity.this.squaredDistanceTo(target) <= 576.0D
+					&& (!(target instanceof PlayerEntity p) || (!p.isCreative() && !p.isSpectator()));
 			}
 
 			@Override
@@ -1668,7 +1758,58 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
 					return false;
 				}
-				return super.shouldContinue();
+				if (super.shouldContinue()) {
+					return true;
+				}
+				// Do not stall/abort mid-fight merely because pathfinder became temporarily idle on ledges/crowding
+				LivingEntity target = MinionEntity.this.getTarget();
+				if (target == null || !target.isAlive() || MinionEntity.this.isSitting()
+						|| MinionEntity.this.squaredDistanceTo(target) > 576.0D
+						|| (target instanceof PlayerEntity p && (p.isCreative() || p.isSpectator()))) {
+					return false;
+				}
+				return this.unpathableChaseTicks < 80 && this.noProgressTicks < UNREACHABLE_CHASE_TICKS;
+			}
+
+			@Override
+			public void tick() {
+				if (MinionEntity.this.hasNoGravity() && !MinionEntity.this.isArcaneLevitating() && !MinionEntity.this.hasVehicle()) {
+					MinionEntity.this.setNoGravity(false);
+				}
+				super.tick();
+				LivingEntity target = MinionEntity.this.getTarget();
+				if (target != null && target.isAlive()) {
+					MinionEntity.this.getLookControl().lookAt(target, 30.0F, 30.0F);
+					if (!MinionEntity.this.isInAttackRange(target)) {
+						// Unreachable target detection (mob on pillar/cliff/across water): if no closing progress for
+						// UNREACHABLE_CHASE_TICKS, disengage temporarily so AUTO minions resume building/mining instead of freezing.
+						double chaseDistSq = MinionEntity.this.squaredDistanceTo(target);
+						if (chaseDistSq < this.bestChaseDistSq - 1.0D) {
+							this.bestChaseDistSq = chaseDistSq;
+							this.noProgressTicks = 0;
+						} else if (++this.noProgressTicks >= UNREACHABLE_CHASE_TICKS) {
+							MinionEntity.this.markTargetTemporarilyUnreachable(target, UNREACHABLE_TARGET_COOLDOWN_TICKS);
+							return;
+						}
+						if (MinionEntity.this.getNavigation().isIdle()) {
+							this.unpathableChaseTicks++;
+							if (MinionEntity.this.age % 5 == 0) {
+								MinionEntity.this.getNavigation().startMovingTo(target, 1.35D);
+							}
+							MinionEntity.this.getMoveControl().moveTo(target.getX(), target.getY(), target.getZ(), 1.35D);
+						} else {
+							this.unpathableChaseTicks = 0;
+						}
+						if (MinionEntity.this.isOnGround() && (MinionEntity.this.horizontalCollision
+								|| (target.getY() > MinionEntity.this.getY() + 0.55D && MinionEntity.this.squaredDistanceTo(target) <= 12.25D))) {
+							MinionEntity.this.getJumpControl().setActive();
+						}
+					} else {
+						this.unpathableChaseTicks = 0;
+						this.noProgressTicks = 0;
+						this.bestChaseDistSq = MinionEntity.this.squaredDistanceTo(target);
+					}
+				}
 			}
 		});
 		this.goalSelector.add(6, new com.example.entity.ai.goal.MinionFollowLeaderGoal(this));
@@ -1935,8 +2076,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.outOfCombatTicks = 0;
 			} else {
 				this.outOfCombatTicks++;
-				// Post-combat transition: when previous target was cleared or died and no assault targets remain, return to owner
+				// Post-combat transition: re-evaluate AUTO role before fallback return movement
 				if (this.lastCombatTarget != null && (currentTarget == null || !this.lastCombatTarget.isAlive())) {
+					if (this.getRole() == MinionRole.AUTO) {
+						this.evaluateAutoRole();
+					}
 					returnToOwnerPostCombat();
 				}
 			}
@@ -2034,6 +2178,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			if (next != null) {
 				return result;
 			}
+		}
+		if (this.getRole() == MinionRole.AUTO) {
+			this.evaluateAutoRole();
 		}
 		returnToOwnerPostCombat();
 		return result;
@@ -2217,6 +2364,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		} else {
 			if (this.arcaneLevitating) {
 				this.setArcaneLevitating(false);
+				this.setNoGravity(false);
+			} else if (this.hasNoGravity() && !this.hasVehicle()) {
 				this.setNoGravity(false);
 			}
 			if (this.getId() >= 0) {
@@ -2549,6 +2698,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * minions return to the master at 1.35D sprint speed. Unselected wandering minions remain in their area.
 	 */
 	public void returnToOwnerPostCombat() {
+		if (this.matchesRole(MinionRole.BUILDER) || this.isActivelyBuilding()
+				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
+			return;
+		}
 		if (this.isTamed() && !this.isSitting()) {
 			if (this.getPatrolRouteId() >= 0) {
 				return;
@@ -2583,15 +2736,91 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * - Priority 2 (Combat / Warrior): Target engaged or hostile mobs within 16m.
 	 * - Priority 3 (Architect / Builder): Active construction session or peaceful base operations.
 	/**
+	 * @return true if this minion can immediately execute or finish channeling {@link SentinelHealAllyGoal}.
+	 */
+	public boolean isMedicHealReadyOrActive() {
+		if (!this.isAlive() || !this.isTamed() || this.isSitting()) {
+			return false;
+		}
+		if (this.isActivelyHealing()) {
+			return true;
+		}
+		return this.sentinelHealGoal != null
+			&& this.getWorld() != null
+			&& this.sentinelHealGoal.isOffCooldown(this.getWorld().getTime());
+	}
+
+	private boolean isContinuingHealChannel() {
+		return this.isActivelyHealing()
+			&& this.matchesRole(MinionRole.SENTINEL)
+			&& this.sentinelHealGoal != null
+			&& this.sentinelHealGoal.shouldContinue();
+	}
+
+	private boolean isValidAutoWarriorTarget(ServerWorld serverWorld, LivingEntity target) {
+		if (target == null || !target.isAlive() || target.isRemoved() || target.getWorld() != serverWorld) {
+			return false;
+		}
+		if (this.isTemporarilyUnreachable(target)) {
+			return false;
+		}
+		if (!serverWorld.isChunkLoaded(target.getBlockX() >> 4, target.getBlockZ() >> 4)) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
+			return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, false);
+		}
+		return !this.isAlliedTeammate(target);
+	}
+
+	private boolean isValidAutoWarriorAttacker(ServerWorld serverWorld, LivingEntity attacker) {
+		if (attacker == null || !attacker.isAlive() || attacker.isRemoved() || attacker.getWorld() != serverWorld) {
+			return false;
+		}
+		if (this.isTemporarilyUnreachable(attacker)) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(attacker) != null) {
+			if (!com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, attacker, false)) {
+				return false;
+			}
+		} else if (this.isAlliedTeammate(attacker)) {
+			return false;
+		}
+		return this.squaredDistanceTo(attacker) <= 576.0D || this.getVisibilityCache().canSee(attacker);
+	}
+
+	private boolean hasEngageableAssaultTargets(ServerWorld serverWorld) {
+		if (!this.hasAssaultTargets()) {
+			return false;
+		}
+		for (LivingEntity target : this.assaultTargets) {
+			if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == serverWorld
+					&& this.squaredDistanceTo(target) <= 2304.0D) {
+				if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
+					if (com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, true)) {
+						return true;
+					}
+				} else if (this.isEntityTypeAllowedByPolicy(target.getType())) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Dynamically updates the adaptive role of minions operating under {@link MinionRole#AUTO}.
 	 * <p>
 	 * Priority order:
-	 * 1. {@link MinionRole#WARRIOR} (Eliminate Danger First): If targeting a hostile, actively attacked,
-	 *    commander is under attack, or hostile mobs are within 16m. Takes top priority over building, mining, or healing.
-	 * 2. {@link MinionRole#SENTINEL} (Combat Medic): If peaceful (no threats) and this minion itself, commander,
-	 *    any nearby allied player, fellow minion, Iron Golem, or Villager needs healing (< 70% max HP).
-	 * 3. {@link MinionRole#BUILDER} (Architect / Miner): If peaceful and all allies healed (>= 70% HP), and an active
-	 *    construction or mining/dismantle session is nearby or engaged.
+	 * 0. Urgent Combat Medic ({@link MinionRole#SENTINEL}): If heal is ready/active and owner (<60% HP within 10m),
+	 *    self (<50% HP), or a same-owner ally minion within 10m (<50% HP) requires urgent triage.
+	 * 1. {@link MinionRole#WARRIOR} (Eliminate Danger First): If combat policy permits and minion has an active
+	 *    valid target, attacker, queued assault target, attacked commander, or line-of-sight visible hostile within 16m.
+	 * 2. {@link MinionRole#SENTINEL} (Combat Medic): If peaceful and heal is ready/active and self or an eligible
+	 *    {@link SentinelHealAllyGoal} recipient within 10m is below 70% max HP.
+	 * 3. {@link MinionRole#BUILDER} (Architect / Miner): If peaceful and not needing medic action, and an active
+	 *    construction or mining/dismantle session is nearby (<= 128m) or engaged.
 	 * 4. {@link MinionRole#SENTINEL}: If placed on hold position / stationed at a guard post.
 	 * 5. {@link MinionRole#WARRIOR}: Default peacetime vanguard escort role.
 	 */
@@ -2601,108 +2830,95 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 
 		MinionRole targetAdaptiveRole = null;
+		boolean healReadyOrActive = this.isMedicHealReadyOrActive();
+		boolean continuingHeal = this.isContinuingHealChannel();
 
-		// 0. URGENT COMBAT MEDIC OVERRIDE: Heal commander / critically wounded allies even during combat
-		if (this.getOwner() instanceof LivingEntity urgentOwner && urgentOwner.isAlive()
-				&& this.squaredDistanceTo(urgentOwner) <= 256.0D
-				&& urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F) {
-			targetAdaptiveRole = MinionRole.SENTINEL;
-		} else if (this.getHealth() < this.getMaxHealth() * 0.50F) {
-			targetAdaptiveRole = MinionRole.SENTINEL;
-		} else if (this.getOwnerUuid() != null) {
-			List<MinionEntity> critAllies = serverWorld.getEntitiesByClass(
-				MinionEntity.class,
-				this.getBoundingBox().expand(12.0D),
-				ally -> ally.isAlive() && Objects.equals(ally.getOwnerUuid(), this.getOwnerUuid())
-					&& ally.getHealth() < ally.getMaxHealth() * 0.50F
-			);
-			if (!critAllies.isEmpty()) {
+		// 0. URGENT COMBAT MEDIC OVERRIDE: Heal commander / critically wounded allies within heal reach even during combat
+		if (healReadyOrActive) {
+			if (continuingHeal) {
 				targetAdaptiveRole = MinionRole.SENTINEL;
+			} else if (this.getOwner() instanceof LivingEntity urgentOwner && urgentOwner.isAlive()
+					&& !urgentOwner.isSpectator()
+					&& this.squaredDistanceTo(urgentOwner) <= SentinelHealAllyGoal.HEAL_RANGE_SQ
+					&& urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F) {
+				targetAdaptiveRole = MinionRole.SENTINEL;
+			} else if (this.getHealth() < this.getMaxHealth() * 0.50F) {
+				targetAdaptiveRole = MinionRole.SENTINEL;
+			} else if (this.getOwnerUuid() != null) {
+				List<MinionEntity> critAllies = serverWorld.getEntitiesByClass(
+					MinionEntity.class,
+					this.getBoundingBox().expand(SentinelHealAllyGoal.HEAL_RANGE),
+					ally -> ally.isAlive() && ally != this && Objects.equals(ally.getOwnerUuid(), this.getOwnerUuid())
+						&& this.squaredDistanceTo(ally) <= SentinelHealAllyGoal.HEAL_RANGE_SQ
+						&& ally.getHealth() < ally.getMaxHealth() * 0.50F
+				);
+				if (!critAllies.isEmpty()) {
+					targetAdaptiveRole = MinionRole.SENTINEL;
+				}
 			}
 		}
 
+		boolean combatAllowed = this.getCombatPolicy() != MinionCombatPolicy.PASSIVE;
+		boolean proactiveScanAllowed = combatAllowed && this.getCombatPolicy() != MinionCombatPolicy.DEFENSIVE;
+
 		if (targetAdaptiveRole != null) {
-			// Skip warrior override when urgent medic healing is needed
-		} else if (this.getTarget() != null && this.getTarget().isAlive()) {
+			// Skip warrior override when urgent medic healing is actively executing or off cooldown
+		} else if (combatAllowed && isValidAutoWarriorTarget(serverWorld, this.getTarget())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
-		} else if (this.getAttacker() != null && this.getAttacker().isAlive()) {
+		} else if (combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
-		} else if (this.hasAssaultTargets()) {
+		} else if (proactiveScanAllowed && hasEngageableAssaultTargets(serverWorld)) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
-		} else if (this.getOwner() instanceof LivingEntity owner && owner.isAlive() && owner.getAttacker() != null && owner.getAttacker().isAlive()) {
+		} else if (combatAllowed && this.getOwner() instanceof LivingEntity owner && owner.isAlive()
+				&& isValidAutoWarriorAttacker(serverWorld, owner.getAttacker())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else {
-			List<LivingEntity> nearbyHostiles = serverWorld.getEntitiesByClass(
-				LivingEntity.class,
-				this.getBoundingBox().expand(16.0D),
-				e -> e.isAlive() && (
-					((e instanceof net.minecraft.entity.mob.HostileEntity || e instanceof net.minecraft.entity.mob.Monster)
-						&& com.example.targeting.MinionTargetFilterManager.getInstance().isAllowed(this.getOwnerUuid(), e.getType()))
-					|| com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, e, true)
+			List<LivingEntity> nearbyHostiles = proactiveScanAllowed
+				? serverWorld.getEntitiesByClass(
+					LivingEntity.class,
+					this.getBoundingBox().expand(16.0D),
+					e -> e.isAlive()
+						&& !this.isTemporarilyUnreachable(e)
+						&& this.squaredDistanceTo(e) <= 256.0D
+						&& this.getVisibilityCache().canSee(e)
+						&& (
+							((e instanceof net.minecraft.entity.mob.HostileEntity || e instanceof net.minecraft.entity.mob.Monster)
+								&& this.isEntityTypeAllowedByPolicy(e.getType()))
+							|| com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, e, true)
+						)
 				)
-			);
+				: List.of();
 			if (!nearbyHostiles.isEmpty()) {
 				targetAdaptiveRole = MinionRole.WARRIOR;
+				if (!this.isSitting() && (this.getTarget() == null || !this.getTarget().isAlive())) {
+					LivingEntity closestHostile = null;
+					double closestDistSq = Double.MAX_VALUE;
+					for (LivingEntity hostile : nearbyHostiles) {
+						double dSq = this.squaredDistanceTo(hostile);
+						if (dSq < closestDistSq) {
+							closestDistSq = dSq;
+							closestHostile = hostile;
+						}
+					}
+					if (closestHostile != null) {
+						this.setTarget(closestHostile);
+					}
+				}
 			} else {
-				// 2. MEDIC HEALING: If no threat/danger, check if minion itself, player commander, allied players,
-				// fellow minions, friendly Iron Golems, or Villagers need healing (< 70% max health)
-				boolean needsMedic = false;
-				if (this.getHealth() < this.getMaxHealth() * 0.85F) {
-					needsMedic = true;
-				}
-				if (!needsMedic && this.getOwner() instanceof LivingEntity owner && owner.isAlive() && this.squaredDistanceTo(owner) <= 256.0D) {
-					if (owner.getHealth() < owner.getMaxHealth() * 0.85F) {
-						needsMedic = true;
-					}
-				}
-				if (!needsMedic && this.getOwnerUuid() != null) {
-					List<MinionEntity> woundedAllies = serverWorld.getEntitiesByClass(
-						MinionEntity.class,
-						this.getBoundingBox().expand(16.0D),
-						ally -> ally.isAlive() && Objects.equals(ally.getOwnerUuid(), this.getOwnerUuid()) && ally.getHealth() < ally.getMaxHealth() * 0.70F
-					);
-					if (!woundedAllies.isEmpty()) {
-						needsMedic = true;
-					}
-				}
-				if (!needsMedic) {
-					List<IronGolemEntity> woundedGolems = serverWorld.getEntitiesByClass(
-						IronGolemEntity.class,
-						this.getBoundingBox().expand(16.0D),
-						golem -> golem.isAlive() && isAlliedTeammate(golem) && golem.getHealth() < golem.getMaxHealth() * 0.70F
-					);
-					if (!woundedGolems.isEmpty()) {
-						needsMedic = true;
-					}
-				}
-				if (!needsMedic) {
-					List<VillagerEntity> woundedVillagers = serverWorld.getEntitiesByClass(
-						VillagerEntity.class,
-						this.getBoundingBox().expand(16.0D),
-						villager -> villager.isAlive() && villager.getHealth() < villager.getMaxHealth() * 0.70F
-					);
-					if (!woundedVillagers.isEmpty()) {
-						needsMedic = true;
-					}
-				}
-				if (!needsMedic) {
-					List<PlayerEntity> woundedPlayers = serverWorld.getEntitiesByClass(
-						PlayerEntity.class,
-						this.getBoundingBox().expand(16.0D),
-						player -> player.isAlive() && !player.isSpectator() && player.getHealth() < player.getMaxHealth() * 0.70F
-					);
-					if (!woundedPlayers.isEmpty()) {
-						needsMedic = true;
-					}
-				}
+				// 2. MEDIC HEALING: Check SentinelHealAllyGoal parity (70% threshold, 10m range, off cooldown / channeling)
+				boolean needsMedic = healReadyOrActive && (
+					continuingHeal
+					|| this.getHealth() < this.getMaxHealth() * SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD
+					|| (this.sentinelHealGoal != null && this.sentinelHealGoal.findMostWoundedAlly() != null)
+				);
 
-				// 3. RESUME BUILDING / MINING: If all healed and no threat, resume active or nearest construction/mining session
+				// 3. RESUME BUILDING / MINING: If all healed (or medic on cooldown) and no visible threat, build/mine
 				if (needsMedic) {
 					targetAdaptiveRole = MinionRole.SENTINEL;
 				} else if (this.isActivelyBuilding() || this.isPhasingBlocks()
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 					targetAdaptiveRole = MinionRole.BUILDER;
-				} else if (this.getOwnerUuid() != null && com.example.construction.ConstructionManager.getInstance().findNearestSessionForMinion(serverWorld, this.getBlockPos(), this.getOwnerUuid(), 128.0D, MinionRole.BUILDER).isPresent()) {
+				} else if (this.getOwnerUuid() != null && com.example.construction.ConstructionManager.getInstance().findNearestSessionForMinion(serverWorld, this.getBlockPos(), this.getOwnerUuid(), this.isSitting() ? 112.0D : 128.0D, MinionRole.BUILDER).isPresent()) {
 					targetAdaptiveRole = MinionRole.BUILDER;
 				} else if (this.isHoldingPosition()) {
 					targetAdaptiveRole = MinionRole.SENTINEL;
@@ -2714,6 +2930,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 		if (this.getAdaptiveRole() != targetAdaptiveRole) {
 			this.setAdaptiveRole(targetAdaptiveRole);
+			if (targetAdaptiveRole != MinionRole.BUILDER && !this.hasVehicle()) {
+				this.setArcaneLevitating(false);
+				this.setNoGravity(false);
+			}
 			this.autoEquipFromInventory();
 		}
 	}
@@ -3580,8 +3800,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 		LivingEntity target = this.getTarget();
 		LivingEntity attacker = this.getAttacker();
-		boolean threatClose = (target != null && target.isAlive() && this.squaredDistanceTo(target) <= 100.0D)
-			|| (attacker != null && attacker.isAlive() && this.squaredDistanceTo(attacker) <= 144.0D);
+		boolean recentlyAttacked = (this.age - this.getLastAttackedTime()) <= 30;
+		boolean targetRanged = target instanceof RangedAttackMob;
+		boolean threatClose = (target != null && target.isAlive()
+				&& (this.squaredDistanceTo(target) <= 25.0D || ((targetRanged || recentlyAttacked) && this.squaredDistanceTo(target) <= 100.0D)))
+			|| (attacker != null && attacker.isAlive() && recentlyAttacked && this.squaredDistanceTo(attacker) <= 100.0D);
 		if (threatClose) {
 			if (!this.isBlocking() || this.getActiveHand() != shieldHand) {
 				this.setCurrentHand(shieldHand);

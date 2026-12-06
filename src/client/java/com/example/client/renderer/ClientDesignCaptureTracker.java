@@ -218,44 +218,23 @@ public class ClientDesignCaptureTracker {
 		int worldMinY,
 		int worldMaxY
 	) {
-		if (!hasCompleteSelection() || key == null) {
+		if (!hasCompleteSelection()) {
 			return false;
 		}
-		int dx = 0;
-		int dy = 0;
-		int dz = 0;
-		if (verticalModifierDown) {
-			if (key == ClientStagedBlueprintTracker.NudgeKey.UP) {
-				dy = 1;
-			} else if (key == ClientStagedBlueprintTracker.NudgeKey.DOWN) {
-				dy = -1;
-			} else {
-				return false;
-			}
-		} else {
-			net.minecraft.util.math.Direction forward = (cameraFacing != null && cameraFacing.getAxis().isHorizontal())
-				? cameraFacing
-				: net.minecraft.util.math.Direction.NORTH;
-			net.minecraft.util.math.Direction moveDir = switch (key) {
-				case UP -> forward;
-				case DOWN -> forward.getOpposite();
-				case RIGHT -> forward.rotateYClockwise();
-				case LEFT -> forward.rotateYCounterclockwise();
-			};
-			dx = moveDir.getOffsetX();
-			dz = moveDir.getOffsetZ();
-		}
-
-		int nextY1 = pos1.getY() + dy;
-		int nextY2 = pos2.getY() + dy;
-		int minNextY = Math.min(nextY1, nextY2);
-		int maxNextY = Math.max(nextY1, nextY2);
-		if (minNextY < worldMinY || maxNextY > worldMaxY) {
+		AreaSelectionHeightHelper.CornerPair shifted = AreaSelectionHeightHelper.nudgeCornersRelative(
+			pos1,
+			pos2,
+			cameraFacing,
+			key,
+			verticalModifierDown,
+			worldMinY,
+			worldMaxY
+		);
+		if (shifted == null) {
 			return false;
 		}
-
-		pos1 = pos1.add(dx, dy, dz).toImmutable();
-		pos2 = pos2.add(dx, dy, dz).toImmutable();
+		pos1 = shifted.pos1();
+		pos2 = shifted.pos2();
 		syncWithHeldScepter();
 		return true;
 	}

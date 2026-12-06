@@ -253,6 +253,44 @@ public record PatrolRoute(
 	}
 
 	/**
+	 * Creates a copy of this route with the waypoint at {@code index} relocated to {@code newPos}.
+	 *
+	 * @return Updated route, or {@code null} if {@code index} is invalid or {@code newPos} duplicates another node.
+	 */
+	public PatrolRoute withMovedWaypoint(int index, BlockPos newPos) {
+		if (newPos == null || index < 0 || index >= this.waypoints.size()) {
+			return null;
+		}
+		BlockPos imm = newPos.toImmutable();
+		for (int i = 0; i < this.waypoints.size(); i++) {
+			if (i != index && this.waypoints.get(i).equals(imm)) {
+				return null;
+			}
+		}
+		List<BlockPos> newWaypoints = new ArrayList<>(this.waypoints);
+		newWaypoints.set(index, imm);
+		return new PatrolRoute(this.routeId, this.name, this.colorRgb, newWaypoints, this.patrolMode);
+	}
+
+	/**
+	 * Creates a copy of this route with an updated waypoint list.
+	 */
+	public PatrolRoute withWaypoints(List<BlockPos> newWaypoints) {
+		List<BlockPos> clean = new ArrayList<>();
+		if (newWaypoints != null) {
+			for (BlockPos p : newWaypoints) {
+				if (p != null) {
+					BlockPos imm = p.toImmutable();
+					if (clean.isEmpty() || !clean.get(clean.size() - 1).equals(imm)) {
+						clean.add(imm);
+					}
+				}
+			}
+		}
+		return new PatrolRoute(this.routeId, this.name, this.colorRgb, clean, this.patrolMode);
+	}
+
+	/**
 	 * Creates a copy of this route cleared of all waypoints.
 	 */
 	public PatrolRoute withClearedWaypoints() {

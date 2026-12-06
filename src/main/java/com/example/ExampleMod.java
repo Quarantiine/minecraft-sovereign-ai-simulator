@@ -152,7 +152,7 @@ public class ExampleMod implements ModInitializer {
 
 		// Register attack block callback for the Command Scepter:
 		// In DESIGN mode: steps corner coordinates (Pos1 -> Pos2 -> restart)
-		// In PATHWAY mode: left-click (punch) an existing waypoint block removes it
+		// In PATHWAY mode: Option A Barrier workflow (left-click places draft nodes / picks up node to move / splices)
 		// In other modes: sneak + left-click deselects all minions
 		// Note: In BUILD mode, left-click is standard Minecraft hit (survival) / break (creative); rotation is via 'R' or GUI.
 		AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
@@ -202,36 +202,18 @@ public class ExampleMod implements ModInitializer {
 					}
 					return ActionResult.SUCCESS;
 				} else if (mode == CommandMode.PATHWAY) {
-					if (!world.isClient() && world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
-						com.example.patrol.PatrolRouteManager.WaypointMatch match = com.example.patrol.PatrolRouteManager.getInstance().findWaypoint(
-							player.getUuid(), pos, pos.offset(direction), pos.up()
-						);
-						if (match != null) {
-							int matchedRouteId = match.routeId();
-							BlockPos targetWp = match.pos();
-							com.example.patrol.PatrolRoute updated = com.example.patrol.PatrolRouteManager.getInstance().removeWaypoint(player.getUuid(), matchedRouteId, targetWp);
-							com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer((net.minecraft.server.network.ServerPlayerEntity) player);
-							if (updated.waypoints().isEmpty()) {
-								java.util.List<com.example.entity.custom.MinionEntity> routeMinions = serverWorld.getEntitiesByClass(
-									com.example.entity.custom.MinionEntity.class,
-									player.getBoundingBox().expand(256.0D),
-									m -> m.isAlive() && m.isOwner(player) && m.getPatrolRouteId() == matchedRouteId
-								);
-								for (com.example.entity.custom.MinionEntity m : routeMinions) {
-									m.setPatrolRouteId(-1);
-									m.getNavigation().stop();
-								}
-							}
-							world.playSound(null, targetWp.getX(), targetWp.getY(), targetWp.getZ(), net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), net.minecraft.sound.SoundCategory.PLAYERS, 1.0F, 0.8F);
-							serverWorld.spawnParticles(net.minecraft.particle.ParticleTypes.SMOKE, targetWp.getX() + 0.5D, targetWp.getY() + 0.5D, targetWp.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.05D);
-							player.sendMessage(net.minecraft.text.Text.literal("§c✦ Removed Waypoint from " + updated.getFormattedName()), true);
-							return ActionResult.SUCCESS;
-						}
-					} else if (world.isClient()) {
-						if (CommandScepterItem.isClientWaypoint(stack, pos) || CommandScepterItem.isClientWaypoint(stack, pos.offset(direction)) || CommandScepterItem.isClientWaypoint(stack, pos.up())) {
-							return ActionResult.SUCCESS;
+					if (world.isClient()) {
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
+							? pos
+							: ((direction != null) ? pos.offset(direction) : pos.up());
+						CommandScepterItem.handlePathwayClick(player, world, stack, effectivePos, pos, resetModifier);
+						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
+							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}
 					}
+					return ActionResult.SUCCESS;
 				} else if (player.isSneaking()) {
 					if (!world.isClient()) {
 						CommandScepterItem.deselectAllMinions(player, world);
@@ -304,6 +286,16 @@ public class ExampleMod implements ModInitializer {
 						BlockPos entityPos = entity.getBlockPos();
 						boolean sneaking = player.isSneaking();
 						CommandScepterItem.handleBuildClick(player, world, stack, entityPos, entityPos, sneaking);
+						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
+							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
+						}
+					}
+					return ActionResult.SUCCESS;
+				} else if (mode == CommandMode.PATHWAY) {
+					if (world.isClient()) {
+						BlockPos entityPos = entity.getBlockPos();
+						boolean sneaking = player.isSneaking();
+						CommandScepterItem.handlePathwayClick(player, world, stack, entityPos, entityPos, sneaking);
 						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
 							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}

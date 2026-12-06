@@ -26,7 +26,7 @@ public final class SquadCommandHudRenderer {
 	public static String formatSquadHudLabel(SquadGroup squad) {
 		SquadGroup safe = squad != null ? squad : SquadGroup.ALL;
 		if (safe == SquadGroup.ALL) {
-			return "§6⚑ COMMANDING: ALL SQUADS";
+			return safe.getColorCode() + "⚑ COMMANDING: ALL SQUADS";
 		}
 		String numeral = switch (safe) {
 			case ALPHA -> "I";
@@ -40,13 +40,8 @@ public final class SquadCommandHudRenderer {
 
 	public static int resolveBorderColor(SquadGroup squad) {
 		SquadGroup safe = squad != null ? squad : SquadGroup.ALL;
-		return switch (safe) {
-			case ALL -> 0xFFFFAA00;
-			case ALPHA -> 0xFFFF5555;
-			case BRAVO -> 0xFF5555FF;
-			case CHARLIE -> 0xFF55FF55;
-			case DELTA -> 0xFFAA00AA;
-		};
+		Integer colorVal = safe.getFormatting() != null ? safe.getFormatting().getColorValue() : null;
+		return colorVal != null ? (0xFF000000 | colorVal) : 0xFFFFFFFF;
 	}
 
 	private static void render(DrawContext context, RenderTickCounter tickCounter) {

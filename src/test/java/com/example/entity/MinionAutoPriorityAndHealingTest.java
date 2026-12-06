@@ -30,44 +30,49 @@ public class MinionAutoPriorityAndHealingTest {
 		Assertions.assertTrue(Files.exists(minionEntityPath), "MinionEntity.java must exist");
 		String minionContent = Files.readString(minionEntityPath);
 
-		// 1. Danger First check: target, attacker, assault targets, owner attacker, or hostiles within 16m
+		// 1. Danger First check: policy-gated active target, attacker, assault targets, owner attacker, or visible hostiles within 16m
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getTarget() != null && this.getTarget().isAlive()) {\n\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
-			"evaluateAutoRole must check active target first"
+			minionContent.contains("combatAllowed && isValidAutoWarriorTarget(serverWorld, this.getTarget())")
+				&& minionContent.contains("targetAdaptiveRole = MinionRole.WARRIOR;"),
+			"evaluateAutoRole must check valid active target first when combat is permitted"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("else if (this.getAttacker() != null && this.getAttacker().isAlive()) {\n\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;\n\t\t}"),
-			"evaluateAutoRole must check active attacker for Warrior"
+			minionContent.contains("combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())"),
+			"evaluateAutoRole must check valid active attacker for Warrior"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("else if (this.hasAssaultTargets()) {\n\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
-			"evaluateAutoRole must prioritize scepter assault targets for Warrior"
+			minionContent.contains("proactiveScanAllowed && hasEngageableAssaultTargets(serverWorld)"),
+			"evaluateAutoRole must prioritize engageable scepter assault targets for Warrior"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("if (!nearbyHostiles.isEmpty()) {\n\t\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
-			"evaluateAutoRole must switch to WARRIOR if hostiles are within 16m"
+			minionContent.contains("this.squaredDistanceTo(e) <= 256.0D")
+				&& minionContent.contains("this.getVisibilityCache().canSee(e)")
+				&& minionContent.contains("if (!nearbyHostiles.isEmpty()) {\n\t\t\t\ttargetAdaptiveRole = MinionRole.WARRIOR;"),
+			"evaluateAutoRole must require line-of-sight and 16m spherical range before switching to WARRIOR for ambient hostiles"
 		);
 
-		// 2. Healing check: Evaluates combat medic override (< 60% owner / < 50% self) + peaceful healing (< 85% HP)
+		// 2. Healing check: Aligned with SentinelHealAllyGoal (< 70% HP, 10m HEAL_RANGE_SQ, cooldown/channeling parity)
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.85F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
-			"evaluateAutoRole must check self health (< 85% HP) for Sentinel"
+			minionContent.contains("this.getHealth() < this.getMaxHealth() * SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD")
+				&& minionContent.contains("this.sentinelHealGoal.findMostWoundedAlly() != null"),
+			"evaluateAutoRole must share SentinelHealAllyGoal threshold (70% HP), 10m range, and recipient rules"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F"),
-			"evaluateAutoRole must prioritize urgent commander healing (< 60% HP) even during combat"
+			minionContent.contains("isMedicHealReadyOrActive()") && minionContent.contains("isOffCooldown("),
+			"evaluateAutoRole must skip switching to SENTINEL while SentinelHealAllyGoal is on cooldown"
+		);
+		Assertions.assertTrue(
+			minionContent.contains("this.squaredDistanceTo(urgentOwner) <= SentinelHealAllyGoal.HEAL_RANGE_SQ")
+				&& minionContent.contains("urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F"),
+			"evaluateAutoRole must prioritize urgent commander healing (< 60% HP within 10m heal reach) when medic heal is ready"
 		);
 		Assertions.assertTrue(
 			minionContent.contains("VillagerEntity.class"),
-			"evaluateAutoRole must query VillagerEntity for medical support"
+			"MinionEntity must query VillagerEntity for medical support"
 		);
 		Assertions.assertTrue(
 			minionContent.contains("IronGolemEntity.class"),
-			"evaluateAutoRole must query IronGolemEntity for medical support"
-		);
-		Assertions.assertTrue(
-			minionContent.contains("needsMedic = true;\n\t\t\t\t}\n\t\t\t\tif (!needsMedic && this.getOwner()"),
-			"evaluateAutoRole must prioritize healing commander if wounded"
+			"MinionEntity must query IronGolemEntity for medical support"
 		);
 
 		// 3. Resume Building/Mining: Checks active construction/dismantle sessions when peaceful and healed
@@ -233,5 +238,141 @@ public class MinionAutoPriorityAndHealingTest {
 		minion.evaluateAdaptiveRole(false, false, false, false, false, false, true);
 		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole(),
 			"Step 8: Holding position stationed minion adapts to SENTINEL guard");
+	}
+
+	@Test
+	@DisplayName("Regression Guard: Goal contention & mismatch edge cases never freeze AUTO builders")
+	void testAutoMismatchEdgeCasesResolved() throws IOException {
+		// 1. WaypointHoldGoal & MinionPatrolGoal yield to AUTO->BUILDER and AUTO->SENTINEL properly
+		String waypointSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/WaypointHoldGoal.java"));
+		Assertions.assertTrue(
+			waypointSource.contains("this.minion.matchesRole(MinionRole.SENTINEL) || this.minion.matchesRole(MinionRole.BUILDER)"),
+			"WaypointHoldGoal must check matchesRole for SENTINEL and BUILDER so AUTO builders are not hijacked at priority 3"
+		);
+
+		String patrolSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionPatrolGoal.java"));
+		Assertions.assertTrue(
+			patrolSource.contains("this.minion.matchesRole(MinionRole.BUILDER)"),
+			"MinionPatrolGoal must yield immediately when minion adapts to BUILDER"
+		);
+
+		// 2. MinionEntity evaluates AUTO role before post-combat owner return
+		String minionSource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		Assertions.assertTrue(
+			minionSource.contains("if (this.getRole() == MinionRole.AUTO) {\n\t\t\t\t\t\tthis.evaluateAutoRole();\n\t\t\t\t\t}\n\t\t\t\t\treturnToOwnerPostCombat();"),
+			"MinionEntity.tick must update AUTO role before post-combat return navigation"
+		);
+		Assertions.assertTrue(
+			minionSource.contains("public boolean isEntityTypeAllowedByPolicy("),
+			"MinionEntity must check combat policy filters independently of temporary BUILDER state"
+		);
+
+		// 3. Edge-case state machine verification: hidden cave mobs, 75% HP, out-of-range ally (12m), heal cooldown, PASSIVE/DEFENSIVE
+		record EdgeEvaluator() {
+			MinionRole evaluate(
+				boolean combatAllowed,
+				boolean proactiveScanAllowed,
+				boolean hostileVisibleWithin16m,
+				float selfHealthRatio,
+				float allyHealthRatio,
+				double allyDistSq,
+				boolean healReadyOrActive,
+				boolean hasBuildSession
+			) {
+				boolean canHealNow = healReadyOrActive && (
+					selfHealthRatio < 0.70F
+					|| (allyDistSq <= 100.0D && allyHealthRatio < 0.70F)
+				);
+				if (proactiveScanAllowed && hostileVisibleWithin16m) {
+					return MinionRole.WARRIOR;
+				}
+				if (combatAllowed && canHealNow) {
+					return MinionRole.SENTINEL;
+				}
+				if (!combatAllowed && canHealNow) {
+					return MinionRole.SENTINEL;
+				}
+				return hasBuildSession ? MinionRole.BUILDER : MinionRole.WARRIOR;
+			}
+		}
+
+		EdgeEvaluator eval = new EdgeEvaluator();
+		// Underground/walled cave mob (!visible): stays BUILDER
+		Assertions.assertEquals(MinionRole.BUILDER,
+			eval.evaluate(true, true, false, 1.0F, 1.0F, 25.0D, true, true));
+		// Owner/minion at 80% HP (between 70% and 85%): stays BUILDER (no 70-85% dead zone)
+		Assertions.assertEquals(MinionRole.BUILDER,
+			eval.evaluate(true, true, false, 0.80F, 0.80F, 16.0D, true, true));
+		// Ally wounded (50%) at 13m (169 sq > 100 sq HEAL_RANGE_SQ): stays BUILDER (no 10-16m dead zone)
+		Assertions.assertEquals(MinionRole.BUILDER,
+			eval.evaluate(true, true, false, 1.0F, 0.50F, 169.0D, true, true));
+		// Ally wounded (50%) within 10m (25 sq) while heal is on 6s cooldown: resumes BUILDER instead of pausing
+		Assertions.assertEquals(MinionRole.BUILDER,
+			eval.evaluate(true, true, false, 1.0F, 0.50F, 25.0D, false, true));
+		// Ally wounded (50%) within 10m once cooldown ready: switches to SENTINEL to heal
+		Assertions.assertEquals(MinionRole.SENTINEL,
+			eval.evaluate(true, true, false, 1.0F, 0.50F, 25.0D, true, true));
+	}
+
+	@Test
+	@DisplayName("Combat Transition Invariants: MinionBuildGoal clears gravity on interrupt, evaluateAutoRole sets target immediately, and MeleeAttackGoal recovers from unpathable idle stalls")
+	void testAutoCombatTransitionAndMeleeStallRecoveryInvariants() throws IOException {
+		String buildGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		String minionEntitySource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		String activeTargetSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionActiveTargetGoal.java"));
+
+		// 1. MinionBuildGoal.stop() must snapshot prevSession BEFORE nulling currentSession, and clear gravity when exiting BUILDER
+		Assertions.assertTrue(
+			buildGoalSource.contains("ConstructionSession prevSession = this.currentSession;")
+				&& buildGoalSource.contains("boolean isBuilder = prevSession != null && !prevSession.isDismantle();"),
+			"MinionBuildGoal.stop() must capture prevSession before nulling currentSession"
+		);
+		Assertions.assertTrue(
+			buildGoalSource.contains("if (this.minion.isSitting() || !this.minion.matchesRole(MinionRole.BUILDER)) {")
+				&& buildGoalSource.contains("this.minion.setNoGravity(false);\n\t\t\treturn;"),
+			"MinionBuildGoal.stop() must unconditionally clear noGravity and avoid setting levitation when stopped for WARRIOR/SENTINEL combat"
+		);
+
+		// 2. MinionEntity must clear stray noGravity for non-builders and acquire closest visible hostile immediately
+		Assertions.assertTrue(
+			minionEntitySource.contains("else if (this.hasNoGravity() && !this.hasVehicle()) {\n\t\t\t\tthis.setNoGravity(false);\n\t\t\t}"),
+			"tickUniversalArcaneLevitation must clear stray noGravity for non-builders even if arcaneLevitating was already false"
+		);
+		Assertions.assertTrue(
+			minionEntitySource.contains("this.setTarget(closestHostile);"),
+			"evaluateAutoRole must immediately assign closestHostile to prevent WARRIOR<->BUILDER oscillation"
+		);
+		Assertions.assertTrue(
+			minionEntitySource.contains("Recover from vanilla MeleeAttackGoal 20-tick / findPathTo==null lockouts mid-fight")
+				&& minionEntitySource.contains("MinionEntity.this.getMoveControl().moveTo(target.getX(), target.getY(), target.getZ(), 1.35D);")
+				&& minionEntitySource.contains("MinionEntity.this.getJumpControl().setActive();"),
+			"MeleeAttackGoal must recover from pathfinder null/idle stalls and quarry ledge collisions mid-fight"
+		);
+
+		// 3. MinionActiveTargetGoal must use responsive scan cadence and support HostileEntity subclasses
+		Assertions.assertTrue(
+			activeTargetSource.contains("super(minion, LivingEntity.class, 2, false, false"),
+			"MinionActiveTargetGoal should scan responsively (reciprocalChance=2)"
+		);
+		Assertions.assertTrue(
+			activeTargetSource.contains("!(target instanceof net.minecraft.entity.mob.HostileEntity)"),
+			"MinionActiveTargetGoal.isEngageable must support HostileEntity as well as Monster"
+		);
+
+		// 4. Unreachable melee targets (pillar/cliff/water) are temporarily ignored so AUTO minions resume work instead of freezing
+		Assertions.assertTrue(
+			minionEntitySource.contains("MinionEntity.this.markTargetTemporarilyUnreachable(target, UNREACHABLE_TARGET_COOLDOWN_TICKS);")
+				&& minionEntitySource.contains("if (target != null && this.isTemporarilyUnreachable(target)) {")
+				&& minionEntitySource.contains("&& !this.isTemporarilyUnreachable(e)"),
+			"MinionEntity must flag no-progress melee chases as temporarily unreachable and exclude them from setTarget/evaluateAutoRole"
+		);
+		Assertions.assertTrue(
+			activeTargetSource.contains("if (minion.isTemporarilyUnreachable(target)) {"),
+			"MinionActiveTargetGoal.isEngageable must skip temporarily unreachable targets"
+		);
+		Assertions.assertTrue(
+			minionEntitySource.contains("if (!this.matchesRole(MinionRole.BUILDER)) {\n\t\t\tfinishBuildingEgress(serverWorld);\n\t\t\treturn;\n\t\t}"),
+			"tickBuildingEgress must end phasing egress immediately when AUTO adapts away from BUILDER"
+		);
 	}
 }

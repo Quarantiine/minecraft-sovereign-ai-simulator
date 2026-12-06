@@ -35,8 +35,8 @@ public class WaypointHoldGoal extends Goal {
 		if (!this.minion.isAlive() || !this.minion.isTamed() || this.minion.isSitting() || this.minion.hasLeader()) {
 			return false;
 		}
-		// SentinelGuardGoal already handles Sentinels
-		if (this.minion.getRole() == MinionRole.SENTINEL) {
+		// SentinelGuardGoal handles Sentinels (including AUTO->SENTINEL); MinionBuildGoal handles Builders (including AUTO->BUILDER)
+		if (this.minion.matchesRole(MinionRole.SENTINEL) || this.minion.matchesRole(MinionRole.BUILDER)) {
 			return false;
 		}
 
@@ -65,7 +65,7 @@ public class WaypointHoldGoal extends Goal {
 		if (!this.minion.isAlive() || !this.minion.isTamed() || this.minion.isSitting() || this.minion.hasLeader()) {
 			return false;
 		}
-		if (this.minion.getRole() == MinionRole.SENTINEL) {
+		if (this.minion.matchesRole(MinionRole.SENTINEL) || this.minion.matchesRole(MinionRole.BUILDER)) {
 			return false;
 		}
 

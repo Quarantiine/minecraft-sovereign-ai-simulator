@@ -31,7 +31,8 @@ public record ModifyPatrolRoutePayload(
 		ASSIGN_MINION,
 		SET_ESCORT,
 		CLEAR_ESCORT,
-		TOGGLE_PATROL_MODE;
+		TOGGLE_PATROL_MODE,
+		MOVE_WAYPOINT;
 
 		private static final IntFunction<Action> BY_ID = ValueLists.createIdToValueFunction(
 			Action::ordinal,

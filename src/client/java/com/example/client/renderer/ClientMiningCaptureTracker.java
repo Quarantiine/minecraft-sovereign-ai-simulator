@@ -24,10 +24,14 @@ public class ClientMiningCaptureTracker {
 	public static final int MAX_HEIGHT = 96;
 	public static final int MAX_VOLUME = 393216;
 
+	public static final Identifier SKIP_ALL_SENTINEL = Identifier.of("sovereign_sim", "__skip_all__");
+
 	private static BlockPos pos1 = null;
 	private static BlockPos pos2 = null;
 	private static Integer initialBaseY = null;
 	private static final Set<Identifier> curatedBlockIds = new LinkedHashSet<>();
+	private static final Set<Identifier> excludedBlockIds = new LinkedHashSet<>();
+	private static boolean curationExcludeMode = false;
 
 	public static synchronized Set<Identifier> getCuratedBlockIds() {
 		return Collections.unmodifiableSet(curatedBlockIds);
@@ -40,6 +44,29 @@ public class ClientMiningCaptureTracker {
 		}
 	}
 
+	public static synchronized Set<Identifier> getExcludedBlockIds() {
+		return Collections.unmodifiableSet(excludedBlockIds);
+	}
+
+	public static synchronized void setExcludedBlockIds(Set<Identifier> ids) {
+		excludedBlockIds.clear();
+		if (ids != null) {
+			excludedBlockIds.addAll(ids);
+		}
+	}
+
+	public static synchronized boolean isCurationExcludeMode() {
+		return curationExcludeMode;
+	}
+
+	public static synchronized void setCurationExcludeMode(boolean excludeMode) {
+		curationExcludeMode = excludeMode;
+	}
+
+	public static boolean isSkipAllSelection(Set<Identifier> ids) {
+		return ids != null && ids.size() == 1 && ids.contains(SKIP_ALL_SENTINEL);
+	}
+
 	public static synchronized boolean hasCuratedBlocks() {
 		return !curatedBlockIds.isEmpty();
 	}
@@ -49,6 +76,27 @@ public class ClientMiningCaptureTracker {
 			return true;
 		}
 		return curatedBlockIds.contains(id);
+	}
+
+	/**
+	 * Recomputes {@code curatedBlockIds} from the provided set of detected world block IDs
+	 * while preserving {@code excludedBlockIds} when Exclude Mode is active.
+	 */
+	public static synchronized void applyExclusionsToDetectedBlocks(Set<Identifier> detectedBlockIds) {
+		if (!curationExcludeMode || detectedBlockIds == null || detectedBlockIds.isEmpty()) {
+			return;
+		}
+		Set<Identifier> nextCurated = new LinkedHashSet<>();
+		for (Identifier detected : detectedBlockIds) {
+			if (detected != null && !excludedBlockIds.contains(detected)) {
+				nextCurated.add(detected);
+			}
+		}
+		if (nextCurated.isEmpty() && !excludedBlockIds.isEmpty()) {
+			nextCurated.add(SKIP_ALL_SENTINEL);
+		}
+		curatedBlockIds.clear();
+		curatedBlockIds.addAll(nextCurated);
 	}
 
 	public static synchronized void setPos1(BlockPos pos) {
@@ -103,6 +151,8 @@ public class ClientMiningCaptureTracker {
 		pos2 = null;
 		initialBaseY = null;
 		curatedBlockIds.clear();
+		excludedBlockIds.clear();
+		curationExcludeMode = false;
 		try {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc != null && mc.player != null) {
@@ -143,6 +193,8 @@ public class ClientMiningCaptureTracker {
 			pos2 = null;
 			initialBaseY = pos.getY();
 			curatedBlockIds.clear();
+			excludedBlockIds.clear();
+			curationExcludeMode = false;
 			syncWithHeldScepter();
 			return 1;
 		} else if (pos2 == null) {
@@ -159,6 +211,8 @@ public class ClientMiningCaptureTracker {
 			pos2 = null;
 			initialBaseY = pos.getY();
 			curatedBlockIds.clear();
+			excludedBlockIds.clear();
+			curationExcludeMode = false;
 			syncWithHeldScepter();
 			return 1;
 		}
@@ -320,6 +374,7 @@ public class ClientMiningCaptureTracker {
 		pos1 = adjusted.pos1();
 		pos2 = adjusted.pos2();
 
+		syncExclusionsWithWorldScan();
 		syncWithHeldScepter();
 		return getSizeY();
 	}
@@ -345,8 +400,81 @@ public class ClientMiningCaptureTracker {
 		pos1 = adjusted.pos1();
 		pos2 = adjusted.pos2();
 
+		syncExclusionsWithWorldScan();
 		syncWithHeldScepter();
 		return getSizeY();
+	}
+
+	/**
+	 * Translates both Mine Area bounding corners together in facing-relative XZ (or vertical Y
+	 * when {@code verticalModifierDown} is true), keeping {@code initialBaseY} aligned.
+	 */
+	public static synchronized boolean nudgeBoxRelative(
+		net.minecraft.util.math.Direction cameraFacing,
+		ClientStagedBlueprintTracker.NudgeKey key,
+		boolean verticalModifierDown,
+		int worldMinY,
+		int worldMaxY
+	) {
+		hydrateFromHeldScepterIfEmpty();
+		if (!hasCompleteSelection()) {
+			return false;
+		}
+		int oldY = pos1.getY();
+		AreaSelectionHeightHelper.CornerPair shifted = AreaSelectionHeightHelper.nudgeCornersRelative(
+			pos1,
+			pos2,
+			cameraFacing,
+			key,
+			verticalModifierDown,
+			worldMinY,
+			worldMaxY
+		);
+		if (shifted == null) {
+			return false;
+		}
+		int dy = shifted.pos1().getY() - oldY;
+		pos1 = shifted.pos1();
+		pos2 = shifted.pos2();
+		if (initialBaseY != null && dy != 0) {
+			initialBaseY += dy;
+		}
+		syncExclusionsWithWorldScan();
+		syncWithHeldScepter();
+		return true;
+	}
+
+	private static void syncExclusionsWithWorldScan() {
+		if (!curationExcludeMode || pos1 == null || pos2 == null) {
+			return;
+		}
+		try {
+			MinecraftClient mc = MinecraftClient.getInstance();
+			if (mc == null || mc.world == null) {
+				return;
+			}
+			int minX = Math.min(pos1.getX(), pos2.getX());
+			int maxX = Math.max(pos1.getX(), pos2.getX());
+			int minY = Math.min(pos1.getY(), pos2.getY());
+			int maxY = Math.max(pos1.getY(), pos2.getY());
+			int minZ = Math.min(pos1.getZ(), pos2.getZ());
+			int maxZ = Math.max(pos1.getZ(), pos2.getZ());
+			Set<Identifier> detected = new LinkedHashSet<>();
+			BlockPos.Mutable m = new BlockPos.Mutable();
+			for (int y = minY; y <= maxY; y++) {
+				for (int x = minX; x <= maxX; x++) {
+					for (int z = minZ; z <= maxZ; z++) {
+						m.set(x, y, z);
+						BlockState state = mc.world.getBlockState(m);
+						if (state != null && !state.isAir() && state.getHardness(mc.world, m) >= 0.0F) {
+							detected.add(net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()));
+						}
+					}
+				}
+			}
+			applyExclusionsToDetectedBlocks(detected);
+		} catch (Throwable ignored) {
+		}
 	}
 
 	private static void hydrateFromHeldScepterIfEmpty() {

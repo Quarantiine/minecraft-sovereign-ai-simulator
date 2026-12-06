@@ -453,8 +453,8 @@ public class CommandScepterBuildingModeTest {
 		Assertions.assertTrue(
 			clientContent.contains("BuildingMode.AREA") &&
 			clientContent.contains("ClientBuildCaptureTracker.cycleFacing()") &&
-			clientContent.contains("ClientBuildCaptureTracker.toggleInvertedHalf()"),
-			"ExampleModClient must support in-world R and Shift+R keys for Area Fill orientation cycling"
+			!clientContent.contains("ClientBuildCaptureTracker.toggleInvertedHalf()"),
+			"ExampleModClient must support in-world [R] facing cycling while leaving Top/Bottom Half exclusively in the Area confirmation UI"
 		);
 	}
 

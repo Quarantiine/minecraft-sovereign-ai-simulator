@@ -62,6 +62,10 @@ public final class ScepterWorldInteractionHelper {
 	public static java.util.function.BooleanSupplier BARRIER_MOVE_CANCELLER = null;
 	/** Optional client-side callback handling Barrier waypoint move pickup/drop and Option A seam splicing. */
 	public static CommandScepterItem.BarrierCloser BARRIER_NODE_MOVER = null;
+	/** Optional client-side callback cancelling an active Pathway waypoint move on Right-Click. */
+	public static java.util.function.BooleanSupplier PATHWAY_MOVE_CANCELLER = null;
+	/** Optional client-side callback handling Pathway waypoint move pickup/drop and Option A seam splicing. */
+	public static CommandScepterItem.BarrierCloser PATHWAY_NODE_MOVER = null;
 	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks in BUILD -> BARRIER mode. */
 	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
 	/** Optional client-side supplier reporting whether Cmd/Ctrl reset/action modifier is held during left-clicks. */
@@ -195,7 +199,7 @@ public final class ScepterWorldInteractionHelper {
 		String doorDir = resolveDoorDirection(rotatedBlueprint, rotation);
 		if (isStaged) {
 			player.sendMessage(
-				Text.literal("§6✦ STAGED: " + rotatedBlueprint.getName() + " §8| §bRot: " + angle + "° §8| §eArrows Nudge · RMB Confirm · Esc Cancel"),
+				Text.literal("§6✦ STAGED: " + rotatedBlueprint.getName() + " §8| §bRot: " + angle + "° §8| §eArrows Nudge · RC Confirm · Esc Cancel"),
 				true
 			);
 		} else {
@@ -256,44 +260,8 @@ public final class ScepterWorldInteractionHelper {
 		CommandMode mode = getMode(stack);
 		SquadGroup squad = getTargetSquad(stack);
 
-		// Sneak + Right-Click: Open Command Hub GUI on client (or remove waypoint if clicking a waypoint in PATHWAY mode)
+		// Sneak + Right-Click: Open Command Hub GUI on client (matching Barrier & all other modes)
 		if (player.isSneaking()) {
-			if (mode == CommandMode.PATHWAY) {
-				BlockPos targetPos = world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
-				if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-					PatrolRouteManager.WaypointMatch match = PatrolRouteManager.getInstance().findWaypoint(
-						player.getUuid(), targetPos, clickedPos, clickedPos.up(), clickedPos.offset(side)
-					);
-
-					if (match != null) {
-						int matchedRouteId = match.routeId();
-						BlockPos existingWp = match.pos();
-						PatrolRoute updated = PatrolRouteManager.getInstance().removeWaypoint(player.getUuid(), matchedRouteId, existingWp);
-						if (updated != null) {
-							PatrolRouteManager.getInstance().syncToPlayer((ServerPlayerEntity) player);
-							if (updated.waypoints().isEmpty()) {
-								List<MinionEntity> routeMinions = serverWorld.getEntitiesByClass(
-									MinionEntity.class,
-									player.getBoundingBox().expand(256.0D),
-									m -> m.isAlive() && m.isOwner(player) && m.getPatrolRouteId() == matchedRouteId
-								);
-								for (MinionEntity m : routeMinions) {
-									m.setPatrolRouteId(-1);
-									m.getNavigation().stop();
-								}
-							}
-							player.sendMessage(Text.literal("§c✦ Removed Waypoint from " + updated.getFormattedName()), true);
-							world.playSound(null, existingWp.getX(), existingWp.getY(), existingWp.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 1.0F, 0.8F);
-						}
-						serverWorld.spawnParticles(ParticleTypes.SMOKE, existingWp.getX() + 0.5D, existingWp.getY() + 0.5D, existingWp.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.05D);
-						return ActionResult.SUCCESS;
-					}
-				} else if (world.isClient()) {
-					if (isClientWaypoint(stack, targetPos) || isClientWaypoint(stack, clickedPos) || isClientWaypoint(stack, clickedPos.up())) {
-						return ActionResult.SUCCESS;
-					}
-				}
-			}
 			if (world.isClient() && SCREEN_OPENER != null) {
 				SCREEN_OPENER.openScreen(player, context.getHand(), stack);
 			}
@@ -399,61 +367,36 @@ public final class ScepterWorldInteractionHelper {
 			return ActionResult.success(world.isClient());
 		}
 
-		// PATHWAY Mode: Anchor waypoint block on the active route channel (or toggle off if already placed)
+		// PATHWAY Mode: Option A Barrier workflow (Right-Click cancels move, removes single waypoint, or opens Confirm modal >=2)
 		if (mode == CommandMode.PATHWAY) {
-			BlockPos targetPos = world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
-			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-				PatrolRouteManager.WaypointMatch match = PatrolRouteManager.getInstance().findWaypoint(
-					player.getUuid(), targetPos, clickedPos, clickedPos.up(), clickedPos.offset(side)
-				);
+			BlockPos targetPos = world.getBlockState(clickedPos).isReplaceable()
+				? clickedPos
+				: (side != null ? clickedPos.offset(side) : clickedPos.up());
+			if (world.isClient()) {
+				long now = System.currentTimeMillis();
+				if (now - ScepterAreaSelectionHelper.lastBuildClickTimestamp < BUILD_CLICK_DEBOUNCE_MS) {
+					return ActionResult.SUCCESS;
+				}
+				ScepterAreaSelectionHelper.lastBuildClickTimestamp = now;
 
-				if (match != null) {
-					// Universal cross-channel removal: remove from whichever route channel it belongs to
-					int matchedRouteId = match.routeId();
-					BlockPos existingWp = match.pos();
-					PatrolRoute updated = PatrolRouteManager.getInstance().removeWaypoint(player.getUuid(), matchedRouteId, existingWp);
-					if (updated != null) {
-						PatrolRouteManager.getInstance().syncToPlayer((ServerPlayerEntity) player);
-						if (updated.waypoints().isEmpty()) {
-							List<MinionEntity> routeMinions = serverWorld.getEntitiesByClass(
-								MinionEntity.class,
-								player.getBoundingBox().expand(256.0D),
-								m -> m.isAlive() && m.isOwner(player) && m.getPatrolRouteId() == matchedRouteId
-							);
-							for (MinionEntity m : routeMinions) {
-								m.setPatrolRouteId(-1);
-								m.getNavigation().stop();
-							}
-						}
-						world.playSound(null, existingWp.getX(), existingWp.getY(), existingWp.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 1.0F, 0.8F);
-						serverWorld.spawnParticles(ParticleTypes.SMOKE, existingWp.getX() + 0.5D, existingWp.getY() + 0.5D, existingWp.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.05D);
-						player.sendMessage(Text.literal("§c✦ Removed Waypoint from " + updated.getFormattedName()), true);
-					}
-				} else {
-					// Zero-overlap guarantee: no route contains this position, add to active route channel
-					int routeId = getActivePatrolRoute(stack);
-					PatrolRoute targetRoute = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
-					if (targetRoute == null) {
-						// Active route channel doesn't exist; fall back to first existing route in newest-first order
-						List<PatrolRoute> allRoutes = PatrolRouteManager.getInstance().getAllRoutes(player.getUuid());
-						if (!allRoutes.isEmpty()) {
-							targetRoute = allRoutes.get(0);
-							routeId = targetRoute.routeId();
-							setActivePatrolRoute(stack, routeId);
-						}
-					}
-					if (targetRoute != null) {
-						PatrolRoute updated = PatrolRouteManager.getInstance().addWaypoint(player.getUuid(), routeId, targetPos);
-						if (updated != null) {
-							PatrolRouteManager.getInstance().syncToPlayer((ServerPlayerEntity) player);
-							world.playSound(null, targetPos.getX(), targetPos.getY(), targetPos.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, SoundCategory.PLAYERS, 1.0F, 1.2F + (updated.waypoints().size() * 0.05F));
-							serverWorld.spawnParticles(ParticleTypes.ENCHANT, targetPos.getX() + 0.5D, targetPos.getY() + 1.2D, targetPos.getZ() + 0.5D, 8, 0.3D, 0.3D, 0.3D, 0.1D);
-							player.sendMessage(Text.literal("§6✦ Added Waypoint §e#" + updated.waypoints().size() + " §6to " + updated.getFormattedName()), true);
-						}
-					}
+				if (PATHWAY_MOVE_CANCELLER != null && PATHWAY_MOVE_CANCELLER.getAsBoolean()) {
+					return ActionResult.SUCCESS;
+				}
+				if (PATHWAY_REMOVER != null && PATHWAY_REMOVER.removeBarrierAt(targetPos, clickedPos)) {
+					return ActionResult.SUCCESS;
+				}
+				int count = PATHWAY_PENDING_COUNT != null ? PATHWAY_PENDING_COUNT.getAsInt() : 0;
+				if (count >= 2 && PATHWAY_MODAL_OPENER != null) {
+					PATHWAY_MODAL_OPENER.openBarrierModal(player, context.getHand(), stack);
+					return ActionResult.SUCCESS;
+				}
+				if (count == 1) {
+					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+					return ActionResult.SUCCESS;
 				}
 			}
-			return ActionResult.success(world.isClient());
+			// Idle with 0 draft nodes and no waypoint hit: fall through cleanly for route cycling / hold rally
+			return ActionResult.PASS;
 		}
 
 		// DESIGN Mode: Right-click triggers custom blueprint capture modal if corners are set
@@ -647,6 +590,37 @@ public final class ScepterWorldInteractionHelper {
 			return TypedActionResult.success(stack, world.isClient());
 		}
 
+		if (mode == CommandMode.PATHWAY) {
+			if (world.isClient()) {
+				BlockHitResult tacticalHit = CLIENT_TARGET_RESOLVER != null ? CLIENT_TARGET_RESOLVER.getTarget(player) : null;
+				BlockPos targetPos = null;
+				BlockPos clickedPos = null;
+				if (tacticalHit != null && tacticalHit.getType() == HitResult.Type.BLOCK) {
+					clickedPos = tacticalHit.getBlockPos();
+					targetPos = (world.getBlockState(clickedPos).isReplaceable())
+						? clickedPos
+						: (tacticalHit.getSide() != null ? clickedPos.offset(tacticalHit.getSide()) : clickedPos.up());
+				}
+
+				if (PATHWAY_MOVE_CANCELLER != null && PATHWAY_MOVE_CANCELLER.getAsBoolean()) {
+					return TypedActionResult.success(stack, world.isClient());
+				}
+				if (PATHWAY_REMOVER != null && PATHWAY_REMOVER.removeBarrierAt(targetPos, clickedPos)) {
+					return TypedActionResult.success(stack, world.isClient());
+				}
+				int count = PATHWAY_PENDING_COUNT != null ? PATHWAY_PENDING_COUNT.getAsInt() : 0;
+				if (count >= 2 && PATHWAY_MODAL_OPENER != null) {
+					PATHWAY_MODAL_OPENER.openBarrierModal(player, hand, stack);
+					return TypedActionResult.success(stack, world.isClient());
+				}
+				if (count == 1) {
+					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+					return TypedActionResult.success(stack, world.isClient());
+				}
+			}
+			// Idle with 0 draft nodes: fall through to charge / quick route cycle / sector rally
+		}
+
 		if (mode == CommandMode.BUILD && getBuildingMode(stack) == BuildingMode.BARRIER) {
 			if (world.isClient()) {
 				BlockHitResult tacticalHit = CLIENT_TARGET_RESOLVER != null ? CLIENT_TARGET_RESOLVER.getTarget(player) : null;
@@ -716,6 +690,21 @@ public final class ScepterWorldInteractionHelper {
 		// Sneak + Right-Click on an owned minion passes through to open the Minion Screen GUI
 		if (user.isSneaking() && entity instanceof MinionEntity minion && minion.isOwner(user)) {
 			return ActionResult.PASS;
+		}
+
+		if (mode == CommandMode.PATHWAY && world.isClient() && entity instanceof MinionEntity minion && minion.isOwner(user)) {
+			if (PATHWAY_MOVE_CANCELLER != null && PATHWAY_MOVE_CANCELLER.getAsBoolean()) {
+				return ActionResult.SUCCESS;
+			}
+			int draftCount = PATHWAY_PENDING_COUNT != null ? PATHWAY_PENDING_COUNT.getAsInt() : 0;
+			if (draftCount >= 2 && PATHWAY_MODAL_OPENER != null) {
+				PATHWAY_MODAL_OPENER.openBarrierModal(user, hand, stack);
+				return ActionResult.SUCCESS;
+			}
+			if (draftCount == 1) {
+				user.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+				return ActionResult.SUCCESS;
+			}
 		}
 
 		// PATHWAY Mode: Right-clicking an owned minion while not shifting assigns/unassigns to the active route

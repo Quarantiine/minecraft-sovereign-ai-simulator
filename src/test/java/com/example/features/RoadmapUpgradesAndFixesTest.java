@@ -3,17 +3,20 @@ package com.example.features;
 import com.example.blueprint.BlockOrientationHelper;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.StructureBlueprint;
+import com.example.client.gui.Area3DEditorWidget;
 import com.example.client.gui.CreatorBlueprintDeleteModalScreen;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.client.renderer.BuildModeControlsHudRenderer;
 import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBuildCaptureTracker;
 import com.example.client.renderer.ClientDesignCaptureTracker;
+import com.example.client.renderer.ClientMiningCaptureTracker;
 import com.example.client.renderer.ClientProtectedStorageTracker;
 import com.example.client.renderer.ClientStagedBlueprintTracker;
 import com.example.client.renderer.SquadCommandHudRenderer;
 import com.example.component.BuildingMode;
 import com.example.component.CommandMode;
+import com.example.component.MiningMode;
 import com.example.component.SquadGroup;
 import com.example.entity.ai.logistics.MinionInventoryStorageHelper;
 import com.example.entity.ai.logistics.ModRecipeCraftHelper;
@@ -67,7 +70,8 @@ public class RoadmapUpgradesAndFixesTest {
 		try {
 			SharedConstants.createGameVersion();
 			Bootstrap.initialize();
-		} catch (Throwable ignored) {}
+		} catch (Throwable ignored) {
+		}
 		try {
 			Field field = Unsafe.class.getDeclaredField("theUnsafe");
 			field.setAccessible(true);
@@ -87,9 +91,8 @@ public class RoadmapUpgradesAndFixesTest {
 	@DisplayName("1. Blueprint capture & rotation cursor normalization align minX/minY/minZ to (0,0,0)")
 	void testBlueprintCursorOriginNormalization() throws IOException {
 		List<BlueprintBlock> normalized = StructureBlueprint.normalizeBlocks(List.of(
-			new BlueprintBlock(new BlockPos(2, 1, 3), dummyState),
-			new BlueprintBlock(new BlockPos(4, 3, 5), dummyState)
-		));
+				new BlueprintBlock(new BlockPos(2, 1, 3), dummyState),
+				new BlueprintBlock(new BlockPos(4, 3, 5), dummyState)));
 		Assertions.assertEquals(0, normalized.stream().mapToInt(b -> b.offset().getX()).min().orElse(-1));
 		Assertions.assertEquals(0, normalized.stream().mapToInt(b -> b.offset().getY()).min().orElse(-1));
 		Assertions.assertEquals(0, normalized.stream().mapToInt(b -> b.offset().getZ()).min().orElse(-1));
@@ -103,13 +106,15 @@ public class RoadmapUpgradesAndFixesTest {
 	@DisplayName("2. BUILD->BLUEPRINT allows unselected blank blueprintId and vanilla pass-through")
 	void testUnselectBlueprintContracts() throws IOException {
 		String screenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
-		String interactSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
+		String interactSrc = Files
+				.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 
 		Assertions.assertTrue(screenSrc.contains("unselectBlueprint()"));
 		Assertions.assertTrue(screenSrc.contains("this.selectedRole = CommandScepterItem.getTargetRole(scepterStack);"));
 		Assertions.assertTrue(interactSrc.contains("bpId == null || bpId.isBlank()"));
-		Assertions.assertTrue(clientSrc.contains("(bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)"));
+		Assertions.assertTrue(
+				clientSrc.contains("(bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)"));
 	}
 
 	@Test
@@ -120,7 +125,8 @@ public class RoadmapUpgradesAndFixesTest {
 		ClientDesignCaptureTracker.stepCorner(new BlockPos(14, 68, 14));
 		Assertions.assertTrue(ClientDesignCaptureTracker.hasCompleteSelection());
 
-		ClientDesignCaptureTracker.nudgeBoxRelative(Direction.EAST, ClientStagedBlueprintTracker.NudgeKey.UP, false, -64, 319);
+		ClientDesignCaptureTracker.nudgeBoxRelative(Direction.EAST, ClientStagedBlueprintTracker.NudgeKey.UP, false, -64,
+				319);
 		ClientDesignCaptureTracker.nudgeBoxRelative(Direction.EAST, ClientStagedBlueprintTracker.NudgeKey.UP, true, -64, 319);
 		Assertions.assertEquals(new BlockPos(11, 65, 10), ClientDesignCaptureTracker.getPos1());
 		Assertions.assertEquals(new BlockPos(15, 69, 14), ClientDesignCaptureTracker.getPos2());
@@ -144,7 +150,8 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(pickerSrc.contains("cachedCreativeBlocks"));
 		Assertions.assertTrue(pickerSrc.contains("getScrollbarTrackX()"));
 
-		String remapSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintPaletteRemapModalScreen.java"));
+		String remapSrc = Files
+				.readString(Path.of("src/client/java/com/example/client/gui/BlueprintPaletteRemapModalScreen.java"));
 		Assertions.assertTrue(remapSrc.contains("getScrollbarTrackX()"));
 		Assertions.assertFalse(remapSrc.contains("this.listX + this.listW - SCROLLBAR_WIDTH"));
 
@@ -154,7 +161,8 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(orientSrc.contains("Properties.VERTICAL_DIRECTION"));
 
 		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
-		Assertions.assertTrue(goalSrc.contains("ChestBlock") && goalSrc.contains("ChestType.LEFT") && goalSrc.contains("ChestType.RIGHT"));
+		Assertions.assertTrue(
+				goalSrc.contains("ChestBlock") && goalSrc.contains("ChestType.LEFT") && goalSrc.contains("ChestType.RIGHT"));
 		Assertions.assertTrue(goalSrc.contains("StructureBlueprint.transferBlockStateProperties"));
 	}
 
@@ -162,12 +170,12 @@ public class RoadmapUpgradesAndFixesTest {
 	@DisplayName("5. 3D Area Editor RLE payload codec round-trip and exact dismantle contract")
 	void testCustomAreaRleRoundTrip() throws IOException {
 		int[] codes = new int[] {
-			StartCustomAreaEditPayload.CODE_PALETTE_OFFSET,
-			StartCustomAreaEditPayload.CODE_PALETTE_OFFSET,
-			StartCustomAreaEditPayload.CODE_UNTOUCHED,
-			StartCustomAreaEditPayload.CODE_REMOVE,
-			StartCustomAreaEditPayload.CODE_REMOVE,
-			StartCustomAreaEditPayload.CODE_PALETTE_OFFSET
+				StartCustomAreaEditPayload.CODE_PALETTE_OFFSET,
+				StartCustomAreaEditPayload.CODE_PALETTE_OFFSET,
+				StartCustomAreaEditPayload.CODE_UNTOUCHED,
+				StartCustomAreaEditPayload.CODE_REMOVE,
+				StartCustomAreaEditPayload.CODE_REMOVE,
+				StartCustomAreaEditPayload.CODE_PALETTE_OFFSET
 		};
 		byte[] rle = StartCustomAreaEditPayload.encodeRle(codes);
 		int[] decoded = StartCustomAreaEditPayload.decodeRle(rle, codes.length);
@@ -177,36 +185,56 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(sessionSrc.contains("isTargetedExactDismantle"));
 		Assertions.assertTrue(sessionSrc.contains("custom_area_remove_"));
 		Assertions.assertTrue("custom_area_remove_1".compareTo("custom_area_sbuild_1") < 0,
-			"Remove session ID must sort before sbuild session ID for same-tick FIFO execution");
+				"Remove session ID must sort before sbuild session ID for same-tick FIFO execution");
 	}
 
 	@Test
 	@DisplayName("9, 10, 11. Build Controls HUD, Hotbar Squad HUD, and Cmd/Ctrl + [ ] keybinds")
 	void testHudControlsAndKeybinds() throws IOException {
-		List<String> designHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.DESIGN, BuildingMode.BLUEPRINT, null, false, false, false);
-		List<String> barrierHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true);
-		List<String> areaHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.AREA, null, false, false, true);
-		List<String> mineHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.MINE, BuildingMode.BLUEPRINT, com.example.component.MiningMode.AREA, false, false, true);
+		List<String> designHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.DESIGN, BuildingMode.BLUEPRINT,
+				null, false, false, false);
+		List<String> barrierHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.BARRIER,
+				null, false, false, true);
+		List<String> areaHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.AREA, null,
+				false, false, true);
+		List<String> mineHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.MINE, BuildingMode.BLUEPRINT,
+				com.example.component.MiningMode.AREA, false, false, true);
 		Assertions.assertFalse(designHints.isEmpty());
 		Assertions.assertFalse(barrierHints.isEmpty());
-		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("Ctrl+LMB")));
-		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("Cmd+LMB")));
-		Assertions.assertTrue(areaHints.stream().anyMatch(s -> s.contains("Cmd+R")));
-		Assertions.assertTrue(mineHints.stream().anyMatch(s -> s.contains("Cmd+LMB")));
-		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("LMB=Left Click") && s.contains("RMB=Right Click") && s.contains("Ctrl=Control Key")));
-		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("LMB=Left Click") && s.contains("RMB=Right Click") && s.contains("Cmd=Command/Ctrl")));
+		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("Ctrl+LC")));
+		Assertions.assertTrue(barrierHints.stream().anyMatch(s -> s.contains("Cmd+LC")));
+		Assertions.assertFalse(areaHints.stream().anyMatch(s -> s.contains("Cmd+R")),
+			"Cmd+R hotkey must be removed from BUILD -> AREA HUD card");
+		Assertions.assertTrue(areaHints.stream().anyMatch(s -> s.contains("Arrows") && s.contains("Cmd+↑↓")),
+			"BUILD -> AREA HUD card must advertise Arrow XZ and Cmd/Ctrl+Up/Down Y box nudging");
+		Assertions.assertTrue(mineHints.stream().anyMatch(s -> s.contains("Cmd+LC")));
+		Assertions.assertTrue(mineHints.stream().anyMatch(s -> s.contains("Arrows") && s.contains("Cmd+↑↓")),
+			"MINE -> AREA HUD card must advertise Arrow XZ and Cmd/Ctrl+Up/Down Y box nudging");
+		Assertions.assertTrue(designHints.stream()
+				.anyMatch(s -> s.contains("LC=Left Click") && s.contains("RC=Right Click") && s.contains("Ctrl=Control Key")));
+		Assertions.assertTrue(barrierHints.stream()
+				.anyMatch(s -> s.contains("LC=Left Click") && s.contains("RC=Right Click") && s.contains("Cmd=Command/Ctrl")));
 
 		String exampleModSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
 		Assertions.assertTrue(exampleModSrc.contains("CLIENT_COMMAND_MODIFIER_CHECKER"));
 
-		String squadHudSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/SquadCommandHudRenderer.java"));
+		String squadHudSrc = Files
+				.readString(Path.of("src/client/java/com/example/client/renderer/SquadCommandHudRenderer.java"));
 		Assertions.assertTrue(squadHudSrc.contains("getScaledHeight()"));
 		Assertions.assertTrue(squadHudSrc.contains("bottomOffset"));
 		Assertions.assertTrue(SquadCommandHudRenderer.formatSquadHudLabel(SquadGroup.BRAVO).contains("BRAVO"));
+		Assertions.assertEquals(0xFFFFAA00, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.DELTA));
+		Assertions.assertEquals(0xFFFFFFFF, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.ALL));
 
 		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
 		Assertions.assertTrue(mouseSrc.contains("BuildingMode.BARRIER"));
 		Assertions.assertTrue(mouseSrc.contains("Screen.hasControlDown()"));
+		Assertions.assertTrue(mouseSrc.contains("onMouseButton"));
+		Assertions.assertTrue(mouseSrc.contains("ExampleModClient.handleCommandModifierLeftClickReset"));
+
+		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
+		Assertions.assertTrue(clientSrc.contains("ClientTickEvents.START_CLIENT_TICK.register"));
+		Assertions.assertTrue(clientSrc.contains("handleCommandModifierLeftClickReset"));
 	}
 
 	@Test
@@ -249,12 +277,14 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertEquals(5, ModRecipeCraftHelper.MAX_CRAFT_DEPTH);
 		Assertions.assertEquals(32, ModRecipeCraftHelper.MAX_SCAVENGE_INGREDIENTS);
 
-		String transformSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+		String transformSrc = Files
+				.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
 		Assertions.assertTrue(transformSrc.contains("Items.SMOOTH_STONE_SLAB"));
 		Assertions.assertTrue(transformSrc.contains("Items.SMOOTH_STONE"));
 		Assertions.assertTrue(transformSrc.contains("Items.COBBLESTONE"));
 
-		String toolSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"));
+		String toolSrc = Files
+				.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"));
 		Assertions.assertTrue(toolSrc.contains("Items.STONE_AXE"));
 		Assertions.assertTrue(toolSrc.contains("ModRecipeCraftHelper.tryCraftViaRecipeManager"));
 	}
@@ -281,7 +311,8 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(minionSrc.contains("postWorkAnchorPos"));
 		Assertions.assertTrue(minionSrc.contains("196.0D"));
 
-		String scepterRaySrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"));
+		String scepterRaySrc = Files
+				.readString(Path.of("src/main/java/com/example/item/custom/ScepterTargetingAndRaycastHelper.java"));
 		Assertions.assertTrue(scepterRaySrc.contains("createFullHeightCommandBox"));
 		Assertions.assertTrue(scepterRaySrc.contains("MinionRole heldRole = getHeldTargetRole(owner);"));
 	}
@@ -290,23 +321,20 @@ public class RoadmapUpgradesAndFixesTest {
 	@DisplayName("19 & 20. Profile Blueprint Archive preserves downloads and Publish Dropdown popup z-order")
 	void testMarketplaceArchiveAndDropdownZOrder() throws IOException {
 		MarketplaceModels.BlueprintSummary active = new MarketplaceModels.BlueprintSummary(
-			"bp_1", "Keep", "Desc", "castle", List.of(), 10, 10, 10, 100,
-			List.of(), 42, "1.21.1", false, "author_1", "Builder", false, false, "",
-			null, false, List.of(), 0, "", "", "", false
-		);
+				"bp_1", "Keep", "Desc", "castle", List.of(), 10, 10, 10, 100,
+				List.of(), 42, "1.21.1", false, "author_1", "Builder", false, false, "",
+				null, false, List.of(), 0, "", "", "", false);
 		Assertions.assertFalse(active.archived());
 		MarketplaceModels.BlueprintSummary archived = new MarketplaceModels.BlueprintSummary(
-			"bp_1", "Keep", "Desc", "castle", List.of(), 10, 10, 10, 100,
-			List.of(), 42, "1.21.1", false, "author_1", "Builder", false, false, "",
-			null, false, List.of(), 0, "", "", "", true
-		);
+				"bp_1", "Keep", "Desc", "castle", List.of(), 10, 10, 10, 100,
+				List.of(), 42, "1.21.1", false, "author_1", "Builder", false, false, "",
+				null, false, List.of(), 0, "", "", "", true);
 		Assertions.assertTrue(archived.archived());
 
 		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
 		MarketplaceModels.CreatorProfile prof = new MarketplaceModels.CreatorProfile(
-			"author_1", "Builder", "", false, java.util.Map.of(), List.of(),
-			1, 42, 1, false, false, false, List.of(active), List.of()
-		);
+				"author_1", "Builder", "", false, java.util.Map.of(), List.of(),
+				1, 42, 1, false, false, false, List.of(active), List.of());
 		cache.putCreatorProfile(prof);
 		cache.onOwnBlueprintArchivedUpdated("bp_1", "author_1", archived);
 		MarketplaceModels.CreatorProfile afterArchive = cache.getCreatorProfile("author_1");
@@ -314,7 +342,8 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertEquals(42, afterArchive.totalDownloads());
 		Assertions.assertTrue(afterArchive.builds().get(0).archived());
 
-		String pubSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"));
+		String pubSrc = Files
+				.readString(Path.of("src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"));
 		Assertions.assertTrue(pubSrc.contains("primaryCategoryDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertTrue(pubSrc.contains("addTagDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertTrue(pubSrc.contains("folderDropdown.isPopupHovered(mouseX, mouseY)"));
@@ -325,18 +354,16 @@ public class RoadmapUpgradesAndFixesTest {
 	@DisplayName("Rotation & orientation avoid synthetic enum-switch inner classes (NoClassDefFoundError regression)")
 	void testRotationNoSyntheticSwitchClassAndAllDirections() {
 		Assertions.assertThrows(
-			ClassNotFoundException.class,
-			() -> Class.forName("com.example.blueprint.StructureBlueprint$1")
-		);
+				ClassNotFoundException.class,
+				() -> Class.forName("com.example.blueprint.StructureBlueprint$1"));
 		Assertions.assertThrows(
-			ClassNotFoundException.class,
-			() -> Class.forName("com.example.blueprint.BlockOrientationHelper$1")
-		);
+				ClassNotFoundException.class,
+				() -> Class.forName("com.example.blueprint.BlockOrientationHelper$1"));
 
 		StructureBlueprint bp = StructureBlueprint.builder("rot_test", "Rotation Test")
-			.addBlock(0, 0, 0, dummyState)
-			.addBlock(2, 1, 1, dummyState)
-			.build();
+				.addBlock(0, 0, 0, dummyState)
+				.addBlock(2, 1, 1, dummyState)
+				.build();
 		Assertions.assertSame(bp, bp.rotate(null));
 		Assertions.assertSame(bp, bp.rotate(BlockRotation.NONE));
 		Assertions.assertEquals(0, bp.getRotationIndex());
@@ -358,5 +385,171 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertEquals("⬅", BlockOrientationHelper.getDirectionArrow(Direction.WEST));
 		Assertions.assertEquals("▲", BlockOrientationHelper.getDirectionArrow(Direction.UP));
 		Assertions.assertEquals("▼", BlockOrientationHelper.getDirectionArrow(Direction.DOWN));
+	}
+
+	@Test
+	@DisplayName("3D Area Editor defaults untouched with real colors, type checklist selective replace, Fill Air option, and click-drag select")
+	void testArea3DEditorOverhaulAndMenuOverflowGuards() throws IOException {
+		Area3DEditorWidget widget = new Area3DEditorWidget(
+			new BlockPos(0, 0, 0),
+			new BlockPos(2, 1, 1),
+			null,
+			dummyState
+		);
+		// Headless null world has 12 air cells, all initially ACTION_UNTOUCHED
+		Assertions.assertEquals(12, widget.getTotalCells());
+		Assertions.assertEquals(12, widget.getWorldAirCount());
+		Assertions.assertEquals(12, widget.countByAction(Area3DEditorWidget.ACTION_UNTOUCHED));
+		Assertions.assertEquals(0, widget.countByAction(Area3DEditorWidget.ACTION_PLACE));
+		Assertions.assertTrue(widget.getBlockTypes().isEmpty());
+
+		// Toggling Fill Air ON sets all air cells to ACTION_PLACE with the chosen fill block
+		widget.setFillAirEnabled(true, dummyState);
+		Assertions.assertTrue(widget.isFillAirEnabled());
+		Assertions.assertEquals(12, widget.countByAction(Area3DEditorWidget.ACTION_PLACE));
+
+		// Toggling Fill Air OFF returns air cells to ACTION_UNTOUCHED, and Undo/Redo restores history cleanly
+		widget.setFillAirEnabled(false, dummyState);
+		Assertions.assertFalse(widget.isFillAirEnabled());
+		Assertions.assertEquals(12, widget.countByAction(Area3DEditorWidget.ACTION_UNTOUCHED));
+		Assertions.assertTrue(widget.canUndo());
+		Assertions.assertTrue(widget.undo());
+		Assertions.assertTrue(widget.isFillAirEnabled());
+		Assertions.assertEquals(12, widget.countByAction(Area3DEditorWidget.ACTION_PLACE));
+		Assertions.assertTrue(widget.canRedo());
+
+		// Multi-material replacement preserves earlier replaced selections when changing brush block for next selection
+		try {
+			widget.redo(); // Return to clean ACTION_UNTOUCHED baseline
+			Assertions.assertEquals(0, widget.countByAction(Area3DEditorWidget.ACTION_PLACE));
+
+			BlockState stateA = dummyState;
+			BlockState stateB = (BlockState) unsafe.allocateInstance(BlockState.class);
+
+			// Replace cells 0..5 with stateA, then clear selection
+			for (int i = 0; i < 6; i++) widget.selectCell(i, true);
+			Assertions.assertEquals(6, widget.applyActionToSelection(Area3DEditorWidget.ACTION_PLACE, stateA));
+			widget.clearSelection();
+
+			// Pick stateB for next selection (and updateFillAirBlockState leaves cells 0..5 on stateA)
+			widget.updateFillAirBlockState(stateB);
+			for (int i = 6; i < 12; i++) widget.selectCell(i, true);
+			Assertions.assertEquals(6, widget.applyActionToSelection(Area3DEditorWidget.ACTION_PLACE, stateB));
+			widget.clearSelection();
+
+			for (int i = 0; i < 6; i++) Assertions.assertSame(stateA, widget.getTargetState(i));
+			for (int i = 6; i < 12; i++) Assertions.assertSame(stateB, widget.getTargetState(i));
+
+			Assertions.assertTrue(widget.undo());
+			Assertions.assertEquals(Area3DEditorWidget.ACTION_UNTOUCHED, widget.getCellAction(6));
+			Assertions.assertSame(stateA, widget.getTargetState(0));
+			Assertions.assertTrue(widget.redo());
+			Assertions.assertSame(stateB, widget.getTargetState(6));
+		} catch (InstantiationException ignored) {}
+
+		// Verify source contracts for drag multi-select, real sprite colors, type list, undo/redo, and trimmed modal labels
+		String widgetSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/Area3DEditorWidget.java"));
+		Assertions.assertTrue(widgetSrc.contains("dragSelecting"));
+		Assertions.assertTrue(widgetSrc.contains("dragTargetValue"));
+		Assertions.assertTrue(widgetSrc.contains("syncBlockTypeCheckboxes"));
+		Assertions.assertTrue(widgetSrc.contains("resolveRealBlockColor"));
+		Assertions.assertTrue(widgetSrc.contains("sampleSpriteArgb"));
+		Assertions.assertTrue(widgetSrc.contains("toggleBlockTypeSelection"));
+		Assertions.assertTrue(widgetSrc.contains("isTranslucentMaterial"));
+		Assertions.assertTrue(widgetSrc.contains("isNonOpaqueOrNonFull"));
+		Assertions.assertTrue(widgetSrc.contains("BiomeColors.getWaterColor"));
+		Assertions.assertTrue(widgetSrc.contains("rebuildBlockTypes"));
+		Assertions.assertTrue(widgetSrc.contains("effectiveListBlock"));
+		Assertions.assertFalse(widgetSrc.contains("retargetBrushState"));
+
+		String editorScreenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildArea3DEditorModalScreen.java"));
+		Assertions.assertTrue(editorScreenSrc.contains("Fill Air"));
+		Assertions.assertTrue(editorScreenSrc.contains("renderBlockTypeList"));
+		Assertions.assertTrue(editorScreenSrc.contains("typeScrollbarDragging"));
+		Assertions.assertTrue(editorScreenSrc.contains("performUndo"));
+		Assertions.assertTrue(editorScreenSrc.contains("performRedo"));
+		Assertions.assertFalse(editorScreenSrc.contains("Air:ON"));
+
+		String buildModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
+		String mineModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MiningConfirmModalScreen.java"));
+		Assertions.assertTrue(buildModalSrc.contains("this.textRenderer.trimToWidth"));
+		Assertions.assertTrue(mineModalSrc.contains("this.textRenderer.trimToWidth"));
+
+		String networkingSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(networkingSrc.contains("buildWithBounds(sizeX, sizeY, sizeZ)"));
+		StructureBlueprint bounded = StructureBlueprint.builder("custom_area_bounds_test", "Bounds Test")
+			.addBlock(4, 1, 3, dummyState)
+			.buildWithBounds(10, 5, 10);
+		Assertions.assertEquals(10, bounded.getSizeX());
+		Assertions.assertEquals(5, bounded.getSizeY());
+		Assertions.assertEquals(10, bounded.getSizeZ());
+		Assertions.assertEquals(1, bounded.getBlockCount());
+	}
+
+	@Test
+	@DisplayName("12. Blueprint enclosed interior detection, pre-clear sequence ordering, Area arrow nudging & Cmd+R removal")
+	void testEnclosedInteriorClearingAndAreaArrowNudging() throws IOException {
+		BlockState wall = dummyState;
+
+		// Build a closed 5x5x5 hollow cube (0..4) + an external L-shaped overhang wing attached on one side
+		StructureBlueprint.Builder boxBuilder = StructureBlueprint.builder("bunker_test", "Hollow Bunker");
+		for (int x = 0; x <= 4; x++) {
+			for (int y = 0; y <= 4; y++) {
+				for (int z = 0; z <= 4; z++) {
+					boolean isWall = x == 0 || x == 4 || y == 0 || y == 4 || z == 0 || z == 4;
+					if (isWall) {
+						boxBuilder.addBlock(x, y, z, wall);
+					}
+				}
+			}
+		}
+		// Add an external roof overhang sticking out past the box (5..6, 4, 0..4) — air underneath is NOT enclosed!
+		boxBuilder.fill(5, 4, 0, 6, 4, 4, wall);
+		StructureBlueprint bunker = boxBuilder.build();
+
+		List<net.minecraft.util.math.BlockPos> interior = bunker.findEnclosedInteriorOffsets();
+		Assertions.assertEquals(27, interior.size(),
+			"Only the 3x3x3 = 27 enclosed interior cells inside the 5x5x5 room must be cleared; exterior air under overhang must stay untouched");
+		Assertions.assertTrue(interior.contains(new net.minecraft.util.math.BlockPos(2, 2, 2)));
+		Assertions.assertFalse(interior.contains(new net.minecraft.util.math.BlockPos(5, 2, 2)),
+			"Open air beneath an exterior roof overhang must NOT be flagged as enclosed interior");
+
+		// Verify top-down ordering (y=3 before y=1)
+		Assertions.assertTrue(interior.get(0).getY() >= interior.get(interior.size() - 1).getY());
+
+		// ConstructionManager & ConstructionSession deterministic same-tick sequenceNumber + interior clear contracts
+		String sessionSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
+		Assertions.assertTrue(sessionSrc.contains("isBlueprintInteriorClear()"));
+		Assertions.assertTrue(sessionSrc.contains("blueprint_interior_clear_"));
+		Assertions.assertTrue(sessionSrc.contains("getSequenceNumber()"));
+
+		String mgrSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		Assertions.assertTrue(mgrSrc.contains("collectEnclosedInteriorWorldBlocks"));
+		Assertions.assertTrue(mgrSrc.contains("older.getSequenceNumber() < session.getSequenceNumber()"));
+
+		// Verify Build Area and Mine Area boxes nudge cleanly in XZ and Y, shifting initialBaseY together
+		ClientBuildCaptureTracker.clear();
+		ClientBuildCaptureTracker.stepCorner(new net.minecraft.util.math.BlockPos(20, 64, 20));
+		ClientBuildCaptureTracker.stepCorner(new net.minecraft.util.math.BlockPos(24, 66, 24));
+		Assertions.assertTrue(ClientBuildCaptureTracker.nudgeBoxRelative(Direction.SOUTH, ClientStagedBlueprintTracker.NudgeKey.UP, false, -64, 319));
+		Assertions.assertTrue(ClientBuildCaptureTracker.nudgeBoxRelative(Direction.SOUTH, ClientStagedBlueprintTracker.NudgeKey.UP, true, -64, 319));
+		Assertions.assertEquals(new net.minecraft.util.math.BlockPos(20, 65, 21), ClientBuildCaptureTracker.getPos1());
+		Assertions.assertEquals(new net.minecraft.util.math.BlockPos(24, 67, 25), ClientBuildCaptureTracker.getPos2());
+		Assertions.assertEquals(65, ClientBuildCaptureTracker.getInitialBaseY());
+		ClientBuildCaptureTracker.clear();
+
+		ClientMiningCaptureTracker.clear();
+		ClientMiningCaptureTracker.stepCorner(new net.minecraft.util.math.BlockPos(30, 50, 30));
+		ClientMiningCaptureTracker.stepCorner(new net.minecraft.util.math.BlockPos(33, 52, 33));
+		Assertions.assertTrue(ClientMiningCaptureTracker.nudgeBoxRelative(Direction.WEST, ClientStagedBlueprintTracker.NudgeKey.LEFT, false, -64, 319));
+		Assertions.assertTrue(ClientMiningCaptureTracker.nudgeBoxRelative(Direction.WEST, ClientStagedBlueprintTracker.NudgeKey.DOWN, true, -64, 319));
+		Assertions.assertEquals(new net.minecraft.util.math.BlockPos(30, 49, 31), ClientMiningCaptureTracker.getPos1());
+		Assertions.assertEquals(new net.minecraft.util.math.BlockPos(33, 51, 34), ClientMiningCaptureTracker.getPos2());
+		Assertions.assertEquals(49, ClientMiningCaptureTracker.getInitialBaseY());
+		ClientMiningCaptureTracker.clear();
+
+		// Verify halfButton tooltip no longer advertises Cmd/Ctrl+R
+		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
+		Assertions.assertFalse(modalSrc.contains("Hotkey: [Cmd/Ctrl+R]"));
 	}
 }

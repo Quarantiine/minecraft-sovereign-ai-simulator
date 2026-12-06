@@ -6,6 +6,7 @@ import net.minecraft.item.ItemStack;
 import net.minecraft.util.math.BlockBox;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
+import net.minecraft.util.math.Direction;
 
 /**
  * Client-side singleton tracker for 3D area boundary selections in BUILD mode (AREA sub-mode).
@@ -324,6 +325,44 @@ public class ClientBuildCaptureTracker {
 
 		syncWithHeldScepter();
 		return getSizeY();
+	}
+
+	/**
+	 * Translates both Build Area bounding corners together in facing-relative XZ (or vertical Y
+	 * when {@code verticalModifierDown} is true), keeping {@code initialBaseY} aligned.
+	 */
+	public static synchronized boolean nudgeBoxRelative(
+		Direction cameraFacing,
+		ClientStagedBlueprintTracker.NudgeKey key,
+		boolean verticalModifierDown,
+		int worldMinY,
+		int worldMaxY
+	) {
+		hydrateFromHeldScepterIfEmpty();
+		if (!hasCompleteSelection()) {
+			return false;
+		}
+		int oldY = pos1.getY();
+		AreaSelectionHeightHelper.CornerPair shifted = AreaSelectionHeightHelper.nudgeCornersRelative(
+			pos1,
+			pos2,
+			cameraFacing,
+			key,
+			verticalModifierDown,
+			worldMinY,
+			worldMaxY
+		);
+		if (shifted == null) {
+			return false;
+		}
+		int dy = shifted.pos1().getY() - oldY;
+		pos1 = shifted.pos1();
+		pos2 = shifted.pos2();
+		if (initialBaseY != null && dy != 0) {
+			initialBaseY += dy;
+		}
+		syncWithHeldScepter();
+		return true;
 	}
 
 	private static void hydrateFromHeldScepterIfEmpty() {

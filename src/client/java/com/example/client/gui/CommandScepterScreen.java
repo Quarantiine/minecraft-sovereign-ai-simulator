@@ -2549,7 +2549,7 @@ public class CommandScepterScreen extends Screen {
 						.getAllRoutesList();
 				int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
 				drawWrappedLines(context,
-						Text.literal("§7Click a route to arm it, then Right-click blocks in-world to plot waypoints."), wsX + 2,
+						Text.literal("§7Arm a route, LC blocks to plot/move/splice, RC Point to remove or Seal (≥2)."), wsX + 2,
 						startY + 196, wsW - 4, 0xAAAAAA);
 				context.drawCenteredTextWithShadow(
 						this.textRenderer,

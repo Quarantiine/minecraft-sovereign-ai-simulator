@@ -275,23 +275,7 @@ public final class ScepterAreaSelectionHelper {
 			} catch (Throwable ignored) {}
 		}
 		clearDesignCorners(stack);
-
-		if (world != null && player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(),
-				SoundCategory.PLAYERS,
-				1.0F,
-				0.8F
-			);
-		}
-		if (player != null) {
-			player.sendMessage(
-				Text.literal("§6✦ Cleared DESIGN corner selections (Pos1 & Pos2) - Ready for Pos1!§r"),
-				true
-			);
-		}
+		notifySelectionReset(player, world, "§6✦ Cleared DESIGN corner selections (Pos1 & Pos2) - Ready for Pos1!§r");
 	}
 
 	/**
@@ -535,24 +519,7 @@ public final class ScepterAreaSelectionHelper {
 		setMinePos2(stack, pos);
 
 		// Audio feedback
-		world.playSound(
-			null,
-			pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
-			SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE,
-			SoundCategory.PLAYERS,
-			1.2F,
-			1.4F
-		);
-		if (player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(),
-				SoundCategory.PLAYERS,
-				0.8F,
-				1.4F
-			);
-		}
+		playCornerChimes(player, world, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(), 1.4F);
 
 		// Corner 2 particles: LAVA / FLAME column
 		if (world instanceof ServerWorld serverWorld) {
@@ -684,23 +651,7 @@ public final class ScepterAreaSelectionHelper {
 			} catch (Throwable ignored) {}
 		}
 		clearMineCorners(stack);
-
-		if (world != null && player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(),
-				SoundCategory.PLAYERS,
-				1.0F,
-				0.8F
-			);
-		}
-		if (player != null) {
-			player.sendMessage(
-				Text.literal("§6✦ Cleared MINE corner selections (Pos1 & Pos2) - Ready for Pos1!§r"),
-				true
-			);
-		}
+		notifySelectionReset(player, world, "§6✦ Cleared MINE corner selections (Pos1 & Pos2) - Ready for Pos1!§r");
 	}
 
 	/**
@@ -767,31 +718,23 @@ public final class ScepterAreaSelectionHelper {
 		return getBuildPos1(stack) != null && getBuildPos2(stack) != null;
 	}
 
+	private static void playCornerChimes(
+		PlayerEntity player, World world, BlockPos pos,
+		net.minecraft.sound.SoundEvent worldSound, net.minecraft.sound.SoundEvent playerSound, float pitch
+	) {
+		world.playSound(null, pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D, worldSound, SoundCategory.PLAYERS, 1.2F, pitch);
+		if (player != null) {
+			world.playSound(null, player.getX(), player.getY(), player.getZ(), playerSound, SoundCategory.PLAYERS, 0.8F, pitch);
+		}
+	}
+
 	/**
 	 * Handles selecting Corner 1 (Pos1) in BUILD AREA mode.
 	 */
 	public static void handleBuildPos1(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
 		if (stack == null || stack.isEmpty() || pos == null) return;
 		setBuildPos1(stack, pos);
-
-		world.playSound(
-			null,
-			pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
-			SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,
-			SoundCategory.PLAYERS,
-			1.2F,
-			1.2F
-		);
-		if (player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(),
-				SoundCategory.PLAYERS,
-				0.8F,
-				1.2F
-			);
-		}
+		playCornerChimes(player, world, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), 1.2F);
 
 		if (player != null) {
 			BlockPos pos2 = getBuildPos2(stack);
@@ -819,25 +762,7 @@ public final class ScepterAreaSelectionHelper {
 	public static void handleBuildPos2(PlayerEntity player, World world, ItemStack stack, BlockPos pos) {
 		if (stack == null || stack.isEmpty() || pos == null) return;
 		setBuildPos2(stack, pos);
-
-		world.playSound(
-			null,
-			pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D,
-			SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE,
-			SoundCategory.PLAYERS,
-			1.2F,
-			1.4F
-		);
-		if (player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(),
-				SoundCategory.PLAYERS,
-				0.8F,
-				1.4F
-			);
-		}
+		playCornerChimes(player, world, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundEvents.BLOCK_NOTE_BLOCK_BELL.value(), 1.4F);
 
 		if (player != null) {
 			BlockPos pos1 = getBuildPos1(stack);
@@ -871,6 +796,70 @@ public final class ScepterAreaSelectionHelper {
 		lastBuildClickTimestamp = 0L;
 	}
 
+	/**
+	 * Shared Option A node-drafting left-click pipeline for BARRIER and PATHWAY modes.
+	 */
+	private static int handleOptionANodeClick(
+		PlayerEntity player,
+		World world,
+		ItemStack stack,
+		BlockPos targetPos,
+		BlockPos clickedPos,
+		BarrierCloser nodeMover,
+		BarrierCloser closer,
+		BarrierResumer resumer,
+		BarrierNodeAppender appender,
+		BarrierModalOpener modalOpener,
+		String prefix,
+		String label
+	) {
+		if (world == null || !world.isClient()) return 0;
+		long now = System.currentTimeMillis();
+		if (now - lastBuildClickTimestamp < BUILD_CLICK_DEBOUNCE_MS) return 0;
+		lastBuildClickTimestamp = now;
+
+		if (nodeMover != null && nodeMover.tryCloseLoop(targetPos, clickedPos)) return 0;
+		if (closer != null && closer.tryCloseLoop(targetPos, clickedPos)) {
+			if (modalOpener != null) {
+				modalOpener.openBarrierModal(player, Hand.MAIN_HAND, stack);
+			}
+			return 0;
+		}
+		if (resumer != null && resumer.tryResumeAt(targetPos, clickedPos)) return 0;
+		if (appender != null && targetPos != null) {
+			int nodeCount = appender.addNode(targetPos);
+			player.sendMessage(Text.literal(prefix + "✦ " + label + " Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(Left-Click Point 1 or Right-Click ground to Seal | Right-Click waypoint to Remove)"), true);
+			world.playSound(player, targetPos, SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, SoundCategory.PLAYERS, 0.8F, 1.2F + (nodeCount * 0.03F));
+		}
+		return 0;
+	}
+
+	/**
+	 * Handles PATHWAY mode left-click input using the Option A Barrier workflow.
+	 */
+	public static int handlePathwayClick(PlayerEntity player, World world, ItemStack stack, BlockPos targetPos, BlockPos clickedPos, boolean isSneaking) {
+		if (stack == null || stack.isEmpty()) return 0;
+		if (isSneaking) {
+			handlePathwayReset(player, world, stack);
+			return 0;
+		}
+		return handleOptionANodeClick(
+			player, world, stack, targetPos, clickedPos,
+			ScepterWorldInteractionHelper.PATHWAY_NODE_MOVER,
+			PATHWAY_CLOSER, PATHWAY_RESUMER, PATHWAY_NODE_APPENDER, PATHWAY_MODAL_OPENER,
+			"§3", "Pathway"
+		);
+	}
+
+	public static void handlePathwayReset(PlayerEntity player, World world, ItemStack stack) {
+		if (world != null && world.isClient() && PATHWAY_RESETTER != null) {
+			try {
+				PATHWAY_RESETTER.clear();
+			} catch (Throwable ignored) {}
+		}
+		notifySelectionReset(player, world, "§3✦ Cleared PATHWAY draft waypoints!§r");
+	}
+
 	public static int handleBuildClick(PlayerEntity player, World world, ItemStack stack, BlockPos pos, boolean isSneaking) {
 		return handleBuildClick(player, world, stack, pos, pos, isSneaking);
 	}
@@ -889,26 +878,20 @@ public final class ScepterAreaSelectionHelper {
 					}
 					return 0;
 				}
-
 				long now = System.currentTimeMillis();
 				if (now - lastBuildClickTimestamp < BUILD_CLICK_DEBOUNCE_MS) return 0;
 				lastBuildClickTimestamp = now;
 				if (ScepterWorldInteractionHelper.BARRIER_NODE_MOVER != null
 					&& ScepterWorldInteractionHelper.BARRIER_NODE_MOVER.tryCloseLoop(targetPos, clickedPos)) return 0;
-				// 1. If currently drafting and left-clicking a valid close target (Point 1 or intermediate) -> Close loop and open Seal Modal!
 				if (BARRIER_CLOSER != null && BARRIER_CLOSER.tryCloseLoop(targetPos, clickedPos)) {
 					if (BARRIER_MODAL_OPENER != null) {
 						BARRIER_MODAL_OPENER.openBarrierModal(player, Hand.MAIN_HAND, stack);
 					}
 					return 0;
 				}
-
-				// 2. If idle (no pending nodes) and left-clicking an existing confirmed node -> Start new barrier extension!
 				if (BARRIER_RESUMER != null && BARRIER_RESUMER.tryResumeAt(targetPos, clickedPos)) {
 					return 0;
 				}
-
-				// 3. Normal left-click in BARRIER mode adds a node to the open perimeter
 				if (BARRIER_NODE_APPENDER != null && targetPos != null) {
 					int nodeCount = BARRIER_NODE_APPENDER.addNode(targetPos);
 					player.sendMessage(Text.literal("§6✦ Barrier Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(Left-click Point 1 or Right-click ground to Seal | Right-click waypoint to Remove)"), true);
@@ -969,6 +952,7 @@ public final class ScepterAreaSelectionHelper {
 					BARRIER_RESETTER.clear();
 				} catch (Throwable ignored) {}
 			}
+			notifySelectionReset(player, world, "§6✦ Cleared BARRIER draft selections!§r");
 			return;
 		}
 		if (BUILD_CORNER_RESETTER != null) {
@@ -977,22 +961,16 @@ public final class ScepterAreaSelectionHelper {
 			} catch (Throwable ignored) {}
 		}
 		clearBuildCorners(stack);
+		notifySelectionReset(player, world, "§6✦ Cleared BUILD corner selections (Pos1 & Pos2) - Ready for Pos1!§r");
+	}
 
+	private static void notifySelectionReset(PlayerEntity player, World world, String message) {
 		if (world != null && player != null) {
-			world.playSound(
-				null,
-				player.getX(), player.getY(), player.getZ(),
-				SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(),
-				SoundCategory.PLAYERS,
-				1.0F,
-				0.8F
-			);
+			world.playSound(null, player.getX(), player.getY(), player.getZ(),
+				SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 1.0F, 0.8F);
 		}
 		if (player != null) {
-			player.sendMessage(
-				Text.literal("§6✦ Cleared BUILD corner selections (Pos1 & Pos2) - Ready for Pos1!§r"),
-				true
-			);
+			player.sendMessage(Text.literal(message), true);
 		}
 	}
 }
