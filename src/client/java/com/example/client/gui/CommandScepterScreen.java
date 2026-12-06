@@ -102,6 +102,7 @@ public class CommandScepterScreen extends Screen {
 	private ButtonWidget clearBuildCornersBtn;
 	private ButtonWidget sealBarrierBtn;
 	private ButtonWidget clearBarrierBtn;
+	private ButtonWidget lockChestsBtn;
 	private ButtonWidget captureModalBtn;
 	private ButtonWidget clearCornersBtn;
 	private ButtonWidget miningModeBtn;
@@ -109,6 +110,7 @@ public class CommandScepterScreen extends Screen {
 	private ButtonWidget clearMineCornersBtn;
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
+	private ButtonWidget unselectBlueprintBtn;
 	private ButtonWidget targetFilterBtn;
 	private ButtonWidget quickGuideBtn;
 	private ButtonWidget activeBuildGridBtn;
@@ -142,9 +144,8 @@ public class CommandScepterScreen extends Screen {
 			this.selectedMiningMode = CommandScepterItem.getMiningMode(scepterStack);
 			this.selectedBuildingMode = CommandScepterItem.getBuildingMode(scepterStack);
 			this.selectedBlueprintId = CommandScepterItem.getBlueprintId(scepterStack);
-			if ((this.selectedBlueprintId == null || this.selectedBlueprintId.isBlank())
-					&& !BlueprintRegistry.getAll().isEmpty()) {
-				this.selectedBlueprintId = BlueprintRegistry.getAll().iterator().next().getId();
+			if (this.selectedBlueprintId == null) {
+				this.selectedBlueprintId = "";
 			}
 			this.selectedSquad = CommandScepterItem.getTargetSquad(scepterStack);
 			this.selectedRole = null;
@@ -168,8 +169,7 @@ public class CommandScepterScreen extends Screen {
 			this.selectedMode = CommandMode.FOLLOW;
 			this.selectedMiningMode = MiningMode.AREA;
 			this.selectedBuildingMode = BuildingMode.BLUEPRINT;
-			this.selectedBlueprintId = BlueprintRegistry.getAll().isEmpty() ? ""
-					: BlueprintRegistry.getAll().iterator().next().getId();
+			this.selectedBlueprintId = "";
 			this.selectedSquad = SquadGroup.ALL;
 			this.selectedRole = null;
 			this.selectedRotation = 0;
@@ -363,7 +363,12 @@ public class CommandScepterScreen extends Screen {
 				int index = this.blueprintPage * BLUEPRINT_PAGE_SIZE + slotIndex;
 				List<StructureBlueprint> bps = new ArrayList<>(BlueprintRegistry.getAll());
 				if (index >= 0 && index < bps.size()) {
-					selectBlueprint(bps.get(index).getId());
+					String clickedId = bps.get(index).getId();
+					if (clickedId.equalsIgnoreCase(this.selectedBlueprintId)) {
+						unselectBlueprint();
+					} else {
+						selectBlueprint(clickedId);
+					}
 				}
 			})
 					.dimensions(btnX, btnY, 240, 30)
@@ -405,6 +410,12 @@ public class CommandScepterScreen extends Screen {
 				.tooltip(Tooltip.of(Text.literal("Previous Page")))
 				.build();
 		this.addDrawableChild(this.prevPageBtn);
+
+		this.unselectBlueprintBtn = ButtonWidget.builder(Text.literal("§e✖ Unselect"), b -> unselectBlueprint())
+				.dimensions(startX + 308, workspaceFooterY, 84, 18)
+				.tooltip(Tooltip.of(Text.literal("§e✖ Unselect Blueprint\n§7Leave BUILD -> BLUEPRINT armed with no blueprint\nso right-clicks pass through to vanilla blocks/items.")))
+				.build();
+		this.addDrawableChild(this.unselectBlueprintBtn);
 
 		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
 			int totalPages = Math.max(1, (BlueprintRegistry.getAll().size() + BLUEPRINT_PAGE_SIZE - 1) / BLUEPRINT_PAGE_SIZE);
@@ -519,6 +530,28 @@ public class CommandScepterScreen extends Screen {
 		this.clearBarrierBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
 		this.addDrawableChild(this.clearBarrierBtn);
+
+		boolean lockedMode = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
+		this.lockChestsBtn = ButtonWidget.builder(
+				Text.literal(lockedMode ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"),
+				b -> {
+					boolean nowLocked = com.example.client.renderer.ClientProtectedStorageTracker.toggleLockChestsMode();
+					b.setMessage(Text.literal(nowLocked ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"));
+					if (this.client != null && this.client.player != null) {
+						this.client.player.sendMessage(Text.literal(
+								nowLocked
+										? "§c🔒 Lock Chests ON: §7Right-click any chest, barrel, or shulker in Barrier mode to protect it from minions."
+										: "§7🔓 Lock Chests OFF. §8(Tip: Cmd/Ctrl + Right-click still toggles container locks.)"),
+								true);
+					}
+				})
+				.dimensions(startX + 302, startY + 106, 116, 15)
+				.tooltip(Tooltip.of(Text.literal(
+						"§c🔒 Protected Storage Toggle\n§7When ON, right-clicking Chests, Barrels, or Shulkers\n§7in Barrier mode locks them so minions never touch them.\n§8Shortcut: Hold Cmd/Ctrl + Right-Click anytime in Barrier mode.")))
+				.build();
+		this.lockChestsBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BARRIER;
+		this.addDrawableChild(this.lockChestsBtn);
 
 		// Spatial Capture & Reset inside Right Workspace (DESIGN mode)
 		this.captureModalBtn = ButtonWidget.builder(
@@ -1045,6 +1078,9 @@ public class CommandScepterScreen extends Screen {
 		}
 		if (this.clearBarrierBtn != null) {
 			this.clearBarrierBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
+		}
+		if (this.lockChestsBtn != null) {
+			this.lockChestsBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
 		}
 		if (this.captureModalBtn != null) {
 			this.captureModalBtn.visible = isDesign;
@@ -1678,6 +1714,8 @@ public class CommandScepterScreen extends Screen {
 			this.sealBarrierBtn.active = !isConfirming;
 		if (this.clearBarrierBtn != null)
 			this.clearBarrierBtn.active = !isConfirming;
+		if (this.lockChestsBtn != null)
+			this.lockChestsBtn.active = !isConfirming;
 		if (this.rotateBtn != null)
 			this.rotateBtn.active = !isConfirming;
 		if (this.materialBomBtn != null)
@@ -1694,6 +1732,8 @@ public class CommandScepterScreen extends Screen {
 			this.clearMineCornersBtn.active = !isConfirming;
 		if (this.prevPageBtn != null)
 			this.prevPageBtn.active = !isConfirming && this.blueprintPage > 0;
+		if (this.unselectBlueprintBtn != null)
+			this.unselectBlueprintBtn.active = !isConfirming && this.selectedBlueprintId != null && !this.selectedBlueprintId.isBlank();
 		if (this.nextPageBtn != null)
 			this.nextPageBtn.active = !isConfirming;
 		if (this.targetFilterBtn != null)
@@ -1829,13 +1869,26 @@ public class CommandScepterScreen extends Screen {
 	}
 
 	private void selectBlueprint(String blueprintId) {
-		this.selectedBlueprintId = blueprintId;
+		this.selectedBlueprintId = blueprintId != null ? blueprintId : "";
 		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
-			CommandScepterItem.setBlueprintId(this.scepterStack, blueprintId);
+			CommandScepterItem.setBlueprintId(this.scepterStack, this.selectedBlueprintId);
 		}
-		ModClientNetworking.sendRequestResourceEstimation(blueprintId);
+		if (this.client != null && this.client.player != null) {
+			ItemStack held = CommandScepterItem.getHeldScepter(this.client.player);
+			if (!held.isEmpty()) {
+				CommandScepterItem.setBlueprintId(held, this.selectedBlueprintId);
+			}
+		}
+		if (!this.selectedBlueprintId.isBlank()) {
+			ModClientNetworking.sendRequestResourceEstimation(this.selectedBlueprintId);
+		}
 		syncToServer(false);
 		refreshButtonLabels();
+	}
+
+	public void unselectBlueprint() {
+		com.example.client.renderer.ClientStagedBlueprintTracker.clear();
+		selectBlueprint("");
 	}
 
 	private void executeDirective() {
@@ -2118,6 +2171,10 @@ public class CommandScepterScreen extends Screen {
 				this.prevPageBtn.visible = false;
 				this.prevPageBtn.active = false;
 			}
+			if (this.unselectBlueprintBtn != null) {
+				this.unselectBlueprintBtn.visible = false;
+				this.unselectBlueprintBtn.active = false;
+			}
 			if (this.nextPageBtn != null) {
 				this.nextPageBtn.visible = false;
 				this.nextPageBtn.active = false;
@@ -2168,6 +2225,11 @@ public class CommandScepterScreen extends Screen {
 		if (this.prevPageBtn != null) {
 			this.prevPageBtn.visible = true;
 			this.prevPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && this.blueprintPage > 0;
+		}
+		if (this.unselectBlueprintBtn != null) {
+			boolean hasSelected = this.selectedBlueprintId != null && !this.selectedBlueprintId.isBlank();
+			this.unselectBlueprintBtn.visible = true;
+			this.unselectBlueprintBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && hasSelected;
 		}
 		if (this.nextPageBtn != null) {
 			this.nextPageBtn.visible = true;
@@ -2362,10 +2424,12 @@ public class CommandScepterScreen extends Screen {
 								wsW - 12, 0xAAAAAA);
 					} else {
 						int totalPages = Math.max(1, (allBlueprints.size() + BLUEPRINT_PAGE_SIZE - 1) / BLUEPRINT_PAGE_SIZE);
+						boolean hasActiveBp = this.selectedBlueprintId != null && !this.selectedBlueprintId.isBlank();
+						int pageX = hasActiveBp ? (startX + 252) : wsCenterX;
 						context.drawCenteredTextWithShadow(
 								this.textRenderer,
 								Text.literal("§7Page §f" + (this.blueprintPage + 1) + "§7/§f" + totalPages),
-								wsCenterX,
+								pageX,
 								startY + 235,
 								0xAAAAAA);
 					}
@@ -2397,27 +2461,28 @@ public class CommandScepterScreen extends Screen {
 					List<com.example.barrier.BarrierZone> zones = com.example.client.renderer.ClientBarrierTracker.getConfirmedZones();
 					zones.removeIf(z -> z == null || z.getNodeCount() < 2);
 					int pendingCount = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
+					int lockedCount = com.example.client.renderer.ClientProtectedStorageTracker.getLockedPositions().size();
 					String pendingStatus = pendingCount >= 3 ? " §a(Ready to Seal)" : " §7(Need 3+)";
 
 					if (zones.isEmpty()) {
 						int nextY = drawWrappedLines(context,
-								Text.literal("§7Multi-point perimeter that stops minions from harvesting inside."), wsX + 2, startY + 109,
+								Text.literal("§c🔒 Locked: §f" + lockedCount + " §8(Right-click chest)"), wsX + 2, startY + 109,
+								120, 0xFFAAAA);
+						nextY = drawWrappedLines(context,
+								Text.literal("§7Multi-point perimeter that stops minions from harvesting inside."), wsX + 2, startY + 124,
 								wsW - 4, 0xAAAAAA);
 						nextY = drawWrappedLines(context, Text.literal("§6Pending Boundary Nodes: §f" + pendingCount + pendingStatus),
-								wsX + 2, nextY + 6, wsW - 4, 0xFFA500);
-						nextY = drawWrappedLines(context, Text.literal("§7• Left-click ground in-world to place boundary points."),
-								wsX + 2, nextY + 5, wsW - 4, 0xAAAAAA);
+								wsX + 2, nextY + 5, wsW - 4, 0xFFA500);
+						nextY = drawWrappedLines(context, Text.literal("§7• Left-click points in-world to place boundary waypoints."),
+								wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
 						nextY = drawWrappedLines(context, Text.literal("§e• Snap to Point 1 (or click [✦ Seal Barrier]) to enclose."),
 								wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
 						drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3,
 								wsW - 4, 0xFF8888);
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
-						Text pendingText = Text.literal("§6Active Zones: §f" + zones.size() + " §8| §ePending: §f" + pendingCount);
+						Text pendingText = Text.literal("§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")");
 						context.drawTextWithShadow(this.textRenderer, pendingText, wsX + 2, startY + 109, 0xFFA500);
-						Text pageText = Text.literal("§7P." + (this.barrierPage + 1) + "/" + totalPages);
-						context.drawTextWithShadow(this.textRenderer, pageText, wsX + wsW - this.textRenderer.getWidth(pageText) - 2,
-								startY + 109, 0xAAAAAA);
 					}
 				}
 			} else if (this.selectedMode == CommandMode.DESIGN) {
@@ -2601,6 +2666,8 @@ public class CommandScepterScreen extends Screen {
 					} else if (this.selectedBuildingMode == BuildingMode.BARRIER) {
 						int count = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
 						headerText = Text.literal("§6BARRIER §8| §f" + count + " Pending Nodes");
+					} else if (this.selectedBlueprintId == null || this.selectedBlueprintId.isBlank()) {
+						headerText = Text.literal("§bBUILD §8| §7No Blueprint Selected");
 					} else if (isCreativeMode()) {
 						StructureBlueprint activeBp = BlueprintRegistry.get(this.selectedBlueprintId).orElse(null);
 						int blockCount = activeBp != null ? activeBp.getBlockCount() : 0;

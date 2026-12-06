@@ -158,7 +158,8 @@ public final class MarketplaceModels {
 		int moddedBlockCount,
 		String bundleId,
 		String bundleName,
-		String contentHash
+		String contentHash,
+		boolean archived
 	) {
 		public BlueprintSummary {
 			tagSlugs = tagSlugs != null ? List.copyOf(tagSlugs) : List.of();
@@ -195,6 +196,42 @@ public final class MarketplaceModels {
 			List<RequiredMod> requiredMods,
 			int moddedBlockCount,
 			String bundleId,
+			String bundleName,
+			String contentHash
+		) {
+			this(
+				id, title, description, categorySlug, tagSlugs,
+				width, height, length, totalBlocks, paletteSummary,
+				downloads, mcVersion, featured, authorUuid, authorName,
+				authorOfficial, authorFounder, createdAt, localFilePath,
+				modded, requiredMods, moddedBlockCount, bundleId, bundleName, contentHash, false
+			);
+		}
+
+		public BlueprintSummary(
+			String id,
+			String title,
+			String description,
+			String categorySlug,
+			List<String> tagSlugs,
+			int width,
+			int height,
+			int length,
+			int totalBlocks,
+			List<PaletteEntry> paletteSummary,
+			int downloads,
+			String mcVersion,
+			boolean featured,
+			String authorUuid,
+			String authorName,
+			boolean authorOfficial,
+			boolean authorFounder,
+			String createdAt,
+			Path localFilePath,
+			boolean modded,
+			List<RequiredMod> requiredMods,
+			int moddedBlockCount,
+			String bundleId,
 			String bundleName
 		) {
 			this(
@@ -202,7 +239,7 @@ public final class MarketplaceModels {
 				width, height, length, totalBlocks, paletteSummary,
 				downloads, mcVersion, featured, authorUuid, authorName,
 				authorOfficial, authorFounder, createdAt, localFilePath,
-				modded, requiredMods, moddedBlockCount, bundleId, bundleName, ""
+				modded, requiredMods, moddedBlockCount, bundleId, bundleName, "", false
 			);
 		}
 

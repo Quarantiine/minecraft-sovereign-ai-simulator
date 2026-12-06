@@ -208,6 +208,7 @@ public final class MinionBlockTransformHelper {
 	public static boolean isSmeltableBuildingResource(Item item) {
 		if (item == null) return false;
 		return item == Items.SMOOTH_STONE
+			|| item == Items.SMOOTH_STONE_SLAB
 			|| item == Items.STONE
 			|| item == Items.DEEPSLATE
 			|| item == Items.GLASS
@@ -446,6 +447,33 @@ public final class MinionBlockTransformHelper {
 			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.STONE) >= 1) {
 				return executeSmelt(minion, world, Items.STONE, 1, Items.SMOOTH_STONE, 1, session);
+			}
+			return false;
+		}
+
+		// 4b. Smooth Stone Slab: 1 Smooth Stone -> 2 via Stonecutter OR 3 Smooth Stone -> 6 Slabs (auto-smelting Stone/Cobble)
+		if (targetItem == Items.SMOOTH_STONE_SLAB) {
+			BlockPos cutterPos = findNearbyToolBlock(world, minion.getBlockPos(), 16, Blocks.STONECUTTER);
+			int neededSmooth = (cutterPos != null) ? 1 : 3;
+			int haveSmooth = MinionInventoryStorageHelper.countItemInInventory(inv, Items.SMOOTH_STONE);
+			if (haveSmooth < neededSmooth) {
+				int missingSmooth = neededSmooth - haveSmooth;
+				for (int i = 0; i < missingSmooth; i++) {
+					if (!trySmartTransformation(minion, world, Items.SMOOTH_STONE, session)) {
+						break;
+					}
+				}
+			}
+			haveSmooth = MinionInventoryStorageHelper.countItemInInventory(inv, Items.SMOOTH_STONE);
+			if (cutterPos != null && haveSmooth >= 1) {
+				return executeStonecut(minion, world, Items.SMOOTH_STONE, 1, Items.SMOOTH_STONE_SLAB, 2);
+			}
+			if (haveSmooth >= 3) {
+				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.SMOOTH_STONE, 3);
+				inv.addStack(new ItemStack(Items.SMOOTH_STONE_SLAB, 6));
+				BlockPos tablePos = findNearbyToolBlock(world, minion.getBlockPos(), 16, Blocks.CRAFTING_TABLE);
+				MinionToolCraftingHelper.playCraftingFeedback(minion, world, tablePos);
+				return true;
 			}
 			return false;
 		}
@@ -710,10 +738,15 @@ public final class MinionBlockTransformHelper {
 			return ingredients;
 		}
 
-		if (isStoneBrickResource(targetItem) || targetItem == Items.STONE_STAIRS || targetItem == Items.STONE_SLAB || targetItem == Items.SMOOTH_STONE) {
+		if (isStoneBrickResource(targetItem) || targetItem == Items.STONE_STAIRS || targetItem == Items.STONE_SLAB || targetItem == Items.SMOOTH_STONE || targetItem == Items.SMOOTH_STONE_SLAB) {
+			if (targetItem == Items.SMOOTH_STONE_SLAB) {
+				ingredients.add(Items.SMOOTH_STONE);
+			}
 			ingredients.add(Items.STONE_BRICKS);
 			ingredients.add(Items.STONE);
 			ingredients.add(Items.COBBLESTONE);
+			ingredients.add(Items.COAL);
+			ingredients.add(Items.CHARCOAL);
 			return ingredients;
 		}
 

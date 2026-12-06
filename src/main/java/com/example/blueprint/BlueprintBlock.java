@@ -413,8 +413,9 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 			return true;
 		}
 
-		// Strictly exclude creative/operator-only, unbreakable, and system-only blocks
-		if (block == net.minecraft.block.Blocks.LIGHT
+		// Exclude infested blocks, creative-only/operator-only, unbreakable, and unobtainable blocks
+		if (block instanceof net.minecraft.block.InfestedBlock
+				|| block == net.minecraft.block.Blocks.LIGHT
 				|| block == net.minecraft.block.Blocks.BARRIER
 				|| block == net.minecraft.block.Blocks.STRUCTURE_BLOCK
 				|| block == net.minecraft.block.Blocks.STRUCTURE_VOID
@@ -431,6 +432,9 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 				|| block == net.minecraft.block.Blocks.END_GATEWAY
 				|| block == net.minecraft.block.Blocks.NETHER_PORTAL
 				|| block == net.minecraft.block.Blocks.REINFORCED_DEEPSLATE
+				|| block == net.minecraft.block.Blocks.BUDDING_AMETHYST
+				|| block == net.minecraft.block.Blocks.PETRIFIED_OAK_SLAB
+				|| block == net.minecraft.block.Blocks.FROGSPAWN
 				|| block == net.minecraft.block.Blocks.MOVING_PISTON
 				|| block == net.minecraft.block.Blocks.PISTON_HEAD) {
 			return false;

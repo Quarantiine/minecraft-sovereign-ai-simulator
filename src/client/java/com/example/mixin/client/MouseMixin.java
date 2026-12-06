@@ -39,11 +39,13 @@ public class MouseMixin {
 			ItemStack stack = CommandScepterItem.getHeldScepter(client.player);
 			if (!stack.isEmpty()) {
 				CommandMode mode = CommandScepterItem.getMode(stack);
-				boolean ctrlPressed = InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
+				boolean cmdOrCtrlPressed = InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_CONTROL)
 					|| InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_RIGHT_CONTROL)
+					|| InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_LEFT_SUPER)
+					|| InputUtil.isKeyPressed(window, GLFW.GLFW_KEY_RIGHT_SUPER)
 					|| Screen.hasControlDown();
 
-				if (ctrlPressed) {
+				if (cmdOrCtrlPressed) {
 					if (mode == CommandMode.DESIGN) {
 						int step = (vertical > 0.0D) ? 1 : -1;
 						if (Screen.hasShiftDown()) {
@@ -100,6 +102,20 @@ public class MouseMixin {
 						}
 
 						ci.cancel(); // Prevent cycling hotbar slots!
+					} else if (mode == CommandMode.BUILD && CommandScepterItem.getBuildingMode(stack) == BuildingMode.BARRIER) {
+						int step = (vertical > 0.0D) ? 1 : -1;
+						if (Screen.hasShiftDown()) {
+							step *= 5;
+						}
+						int newHeight = ClientBarrierTracker.adjustHeight(step);
+						if (ClientBarrierTracker.hasPendingNodes()) {
+							client.player.sendMessage(
+								Text.literal("§6✦ Barrier Height: §f" + newHeight + " blocks §8(Y: " + ClientBarrierTracker.getMinY() + " → " + ClientBarrierTracker.getMaxY() + ")"),
+								true
+							);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.3F);
+						}
+						ci.cancel();
 					}
 				}
 			}

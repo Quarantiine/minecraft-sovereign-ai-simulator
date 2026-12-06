@@ -728,6 +728,65 @@ public final class MarketplaceSessionCache {
 	}
 
 	/**
+	 * Immediately updates cached feeds and creator profile builds after archiving or unarchiving a blueprint.
+	 * Preserves the blueprint on the creator's own profile AND preserves its total download stats.
+	 */
+	public void onOwnBlueprintArchivedUpdated(
+		String blueprintId,
+		String authorUuid,
+		MarketplaceModels.BlueprintSummary updated
+	) {
+		if (blueprintId == null || blueprintId.isBlank() || updated == null) return;
+		long now = currentTimeMillis();
+		synchronized (this.feedPages) {
+			if (updated.archived()) {
+				if (!clearFeedPagesIfExpiredLocked(now)) {
+					for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+						MarketplaceModels.PagedBlueprints page = entry.getValue();
+						List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
+						boolean removed = false;
+						for (MarketplaceModels.BlueprintSummary item : page.items()) {
+							if (item.id().equals(blueprintId)) {
+								removed = true;
+							} else {
+								kept.add(item);
+							}
+						}
+						if (removed) {
+							entry.setValue(new MarketplaceModels.PagedBlueprints(
+								List.copyOf(kept), page.page(), page.limit(), Math.max(0, page.totalCount() - 1), page.hasMore()
+							));
+						}
+					}
+				}
+			} else {
+				this.feedPages.clear();
+			}
+		}
+		if (authorUuid != null && !authorUuid.isBlank()) {
+			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
+			synchronized (this.creatorProfiles) {
+				CachedCreatorProfile entry = getFreshCreatorProfileLocked(key, now);
+				if (entry != null) {
+					MarketplaceModels.CreatorProfile profile = entry.profile();
+					List<MarketplaceModels.BlueprintSummary> nextBuilds = new ArrayList<>(profile.builds().size());
+					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
+						nextBuilds.add(item.id().equals(blueprintId) ? updated : item);
+					}
+					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
+						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
+						profile.socialHandles(), profile.pinnedBlueprintIds(),
+						profile.followerCount(), profile.totalDownloads(),
+						profile.blueprintCount(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						List.copyOf(nextBuilds),
+						syncBundleCountsFromBuilds(profile.bundles(), nextBuilds)
+					), entry.cachedAtMs()));
+				}
+			}
+		}
+	}
+
+	/**
 	 * Immediately patches the viewer's own profile in cache after saving bio, handles, or pinned Top 3.
 	 */
 	public void onOwnProfileUpdated(MarketplaceModels.CreatorProfile updatedProfile) {

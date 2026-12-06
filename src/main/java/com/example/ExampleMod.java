@@ -54,6 +54,7 @@ public class ExampleMod implements ModInitializer {
 				com.example.blueprint.CustomBlueprintManager.getInstance().init(world);
 				com.example.targeting.MinionTargetFilterManager.getInstance().init(world);
 				com.example.barrier.BarrierManager.getInstance().init(world);
+				com.example.barrier.ProtectedStorageManager.getInstance().init(world);
 			}
 		});
 
@@ -68,6 +69,7 @@ public class ExampleMod implements ModInitializer {
 				com.example.blueprint.CustomBlueprintManager.getInstance().init(overworld);
 				com.example.targeting.MinionTargetFilterManager.getInstance().init(overworld);
 				com.example.barrier.BarrierManager.getInstance().init(overworld);
+				com.example.barrier.ProtectedStorageManager.getInstance().init(overworld);
 			}
 		});
 
@@ -77,6 +79,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.blueprint.CustomBlueprintManager.getInstance().onServerStopping();
 			com.example.targeting.MinionTargetFilterManager.getInstance().onServerStopping();
 			com.example.barrier.BarrierManager.getInstance().onServerStopping();
+			com.example.barrier.ProtectedStorageManager.getInstance().onServerStopping();
 			com.example.entity.ai.logistics.ModRecipeCraftHelper.clearCache();
 			MinionDimensionFollowHelper.clearAll();
 			com.example.targeting.MinionPvpTargetingHelper.clearAlertCache();
@@ -99,6 +102,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.blueprint.CustomBlueprintManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.targeting.MinionTargetFilterManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.barrier.BarrierManager.getInstance().syncToPlayer(joinedPlayer);
+			com.example.barrier.ProtectedStorageManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.construction.ConstructionManager.getInstance().syncToPlayer(handler.getPlayer());
 			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
 				joinedPlayer,
@@ -124,6 +128,12 @@ public class ExampleMod implements ModInitializer {
 			ConstructionManager.getInstance().tick(world);
 		});
 
+		net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
+			if (!world.isClient() && world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
+				com.example.barrier.ProtectedStorageManager.getInstance().onBlockBroken(serverWorld, pos);
+			}
+		});
+
 		// Prevent right-clicking interactive blocks (chests, doors, buttons, etc.) within reach from opening on the server
 		// while staging or confirming a blueprint in BUILD -> BLUEPRINT mode.
 		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
@@ -133,7 +143,8 @@ public class ExampleMod implements ModInitializer {
 			ItemStack stack = player.getStackInHand(hand);
 			if (stack.isOf(ModItems.COMMAND_SCEPTER)
 				&& CommandScepterItem.getMode(stack) == CommandMode.BUILD
-				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
+				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT
+				&& !CommandScepterItem.getBlueprintId(stack).isBlank()) {
 				return ActionResult.CONSUME;
 			}
 			return ActionResult.PASS;

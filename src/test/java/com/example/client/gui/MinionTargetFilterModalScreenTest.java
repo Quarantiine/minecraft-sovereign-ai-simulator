@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import com.example.client.targeting.ClientTargetFilterTracker;
 import com.example.targeting.MinionTargetFilterManager;
+import com.example.targeting.TargetFilterPresetManager;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.util.Identifier;
@@ -191,13 +192,19 @@ public class MinionTargetFilterModalScreenTest {
 	}
 
 	@Test
-	@DisplayName("Saving custom preset from modal registers it and sets it as active")
+	@DisplayName("Saving custom preset from modal registers it and sets it as active, while rejecting duplicates")
 	void testSaveCustomPresetFromModal() {
-		MinionTargetFilterModalScreen modal = new MinionTargetFilterModalScreen(null, CANDIDATES, Set.of(CREEPER));
+		MinionTargetFilterModalScreen modal = new MinionTargetFilterModalScreen(null, CANDIDATES, Set.of(CREEPER, SKELETON));
 		modal.saveCurrentAsPreset("My Custom Setup");
 
 		Assertions.assertEquals("My Custom Setup", modal.getSelectedPresetTitle());
 		Assertions.assertTrue(modal.isCurrentPresetUserSaved());
+
+		// Attempting to save duplicate title or identical selection is rejected
+		int beforeCount = TargetFilterPresetManager.getInstance().getUserPresets().size();
+		modal.saveCurrentAsPreset("My Custom Setup");
+		modal.saveCurrentAsPreset("Another Title Same Mobs");
+		Assertions.assertEquals(beforeCount, TargetFilterPresetManager.getInstance().getUserPresets().size());
 
 		boolean deleted = modal.deleteCurrentPreset();
 		Assertions.assertTrue(deleted);

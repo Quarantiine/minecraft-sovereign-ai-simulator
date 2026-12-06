@@ -118,6 +118,13 @@ public class ModClientNetworking {
 			})
 		);
 
+		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncProtectedStoragePayload.ID,
+			(payload, context) -> context.client().execute(() ->
+				com.example.client.renderer.ClientProtectedStorageTracker.setLockedPositions(payload.positions())
+			)
+		);
+
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
 			S2C_BLUEPRINT_REASSEMBLER.clear();
 			com.example.client.renderer.ClientPatrolRouteTracker.clear();
@@ -599,6 +606,22 @@ public class ModClientNetworking {
 
 	public static void sendStartBuildArea(net.minecraft.util.math.BlockPos pos1, net.minecraft.util.math.BlockPos pos2, net.minecraft.util.Identifier blockId) {
 		sendStartBuildArea(pos1, pos2, blockId, net.minecraft.util.math.Direction.NORTH, false);
+	}
+
+	/**
+	 * Dispatches a {@link com.example.network.StartCustomAreaEditPayload} carrying per-voxel
+	 * Place / Remove / Untouched edits from the 3D Area Mode Editor.
+	 */
+	public static void sendStartCustomAreaEdit(com.example.network.StartCustomAreaEditPayload payload) {
+		if (payload != null) {
+			ClientPlayNetworking.send(payload);
+		}
+	}
+
+	public static void sendToggleProtectedStorage(net.minecraft.util.math.BlockPos pos) {
+		if (pos != null) {
+			ClientPlayNetworking.send(new com.example.network.ToggleProtectedStoragePayload(pos));
+		}
 	}
 
 	/**

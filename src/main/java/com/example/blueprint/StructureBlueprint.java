@@ -262,8 +262,27 @@ public class StructureBlueprint {
 			}
 		}
 
+		// Normalize rotated blocks so the occupied bounding box starts at (0, 0, 0) at the placement cursor
+		List<BlueprintBlock> normalizedRotated = new ArrayList<>(rotatedBlocks.size());
+		if (!first && (minX != 0 || minY != 0 || minZ != 0)) {
+			for (BlueprintBlock rb : rotatedBlocks) {
+				normalizedRotated.add(new BlueprintBlock(
+					new BlockPos(rb.offset().getX() - minX, rb.offset().getY() - minY, rb.offset().getZ() - minZ),
+					rb.state()
+				));
+			}
+			maxX -= minX;
+			maxY -= minY;
+			maxZ -= minZ;
+			minX = 0;
+			minY = 0;
+			minZ = 0;
+		} else {
+			normalizedRotated.addAll(rotatedBlocks);
+		}
+
 		// Topologically re-sort rotated blocks (bottom-up vertical layers, then Manhattan distance)
-		Collections.sort(rotatedBlocks);
+		Collections.sort(normalizedRotated);
 
 		int sizeX = first ? 0 : (maxX - minX + 1);
 		int sizeY = first ? 0 : (maxY - minY + 1);
@@ -277,7 +296,7 @@ public class StructureBlueprint {
 			sizeX,
 			sizeY,
 			sizeZ,
-			rotatedBlocks,
+			normalizedRotated,
 			this.requiredItems,
 			box,
 			rotation
@@ -771,8 +790,7 @@ public class StructureBlueprint {
 			}
 		}
 
-		Collections.sort(captured);
-		return Collections.unmodifiableList(captured);
+		return normalizeBlocks(captured);
 	}
 
 	/**

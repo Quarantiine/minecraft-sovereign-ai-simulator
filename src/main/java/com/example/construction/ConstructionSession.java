@@ -260,24 +260,38 @@ public class ConstructionSession {
 		return true;
 	}
 
+	private boolean isTargetedExactDismantle() {
+		return this.mode == SessionMode.DISMANTLE
+			&& this.blueprint != null
+			&& this.blueprint.getId() != null
+			&& this.blueprint.getId().startsWith("custom_area_remove_");
+	}
+
 	private List<ConstructionTask> scanDismantleTasksFromWorld(World world) {
 		List<ConstructionTask> scanned = new ArrayList<>();
 		Map<BlockPos, BlockState> blocksToMine = new java.util.LinkedHashMap<>();
 
-		// 1. Scan the full worldBoundingBox from top to bottom (highest Y to lowest Y)
-		for (int y = this.worldBoundingBox.getMaxY(); y >= this.worldBoundingBox.getMinY(); y--) {
-			for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
-				for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
-					BlockPos pos = new BlockPos(x, y, z);
-					addDismantleCandidateIfEligible(world, pos, blocksToMine, false);
+		if (isTargetedExactDismantle()) {
+			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
+				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
+				addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
+			}
+		} else {
+			// 1. Scan the full worldBoundingBox from top to bottom (highest Y to lowest Y)
+			for (int y = this.worldBoundingBox.getMaxY(); y >= this.worldBoundingBox.getMinY(); y--) {
+				for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
+					for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
+						BlockPos pos = new BlockPos(x, y, z);
+						addDismantleCandidateIfEligible(world, pos, blocksToMine, false);
+					}
 				}
 			}
-		}
 
-		// 2. Also ensure any non-air blocks specified in blueprint are included if outside box
-		for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
-			BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
-			addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
+			// 2. Also ensure any non-air blocks specified in blueprint are included if outside box
+			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
+				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
+				addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
+			}
 		}
 
 		// Sort strictly top-down (highest Y first, then X and Z)
@@ -452,6 +466,18 @@ public class ConstructionSession {
 					return true;
 				}
 			}
+		}
+		if (isTargetedExactDismantle()) {
+			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
+				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
+				BlockState state = world.getBlockState(pos);
+				if (!state.isAir() && !isIndestructible(state, world, pos)) {
+					if (!isFluid(state) || state.getFluidState().isStill()) {
+						return true;
+					}
+				}
+			}
+			return false;
 		}
 		for (int y = this.worldBoundingBox.getMinY(); y <= this.worldBoundingBox.getMaxY(); y++) {
 			for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {

@@ -173,10 +173,10 @@ public class BuilderNoCombatTest {
 		Path minionEntityPath = Path.of("src/main/java/com/example/entity/custom/MinionEntity.java");
 		String minionContent = Files.readString(minionEntityPath);
 
-		// 1. evaluateAutoRole checks self health (< 70% max health) for Sentinel
+		// 1. evaluateAutoRole checks self health (< 85% peaceful / < 50% combat override) for Sentinel
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.70F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
-			"evaluateAutoRole must check minion's own health (< 70% HP) for Sentinel medic role"
+			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.85F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
+			"evaluateAutoRole must check minion's own health (< 85% HP) for Sentinel medic role"
 		);
 
 		// 2. evaluateAutoRole checks attacker or nearby hostiles for Warrior

@@ -41,11 +41,13 @@ public class BlockPickerModalScreen extends Screen {
 
 	public record BlockEntry(Identifier id, Block block, Item item, ItemStack stack, String searchKey) {}
 
-	private static List<BlockEntry> cachedAllBlocks = null;
+	private static List<BlockEntry> cachedSurvivalBlocks = null;
+	private static List<BlockEntry> cachedCreativeBlocks = null;
 	private static final List<Identifier> RECENT_PICKED_BLOCKS = new ArrayList<>();
 
 	private final Screen parentScreen;
 	private final Consumer<Identifier> onSelectCallback;
+	private final boolean areaMode;
 
 	private TextFieldWidget searchField;
 	private String searchQuery = "";
@@ -69,20 +71,39 @@ public class BlockPickerModalScreen extends Screen {
 	private boolean draggingScrollbar = false;
 
 	public BlockPickerModalScreen(Screen parentScreen, Consumer<Identifier> onSelectCallback) {
+		this(parentScreen, onSelectCallback, false);
+	}
+
+	public BlockPickerModalScreen(Screen parentScreen, Consumer<Identifier> onSelectCallback, boolean areaMode) {
 		super(Text.literal("Select Replacement Block"));
 		this.parentScreen = parentScreen;
 		this.onSelectCallback = onSelectCallback;
+		this.areaMode = areaMode;
 		initBlockCache();
 	}
 
+	private static boolean isCreativeModeActive() {
+		try {
+			net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+			return mc != null && mc.player != null && mc.player.isCreative();
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	private boolean shouldShowCreativeBlocks() {
+		return this.areaMode && isCreativeModeActive();
+	}
+
 	private static void initBlockCache() {
-		if (cachedAllBlocks != null) {
+		if (cachedSurvivalBlocks != null && cachedCreativeBlocks != null) {
 			return;
 		}
-		List<BlockEntry> list = new ArrayList<>();
+		List<BlockEntry> survivalList = new ArrayList<>();
+		List<BlockEntry> creativeList = new ArrayList<>();
 		if (Registries.BLOCK != null && Registries.ITEM != null) {
 			for (Block block : Registries.BLOCK) {
-				if (block == null || block.getDefaultState().isAir() || !com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block)) {
+				if (block == null || block.getDefaultState().isAir()) {
 					continue;
 				}
 				Identifier id = Registries.BLOCK.getId(block);
@@ -108,11 +129,18 @@ public class BlockPickerModalScreen extends Screen {
 				}
 
 				String searchKey = id.toString().toLowerCase(Locale.ROOT) + " " + name.toLowerCase(Locale.ROOT);
-				list.add(new BlockEntry(id, block, item, stack, searchKey));
+				BlockEntry entry = new BlockEntry(id, block, item, stack, searchKey);
+				creativeList.add(entry);
+				if (!(block instanceof net.minecraft.block.InfestedBlock)
+					&& com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block)) {
+					survivalList.add(entry);
+				}
 			}
-			list.sort((a, b) -> a.stack().getName().getString().compareToIgnoreCase(b.stack().getName().getString()));
+			survivalList.sort((a, b) -> a.stack().getName().getString().compareToIgnoreCase(b.stack().getName().getString()));
+			creativeList.sort((a, b) -> a.stack().getName().getString().compareToIgnoreCase(b.stack().getName().getString()));
 		}
-		cachedAllBlocks = Collections.unmodifiableList(list);
+		cachedSurvivalBlocks = Collections.unmodifiableList(survivalList);
+		cachedCreativeBlocks = Collections.unmodifiableList(creativeList);
 	}
 
 	@Override
@@ -165,14 +193,15 @@ public class BlockPickerModalScreen extends Screen {
 
 	private void refilter() {
 		this.filteredEntries.clear();
-		if (cachedAllBlocks == null) {
+		if (cachedSurvivalBlocks == null || cachedCreativeBlocks == null) {
 			initBlockCache();
 		}
-		if (cachedAllBlocks != null) {
+		List<BlockEntry> sourceList = shouldShowCreativeBlocks() ? cachedCreativeBlocks : cachedSurvivalBlocks;
+		if (sourceList != null) {
 			if (this.searchQuery.isEmpty()) {
-				this.filteredEntries.addAll(cachedAllBlocks);
+				this.filteredEntries.addAll(sourceList);
 			} else {
-				for (BlockEntry entry : cachedAllBlocks) {
+				for (BlockEntry entry : sourceList) {
 					if (entry.searchKey().contains(this.searchQuery)) {
 						this.filteredEntries.add(entry);
 					}

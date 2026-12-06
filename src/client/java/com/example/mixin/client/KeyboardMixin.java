@@ -2,7 +2,10 @@ package com.example.mixin.client;
 
 import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBlueprintGridConfig;
+import com.example.client.renderer.ClientDesignCaptureTracker;
 import com.example.client.renderer.ClientStagedBlueprintTracker;
+import com.example.component.CommandMode;
+import com.example.item.custom.CommandScepterItem;
 import net.minecraft.client.Keyboard;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.Screen;
@@ -66,6 +69,54 @@ public class KeyboardMixin {
 		}
 
 		if (!ClientStagedBlueprintTracker.isActiveForPlayer(client.player)) {
+			net.minecraft.item.ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
+			if (!heldScepter.isEmpty()
+				&& CommandScepterItem.getMode(heldScepter) == CommandMode.DESIGN
+				&& ClientDesignCaptureTracker.hasCompleteSelection()) {
+				ClientStagedBlueprintTracker.NudgeKey designNudgeKey = switch (key) {
+					case GLFW.GLFW_KEY_UP -> ClientStagedBlueprintTracker.NudgeKey.UP;
+					case GLFW.GLFW_KEY_DOWN -> ClientStagedBlueprintTracker.NudgeKey.DOWN;
+					case GLFW.GLFW_KEY_LEFT -> ClientStagedBlueprintTracker.NudgeKey.LEFT;
+					case GLFW.GLFW_KEY_RIGHT -> ClientStagedBlueprintTracker.NudgeKey.RIGHT;
+					default -> null;
+				};
+				if (designNudgeKey != null) {
+					if (action == GLFW.GLFW_PRESS || action == GLFW.GLFW_REPEAT) {
+						boolean verticalModifierDown = isPlatformCommandOrCtrlDown(window, modifiers);
+						Direction cameraFacing = client.gameRenderer != null && client.gameRenderer.getCamera() != null && client.gameRenderer.getCamera().isReady()
+							? Direction.fromRotation(client.gameRenderer.getCamera().getYaw())
+							: client.player.getHorizontalFacing();
+						boolean moved = ClientDesignCaptureTracker.nudgeBoxRelative(
+							cameraFacing,
+							designNudgeKey,
+							verticalModifierDown,
+							client.world.getBottomY(),
+							client.world.getTopY() - 1
+						);
+						if (moved) {
+							BlockPos minPos = new BlockPos(
+								Math.min(ClientDesignCaptureTracker.getPos1().getX(), ClientDesignCaptureTracker.getPos2().getX()),
+								Math.min(ClientDesignCaptureTracker.getPos1().getY(), ClientDesignCaptureTracker.getPos2().getY()),
+								Math.min(ClientDesignCaptureTracker.getPos1().getZ(), ClientDesignCaptureTracker.getPos2().getZ())
+							);
+							BlockPos maxPos = new BlockPos(
+								Math.max(ClientDesignCaptureTracker.getPos1().getX(), ClientDesignCaptureTracker.getPos2().getX()),
+								Math.max(ClientDesignCaptureTracker.getPos1().getY(), ClientDesignCaptureTracker.getPos2().getY()),
+								Math.max(ClientDesignCaptureTracker.getPos1().getZ(), ClientDesignCaptureTracker.getPos2().getZ())
+							);
+							client.player.sendMessage(
+								Text.literal("§d✦ Design Box Nudged: §f[" + minPos.toShortString() + "] → [" + maxPos.toShortString() + "]"),
+								true
+							);
+							client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.45F, verticalModifierDown ? 1.35F : 1.15F);
+						} else {
+							client.player.sendMessage(Text.literal("§c⚠ Design box vertical limit reached."), true);
+						}
+					}
+					ci.cancel();
+					return;
+				}
+			}
 			return;
 		}
 

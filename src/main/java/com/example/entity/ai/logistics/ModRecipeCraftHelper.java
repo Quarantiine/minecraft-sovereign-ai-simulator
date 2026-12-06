@@ -40,11 +40,11 @@ import net.minecraft.sound.SoundEvents;
  */
 public final class ModRecipeCraftHelper {
 
-	/** Maximum recursive recipe chaining depth (e.g. modded log -> modded planks -> modded stairs). */
-	public static final int MAX_CRAFT_DEPTH = 2;
+	/** Maximum recursive recipe chaining depth (e.g. cobble -> stone -> smooth_stone -> smooth_stone_slab). */
+	public static final int MAX_CRAFT_DEPTH = 5;
 
 	/** Maximum number of distinct candidate ingredients returned for container scavenging. */
-	public static final int MAX_SCAVENGE_INGREDIENTS = 16;
+	public static final int MAX_SCAVENGE_INGREDIENTS = 32;
 
 	private static final Map<RecipeManager, RecipeIndex> RECIPE_INDEX_CACHE =
 		Collections.synchronizedMap(new WeakHashMap<>());
@@ -253,16 +253,55 @@ public final class ModRecipeCraftHelper {
 			return Collections.emptyList();
 		}
 		Set<Item> candidates = new LinkedHashSet<>();
-		collectFromRecipeList(index.getCrafting(targetItem), targetItem, candidates);
-		collectFromRecipeList(index.getStonecutting(targetItem), targetItem, candidates);
-		collectFromRecipeList(index.getSmelting(targetItem), targetItem, candidates);
+		java.util.ArrayDeque<Item> queue = new java.util.ArrayDeque<>();
+		java.util.Map<Item, Integer> depthMap = new HashMap<>();
+		queue.add(targetItem);
+		depthMap.put(targetItem, 0);
+		boolean sawSmelting = false;
+
+		while (!queue.isEmpty() && candidates.size() < MAX_SCAVENGE_INGREDIENTS) {
+			Item current = queue.poll();
+			int depth = depthMap.getOrDefault(current, 0);
+			if (depth >= 4) {
+				continue;
+			}
+			List<Item> hop = new ArrayList<>();
+			collectFromRecipeList(index.getCrafting(current), current, hop);
+			collectFromRecipeList(index.getStonecutting(current), current, hop);
+			List<SmeltingRecipe> smeltList = index.getSmelting(current);
+			if (smeltList != null && !smeltList.isEmpty()) {
+				sawSmelting = true;
+			}
+			collectFromRecipeList(smeltList, current, hop);
+
+			for (Item ing : hop) {
+				if (ing == null || ing == Items.AIR || ing == targetItem) continue;
+				if (candidates.add(ing) && candidates.size() >= MAX_SCAVENGE_INGREDIENTS) {
+					break;
+				}
+				if (!depthMap.containsKey(ing) && depth + 1 < 4) {
+					depthMap.put(ing, depth + 1);
+					queue.add(ing);
+				}
+			}
+		}
+
+		if (sawSmelting && candidates.size() < MAX_SCAVENGE_INGREDIENTS) {
+			Item[] fuels = { Items.COAL, Items.CHARCOAL, Items.STICK, Items.OAK_PLANKS, Items.OAK_LOG };
+			for (Item fuel : fuels) {
+				if (candidates.size() >= MAX_SCAVENGE_INGREDIENTS) break;
+				if (fuel != targetItem) {
+					candidates.add(fuel);
+				}
+			}
+		}
 		return new ArrayList<>(candidates);
 	}
 
 	private static <T extends Recipe<?>> void collectFromRecipeList(
 		List<T> recipes,
 		Item targetItem,
-		Set<Item> outCandidates
+		java.util.Collection<Item> outCandidates
 	) {
 		if (recipes == null || outCandidates.size() >= MAX_SCAVENGE_INGREDIENTS) {
 			return;
@@ -282,7 +321,7 @@ public final class ModRecipeCraftHelper {
 				for (ItemStack stack : matching) {
 					if (stack != null && !stack.isEmpty()) {
 						Item item = stack.getItem();
-						if (item != Items.AIR && item != targetItem) {
+						if (item != Items.AIR && item != targetItem && !outCandidates.contains(item)) {
 							outCandidates.add(item);
 							if (outCandidates.size() >= MAX_SCAVENGE_INGREDIENTS) {
 								return;
@@ -292,6 +331,21 @@ public final class ModRecipeCraftHelper {
 				}
 			}
 		}
+	}
+
+	private static List<ItemStack> snapshotInventory(SimpleInventory inv) {
+		List<ItemStack> snapshot = new ArrayList<>(inv.size());
+		for (int i = 0; i < inv.size(); i++) {
+			snapshot.add(inv.getStack(i).copy());
+		}
+		return snapshot;
+	}
+
+	private static void restoreInventory(SimpleInventory inv, List<ItemStack> snapshot) {
+		for (int i = 0; i < inv.size() && i < snapshot.size(); i++) {
+			inv.setStack(i, snapshot.get(i).copy());
+		}
+		inv.markDirty();
 	}
 
 	private static RecipeKind tryCraftRecursive(
@@ -312,26 +366,21 @@ public final class ModRecipeCraftHelper {
 				return direct;
 			}
 
-			// Pass 2: 2-step chaining (e.g. modded log -> modded planks -> modded stairs)
+			// Pass 2: Multi-step & quantity-aware transactional crafting across recipe types
 			if (depth + 1 < MAX_CRAFT_DEPTH) {
-				List<Item> subIngredients = collectCandidateIngredients(index, targetItem);
-				for (Item subItem : subIngredients) {
-					if (subItem == null || subItem == targetItem || visited.contains(subItem)) {
-						continue;
+				for (StonecuttingRecipe r : index.getStonecutting(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited)) {
+						return RecipeKind.STONECUTTING;
 					}
-					RecipeKind subCrafted = tryCraftRecursive(
-						inv,
-						index,
-						registryLookup,
-						subItem,
-						depth + 1,
-						visited
-					);
-					if (subCrafted != null) {
-						RecipeKind retried = tryDirectCraft(inv, index, registryLookup, targetItem);
-						if (retried != null) {
-							return retried;
-						}
+				}
+				for (CraftingRecipe r : index.getCrafting(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited)) {
+						return RecipeKind.CRAFTING;
+					}
+				}
+				for (SmeltingRecipe r : index.getSmelting(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, true, depth, visited)) {
+						return RecipeKind.SMELTING;
 					}
 				}
 			}
@@ -339,6 +388,158 @@ public final class ModRecipeCraftHelper {
 		} finally {
 			visited.remove(targetItem);
 		}
+	}
+
+	private static boolean tryCraftRecipeWithSubSteps(
+		SimpleInventory inv,
+		RecipeIndex index,
+		RegistryWrapper.WrapperLookup registryLookup,
+		Recipe<?> recipe,
+		boolean requiresFuel,
+		int depth,
+		Set<Item> visited
+	) {
+		List<Ingredient> rawIngredients = recipe.getIngredients();
+		if (rawIngredients == null || rawIngredients.isEmpty()) return false;
+		List<Ingredient> required = new ArrayList<>();
+		for (Ingredient ing : rawIngredients) {
+			if (ing != null && !ing.isEmpty()) {
+				required.add(ing);
+			}
+		}
+		if (required.isEmpty()) return false;
+
+		List<ItemStack> snapshot = snapshotInventory(inv);
+		// Reserve already-present inventory counts per slot so we know exactly which Ingredient occurrences need crafting
+		int[] simulatedCounts = new int[inv.size()];
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack s = inv.getStack(i);
+			simulatedCounts[i] = s.isEmpty() ? 0 : s.getCount();
+		}
+
+		for (Ingredient ing : required) {
+			int existingSlot = -1;
+			for (int i = 0; i < inv.size(); i++) {
+				if (simulatedCounts[i] <= 0) continue;
+				ItemStack candidate = inv.getStack(i);
+				if (isSafeCraftingIngredient(candidate) && ing.test(candidate)) {
+					existingSlot = i;
+					break;
+				}
+			}
+			if (existingSlot != -1) {
+				simulatedCounts[existingSlot]--;
+				continue;
+			}
+
+			// Craft missing occurrence from matching items recursively
+			boolean craftedOne = false;
+			ItemStack[] matching = ing.getMatchingStacks();
+			if (matching != null) {
+				Set<Item> triedItems = new HashSet<>();
+				for (ItemStack match : matching) {
+					if (match == null || match.isEmpty()) continue;
+					Item matchItem = match.getItem();
+					if (matchItem == Items.AIR || visited.contains(matchItem) || !triedItems.add(matchItem)) continue;
+
+					int beforeTotal = countSafeMatchingSlots(inv, simulatedCounts, matchItem);
+					if (tryCraftRecursive(inv, index, registryLookup, matchItem, depth + 1, visited) != null) {
+						// Sync new items added to inv into simulatedCounts
+						int newTotal = countItemExact(inv, matchItem);
+						int oldTotal = countItemExact(snapshot, matchItem);
+						if (newTotal > beforeTotal || newTotal > 0) {
+							resyncSimulatedCounts(inv, snapshot, simulatedCounts);
+							int afterSlot = findSimulatedSlot(inv, simulatedCounts, ing);
+							if (afterSlot != -1) {
+								simulatedCounts[afterSlot]--;
+								snapshot = snapshotInventory(inv);
+								craftedOne = true;
+								break;
+							}
+						}
+					}
+				}
+			}
+			if (!craftedOne) {
+				restoreInventory(inv, snapshot);
+				return false;
+			}
+		}
+
+		if (requiresFuel && findFuelSlot(inv, simulatedCounts) == -1) {
+			Item[] craftableFuels = { Items.CHARCOAL, Items.STICK, Items.OAK_PLANKS };
+			boolean craftedFuel = false;
+			for (Item fuelItem : craftableFuels) {
+				if (visited.contains(fuelItem)) continue;
+				if (tryCraftRecursive(inv, index, registryLookup, fuelItem, depth + 1, visited) != null) {
+					resyncSimulatedCounts(inv, snapshot, simulatedCounts);
+					if (findFuelSlot(inv, simulatedCounts) != -1) {
+						craftedFuel = true;
+						break;
+					}
+				}
+			}
+			if (!craftedFuel) {
+				restoreInventory(inv, snapshot);
+				return false;
+			}
+		}
+
+		if (executeRecipe(inv, recipe, registryLookup, requiresFuel)) {
+			return true;
+		}
+		restoreInventory(inv, snapshot);
+		return false;
+	}
+
+	private static int countItemExact(SimpleInventory inv, Item item) {
+		int sum = 0;
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack s = inv.getStack(i);
+			if (!s.isEmpty() && s.isOf(item)) sum += s.getCount();
+		}
+		return sum;
+	}
+
+	private static int countItemExact(List<ItemStack> snapshot, Item item) {
+		int sum = 0;
+		for (ItemStack s : snapshot) {
+			if (!s.isEmpty() && s.isOf(item)) sum += s.getCount();
+		}
+		return sum;
+	}
+
+	private static int countSafeMatchingSlots(SimpleInventory inv, int[] simulatedCounts, Item item) {
+		int sum = 0;
+		for (int i = 0; i < inv.size(); i++) {
+			if (simulatedCounts[i] > 0 && inv.getStack(i).isOf(item)) sum += simulatedCounts[i];
+		}
+		return sum;
+	}
+
+	private static void resyncSimulatedCounts(SimpleInventory inv, List<ItemStack> oldSnapshot, int[] simulatedCounts) {
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack now = inv.getStack(i);
+			ItemStack prev = i < oldSnapshot.size() ? oldSnapshot.get(i) : ItemStack.EMPTY;
+			int nowCount = now.isEmpty() ? 0 : now.getCount();
+			int prevCount = prev.isEmpty() ? 0 : prev.getCount();
+			if (nowCount > prevCount) {
+				simulatedCounts[i] += (nowCount - prevCount);
+			} else if (nowCount < simulatedCounts[i]) {
+				simulatedCounts[i] = nowCount;
+			}
+		}
+	}
+
+	private static int findSimulatedSlot(SimpleInventory inv, int[] simulatedCounts, Ingredient ing) {
+		for (int i = 0; i < inv.size(); i++) {
+			if (simulatedCounts[i] <= 0) continue;
+			ItemStack candidate = inv.getStack(i);
+			if (isSafeCraftingIngredient(candidate) && ing.test(candidate)) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	private static RecipeKind tryDirectCraft(

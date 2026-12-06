@@ -117,6 +117,55 @@ public class TargetFilterPresetManager {
 	}
 
 	/**
+	 * Checks whether any existing user or built-in preset already has the given case-insensitive title
+	 * or exact same mob-selection set, returning the conflicting preset title if found.
+	 */
+	public synchronized Optional<String> findDuplicateTitleOrSelection(
+		String title,
+		Set<Identifier> allowedIds,
+		List<Identifier> candidateIds
+	) {
+		String cleanTitle = title != null ? title.trim() : "";
+		Set<Identifier> normalized = allowedIds != null ? Set.copyOf(allowedIds) : Set.of();
+		for (TargetFilterPreset existing : this.userPresets.values()) {
+			if (!cleanTitle.isEmpty() && existing.title().equalsIgnoreCase(cleanTitle)) {
+				return Optional.of(existing.title());
+			}
+			if (existing.allowedIds().equals(normalized)) {
+				return Optional.of(existing.title());
+			}
+		}
+		if (candidateIds != null) {
+			for (TargetFilterPreset builtIn : getBuiltInPresets(candidateIds)) {
+				if (!cleanTitle.isEmpty() && builtIn.title().equalsIgnoreCase(cleanTitle)) {
+					return Optional.of(builtIn.title());
+				}
+				if (builtIn.allowedIds().equals(normalized)) {
+					return Optional.of(builtIn.title());
+				}
+			}
+		}
+		return Optional.empty();
+	}
+
+	/**
+	 * Saves a new user preset only if neither its title nor its exact mob selection already exists.
+	 */
+	public synchronized Optional<TargetFilterPreset> trySaveUniquePreset(
+		String title,
+		Set<Identifier> allowedIds,
+		List<Identifier> candidateIds
+	) {
+		if (title == null || title.trim().isEmpty()) {
+			return Optional.empty();
+		}
+		if (findDuplicateTitleOrSelection(title, allowedIds, candidateIds).isPresent()) {
+			return Optional.empty();
+		}
+		return Optional.of(savePreset(title, allowedIds));
+	}
+
+	/**
 	 * Deletes a user-saved preset by title.
 	 *
 	 * @param title Title of the preset to delete.

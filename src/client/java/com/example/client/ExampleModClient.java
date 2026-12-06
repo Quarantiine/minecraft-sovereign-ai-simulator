@@ -102,8 +102,13 @@ public class ExampleModClient implements ClientModInitializer {
 
 		// Register the Blueprint Capture Modal opener callback for CommandScepterItem right-click in DESIGN mode
 		CommandScepterItem.CAPTURE_MODAL_OPENER = (player, hand, stack, p1, p2) -> {
-			if (p1 == null) p1 = ClientDesignCaptureTracker.getPos1();
-			if (p2 == null) p2 = ClientDesignCaptureTracker.getPos2();
+			if (ClientDesignCaptureTracker.hasCompleteSelection()) {
+				p1 = ClientDesignCaptureTracker.getPos1();
+				p2 = ClientDesignCaptureTracker.getPos2();
+			} else {
+				if (p1 == null) p1 = ClientDesignCaptureTracker.getPos1();
+				if (p2 == null) p2 = ClientDesignCaptureTracker.getPos2();
+			}
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new BlueprintCaptureModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
@@ -113,8 +118,13 @@ public class ExampleModClient implements ClientModInitializer {
 
 		// Register the Mining Area Confirm Modal opener callback for CommandScepterItem right-click in MINE AREA mode
 		CommandScepterItem.MINE_MODAL_OPENER = (player, hand, stack, p1, p2) -> {
-			if (p1 == null) p1 = ClientMiningCaptureTracker.getPos1();
-			if (p2 == null) p2 = ClientMiningCaptureTracker.getPos2();
+			if (ClientMiningCaptureTracker.hasCompleteSelection()) {
+				p1 = ClientMiningCaptureTracker.getPos1();
+				p2 = ClientMiningCaptureTracker.getPos2();
+			} else {
+				if (p1 == null) p1 = ClientMiningCaptureTracker.getPos1();
+				if (p2 == null) p2 = ClientMiningCaptureTracker.getPos2();
+			}
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new com.example.client.gui.MiningConfirmModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
@@ -124,8 +134,13 @@ public class ExampleModClient implements ClientModInitializer {
 
 		// Register the Build Area Confirm Modal opener callback for CommandScepterItem right-click in BUILD AREA mode
 		CommandScepterItem.BUILD_MODAL_OPENER = (player, hand, stack, p1, p2) -> {
-			if (p1 == null) p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
-			if (p2 == null) p2 = com.example.client.renderer.ClientBuildCaptureTracker.getPos2();
+			if (com.example.client.renderer.ClientBuildCaptureTracker.hasCompleteSelection()) {
+				p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
+				p2 = com.example.client.renderer.ClientBuildCaptureTracker.getPos2();
+			} else {
+				if (p1 == null) p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
+				if (p2 == null) p2 = com.example.client.renderer.ClientBuildCaptureTracker.getPos2();
+			}
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new com.example.client.gui.BuildAreaConfirmModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
@@ -245,6 +260,28 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			return false;
 		};
+		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER = clickedPos -> {
+			if (clickedPos == null) return false;
+			boolean lockMode = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()
+				|| net.minecraft.client.gui.screen.Screen.hasControlDown();
+			if (!lockMode) return false;
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (client.world == null) return false;
+			net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(clickedPos);
+			boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+				|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, clickedPos, be);
+			if (!isStorage) return false;
+			boolean currentlyLocked = com.example.client.renderer.ClientProtectedStorageTracker.isLocked(clickedPos);
+			ModClientNetworking.sendToggleProtectedStorage(clickedPos);
+			if (client.player != null) {
+				client.player.playSound(
+					currentlyLocked ? SoundEvents.BLOCK_IRON_DOOR_OPEN : SoundEvents.BLOCK_IRON_DOOR_CLOSE,
+					0.85F,
+					currentlyLocked ? 1.15F : 0.85F
+				);
+			}
+			return true;
+		};
 
 		CommandScepterItem.BARRIER_CLOSER = (targetPos, clickedPos) -> {
 			BlockPos closeTarget = com.example.client.renderer.ClientBarrierTracker.findCloseTarget(targetPos, clickedPos);
@@ -275,10 +312,19 @@ public class ExampleModClient implements ClientModInitializer {
 		};
 		CommandScepterItem.BARRIER_REMOVER = (targetPos, clickedPos) -> {
 			MinecraftClient client = MinecraftClient.getInstance();
-			net.minecraft.util.math.Vec3d eyePos = (client.player != null) ? client.player.getEyePos() : null;
-			net.minecraft.util.math.Vec3d lookVec = (client.player != null) ? client.player.getRotationVec(1.0F) : null;
+			boolean tactical = com.example.client.camera.TacticalBuildCameraController.isEnabled();
+			net.minecraft.util.math.Vec3d eyePos = null;
+			net.minecraft.util.math.Vec3d lookVec = null;
+			if (tactical && client.gameRenderer != null && client.gameRenderer.getCamera() != null && client.gameRenderer.getCamera().isReady()) {
+				net.minecraft.client.render.Camera cam = client.gameRenderer.getCamera();
+				eyePos = cam.getPos();
+				lookVec = net.minecraft.util.math.Vec3d.fromPolar(cam.getPitch(), cam.getYaw());
+			} else if (client.player != null) {
+				eyePos = client.player.getEyePos();
+				lookVec = client.player.getRotationVec(1.0F);
+			}
 
-			BlockPos removedNode = com.example.client.renderer.ClientBarrierTracker.removeNodeFromAnyBarrier(targetPos, clickedPos, eyePos, lookVec, 16.0D);
+			BlockPos removedNode = com.example.client.renderer.ClientBarrierTracker.removeNodeFromAnyBarrier(targetPos, clickedPos, eyePos, lookVec, tactical ? 96.0D : 16.0D);
 			if (removedNode != null) {
 				if (client.player != null) {
 					client.player.sendMessage(Text.literal("§c✦ Removed Barrier Node at [" + removedNode.toShortString() + "]§r"), true);
@@ -338,6 +384,8 @@ public class ExampleModClient implements ClientModInitializer {
 				: null;
 
 		StagedBlueprintHudRenderer.register();
+		com.example.client.renderer.BuildModeControlsHudRenderer.register();
+		com.example.client.renderer.SquadCommandHudRenderer.register();
 
 		// Handle close-range block right-clicks in BUILD -> BLUEPRINT mode cleanly on client
 		// so Right-Click #1 stages/locks the preview and Right-Click #2 confirms construction at the nudged anchor.
@@ -355,7 +403,19 @@ public class ExampleModClient implements ClientModInitializer {
 				return ActionResult.PASS;
 			}
 			if (CommandScepterItem.getMode(stack) == CommandMode.BUILD
+				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER
+				&& hitResult != null
+				&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null) {
+				if (com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(hitResult.getBlockPos())) {
+					return ActionResult.CONSUME;
+				}
+			}
+			if (CommandScepterItem.getMode(stack) == CommandMode.BUILD
 				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
+				String bpId = CommandScepterItem.getBlueprintId(stack);
+				if ((bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+					return ActionResult.PASS;
+				}
 				if (player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
 					return ActionResult.CONSUME;
 				}
@@ -468,6 +528,10 @@ public class ExampleModClient implements ClientModInitializer {
 				} else if (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER) {
 					return TypedActionResult.pass(stack);
 				} else {
+					String bpId = CommandScepterItem.getBlueprintId(stack);
+					if ((bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+						return TypedActionResult.pass(stack);
+					}
 					// Strictly BLUEPRINT mode: two-step staging then confirm
 					handleClientBlueprintRightClick(MinecraftClient.getInstance(), player, hand, stack, null);
 					return TypedActionResult.success(stack);
@@ -617,7 +681,11 @@ public class ExampleModClient implements ClientModInitializer {
 								|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_PAGE_DOWN);
 							if (upPressed || downPressed) {
 								int step = upPressed ? 1 : -1;
-								if (net.minecraft.client.gui.screen.Screen.hasShiftDown()) step *= 5;
+								boolean cmdOrCtrl = net.minecraft.client.gui.screen.Screen.hasControlDown()
+									|| (MinecraftClient.IS_SYSTEM_MAC
+										? (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_SUPER) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_SUPER))
+										: (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_CONTROL) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_CONTROL)));
+								if (cmdOrCtrl) step *= 5;
 								int newH = ClientDesignCaptureTracker.adjustHeight(step);
 								if (newH > 0 && ClientDesignCaptureTracker.getPos1() != null && ClientDesignCaptureTracker.getPos2() != null) {
 									int minY = Math.min(ClientDesignCaptureTracker.getPos1().getY(), ClientDesignCaptureTracker.getPos2().getY());
@@ -641,7 +709,11 @@ public class ExampleModClient implements ClientModInitializer {
 								|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_PAGE_DOWN);
 							if (upPressed || downPressed) {
 								int step = upPressed ? 1 : -1;
-								if (net.minecraft.client.gui.screen.Screen.hasShiftDown()) step *= 5;
+								boolean cmdOrCtrl = net.minecraft.client.gui.screen.Screen.hasControlDown()
+									|| (MinecraftClient.IS_SYSTEM_MAC
+										? (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_SUPER) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_SUPER))
+										: (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_CONTROL) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_CONTROL)));
+								if (cmdOrCtrl) step *= 5;
 								int newH = ClientMiningCaptureTracker.adjustHeight(step);
 								if (newH > 0 && ClientMiningCaptureTracker.getPos1() != null && ClientMiningCaptureTracker.getPos2() != null) {
 									int minY = Math.min(ClientMiningCaptureTracker.getPos1().getY(), ClientMiningCaptureTracker.getPos2().getY());
@@ -666,7 +738,11 @@ public class ExampleModClient implements ClientModInitializer {
 								|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_PAGE_DOWN);
 							if (upPressed || downPressed) {
 								int step = upPressed ? 1 : -1;
-								if (net.minecraft.client.gui.screen.Screen.hasShiftDown()) step *= 5;
+								boolean cmdOrCtrl = net.minecraft.client.gui.screen.Screen.hasControlDown()
+									|| (MinecraftClient.IS_SYSTEM_MAC
+										? (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_SUPER) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_SUPER))
+										: (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_CONTROL) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_CONTROL)));
+								if (cmdOrCtrl) step *= 5;
 								int newH = ClientBuildCaptureTracker.adjustHeight(step);
 								if (newH > 0 && ClientBuildCaptureTracker.getPos1() != null && ClientBuildCaptureTracker.getPos2() != null) {
 									int minY = Math.min(ClientBuildCaptureTracker.getPos1().getY(), ClientBuildCaptureTracker.getPos2().getY());
@@ -677,6 +753,34 @@ public class ExampleModClient implements ClientModInitializer {
 										true
 									);
 									client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
+								}
+								lastHeightKeyTime = now;
+							}
+						}
+					} else if (CommandScepterItem.getMode(heldScepter) == CommandMode.BUILD && CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
+						long win = client.getWindow().getHandle();
+						long now = System.currentTimeMillis();
+						if (now - lastHeightKeyTime >= 150L) {
+							boolean upPressed = InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_BRACKET)
+								|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_PAGE_UP);
+							boolean downPressed = InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_BRACKET)
+								|| InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_PAGE_DOWN);
+							if (upPressed || downPressed) {
+								int step = upPressed ? 1 : -1;
+								boolean cmdOrCtrl = net.minecraft.client.gui.screen.Screen.hasControlDown()
+									|| (MinecraftClient.IS_SYSTEM_MAC
+										? (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_SUPER) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_SUPER))
+										: (InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_LEFT_CONTROL) || InputUtil.isKeyPressed(win, GLFW.GLFW_KEY_RIGHT_CONTROL)));
+								if (cmdOrCtrl) step *= 5;
+								int newH = com.example.client.renderer.ClientBarrierTracker.adjustHeight(step);
+								if (com.example.client.renderer.ClientBarrierTracker.hasPendingNodes()) {
+									client.player.sendMessage(
+										Text.literal("§6✦ Barrier Height: §f" + newH + " blocks §8(Y: "
+											+ com.example.client.renderer.ClientBarrierTracker.getMinY() + " → "
+											+ com.example.client.renderer.ClientBarrierTracker.getMaxY() + ")"),
+										true
+									);
+									client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.3F);
 								}
 								lastHeightKeyTime = now;
 							}
@@ -777,18 +881,20 @@ public class ExampleModClient implements ClientModInitializer {
 							boolean tacticalActive = com.example.client.camera.TacticalBuildCameraController.isEnabled();
 							if (tacticalActive) {
 								BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+								lastBuildClickTick = currentTick;
+								lastBuildClickTime = currentTime;
+								while (client.options.attackKey.wasPressed()) {}
+								try {
+									client.options.attackKey.setPressed(false);
+								} catch (Throwable ignored) {}
 								if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 									BlockPos clicked = hit.getBlockPos();
 									BlockPos effectiveClicked = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
 										? clicked
 										: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
-									lastBuildClickTick = currentTick;
-									lastBuildClickTime = currentTime;
-									while (client.options.attackKey.wasPressed()) {}
-									try {
-										client.options.attackKey.setPressed(false);
-									} catch (Throwable ignored) {}
 									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, clicked, physicalSneak);
+								} else {
+									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, physicalSneak);
 								}
 							} else if (physicalSneak || (client.crosshairTarget == null || client.crosshairTarget.getType() != HitResult.Type.BLOCK)) {
 								// Open-air Left-Click:
@@ -800,6 +906,8 @@ public class ExampleModClient implements ClientModInitializer {
 								} catch (Throwable ignored) {}
 								if (physicalSneak) {
 									CommandScepterItem.handleBuildReset(client.player, client.world, heldScepter);
+								} else {
+									CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, null, null, false);
 								}
 							}
 						}

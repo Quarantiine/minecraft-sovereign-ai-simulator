@@ -38,7 +38,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	private final ItemStack scepterStack;
 	private final Screen parentScreen;
 
-	private Identifier selectedBlockId = Identifier.of("minecraft", "stone_bricks");
+	private Identifier selectedBlockId = ClientBuildCaptureTracker.getLastSelectedBlockId();
 	private net.minecraft.util.math.Direction facing = net.minecraft.util.math.Direction.NORTH;
 	private boolean invertedHalf = false;
 
@@ -46,6 +46,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	private ButtonWidget changeBlockButton;
 	private ButtonWidget facingButton;
 	private ButtonWidget halfButton;
+	private ButtonWidget open3dEditorButton;
 	private ButtonWidget resetButton;
 	private ButtonWidget cancelButton;
 
@@ -91,6 +92,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	public void setSelectedBlockId(Identifier id) {
 		if (id != null) {
 			this.selectedBlockId = id;
+			ClientBuildCaptureTracker.setLastSelectedBlockId(id);
 			updateStartButtonState();
 		}
 	}
@@ -179,6 +181,16 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			.build();
 		this.addDrawableChild(this.halfButton);
 
+		// 3.5 Interactive 3D Area Editor launch button
+		this.open3dEditorButton = ButtonWidget.builder(
+			Text.literal("§3🎨 Open 3D Area Editor (Select / Exclude)"),
+			b -> open3dEditor()
+		)
+			.dimensions(startX + 16, startY + 166, WINDOW_WIDTH - 32, 18)
+			.tooltip(Tooltip.of(Text.literal("§3Inspect the selected volume in 3D and pick individual blocks or air cells to Place, Remove, or Leave Untouched.")))
+			.build();
+		this.addDrawableChild(this.open3dEditorButton);
+
 		// 4. Action buttons at bottom tray
 		int bottomY = startY + WINDOW_HEIGHT - 30;
 		int btnWidth = 84;
@@ -257,6 +269,12 @@ public class BuildAreaConfirmModalScreen extends Screen {
 					halfLabel = this.invertedHalf ? "Top (Roof)" : "Bottom (Step)";
 				} else if (BlockOrientationHelper.isPillar(state)) {
 					halfLabel = this.invertedHalf ? "Horizontal" : "Vertical";
+				} else if (state != null && state.contains(net.minecraft.state.property.Properties.HANGING)) {
+					halfLabel = this.invertedHalf ? "Ceiling (Hang)" : "Floor (Stand)";
+				} else if (state != null && state.contains(net.minecraft.state.property.Properties.BLOCK_FACE)) {
+					halfLabel = this.invertedHalf ? "Ceiling" : "Floor";
+				} else if (state != null && state.contains(net.minecraft.state.property.Properties.VERTICAL_DIRECTION)) {
+					halfLabel = this.invertedHalf ? "Point Down" : "Point Up";
 				} else {
 					halfLabel = this.invertedHalf ? "Top" : "Bottom";
 				}
@@ -277,9 +295,22 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	private void openBlockPicker() {
 		if (this.client != null) {
 			this.client.setScreen(new BlockPickerModalScreen(this, newId -> {
-				this.selectedBlockId = newId;
-				updateStartButtonState();
-			}));
+				setSelectedBlockId(newId);
+			}, true));
+		}
+	}
+
+	private void open3dEditor() {
+		if (this.client != null && hasValidGeometry() && this.pos1 != null && this.pos2 != null) {
+			this.client.setScreen(new BuildArea3DEditorModalScreen(
+				this,
+				this.pos1,
+				this.pos2,
+				this.selectedBlockId,
+				this.facing,
+				this.invertedHalf,
+				this.scepterStack
+			));
 		}
 	}
 
@@ -301,6 +332,10 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		}
 		if (this.changeBlockButton != null) {
 			this.changeBlockButton.visible = (this.pos1 != null && this.pos2 != null);
+		}
+		if (this.open3dEditorButton != null) {
+			this.open3dEditorButton.visible = (this.pos1 != null && this.pos2 != null);
+			this.open3dEditorButton.active = hasValidGeometry();
 		}
 		updateOrientationButtons();
 	}
@@ -328,6 +363,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		BlockPos p1 = this.pos1;
 		BlockPos p2 = this.pos2;
 		Identifier blockId = this.selectedBlockId;
+		ClientBuildCaptureTracker.setLastSelectedBlockId(blockId);
 
 		// Dispatch C2S StartBuildAreaPayload with facing and invertedHalf
 		ModClientNetworking.sendStartBuildArea(p1, p2, blockId, this.facing, this.invertedHalf);
@@ -449,8 +485,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 
 			// Instruction / Description lines
 			context.drawTextWithShadow(this.textRenderer, Text.literal("§eMethod: §fBottom-to-Top Layer Construction"), startX + 16, startY + 134, 0x00E5FF);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Minions will quarry, craft, and place blocks."), startX + 16, startY + 148, 0xAAAAAA);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§8Identical pre-existing blocks are preserved."), startX + 16, startY + 162, 0x888888);
+			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Use 3D Area Editor below to protect/remove specific blocks."), startX + 16, startY + 148, 0xAAAAAA);
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)"), startX + 16, startY + 34, 0xFF5555);
 			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Left-click blocks in AREA mode to set Pos1 and Pos2."), startX + 16, startY + 54, 0xAAAAAA);

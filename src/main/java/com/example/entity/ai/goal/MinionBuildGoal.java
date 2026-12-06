@@ -819,6 +819,26 @@ public class MinionBuildGoal extends Goal {
 				}
 			}
 
+			// 4.5 Harvest naturally-occurring raw crafting ingredients and retry multi-step survival crafting
+			if (!hasResources) {
+				List<Item> craftIngredients = com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(serverWorld, requiredItem);
+				int harvestAttempts = 0;
+				for (Item ing : craftIngredients) {
+					if (harvestAttempts >= 3) break;
+					if (ing != null && com.example.entity.ai.logistics.MinionHarvestingHelper.isNaturallyOccurringWorldResource(ing)) {
+						harvestAttempts++;
+						com.example.entity.ai.logistics.MinionHarvestingHelper.tryAutonomousHarvest(this.minion, serverWorld, ing, this.currentSession);
+					}
+				}
+				if (harvestAttempts > 0 && com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, requiredItem, this.currentSession)) {
+					int slot = findItemSlot(minionInv, requiredItem);
+					if (slot != -1) {
+						consumeResourceFromInventory(minionInv, slot, requiredItem);
+						hasResources = true;
+					}
+				}
+			}
+
 			// 5. Palette fallback substitution (survival safety net for unobtainable/exotic materials)
 			if (!hasResources) {
 				Item fallbackItem = com.example.entity.ai.logistics.MinionHarvestingHelper.resolvePaletteFallback(requiredItem);
@@ -828,7 +848,7 @@ public class MinionBuildGoal extends Goal {
 						consumeResourceFromInventory(minionInv, fallbackSlot, fallbackItem);
 						hasResources = true;
 						if (fallbackItem instanceof BlockItem bi) {
-							targetState = bi.getBlock().getDefaultState();
+							targetState = com.example.blueprint.StructureBlueprint.transferBlockStateProperties(targetState, bi.getBlock());
 						}
 					} else if (com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, fallbackItem, this.currentSession)) {
 						int craftedSlot = findItemSlot(minionInv, fallbackItem);
@@ -836,7 +856,7 @@ public class MinionBuildGoal extends Goal {
 							consumeResourceFromInventory(minionInv, craftedSlot, fallbackItem);
 							hasResources = true;
 							if (fallbackItem instanceof BlockItem bi) {
-								targetState = bi.getBlock().getDefaultState();
+								targetState = com.example.blueprint.StructureBlueprint.transferBlockStateProperties(targetState, bi.getBlock());
 							}
 						}
 					}
@@ -1028,6 +1048,28 @@ public class MinionBuildGoal extends Goal {
 				} else {
 					serverWorld.setBlockState(targetPos, Blocks.NETHERRACK.getDefaultState(), Block.NOTIFY_ALL);
 				}
+			} else if (targetState.getBlock() instanceof net.minecraft.block.ChestBlock
+					&& targetState.contains(net.minecraft.block.ChestBlock.CHEST_TYPE)
+					&& targetState.contains(net.minecraft.block.ChestBlock.FACING)
+					&& targetState.get(net.minecraft.block.ChestBlock.CHEST_TYPE) == net.minecraft.block.enums.ChestType.SINGLE) {
+				Direction chestFacing = targetState.get(net.minecraft.block.ChestBlock.FACING);
+				net.minecraft.block.Block chestBlock = targetState.getBlock();
+				BlockPos rightNeighborPos = targetPos.offset(chestFacing.rotateYClockwise());
+				BlockPos leftNeighborPos = targetPos.offset(chestFacing.rotateYCounterclockwise());
+				BlockState rightState = serverWorld.getBlockState(rightNeighborPos);
+				BlockState leftState = serverWorld.getBlockState(leftNeighborPos);
+				if (rightState.isOf(chestBlock)
+						&& rightState.get(net.minecraft.block.ChestBlock.CHEST_TYPE) == net.minecraft.block.enums.ChestType.SINGLE
+						&& rightState.get(net.minecraft.block.ChestBlock.FACING) == chestFacing) {
+					targetState = targetState.with(net.minecraft.block.ChestBlock.CHEST_TYPE, net.minecraft.block.enums.ChestType.LEFT);
+					serverWorld.setBlockState(rightNeighborPos, rightState.with(net.minecraft.block.ChestBlock.CHEST_TYPE, net.minecraft.block.enums.ChestType.RIGHT), Block.NOTIFY_ALL);
+				} else if (leftState.isOf(chestBlock)
+						&& leftState.get(net.minecraft.block.ChestBlock.CHEST_TYPE) == net.minecraft.block.enums.ChestType.SINGLE
+						&& leftState.get(net.minecraft.block.ChestBlock.FACING) == chestFacing) {
+					targetState = targetState.with(net.minecraft.block.ChestBlock.CHEST_TYPE, net.minecraft.block.enums.ChestType.RIGHT);
+					serverWorld.setBlockState(leftNeighborPos, leftState.with(net.minecraft.block.ChestBlock.CHEST_TYPE, net.minecraft.block.enums.ChestType.LEFT), Block.NOTIFY_ALL);
+				}
+				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else {
 				if (ConstructionSession.isConnectableBlock(targetState)) {
 					targetState = Block.postProcessState(targetState, serverWorld, targetPos);
@@ -1219,7 +1261,11 @@ public class MinionBuildGoal extends Goal {
 				if (!isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
 					continue;
 				}
-				if (be instanceof Inventory containerInv) {
+				if (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
+					continue;
+				}
+				if (be instanceof Inventory containerInv
+						&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
 					int slot = findItemSlot(containerInv, requiredItem);
 					if (slot != -1) {
 						ItemStack stackInSlot = containerInv.getStack(slot);
@@ -1333,8 +1379,12 @@ public class MinionBuildGoal extends Goal {
 						if (!isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) {
 							continue;
 						}
+						if (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
+							continue;
+						}
 						ItemStack withdrawn = ItemStack.EMPTY;
-						if (be instanceof Inventory containerInv) {
+						if (be instanceof Inventory containerInv
+								&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
 							int ingSlot = findItemSlot(containerInv, ing);
 							if (ingSlot != -1) {
 								ItemStack stack = containerInv.getStack(ingSlot);
@@ -2455,7 +2505,11 @@ public class MinionBuildGoal extends Goal {
 		int verticalRadius = 8;
 		for (BlockPos pos : BlockPos.iterateOutwards(center, radius, verticalRadius, radius)) {
 			BlockEntity be = world.getBlockEntity(pos);
-			if (be instanceof Inventory containerInv) {
+			if (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
+				continue;
+			}
+			if (be instanceof Inventory containerInv
+					&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
 				for (int i = 0; i < containerInv.size(); i++) {
 					ItemStack stack = containerInv.getStack(i);
 					if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {

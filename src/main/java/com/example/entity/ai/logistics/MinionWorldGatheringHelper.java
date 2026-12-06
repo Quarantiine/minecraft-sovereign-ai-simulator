@@ -331,7 +331,10 @@ public final class MinionWorldGatheringHelper {
 		BlockPos minionPos = minion.getBlockPos();
 		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, radius, 16, radius)) {
 			BlockEntity be = world.getBlockEntity(pos);
-			if (be instanceof Inventory container) {
+			if (!MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
+				continue;
+			}
+			if (MinionInventoryStorageHelper.isAllowedVanillaStorage(be) && be instanceof Inventory container) {
 				for (int i = 0; i < container.size(); i++) {
 					ItemStack stack = container.getStack(i);
 					if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {

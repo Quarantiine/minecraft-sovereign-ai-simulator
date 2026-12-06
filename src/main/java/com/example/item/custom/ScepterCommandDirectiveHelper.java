@@ -54,18 +54,9 @@ public final class ScepterCommandDirectiveHelper {
 		if (player == null || minion == null) return;
 		PRIMED_ESCORT_MINIONS.put(player.getUuid(), minion.getUuid());
 		World world = player.getWorld();
-		world.playSound(
-			null, player.getX(), player.getY(), player.getZ(),
-			SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.PLAYERS, 1.8F, 1.4F
-		);
-		world.playSound(
-			null, player.getX(), player.getY(), player.getZ(),
-			SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundCategory.PLAYERS, 1.8F, 1.2F
-		);
-		world.playSound(
-			null, minion.getX(), minion.getY(), minion.getZ(),
-			SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.8F, 1.4F
-		);
+		world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.PLAYERS, 1.8F, 1.4F);
+		world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundCategory.PLAYERS, 1.8F, 1.2F);
+		world.playSound(null, minion.getX(), minion.getY(), minion.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.8F, 1.4F);
 		player.sendMessage(Text.literal("§6✦ " + minion.getRole().getDisplayName() + " primed as Escort! Right-click another minion to assign as Leader."), true);
 	}
 
@@ -219,7 +210,7 @@ public final class ScepterCommandDirectiveHelper {
 		}
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, serverWorld, MINION_COMMAND_RADIUS);
 			List<MinionEntity> selectedMinions = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
 				searchBox,
@@ -317,7 +308,7 @@ public final class ScepterCommandDirectiveHelper {
 		}
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, serverWorld, MINION_COMMAND_RADIUS);
 			int selectedCount = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
 				searchBox,
@@ -381,7 +372,7 @@ public final class ScepterCommandDirectiveHelper {
 		}
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS * 2.0D);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, serverWorld, MINION_COMMAND_RADIUS * 2.0D);
 			List<MinionEntity> selectedMinions = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
 				searchBox,
@@ -431,7 +422,7 @@ public final class ScepterCommandDirectiveHelper {
 		}
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, serverWorld, MINION_COMMAND_RADIUS);
 			SquadGroup filterSquad = targetSquad;
 			List<MinionEntity> minions = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
@@ -441,10 +432,22 @@ public final class ScepterCommandDirectiveHelper {
 
 			if (minions.isEmpty()) {
 				serverWorld.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_DISPENSER_FAIL, SoundCategory.PLAYERS, 0.8F, 1.2F);
-				player.sendMessage(
-					Text.literal("§e✦ No minions selected! Aim at an owned minion with the Scepter to select them first.§r"),
-					true
-				);
+				if (filterSquad != SquadGroup.ALL) {
+					long otherSelected = serverWorld.getEntitiesByClass(
+						MinionEntity.class,
+						searchBox,
+						m -> m.isAlive() && m.isOwner(player) && m.isSelected()
+					).size();
+					if (otherSelected > 0) {
+						player.sendMessage(
+							Text.literal("§e⚠ No selected minions in " + filterSquad.getFormattedName()
+								+ " §e(" + otherSelected + " selected in other squads — switch channel or use ALL)!§r"),
+							true
+						);
+						return;
+					}
+				}
+				player.sendMessage(Text.literal("§e✦ No minions selected! Aim at an owned minion with the Scepter to select them first.§r"), true);
 				return;
 			}
 
@@ -551,7 +554,7 @@ public final class ScepterCommandDirectiveHelper {
 		}
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, serverWorld, MINION_COMMAND_RADIUS);
 			SquadGroup filterSquad = targetSquad;
 			List<MinionEntity> minions = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
@@ -728,7 +731,7 @@ public final class ScepterCommandDirectiveHelper {
 			targetSquad = SquadGroup.ALL;
 		}
 		if (!world.isClient()) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, world, MINION_COMMAND_RADIUS);
 			SquadGroup filterSquad = targetSquad;
 			List<MinionEntity> minions = world.getEntitiesByClass(
 				MinionEntity.class,
@@ -762,7 +765,7 @@ public final class ScepterCommandDirectiveHelper {
 			targetSquad = SquadGroup.ALL;
 		}
 		if (!world.isClient()) {
-			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+			Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, world, MINION_COMMAND_RADIUS);
 			SquadGroup filterSquad = targetSquad;
 			List<MinionEntity> minions = world.getEntitiesByClass(
 				MinionEntity.class,
@@ -846,7 +849,7 @@ public final class ScepterCommandDirectiveHelper {
 		if (targetSquad == null) {
 			targetSquad = SquadGroup.ALL;
 		}
-		Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
+		Box searchBox = ScepterTargetingAndRaycastHelper.createFullHeightCommandBox(player, world, MINION_COMMAND_RADIUS);
 		SquadGroup filterSquad = targetSquad;
 		List<MinionEntity> minions = world.getEntitiesByClass(
 			MinionEntity.class,

@@ -207,6 +207,59 @@ public class ClientDesignCaptureTracker {
 		return getSizeY();
 	}
 
+	/**
+	 * Translates both Design bounding corners together in facing-relative XZ (or vertical Y when
+	 * {@code verticalModifierDown} is true), matching staged blueprint nudging controls.
+	 */
+	public static synchronized boolean nudgeBoxRelative(
+		net.minecraft.util.math.Direction cameraFacing,
+		ClientStagedBlueprintTracker.NudgeKey key,
+		boolean verticalModifierDown,
+		int worldMinY,
+		int worldMaxY
+	) {
+		if (!hasCompleteSelection() || key == null) {
+			return false;
+		}
+		int dx = 0;
+		int dy = 0;
+		int dz = 0;
+		if (verticalModifierDown) {
+			if (key == ClientStagedBlueprintTracker.NudgeKey.UP) {
+				dy = 1;
+			} else if (key == ClientStagedBlueprintTracker.NudgeKey.DOWN) {
+				dy = -1;
+			} else {
+				return false;
+			}
+		} else {
+			net.minecraft.util.math.Direction forward = (cameraFacing != null && cameraFacing.getAxis().isHorizontal())
+				? cameraFacing
+				: net.minecraft.util.math.Direction.NORTH;
+			net.minecraft.util.math.Direction moveDir = switch (key) {
+				case UP -> forward;
+				case DOWN -> forward.getOpposite();
+				case RIGHT -> forward.rotateYClockwise();
+				case LEFT -> forward.rotateYCounterclockwise();
+			};
+			dx = moveDir.getOffsetX();
+			dz = moveDir.getOffsetZ();
+		}
+
+		int nextY1 = pos1.getY() + dy;
+		int nextY2 = pos2.getY() + dy;
+		int minNextY = Math.min(nextY1, nextY2);
+		int maxNextY = Math.max(nextY1, nextY2);
+		if (minNextY < worldMinY || maxNextY > worldMaxY) {
+			return false;
+		}
+
+		pos1 = pos1.add(dx, dy, dz).toImmutable();
+		pos2 = pos2.add(dx, dy, dz).toImmutable();
+		syncWithHeldScepter();
+		return true;
+	}
+
 	private static void syncWithHeldScepter() {
 		try {
 			net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();

@@ -58,10 +58,12 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(DeleteCustomBlueprintPayload.ID, DeleteCustomBlueprintPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(StartMiningAreaPayload.ID, StartMiningAreaPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(StartBuildAreaPayload.ID, StartBuildAreaPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(StartCustomAreaEditPayload.ID, StartCustomAreaEditPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(RequestResourceEstimationPayload.ID, RequestResourceEstimationPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(UpdateTargetFilterPayload.ID, UpdateTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(UpdateMinionCombatPolicyPayload.ID, UpdateMinionCombatPolicyPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ModifyBarrierZonePayload.ID, ModifyBarrierZonePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(ToggleProtectedStoragePayload.ID, ToggleProtectedStoragePayload.PACKET_CODEC);
 
 		// S2C Payloads for active blueprint wireframe and patrol route synchronization
 		PayloadTypeRegistry.playS2C().register(SyncConstructionSessionPayload.ID, SyncConstructionSessionPayload.PACKET_CODEC);
@@ -72,6 +74,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(SyncResourceEstimationPayload.ID, SyncResourceEstimationPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncTargetFilterPayload.ID, SyncTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncBarrierZonesPayload.ID, SyncBarrierZonesPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncProtectedStoragePayload.ID, SyncProtectedStoragePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncServerConfigPayload.ID, SyncServerConfigPayload.PACKET_CODEC);
 	}
 
@@ -148,6 +151,10 @@ public class ModNetworking {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleStartBuildArea(player, payload));
 		});
+		ServerPlayNetworking.registerGlobalReceiver(StartCustomAreaEditPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> handleStartCustomAreaEdit(player, payload));
+		});
 		ServerPlayNetworking.registerGlobalReceiver(RequestResourceEstimationPayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleRequestResourceEstimation(player, payload));
@@ -159,6 +166,23 @@ public class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(ModifyBarrierZonePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleModifyBarrierZone(player, payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ToggleProtectedStoragePayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null || payload.pos() == null) return;
+				ServerWorld world = player.getServerWorld();
+				Boolean locked = com.example.barrier.ProtectedStorageManager.getInstance().toggleContainer(world, player, payload.pos());
+				if (locked == null) {
+					player.sendMessage(Text.literal("§e⚠ Aim at a Chest, Barrel, Shulker Box, or modded storage block to lock/unlock it."), true);
+				} else if (locked) {
+					player.sendMessage(Text.literal("§c🔒 Container Protected — Minions will NOT touch [" + payload.pos().toShortString() + "]"), true);
+					world.playSound(null, payload.pos(), SoundEvents.BLOCK_IRON_DOOR_CLOSE, SoundCategory.PLAYERS, 0.8F, 1.4F);
+				} else {
+					player.sendMessage(Text.literal("§a🔓 Container Unlocked — Minions may use [" + payload.pos().toShortString() + "]"), true);
+					world.playSound(null, payload.pos(), SoundEvents.BLOCK_IRON_DOOR_OPEN, SoundCategory.PLAYERS, 0.8F, 1.3F);
+				}
+			});
 		});
 	}
 
@@ -253,7 +277,7 @@ public class ModNetworking {
 		if (mode != null) {
 			CommandScepterItem.setMode(scepterStack, mode);
 		}
-		if (blueprintId != null && !blueprintId.isBlank()) {
+		if (blueprintId != null) {
 			CommandScepterItem.setBlueprintId(scepterStack, blueprintId);
 		}
 		if (targetSquad != null) {
@@ -1339,7 +1363,9 @@ public class ModNetworking {
 		}
 
 		net.minecraft.block.Block block = Registries.BLOCK.get(blockId);
-		if (block == null || !com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block)) {
+		boolean allowedBlock = block != null && !block.getDefaultState().isAir()
+			&& (player.isCreative() || com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block));
+		if (!allowedBlock) {
 			block = net.minecraft.block.Blocks.STONE_BRICKS;
 		}
 		net.minecraft.block.BlockState fillState = com.example.blueprint.BlockOrientationHelper.applyOrientation(
@@ -1359,6 +1385,128 @@ public class ModNetworking {
 			}
 		} catch (Exception e) {
 			player.sendMessage(Text.literal("§c⚠ Failed to start area building: " + e.getMessage()), true);
+		}
+	}
+
+	private static void handleStartCustomAreaEdit(ServerPlayerEntity player, StartCustomAreaEditPayload payload) {
+		if (player == null || payload == null || payload.pos1() == null || payload.pos2() == null) {
+			return;
+		}
+		if (!com.example.config.SovereignPermissions.canUseAreaBuilding(player)) {
+			player.sendMessage(Text.literal("§c⚠ Area building is disabled by server config!§r"), true);
+			return;
+		}
+
+		ServerWorld world = player.getServerWorld();
+		net.minecraft.util.math.BlockPos pos1 = payload.pos1();
+		net.minecraft.util.math.BlockPos pos2 = payload.pos2();
+
+		double distSq1 = player.squaredDistanceTo(pos1.toCenterPos());
+		double distSq2 = player.squaredDistanceTo(pos2.toCenterPos());
+		if (distSq1 > 128.0D * 128.0D && distSq2 > 128.0D * 128.0D) {
+			player.sendMessage(Text.literal("§c⚠ Cannot start building: Target area is too far away!§r"), true);
+			return;
+		}
+
+		int minX = Math.min(pos1.getX(), pos2.getX());
+		int maxX = Math.max(pos1.getX(), pos2.getX());
+		int minY = Math.min(pos1.getY(), pos2.getY());
+		int maxY = Math.max(pos1.getY(), pos2.getY());
+		int minZ = Math.min(pos1.getZ(), pos2.getZ());
+		int maxZ = Math.max(pos1.getZ(), pos2.getZ());
+
+		int sizeX = maxX - minX + 1;
+		int sizeY = maxY - minY + 1;
+		int sizeZ = maxZ - minZ + 1;
+
+		if (!validateServerAreaCaps(player, sizeX, sizeY, sizeZ, "start custom area build", true)) {
+			return;
+		}
+		if (minY < world.getBottomY() || maxY >= world.getTopY()) {
+			player.sendMessage(Text.literal("§c⚠ Build area exceeds world height limits!§r"), true);
+			return;
+		}
+
+		int volume = sizeX * sizeY * sizeZ;
+		int[] codes = StartCustomAreaEditPayload.decodeRle(payload.rleData(), volume);
+		List<net.minecraft.block.BlockState> rawPalette = StartCustomAreaEditPayload.decodePalette(payload.paletteRawStateIds());
+		List<net.minecraft.block.BlockState> validatedPalette = new ArrayList<>(rawPalette.size());
+		for (net.minecraft.block.BlockState s : rawPalette) {
+			boolean allowed = s != null && !s.isAir()
+				&& (player.isCreative() || com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(s.getBlock()));
+			validatedPalette.add(allowed ? s : net.minecraft.block.Blocks.STONE_BRICKS.getDefaultState());
+		}
+
+		net.minecraft.util.math.BlockPos anchorPos = new net.minecraft.util.math.BlockPos(minX, minY, minZ);
+		List<com.example.blueprint.BlueprintBlock> removeBlocks = new ArrayList<>();
+		List<com.example.blueprint.BlueprintBlock> placeBlocks = new ArrayList<>();
+		net.minecraft.util.math.BlockPos.Mutable worldMut = new net.minecraft.util.math.BlockPos.Mutable();
+
+		int idx = 0;
+		for (int y = 0; y < sizeY; y++) {
+			for (int x = 0; x < sizeX; x++) {
+				for (int z = 0; z < sizeZ; z++) {
+					int code = codes[idx++];
+					if (code == StartCustomAreaEditPayload.CODE_REMOVE) {
+						worldMut.set(minX + x, minY + y, minZ + z);
+						net.minecraft.block.BlockState cur = world.getBlockState(worldMut);
+						if (!cur.isAir()) {
+							removeBlocks.add(new com.example.blueprint.BlueprintBlock(new net.minecraft.util.math.BlockPos(x, y, z), cur));
+						}
+					} else if (code >= StartCustomAreaEditPayload.CODE_PALETTE_OFFSET) {
+						int pIdx = code - StartCustomAreaEditPayload.CODE_PALETTE_OFFSET;
+						if (pIdx >= 0 && pIdx < validatedPalette.size()) {
+							placeBlocks.add(new com.example.blueprint.BlueprintBlock(new net.minecraft.util.math.BlockPos(x, y, z), validatedPalette.get(pIdx)));
+						}
+					}
+				}
+			}
+		}
+
+		long nowMs = System.currentTimeMillis();
+		try {
+			if (!removeBlocks.isEmpty()) {
+				com.example.blueprint.StructureBlueprint.Builder rmBuilder = com.example.blueprint.StructureBlueprint.builder(
+					"custom_area_remove_" + nowMs,
+					"Area Custom Clear (" + removeBlocks.size() + "b)"
+				);
+				for (com.example.blueprint.BlueprintBlock b : removeBlocks) {
+					rmBuilder.addBlock(b.offset(), b.state());
+				}
+				com.example.construction.ConstructionManager.getInstance().startSession(
+					world,
+					anchorPos,
+					rmBuilder.build(),
+					player,
+					com.example.construction.ConstructionSession.SessionMode.DISMANTLE
+				);
+			}
+			if (!placeBlocks.isEmpty()) {
+				// Prefix "custom_area_sbuild_" sorts lexicographically after "custom_area_remove_" so same-tick
+				// overlapping dismantle runs first before replacements are placed.
+				com.example.blueprint.StructureBlueprint.Builder plBuilder = com.example.blueprint.StructureBlueprint.builder(
+					"custom_area_sbuild_" + nowMs,
+					"Area Custom Build (" + placeBlocks.size() + "b)"
+				);
+				for (com.example.blueprint.BlueprintBlock b : placeBlocks) {
+					plBuilder.addBlock(b.offset(), b.state());
+				}
+				com.example.construction.ConstructionManager.getInstance().startSession(
+					world,
+					anchorPos,
+					plBuilder.build(),
+					player,
+					com.example.construction.ConstructionSession.SessionMode.BUILD
+				);
+			}
+			if (!removeBlocks.isEmpty() || !placeBlocks.isEmpty()) {
+				world.playSound(
+					null, player.getX(), player.getY(), player.getZ(),
+					SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.0F
+				);
+			}
+		} catch (Exception e) {
+			player.sendMessage(Text.literal("§c⚠ Failed to start custom area build: " + e.getMessage()), true);
 		}
 	}
 

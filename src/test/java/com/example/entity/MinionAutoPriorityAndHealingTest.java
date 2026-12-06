@@ -48,10 +48,14 @@ public class MinionAutoPriorityAndHealingTest {
 			"evaluateAutoRole must switch to WARRIOR if hostiles are within 16m"
 		);
 
-		// 2. Healing check: Evaluates self, owner, fellow minions, Iron Golems, and Villagers (< 70% HP)
+		// 2. Healing check: Evaluates combat medic override (< 60% owner / < 50% self) + peaceful healing (< 85% HP)
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.70F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
-			"evaluateAutoRole must check self health (< 70% HP) for Sentinel"
+			minionContent.contains("if (this.getHealth() < this.getMaxHealth() * 0.85F) {\n\t\t\t\t\tneedsMedic = true;\n\t\t\t\t}"),
+			"evaluateAutoRole must check self health (< 85% HP) for Sentinel"
+		);
+		Assertions.assertTrue(
+			minionContent.contains("urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F"),
+			"evaluateAutoRole must prioritize urgent commander healing (< 60% HP) even during combat"
 		);
 		Assertions.assertTrue(
 			minionContent.contains("VillagerEntity.class"),

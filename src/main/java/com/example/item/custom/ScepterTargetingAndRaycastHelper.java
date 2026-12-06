@@ -46,6 +46,20 @@ public final class ScepterTargetingAndRaycastHelper {
 	private ScepterTargetingAndRaycastHelper() {}
 
 	/**
+	 * Builds a full-world-height cylinder box horizontally expanded around the commander so high-altitude
+	 * commanders can still dispatch and command grounded selected minions far below.
+	 */
+	public static Box createFullHeightCommandBox(PlayerEntity player, World world, double horizRadius) {
+		double r = Math.max(horizRadius, 96.0D);
+		int minY = world != null ? world.getBottomY() : -64;
+		int maxY = world != null ? world.getTopY() : 320;
+		return new Box(
+			player.getX() - r, minY, player.getZ() - r,
+			player.getX() + r, maxY, player.getZ() + r
+		);
+	}
+
+	/**
 	 * Returns true if the entity is a vanilla boss or a modded boss tagged in {@code #c:bosses}.
 	 */
 	public static boolean isBossEntity(Entity entity) {

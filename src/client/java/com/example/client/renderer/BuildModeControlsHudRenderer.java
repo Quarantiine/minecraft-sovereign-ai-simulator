@@ -1,0 +1,152 @@
+package com.example.client.renderer;
+
+import com.example.component.BuildingMode;
+import com.example.component.CommandMode;
+import com.example.component.MiningMode;
+import com.example.item.custom.CommandScepterItem;
+import java.util.ArrayList;
+import java.util.List;
+import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.font.TextRenderer;
+import net.minecraft.client.gui.DrawContext;
+import net.minecraft.client.render.RenderTickCounter;
+import net.minecraft.item.ItemStack;
+import net.minecraft.text.Text;
+
+/**
+ * Renders a compact top-right HUD control & keybind reference card while holding
+ * the Command Scepter in any Build, Design, or Area Mining mode prior to confirmation.
+ */
+public final class BuildModeControlsHudRenderer {
+
+	private static final int MARGIN_X = 8;
+	private static final int MARGIN_Y = 8;
+	private static final int PADDING_X = 7;
+	private static final int PADDING_Y = 6;
+	private static final int LINE_STEP = 10;
+
+	private BuildModeControlsHudRenderer() {}
+
+	public static void register() {
+		HudRenderCallback.EVENT.register(BuildModeControlsHudRenderer::render);
+	}
+
+	public static List<String> buildControlLines(
+		CommandMode mode,
+		BuildingMode buildingMode,
+		MiningMode miningMode,
+		boolean hasBlueprintSelected,
+		boolean isStaged,
+		boolean isMac
+	) {
+		if (mode == null) {
+			return List.of();
+		}
+		String modKey = isMac ? "Cmd" : "Ctrl";
+		List<String> lines = new ArrayList<>();
+
+		if (mode == CommandMode.BUILD) {
+			BuildingMode bMode = buildingMode != null ? buildingMode : BuildingMode.BLUEPRINT;
+			switch (bMode) {
+				case BLUEPRINT -> {
+					if (isStaged) {
+						lines.add("§6✦ BLUEPRINT [STAGED]");
+						lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
+						lines.add("§eR §7Rotate 90°   §aRMB §7Confirm");
+						lines.add("§e" + modKey + "+G §7Grid   §cEsc §7Cancel");
+					} else if (!hasBlueprintSelected) {
+						lines.add("§b✦ BUILD: UNSELECTED");
+						lines.add("§7RMB passes through to vanilla");
+						lines.add("§eV / Shift+RMB §7Pick Blueprint");
+					} else {
+						lines.add("§b✦ BUILD: BLUEPRINT");
+						lines.add("§aRMB §7Stage Preview   §eR §7Rotate");
+						lines.add("§e" + modKey + "+G §7Grid   §eV §7Hub / Unselect");
+					}
+				}
+				case AREA -> {
+					lines.add("§3✦ BUILD: AREA MODE");
+					lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+					lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
+					lines.add("§eR / Shift+R §7Facing / Top-Bot");
+					lines.add("§aRMB §7Confirm & 3D Editor");
+				}
+				case BARRIER -> {
+					lines.add("§6✦ BUILD: BARRIER");
+					lines.add("§eLMB §7Place / Click Box to Move");
+					lines.add("§cRMB §7Remove Box / Seal (≥2)");
+					lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5  §e" + modKey + "+RMB §7Lock Chest");
+				}
+			}
+		} else if (mode == CommandMode.DESIGN) {
+			lines.add("§d✦ DESIGN CAPTURE");
+			lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
+			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
+			lines.add("§aRMB §7Capture Blueprint");
+		} else if (mode == CommandMode.MINE && miningMode == MiningMode.AREA) {
+			lines.add("§e✦ MINE: AREA QUARRY");
+			lines.add("§eLMB §7Set Pos1/Pos2   §cShift+LMB §7Reset");
+			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
+			lines.add("§aRMB §7Curate & Confirm Quarry");
+		}
+
+		return lines;
+	}
+
+	public static int resolveBorderColor(CommandMode mode, BuildingMode buildingMode, boolean isStaged) {
+		if (mode == CommandMode.DESIGN) return 0xFFD946EF;
+		if (mode == CommandMode.MINE) return 0xFFFF9800;
+		if (mode == CommandMode.BUILD) {
+			if (buildingMode == BuildingMode.AREA) return 0xFF00E5FF;
+			if (buildingMode == BuildingMode.BARRIER) return 0xFFE2B007;
+			return isStaged ? 0xFFE2B007 : 0xFF38BDF8;
+		}
+		return 0xFF3A4E63;
+	}
+
+	private static void render(DrawContext context, RenderTickCounter tickCounter) {
+		MinecraftClient client = MinecraftClient.getInstance();
+		if (client == null || client.player == null || client.options.hudHidden || client.currentScreen != null) {
+			return;
+		}
+
+		ItemStack scepter = CommandScepterItem.getHeldScepter(client.player);
+		if (scepter.isEmpty()) {
+			return;
+		}
+
+		CommandMode mode = CommandScepterItem.getMode(scepter);
+		BuildingMode buildingMode = CommandScepterItem.getBuildingMode(scepter);
+		MiningMode miningMode = CommandScepterItem.getMiningMode(scepter);
+		String bpId = CommandScepterItem.getBlueprintId(scepter);
+		boolean hasBp = bpId != null && !bpId.isBlank();
+		boolean isStaged = ClientStagedBlueprintTracker.isActiveForPlayer(client.player);
+
+		List<String> lines = buildControlLines(mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC);
+		if (lines.isEmpty()) {
+			return;
+		}
+
+		TextRenderer tr = client.textRenderer;
+		int maxW = 0;
+		for (String line : lines) {
+			int w = tr.getWidth(line);
+			if (w > maxW) maxW = w;
+		}
+
+		int boxW = maxW + (PADDING_X * 2);
+		int boxH = (lines.size() * LINE_STEP) + (PADDING_Y * 2) - 2;
+		int screenW = client.getWindow().getScaledWidth();
+		int x = Math.max(8, screenW - boxW - MARGIN_X);
+		int y = MARGIN_Y;
+
+		context.fill(x, y, x + boxW, y + boxH, 0xCC0D141E);
+		context.drawBorder(x, y, boxW, boxH, resolveBorderColor(mode, buildingMode, isStaged));
+
+		for (int i = 0; i < lines.size(); i++) {
+			context.drawTextWithShadow(tr, Text.literal(lines.get(i)), x + PADDING_X, y + PADDING_Y + (i * LINE_STEP), 0xFFFFFF);
+		}
+	}
+}

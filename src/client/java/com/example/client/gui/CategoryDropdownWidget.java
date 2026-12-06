@@ -125,6 +125,15 @@ public class CategoryDropdownWidget {
 		return 24 + rows * ROW_HEIGHT + 6;
 	}
 
+	public boolean isPopupHovered(double mouseX, double mouseY) {
+		if (!this.expanded) return false;
+		int popW = getPopupWidth();
+		int popH = getPopupHeight();
+		int popX = this.x;
+		int popY = this.y + this.height + 2;
+		return mouseX >= popX && mouseX < popX + popW && mouseY >= popY && mouseY < popY + popH;
+	}
+
 	public void renderButton(DrawContext context, TextRenderer textRenderer, int mouseX, int mouseY) {
 		boolean hovered = mouseX >= this.x && mouseX < this.x + this.width && mouseY >= this.y && mouseY < this.y + this.height;
 		int bg = this.expanded ? 0xFF1F3448 : (hovered ? 0xFF182838 : 0xFF121C28);

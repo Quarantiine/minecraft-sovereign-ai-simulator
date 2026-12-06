@@ -50,6 +50,35 @@ public final class MinionInventoryStorageHelper {
 	private MinionInventoryStorageHelper() {}
 
 	/**
+	 * Strictly allowlists vanilla storage containers (Chests, Trapped Chests, Barrels, Shulker Boxes)
+	 * and explicitly excludes Furnaces, Blast Furnaces, Smokers, Brewing Stands, Hoppers, Dispensers,
+	 * Droppers, Crafters, Campfires, Lecterns, and decorative blocks.
+	 */
+	public static boolean isAllowedVanillaStorage(BlockEntity be) {
+		return be instanceof net.minecraft.block.entity.ChestBlockEntity
+			|| be instanceof net.minecraft.block.entity.BarrelBlockEntity
+			|| be instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity;
+	}
+
+	/**
+	 * Returns true if {@code be} is either an allowed vanilla storage container or a modded storage block.
+	 */
+	public static boolean isAllowedStorageBlockEntity(ServerWorld world, BlockPos pos, BlockEntity be) {
+		if (be == null) return false;
+		return isAllowedVanillaStorage(be) || ModStorageCompat.isModdedStorage(world, pos, be);
+	}
+
+	/**
+	 * Returns true if {@code pos} is a valid allowed storage container and NOT locked via {@link com.example.barrier.ProtectedStorageManager}.
+	 */
+	public static boolean isAccessibleStorage(ServerWorld world, BlockPos pos, BlockEntity be) {
+		if (!isAllowedStorageBlockEntity(world, pos, be)) {
+			return false;
+		}
+		return world == null || pos == null || !com.example.barrier.ProtectedStorageManager.getInstance().isPositionProtected(world, pos);
+	}
+
+	/**
 	 * Scans nearby loaded chunks for container block entities (chests, barrels, trapped chests, shulker boxes, etc.)
 	 * within the specified horizontal and vertical radius of the center position, and counts available items.
 	 *
@@ -86,21 +115,23 @@ public final class MinionInventoryStorageHelper {
 					if (Math.abs(pos.getX() - center.getX()) <= horizontalRadius
 						&& Math.abs(pos.getY() - center.getY()) <= verticalRadius
 						&& Math.abs(pos.getZ() - center.getZ()) <= horizontalRadius) {
-						if (be instanceof Inventory containerInv) {
-							if (outContainersFound != null) {
-								outContainersFound.add(pos);
-							}
-							for (int i = 0; i < containerInv.size(); i++) {
-								ItemStack stack = containerInv.getStack(i);
-								if (!stack.isEmpty()) {
-									counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
+						if (isAccessibleStorage(world, pos, be)) {
+							if (isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
+								if (outContainersFound != null) {
+									outContainersFound.add(pos);
 								}
+								for (int i = 0; i < containerInv.size(); i++) {
+									ItemStack stack = containerInv.getStack(i);
+									if (!stack.isEmpty()) {
+										counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
+									}
+								}
+							} else if (ModStorageCompat.isModdedStorage(world, pos, be)) {
+								if (outContainersFound != null) {
+									outContainersFound.add(pos);
+								}
+								ModStorageCompat.countItemsInStorage(world, pos, counts);
 							}
-						} else if (ModStorageCompat.isModdedStorage(world, pos, be)) {
-							if (outContainersFound != null) {
-								outContainersFound.add(pos);
-							}
-							ModStorageCompat.countItemsInStorage(world, pos, counts);
 						}
 					}
 				}
@@ -254,7 +285,7 @@ public final class MinionInventoryStorageHelper {
 		// 3. Deposit excess items into the container (vanilla Inventory or modded Fabric Transfer API storage)
 		if (targetChestPos != null) {
 			BlockEntity be = world.getBlockEntity(targetChestPos);
-			if (be instanceof Inventory containerInv) {
+			if (isAccessibleStorage(world, targetChestPos, be) && isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
 				for (int slotIndex : excessSlots) {
 					ItemStack stack = inv.getStack(slotIndex);
 					if (stack.isEmpty()) continue;
@@ -283,7 +314,7 @@ public final class MinionInventoryStorageHelper {
 
 				world.playSound(null, targetChestPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.8F, 1.0F);
 				world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, targetChestPos.getX() + 0.5D, targetChestPos.getY() + 0.8D, targetChestPos.getZ() + 0.5D, 6, 0.3D, 0.2D, 0.3D, 0.02D);
-			} else if (ModStorageCompat.isModdedStorage(world, targetChestPos, be)) {
+			} else if (isAccessibleStorage(world, targetChestPos, be) && ModStorageCompat.isModdedStorage(world, targetChestPos, be)) {
 				boolean anyInserted = false;
 				for (int slotIndex : excessSlots) {
 					ItemStack stack = inv.getStack(slotIndex);
@@ -309,7 +340,10 @@ public final class MinionInventoryStorageHelper {
 		int verticalRadius = 8;
 		for (BlockPos pos : BlockPos.iterateOutwards(center, radius, verticalRadius, radius)) {
 			BlockEntity be = world.getBlockEntity(pos);
-			if (be instanceof Inventory containerInv) {
+			if (!isAccessibleStorage(world, pos, be)) {
+				continue;
+			}
+			if (isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
 				for (int i = 0; i < containerInv.size(); i++) {
 					ItemStack stack = containerInv.getStack(i);
 					if (!stack.isEmpty() && (stack.isOf(Items.CHEST) || stack.isOf(Items.BARREL) || stack.isOf(Items.TRAPPED_CHEST))) {
@@ -328,7 +362,10 @@ public final class MinionInventoryStorageHelper {
 	public static Item withdrawChestItemFromContainer(ServerWorld world, BlockPos containerPos) {
 		if (world == null || containerPos == null) return null;
 		BlockEntity be = world.getBlockEntity(containerPos);
-		if (be instanceof Inventory containerInv) {
+		if (!isAccessibleStorage(world, containerPos, be)) {
+			return null;
+		}
+		if (isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
 			for (int i = 0; i < containerInv.size(); i++) {
 				ItemStack stack = containerInv.getStack(i);
 				if (!stack.isEmpty() && (stack.isOf(Items.CHEST) || stack.isOf(Items.BARREL) || stack.isOf(Items.TRAPPED_CHEST))) {
@@ -508,7 +545,10 @@ public final class MinionInventoryStorageHelper {
 						|| Math.abs(pos.getZ() - center.getZ()) > horizontalRadius) {
 						continue;
 					}
-					if (be instanceof Inventory inv) {
+					if (!isAccessibleStorage(world, pos, be)) {
+						continue;
+					}
+					if (isAllowedVanillaStorage(be) && be instanceof Inventory inv) {
 						boolean accepts = false;
 						for (int i = 0; i < inv.size(); i++) {
 							ItemStack s = inv.getStack(i);
@@ -639,7 +679,10 @@ public final class MinionInventoryStorageHelper {
 			}
 		}
 		BlockEntity be = world.getBlockEntity(pos);
-		if (be instanceof Inventory inv) {
+		if (!isAccessibleStorage(world, pos, be)) {
+			return null;
+		}
+		if (isAllowedVanillaStorage(be) && be instanceof Inventory inv) {
 			return inv;
 		}
 		return null;
@@ -669,7 +712,7 @@ public final class MinionInventoryStorageHelper {
 					BlockPos pos = be.getPos();
 					if (Math.abs(pos.getX() - center.getX()) <= horizontalRadius
 						&& Math.abs(pos.getZ() - center.getZ()) <= horizontalRadius) {
-						if (be instanceof Inventory || ModStorageCompat.isModdedStorage(world, pos, be)) {
+						if (isAccessibleStorage(world, pos, be)) {
 							if (visited.add(pos)) {
 								if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtected(world, pos, ownerUuid)) {
 									continue;

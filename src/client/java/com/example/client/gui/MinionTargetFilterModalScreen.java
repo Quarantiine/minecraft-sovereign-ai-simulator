@@ -83,6 +83,8 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 	private List<TargetFilterPreset> availablePresets = new ArrayList<>();
 	private int selectedPresetIndex = 0;
+	private String duplicatePresetWarning = null;
+	private int duplicateWarningTicks = 0;
 
 	private Tab activeTab = Tab.MOBS;
 	private TextFieldWidget searchField;
@@ -525,7 +527,20 @@ public class MinionTargetFilterModalScreen extends Screen {
 		String cleanTitle = (title != null && !title.trim().isEmpty())
 			? title.trim()
 			: (!this.searchQuery.isEmpty() ? this.searchQuery : "Preset " + (TargetFilterPresetManager.getInstance().getUserPresets().size() + 1));
-		TargetFilterPreset preset = TargetFilterPresetManager.getInstance().savePreset(cleanTitle, this.allowedIds);
+		TargetFilterPresetManager manager = TargetFilterPresetManager.getInstance();
+		java.util.Optional<String> duplicate = manager.findDuplicateTitleOrSelection(cleanTitle, this.allowedIds, this.candidateIds);
+		if (duplicate.isPresent()) {
+			this.duplicatePresetWarning = "§cAlready saved as \"" + duplicate.get() + "\"!";
+			this.duplicateWarningTicks = 80;
+			return;
+		}
+		java.util.Optional<TargetFilterPreset> savedOpt = manager.trySaveUniquePreset(cleanTitle, this.allowedIds, this.candidateIds);
+		if (savedOpt.isEmpty()) {
+			return;
+		}
+		TargetFilterPreset preset = savedOpt.get();
+		this.duplicatePresetWarning = null;
+		this.duplicateWarningTicks = 0;
 		updateAvailablePresets();
 		for (int i = 0; i < this.availablePresets.size(); i++) {
 			if (this.availablePresets.get(i).title().equals(preset.title())) {
@@ -703,9 +718,15 @@ public class MinionTargetFilterModalScreen extends Screen {
 		this.savePresetButton = ButtonWidget.builder(
 			Text.literal("§a💾 Save"),
 			b -> {
+				int beforeCount = TargetFilterPresetManager.getInstance().getUserPresets().size();
 				saveCurrentAsPreset(this.searchField != null ? this.searchField.getText() : null);
+				int afterCount = TargetFilterPresetManager.getInstance().getUserPresets().size();
 				if (this.client != null) {
-					this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), 1.4F));
+					if (afterCount > beforeCount) {
+						this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), 1.4F));
+					} else {
+						this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F));
+					}
 				}
 			}
 		)
@@ -973,6 +994,17 @@ public class MinionTargetFilterModalScreen extends Screen {
 		context.disableScissor();
 
 		renderScrollbar(context);
+
+		if (this.duplicateWarningTicks > 0 && this.duplicatePresetWarning != null && this.textRenderer != null) {
+			this.duplicateWarningTicks--;
+			context.drawCenteredTextWithShadow(
+				this.textRenderer,
+				Text.literal(this.duplicatePresetWarning),
+				this.winX + WINDOW_WIDTH / 2,
+				this.winY + WINDOW_HEIGHT - 42,
+				0xFF5555
+			);
+		}
 
 		super.render(context, mouseX, mouseY, delta);
 

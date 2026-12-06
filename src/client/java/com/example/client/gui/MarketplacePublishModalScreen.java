@@ -401,49 +401,22 @@ public class MarketplacePublishModalScreen extends Screen {
 	@Override
 	public boolean mouseClicked(double mouseX, double mouseY, int button) {
 		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isExpanded()) {
-			if (this.addTagDropdown != null && this.addTagDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.primaryCategoryDropdown.close();
-				this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
+			if (this.primaryCategoryDropdown.isPopupHovered(mouseX, mouseY) || this.primaryCategoryDropdown.isButtonHovered(mouseX, mouseY)) {
+				return this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
 			}
-			if (this.folderDropdown != null && this.folderDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.primaryCategoryDropdown.close();
-				this.folderDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
-			}
-			if (this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
-				return true;
-			}
+			this.primaryCategoryDropdown.close();
 		}
 		if (this.addTagDropdown != null && this.addTagDropdown.isExpanded()) {
-			if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.addTagDropdown.close();
-				this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
+			if (this.addTagDropdown.isPopupHovered(mouseX, mouseY) || this.addTagDropdown.isButtonHovered(mouseX, mouseY)) {
+				return this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
 			}
-			if (this.folderDropdown != null && this.folderDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.addTagDropdown.close();
-				this.folderDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
-			}
-			if (this.addTagDropdown.mouseClicked(mouseX, mouseY, button)) {
-				return true;
-			}
+			this.addTagDropdown.close();
 		}
 		if (this.folderDropdown != null && this.folderDropdown.isExpanded()) {
-			if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.folderDropdown.close();
-				this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
+			if (this.folderDropdown.isPopupHovered(mouseX, mouseY) || this.folderDropdown.isButtonHovered(mouseX, mouseY)) {
+				return this.folderDropdown.mouseClicked(mouseX, mouseY, button);
 			}
-			if (this.addTagDropdown != null && this.addTagDropdown.isButtonHovered(mouseX, mouseY)) {
-				this.folderDropdown.close();
-				this.addTagDropdown.mouseClicked(mouseX, mouseY, button);
-				return true;
-			}
-			if (this.folderDropdown.mouseClicked(mouseX, mouseY, button)) {
-				return true;
-			}
+			this.folderDropdown.close();
 		}
 		if (this.primaryCategoryDropdown != null && this.primaryCategoryDropdown.mouseClicked(mouseX, mouseY, button)) {
 			if (this.addTagDropdown != null) this.addTagDropdown.close();

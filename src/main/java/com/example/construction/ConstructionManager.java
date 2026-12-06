@@ -709,6 +709,7 @@ public class ConstructionManager {
 				}
 				minion.setSitting(false);
 				minion.setGuardAnchorPos(null);
+				minion.setPostWorkAnchorPos(waypoint);
 				minion.clearAssaultTargets();
 				minion.getNavigation().stop();
 				minion.setTarget(null);
@@ -727,6 +728,7 @@ public class ConstructionManager {
 				}
 				minion.setSitting(false);
 				minion.setGuardAnchorPos(null);
+				minion.setPostWorkAnchorPos(safeFallback != null ? safeFallback : anchor);
 				minion.clearAssaultTargets();
 				minion.getNavigation().stop();
 				minion.setTarget(null);

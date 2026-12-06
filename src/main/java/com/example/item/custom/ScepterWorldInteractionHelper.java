@@ -62,6 +62,8 @@ public final class ScepterWorldInteractionHelper {
 	public static java.util.function.BooleanSupplier BARRIER_MOVE_CANCELLER = null;
 	/** Optional client-side callback handling Barrier waypoint move pickup/drop and Option A seam splicing. */
 	public static CommandScepterItem.BarrierCloser BARRIER_NODE_MOVER = null;
+	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks in BUILD -> BARRIER mode. */
+	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
 
 	private ScepterWorldInteractionHelper() {}
 
@@ -172,7 +174,10 @@ public final class ScepterWorldInteractionHelper {
 		}
 
 		String bpId = getBlueprintId(stack);
-		StructureBlueprint blueprint = BlueprintRegistry.getOrDefault(bpId);
+		if (bpId == null || bpId.isBlank()) {
+			return;
+		}
+		StructureBlueprint blueprint = BlueprintRegistry.get(bpId).orElse(null);
 		if (blueprint == null || blueprint.getBlockCount() == 0) {
 			return;
 		}
@@ -294,9 +299,9 @@ public final class ScepterWorldInteractionHelper {
 			return ActionResult.PASS;
 		}
 
-		// 1. Crosshair Entity Check: if an entity is aligned with the cursor within 64 blocks
+		// 1. Crosshair Entity Check: if an entity is aligned with the cursor (including high-altitude views)
 		// (and not obstructed by terrain), prioritize entity interaction over ground waypoint.
-		EntityHitResult cursorEntityHit = raycastEntityTarget(player, MINION_COMMAND_RADIUS);
+		EntityHitResult cursorEntityHit = raycastEntityTarget(player, Math.max(MINION_COMMAND_RADIUS, 128.0D));
 		if (cursorEntityHit != null && cursorEntityHit.getEntity() instanceof LivingEntity targetEntity) {
 			// Individual Minion Follow or Pathway Assignment: Raycast hitting an owned minion
 			if (targetEntity instanceof MinionEntity minion && minion.isOwner(player)) {
@@ -346,6 +351,10 @@ public final class ScepterWorldInteractionHelper {
 					}
 					ScepterAreaSelectionHelper.lastBuildClickTimestamp = now;
 
+					if (STORAGE_LOCK_HANDLER != null && STORAGE_LOCK_HANDLER.test(clickedPos)) {
+						return ActionResult.SUCCESS;
+					}
+
 					// 0. Right-clicking while moving a waypoint cancels the move cleanly instead of deleting another node
 					if (BARRIER_MOVE_CANCELLER != null && BARRIER_MOVE_CANCELLER.getAsBoolean()) {
 						return ActionResult.SUCCESS;
@@ -371,6 +380,10 @@ public final class ScepterWorldInteractionHelper {
 					BUILD_MODAL_OPENER.openBuildModal(player, context.getHand(), stack, p1, p2);
 				}
 				return ActionResult.success(world.isClient());
+			}
+			String activeBpId = getBlueprintId(stack);
+			if (activeBpId == null || activeBpId.isBlank()) {
+				return ActionResult.PASS;
 			}
 			if (player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
 				return ActionResult.success(world.isClient());
@@ -666,6 +679,13 @@ public final class ScepterWorldInteractionHelper {
 				BUILD_MODAL_OPENER.openBuildModal(player, hand, stack, p1, p2);
 			}
 			return TypedActionResult.success(stack, world.isClient());
+		}
+
+		if (mode == CommandMode.BUILD && getBuildingMode(stack) == BuildingMode.BLUEPRINT) {
+			String bpId = getBlueprintId(stack);
+			if (bpId == null || bpId.isBlank()) {
+				return TypedActionResult.pass(stack);
+			}
 		}
 
 		player.setCurrentHand(hand);

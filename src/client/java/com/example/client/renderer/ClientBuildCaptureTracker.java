@@ -23,6 +23,17 @@ public class ClientBuildCaptureTracker {
 	private static Integer initialBaseY = null;
 	private static net.minecraft.util.math.Direction facing = net.minecraft.util.math.Direction.NORTH;
 	private static boolean invertedHalf = false;
+	private static net.minecraft.util.Identifier lastSelectedBlockId = net.minecraft.util.Identifier.of("minecraft", "stone_bricks");
+
+	public static synchronized net.minecraft.util.Identifier getLastSelectedBlockId() {
+		return lastSelectedBlockId;
+	}
+
+	public static synchronized void setLastSelectedBlockId(net.minecraft.util.Identifier id) {
+		if (id != null) {
+			lastSelectedBlockId = id;
+		}
+	}
 
 	public static synchronized net.minecraft.util.math.Direction getFacing() {
 		return facing;

@@ -522,6 +522,32 @@ public final class MarketplaceApiClient {
 		}, this.executor);
 	}
 
+	public CompletableFuture<MarketplaceModels.BlueprintSummary> setBlueprintArchived(
+		String blueprintId,
+		String authorUuid,
+		boolean archived
+	) {
+		if (MarketplaceConfig.isPlaceholderUrl()) {
+			return CompletableFuture.failedFuture(new IllegalStateException("Offline / Placeholder API mode"));
+		}
+		return CompletableFuture.supplyAsync(() -> {
+			try {
+				JsonObject body = new JsonObject();
+				body.addProperty("archived", archived);
+				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId);
+				String raw = sendAuthorized("PATCH", url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				JsonObject resObj = JsonParser.parseString(raw).getAsJsonObject();
+				JsonObject itemObj = resObj.has("blueprint") && resObj.get("blueprint").isJsonObject()
+					? resObj.getAsJsonObject("blueprint") : resObj;
+				MarketplaceModels.BlueprintSummary updated = parseBlueprintSummary(itemObj);
+				this.cache.onOwnBlueprintArchivedUpdated(blueprintId, resolveAuthorUuidForCache(authorUuid), updated);
+				return updated;
+			} catch (Exception e) {
+				throw wrapFetchException(e);
+			}
+		}, this.executor);
+	}
+
 	public CompletableFuture<MarketplaceModels.CreatorBundle> createBundle(String authorUuid, String name) {
 		String validationError = MarketplaceConfig.validateBundleName(name);
 		if (validationError != null) {
@@ -1040,7 +1066,8 @@ public final class MarketplaceApiClient {
 			moddedBlockCount,
 			bundleId,
 			bundleName,
-			str(o, "contentHash", str(o, "content_hash", ""))
+			str(o, "contentHash", str(o, "content_hash", "")),
+			bool(o, "archived", bool(o, "is_archived", false))
 		);
 	}
 

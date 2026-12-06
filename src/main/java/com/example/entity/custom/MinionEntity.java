@@ -168,6 +168,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private UUID procurementRequesterUuid = null;
 	private Item procurementItem = null;
 	private LivingEntity procurementTarget = null;
+	private BlockPos postWorkAnchorPos = null;
+	private int shieldDisableCooldownTicks = 0;
+	private int shieldAttackDropTicks = 0;
 
 	public MinionEntity(EntityType<? extends TameableEntity> entityType, World world) {
 		super(entityType, world);
@@ -227,6 +230,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (selected) {
 			this.clearLeader();
 			this.setPatrolRouteId(-1);
+			this.postWorkAnchorPos = null;
 			// Following the commander supersedes any stale stationed state (prevents lingering [HOLD] label)
 			if (this.getGuardAnchorPos() != null) {
 				this.setGuardAnchorPos(null);
@@ -235,6 +239,14 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.setSitting(false);
 			}
 		}
+	}
+
+	public BlockPos getPostWorkAnchorPos() {
+		return this.postWorkAnchorPos;
+	}
+
+	public void setPostWorkAnchorPos(BlockPos anchor) {
+		this.postWorkAnchorPos = anchor != null ? anchor.toImmutable() : null;
 	}
 
 	/**
@@ -1452,6 +1464,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.guardAnchorPos = guardAnchorPos;
 		this.dataTracker.set(GUARDING, guardAnchorPos != null);
 		if (guardAnchorPos != null) {
+			this.postWorkAnchorPos = null;
 			this.clearAssaultTargets();
 		}
 	}
@@ -1670,6 +1683,24 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 				return super.canStart();
 			}
+
+			@Override
+			protected Vec3d getWanderTarget() {
+				BlockPos postAnchor = MinionEntity.this.getPostWorkAnchorPos();
+				if (postAnchor == null) {
+					return super.getWanderTarget();
+				}
+				Vec3d anchorCenter = Vec3d.ofBottomCenter(postAnchor);
+				double distSq = MinionEntity.this.squaredDistanceTo(anchorCenter);
+				if (distSq > 196.0D) {
+					return net.minecraft.entity.ai.NoPenaltyTargeting.findTo(MinionEntity.this, 10, 4, anchorCenter, Math.PI / 2.0D);
+				}
+				Vec3d candidate = super.getWanderTarget();
+				if (candidate != null && candidate.squaredDistanceTo(anchorCenter) > 196.0D) {
+					return net.minecraft.entity.ai.NoPenaltyTargeting.findTo(MinionEntity.this, 10, 4, anchorCenter, Math.PI / 2.0D);
+				}
+				return candidate;
+			}
 		});
 		this.goalSelector.add(8, new LookAtEntityGoal(this, PlayerEntity.class, 8.0F));
 		this.goalSelector.add(9, new LookAroundGoal(this));
@@ -1826,6 +1857,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.unstuckCooldownTicks > 0) {
 			this.unstuckCooldownTicks--;
 		}
+		if (this.shieldDisableCooldownTicks > 0) {
+			this.shieldDisableCooldownTicks--;
+		}
+		if (this.shieldAttackDropTicks > 0) {
+			this.shieldAttackDropTicks--;
+		}
 
 		// Builder block phasing: allow passage through blocks only while actively building or exiting building
 		boolean phasing = this.isPhasingBlocks();
@@ -1915,6 +1952,14 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			// Evaluate AUTO role adaptation periodically (every 5 ticks / 250ms for responsive threat response)
 			if (this.getRole() == MinionRole.AUTO && this.age % 5 == 0) {
 				this.evaluateAutoRole();
+			}
+
+			// Active Shield Blocking stance in combat
+			if (this.getWorld() instanceof ServerWorld serverWorld) {
+				this.tickShieldBlocking(serverWorld);
+				if (this.age % 40 == 0 && this.isAlive() && this.isTamed()) {
+					this.applyNearbyBeaconEffects(serverWorld);
+				}
 			}
 
 			// Periodic auto-equipment check from internal 9-slot inventory (every 20 ticks / 1 second)
@@ -2555,10 +2600,30 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return;
 		}
 
-		MinionRole targetAdaptiveRole;
+		MinionRole targetAdaptiveRole = null;
 
-		// 1. DANGER FIRST: Minions first eliminate danger first if building or mining etc
-		if (this.getTarget() != null && this.getTarget().isAlive()) {
+		// 0. URGENT COMBAT MEDIC OVERRIDE: Heal commander / critically wounded allies even during combat
+		if (this.getOwner() instanceof LivingEntity urgentOwner && urgentOwner.isAlive()
+				&& this.squaredDistanceTo(urgentOwner) <= 256.0D
+				&& urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F) {
+			targetAdaptiveRole = MinionRole.SENTINEL;
+		} else if (this.getHealth() < this.getMaxHealth() * 0.50F) {
+			targetAdaptiveRole = MinionRole.SENTINEL;
+		} else if (this.getOwnerUuid() != null) {
+			List<MinionEntity> critAllies = serverWorld.getEntitiesByClass(
+				MinionEntity.class,
+				this.getBoundingBox().expand(12.0D),
+				ally -> ally.isAlive() && Objects.equals(ally.getOwnerUuid(), this.getOwnerUuid())
+					&& ally.getHealth() < ally.getMaxHealth() * 0.50F
+			);
+			if (!critAllies.isEmpty()) {
+				targetAdaptiveRole = MinionRole.SENTINEL;
+			}
+		}
+
+		if (targetAdaptiveRole != null) {
+			// Skip warrior override when urgent medic healing is needed
+		} else if (this.getTarget() != null && this.getTarget().isAlive()) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else if (this.getAttacker() != null && this.getAttacker().isAlive()) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
@@ -2582,11 +2647,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				// 2. MEDIC HEALING: If no threat/danger, check if minion itself, player commander, allied players,
 				// fellow minions, friendly Iron Golems, or Villagers need healing (< 70% max health)
 				boolean needsMedic = false;
-				if (this.getHealth() < this.getMaxHealth() * 0.70F) {
+				if (this.getHealth() < this.getMaxHealth() * 0.85F) {
 					needsMedic = true;
 				}
 				if (!needsMedic && this.getOwner() instanceof LivingEntity owner && owner.isAlive() && this.squaredDistanceTo(owner) <= 256.0D) {
-					if (owner.getHealth() < owner.getMaxHealth() * 0.70F) {
+					if (owner.getHealth() < owner.getMaxHealth() * 0.85F) {
 						needsMedic = true;
 					}
 				}
@@ -2910,6 +2975,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return false;
 		}
 		this.swingHand(Hand.MAIN_HAND);
+		this.shieldAttackDropTicks = 8;
+		if (this.isBlocking()) {
+			this.clearActiveItem();
+		}
 		boolean attacked = super.tryAttack(target);
 		if (attacked) {
 			ItemStack weapon = this.getMainHandStack();
@@ -3209,6 +3278,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				return false;
 			}
 		}
+		if (!this.getWorld().isClient() && amount > 0.0F && tryShieldBlockDamage(source, amount)) {
+			return false;
+		}
 		boolean result = super.damage(source, amount);
 		if (result && !this.getWorld().isClient() && this.getRole() == MinionRole.AUTO && this.isAlive()) {
 			this.evaluateAutoRole();
@@ -3472,6 +3544,157 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.guardAnchorPos != null) {
 			nbt.putLong("GuardAnchorPos", this.guardAnchorPos.asLong());
 		}
+		if (this.postWorkAnchorPos != null) {
+			nbt.putLong("PostWorkAnchorPos", this.postWorkAnchorPos.asLong());
+		}
+	}
+
+	private Hand findUsableShieldHand() {
+		ItemStack off = this.getOffHandStack();
+		if (off.getItem() instanceof net.minecraft.item.ShieldItem && (!off.isDamageable() || off.getDamage() < off.getMaxDamage())) {
+			return Hand.OFF_HAND;
+		}
+		ItemStack main = this.getMainHandStack();
+		if (main.getItem() instanceof net.minecraft.item.ShieldItem && (!main.isDamageable() || main.getDamage() < main.getMaxDamage())) {
+			return Hand.MAIN_HAND;
+		}
+		return null;
+	}
+
+	private void tickShieldBlocking(ServerWorld serverWorld) {
+		if (this.isActivelyBuilding() || this.matchesRole(MinionRole.BUILDER) || this.shieldDisableCooldownTicks > 0 || this.shieldAttackDropTicks > 0) {
+			if (this.isBlocking()) {
+				this.clearActiveItem();
+			}
+			return;
+		}
+		Hand shieldHand = findUsableShieldHand();
+		if (shieldHand == null) {
+			if (this.isBlocking()) {
+				this.clearActiveItem();
+			}
+			return;
+		}
+		if (shieldHand == Hand.OFF_HAND && isRangedWeapon(this.getMainHandStack()) && this.isUsingItem() && this.getActiveHand() == Hand.MAIN_HAND) {
+			return;
+		}
+		LivingEntity target = this.getTarget();
+		LivingEntity attacker = this.getAttacker();
+		boolean threatClose = (target != null && target.isAlive() && this.squaredDistanceTo(target) <= 100.0D)
+			|| (attacker != null && attacker.isAlive() && this.squaredDistanceTo(attacker) <= 144.0D);
+		if (threatClose) {
+			if (!this.isBlocking() || this.getActiveHand() != shieldHand) {
+				this.setCurrentHand(shieldHand);
+			}
+		} else if (this.isBlocking()) {
+			this.clearActiveItem();
+		}
+	}
+
+	private boolean tryShieldBlockDamage(DamageSource source, float amount) {
+		if (this.shieldDisableCooldownTicks > 0 || source.isIn(net.minecraft.registry.tag.DamageTypeTags.BYPASSES_SHIELD)) {
+			return false;
+		}
+		Hand shieldHand = findUsableShieldHand();
+		if (shieldHand == null) {
+			return false;
+		}
+		boolean raisedOrDefensive = this.isBlocking() || (!this.matchesRole(MinionRole.BUILDER) && this.shieldAttackDropTicks <= 0);
+		if (!raisedOrDefensive) {
+			return false;
+		}
+		Vec3d sourcePos = source.getPosition();
+		if (sourcePos != null) {
+			Vec3d look = this.getRotationVec(1.0F);
+			Vec3d toSource = sourcePos.subtract(this.getPos());
+			Vec3d flatTo = new Vec3d(toSource.x, 0.0D, toSource.z);
+			if (flatTo.lengthSquared() > 1.0E-4D) {
+				flatTo = flatTo.normalize();
+				Vec3d flatLook = new Vec3d(look.x, 0.0D, look.z).normalize();
+				// Block attacks in front ~140-degree hemisphere (or whenever actively holding shield block)
+				if (!this.isBlocking() && flatTo.dotProduct(flatLook) < -0.35D) {
+					return false;
+				}
+			}
+		}
+
+		ItemStack shieldStack = this.getStackInHand(shieldHand);
+		EquipmentSlot slot = shieldHand == Hand.OFF_HAND ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
+		if (source.getAttacker() instanceof LivingEntity livingAttacker
+				&& livingAttacker.getMainHandStack().getItem() instanceof AxeItem) {
+			this.shieldDisableCooldownTicks = 100;
+			this.clearActiveItem();
+			this.getWorld().playSound(null, this.getX(), this.getY(), this.getZ(), SoundEvents.ITEM_SHIELD_BREAK, SoundCategory.PLAYERS, 0.9F, 0.9F);
+			return false;
+		}
+
+		if (amount >= 3.0F && shieldStack.isDamageable()) {
+			int dmg = 1 + net.minecraft.util.math.MathHelper.floor(amount / 4.0F);
+			shieldStack.damage(dmg, this, slot);
+		}
+		this.getWorld().playSound(null, this.getX(), this.getY(), this.getZ(), SoundEvents.ITEM_SHIELD_BLOCK, SoundCategory.PLAYERS, 1.0F, 0.8F + this.random.nextFloat() * 0.4F);
+		if (this.getWorld() instanceof ServerWorld serverWorld) {
+			serverWorld.spawnParticles(ParticleTypes.CRIT, this.getX(), this.getBodyY(0.6D), this.getZ(), 5, 0.2D, 0.2D, 0.2D, 0.05D);
+		}
+		if (source.getAttacker() instanceof LivingEntity livingAttacker && !source.isIn(net.minecraft.registry.tag.DamageTypeTags.IS_PROJECTILE)) {
+			livingAttacker.takeKnockback(0.35D, this.getX() - livingAttacker.getX(), this.getZ() - livingAttacker.getZ());
+		}
+		return true;
+	}
+
+	private void applyNearbyBeaconEffects(ServerWorld serverWorld) {
+		int chunkX = this.getBlockX() >> 4;
+		int chunkZ = this.getBlockZ() >> 4;
+		for (int dx = -4; dx <= 4; dx++) {
+			for (int dz = -4; dz <= 4; dz++) {
+				if (!serverWorld.isChunkLoaded(chunkX + dx, chunkZ + dz)) {
+					continue;
+				}
+				net.minecraft.world.chunk.WorldChunk chunk = serverWorld.getChunk(chunkX + dx, chunkZ + dz);
+				if (chunk == null) continue;
+				for (net.minecraft.block.entity.BlockEntity be : chunk.getBlockEntities().values()) {
+					if (!(be instanceof net.minecraft.block.entity.BeaconBlockEntity beacon)) {
+						continue;
+					}
+					if (beacon.getBeamSegments() == null || beacon.getBeamSegments().isEmpty()) {
+						continue;
+					}
+					NbtCompound beaconNbt = beacon.createNbt(serverWorld.getRegistryManager());
+					int levels = beaconNbt.getInt("Levels");
+					if (levels <= 0) {
+						continue;
+					}
+					double range = 10.0D + levels * 10.0D;
+					BlockPos bPos = beacon.getPos();
+					if (Math.abs(this.getX() - (bPos.getX() + 0.5D)) > range
+							|| Math.abs(this.getZ() - (bPos.getZ() + 0.5D)) > range
+							|| this.getY() < bPos.getY() - range) {
+						continue;
+					}
+					int duration = (9 + levels * 2) * 20;
+					String primaryIdStr = beaconNbt.contains("primary_effect", NbtElement.STRING_TYPE)
+						? beaconNbt.getString("primary_effect")
+						: beaconNbt.getString("Primary");
+					String secondaryIdStr = beaconNbt.contains("secondary_effect", NbtElement.STRING_TYPE)
+						? beaconNbt.getString("secondary_effect")
+						: beaconNbt.getString("Secondary");
+					int primaryAmp = (levels >= 4 && primaryIdStr != null && primaryIdStr.equals(secondaryIdStr)) ? 1 : 0;
+					applyBeaconEffectId(primaryIdStr, duration, primaryAmp);
+					if (levels >= 4 && secondaryIdStr != null && !secondaryIdStr.isEmpty() && !secondaryIdStr.equals(primaryIdStr)) {
+						applyBeaconEffectId(secondaryIdStr, duration, 0);
+					}
+				}
+			}
+		}
+	}
+
+	private void applyBeaconEffectId(String effectIdStr, int duration, int amplifier) {
+		if (effectIdStr == null || effectIdStr.isBlank()) return;
+		Identifier id = Identifier.tryParse(effectIdStr);
+		if (id == null) return;
+		net.minecraft.registry.Registries.STATUS_EFFECT.getEntry(id).ifPresent(entry ->
+			this.addStatusEffect(new net.minecraft.entity.effect.StatusEffectInstance(entry, duration, amplifier, true, true))
+		);
 	}
 
 	@Override
@@ -3530,6 +3753,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 				this.customTargetsEpoch = activeEpoch;
 			}
+		}
+		if (nbt.contains("PostWorkAnchorPos", NbtElement.LONG_TYPE)) {
+			this.postWorkAnchorPos = BlockPos.fromLong(nbt.getLong("PostWorkAnchorPos"));
 		}
 		if (nbt.contains("MinionRoleId", NbtElement.INT_TYPE)) {
 			this.setRole(MinionRole.fromId(nbt.getInt("MinionRoleId")));

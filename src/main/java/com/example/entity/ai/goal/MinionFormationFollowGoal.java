@@ -214,19 +214,28 @@ public class MinionFormationFollowGoal extends Goal {
 		}
 
 		double distToOwnerSq = this.minion.squaredDistanceTo(owner);
+		double dxOwner = this.minion.getX() - owner.getX();
+		double dzOwner = this.minion.getZ() - owner.getZ();
+		double horizDistSq = dxOwner * dxOwner + dzOwner * dzOwner;
+		double verticalGap = Math.abs(this.minion.getY() - owner.getY());
+		boolean ownerAirborneHigh = owner instanceof net.minecraft.entity.player.PlayerEntity p
+			&& (p.getAbilities().flying || !p.isOnGround())
+			&& verticalGap > 8.0D;
 
 		// Follower Catch-Up & Emergency Teleport:
-		// 1. Estranged distance check (> 24 blocks / 576.0 sq)
-		// 2. Stuck / pit trap check (> 10 blocks away / 100.0 sq AND navigation idle or stuck against wall for 40+ ticks)
-		boolean separated = distToOwnerSq > 100.0D;
-		boolean navigationStuck = this.minion.getNavigation().isIdle() || (this.minion.horizontalCollision && distToOwnerSq > 100.0D);
+		// 1. Estranged distance check (> 24 blocks; use horizontal distance when commander is flying overhead)
+		// 2. Stuck / pit trap check (> 10 blocks away AND navigation idle or stuck against wall for 40+ ticks)
+		double sepCheckSq = ownerAirborneHigh ? horizDistSq : distToOwnerSq;
+		boolean separated = sepCheckSq > 100.0D;
+		boolean navigationStuck = this.minion.getNavigation().isIdle() || (this.minion.horizontalCollision && sepCheckSq > 100.0D);
 		if (separated && navigationStuck) {
 			this.stuckTicks++;
 		} else {
 			this.stuckTicks = Math.max(0, this.stuckTicks - 1);
 		}
 
-		boolean shouldCatchUpTeleport = distToOwnerSq > 576.0D || (this.stuckTicks >= 40 && distToOwnerSq > 100.0D);
+		boolean shouldCatchUpTeleport = (ownerAirborneHigh ? horizDistSq > 1024.0D : distToOwnerSq > 576.0D)
+			|| (this.stuckTicks >= 40 && sepCheckSq > 100.0D);
 		if (shouldCatchUpTeleport) {
 			if (!this.minion.isActivelyBuilding() && !com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 				if (owner instanceof ServerPlayerEntity serverPlayer) {

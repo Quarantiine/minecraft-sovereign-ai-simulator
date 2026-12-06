@@ -290,7 +290,13 @@ public class CreatorProfileScreen extends Screen {
 		if (this.profile == null) {
 			return List.of();
 		}
-		List<MarketplaceModels.BlueprintSummary> all = this.profile.builds();
+		boolean own = isOwnProfile();
+		List<MarketplaceModels.BlueprintSummary> all = new ArrayList<>();
+		for (MarketplaceModels.BlueprintSummary b : this.profile.builds()) {
+			if (own || !b.archived()) {
+				all.add(b);
+			}
+		}
 		if (this.selectedBundleId == null || this.selectedBundleId.isBlank()) {
 			return all;
 		}
@@ -596,7 +602,7 @@ public class CreatorProfileScreen extends Screen {
 					}
 				}).dimensions(winX + WINDOW_WIDTH - 78, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Edit Metadata"))).build();
 				ButtonWidget db = ButtonWidget.builder(Text.literal("§c🗑"), b -> deleteOwnBuild(build))
-						.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Delete Blueprint"))).build();
+						.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Archive or Delete Blueprint"))).build();
 				this.buildEditButtons.add(eb);
 				this.buildDeleteButtons.add(db);
 				this.addDrawableChild(eb);
@@ -648,22 +654,44 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void deleteOwnBuild(MarketplaceModels.BlueprintSummary build) {
-		if (build == null || this.profile == null)
+		if (build == null || this.profile == null || this.client == null)
 			return;
-		MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
-			if (this.client == null)
-				return;
-			this.client.execute(() -> {
-				if (err != null) {
-					String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
-					this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
-					this.statusText = "§c" + errMsg;
-				} else {
-					this.profileSuspended = false;
-					refreshProfileData();
-				}
-			});
-		});
+		this.client.setScreen(new CreatorBlueprintDeleteModalScreen(this, build, action -> {
+			if (action == CreatorBlueprintDeleteModalScreen.Action.ARCHIVE_TOGGLE) {
+				boolean nextArchived = !build.archived();
+				MarketplaceApiClient.getInstance().setBlueprintArchived(build.id(), this.profile.uuid(), nextArchived)
+					.whenComplete((updated, err) -> {
+						if (this.client == null) return;
+						this.client.execute(() -> {
+							if (err != null) {
+								String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+								this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
+								this.statusText = "§c" + errMsg;
+							} else {
+								this.profileSuspended = false;
+								this.statusText = nextArchived
+									? "§6📦 Archived \"" + build.title() + "\" (downloads preserved)."
+									: "§a♻ Unarchived \"" + build.title() + "\" back to Marketplace.";
+								refreshProfileData();
+							}
+						});
+					});
+			} else if (action == CreatorBlueprintDeleteModalScreen.Action.DELETE_PERMANENTLY) {
+				MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
+					if (this.client == null) return;
+					this.client.execute(() -> {
+						if (err != null) {
+							String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+							this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
+							this.statusText = "§c" + errMsg;
+						} else {
+							this.profileSuspended = false;
+							refreshProfileData();
+						}
+					});
+				});
+			}
+		}));
 	}
 
 	private void openBlueprintInMarketplace(MarketplaceModels.BlueprintSummary summary) {
@@ -984,7 +1012,7 @@ public class CreatorProfileScreen extends Screen {
 					rightReserved += fTagW + 10;
 				}
 
-				String rowTitle = "§f" + b.title();
+				String rowTitle = (b.archived() ? "§6[Archived] §7" : "§f") + b.title();
 				int maxTitleW = Math.max(40, rowW - rightReserved);
 				if (this.textRenderer.getWidth(rowTitle) > maxTitleW) {
 					rowTitle = this.textRenderer.trimToWidth(rowTitle, Math.max(16, maxTitleW - 6)) + "…";

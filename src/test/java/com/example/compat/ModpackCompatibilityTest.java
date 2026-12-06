@@ -207,10 +207,10 @@ public class ModpackCompatibilityTest {
 	@Test
 	@DisplayName("Pillar 3: ModRecipeCraftHelper constants, null-safety, and RecipeManager integration contracts")
 	void testRecipeManagerHelperAndContracts() throws IOException {
-		Assertions.assertEquals(2, ModRecipeCraftHelper.MAX_CRAFT_DEPTH,
-			"Recipe chaining depth must be bounded to 2 steps");
-		Assertions.assertEquals(16, ModRecipeCraftHelper.MAX_SCAVENGE_INGREDIENTS,
-			"Scavenge ingredient cap must be bounded to 16");
+		Assertions.assertEquals(5, ModRecipeCraftHelper.MAX_CRAFT_DEPTH,
+			"Recipe chaining depth must be bounded to 5 steps");
+		Assertions.assertEquals(32, ModRecipeCraftHelper.MAX_SCAVENGE_INGREDIENTS,
+			"Scavenge ingredient cap must be bounded to 32");
 
 		// Null / empty safety
 		Assertions.assertFalse(ModRecipeCraftHelper.tryCraftViaRecipeManager(null, null, null, null));

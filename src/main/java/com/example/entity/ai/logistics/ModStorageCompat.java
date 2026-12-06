@@ -38,7 +38,7 @@ public final class ModStorageCompat {
 	 * Queries Fabric Transfer API {@link ItemStorage#SIDED} at the given world position.
 	 * Probes unsided access ({@code null}) first, then falls back to directional faces.
 	 */
-	public static Storage<ItemVariant> findItemStorage(ServerWorld world, BlockPos pos) {
+	public static Storage<ItemVariant> findItemStorage(net.minecraft.world.World world, BlockPos pos) {
 		if (world == null || pos == null) {
 			return null;
 		}
@@ -62,7 +62,7 @@ public final class ModStorageCompat {
 	/**
 	 * Returns true if the block entity is a non-vanilla storage block exposed via Fabric Transfer API.
 	 */
-	public static boolean isModdedStorage(ServerWorld world, BlockPos pos, BlockEntity be) {
+	public static boolean isModdedStorage(net.minecraft.world.World world, BlockPos pos, BlockEntity be) {
 		if (world == null || pos == null || be instanceof Inventory) {
 			return false;
 		}
@@ -73,7 +73,7 @@ public final class ModStorageCompat {
 	 * Returns true if the block entity is either a vanilla {@link Inventory} or a modded Fabric Transfer API storage.
 	 */
 	public static boolean isAnyStorage(ServerWorld world, BlockPos pos, BlockEntity be) {
-		return (be instanceof Inventory) || isModdedStorage(world, pos, be);
+		return MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be);
 	}
 
 	/**

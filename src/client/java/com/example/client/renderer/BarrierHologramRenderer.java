@@ -184,15 +184,40 @@ public class BarrierHologramRenderer {
 		}
 
 		BlockPos hoveredConfirmed = null;
-		if (isBarrierMode && pending.isEmpty() && client.crosshairTarget instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
-			BlockPos clicked = bHit.getBlockPos();
-			BlockPos target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-				? clicked
-				: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+		if (isBarrierMode && pending.isEmpty()) {
+			BlockPos clicked = null;
+			BlockPos target = null;
+			if (client.crosshairTarget instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
+				clicked = bHit.getBlockPos();
+				target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+					? clicked
+					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+			}
 			hoveredConfirmed = ClientBarrierTracker.findConfirmedNodeAt(target, clicked);
 			if (hoveredConfirmed != null) {
 				Box hoverBox = new Box(hoveredConfirmed).expand(0.08D);
 				WorldRenderer.drawBox(matrices, lineBuffer, hoverBox, 1.0F, 0.65F, 0.0F, 0.85F);
+			}
+		}
+
+		// Locked / Protected Storage Containers ("Do Not Touch" chests/barrels/shulkers)
+		java.util.Set<BlockPos> lockedContainers = ClientProtectedStorageTracker.getLockedPositions();
+		for (BlockPos lockedPos : lockedContainers) {
+			Box lockBox = new Box(lockedPos).expand(0.03D);
+			WorldRenderer.drawBox(matrices, lineBuffer, lockBox, 1.0F, 0.22F, 0.22F, alpha);
+			WorldRenderer.drawBox(matrices, lineBuffer, lockBox.shrink(0.08D, 0.08D, 0.08D), 1.0F, 0.55F, 0.20F, alpha * 0.75F);
+		}
+		if (ClientProtectedStorageTracker.isLockChestsMode() && client.crosshairTarget instanceof BlockHitResult lockHit && lockHit.getType() == HitResult.Type.BLOCK && client.world != null) {
+			BlockPos hoverStoragePos = lockHit.getBlockPos();
+			net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(hoverStoragePos);
+			boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+				|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, hoverStoragePos, be);
+			if (isStorage) {
+				boolean already = lockedContainers.contains(hoverStoragePos);
+				WorldRenderer.drawBox(
+					matrices, lineBuffer, new Box(hoverStoragePos).expand(0.06D),
+					already ? 0.25F : 1.0F, already ? 0.90F : 0.30F, already ? 0.45F : 0.30F, 0.95F
+				);
 			}
 		}
 
@@ -231,6 +256,11 @@ public class BarrierHologramRenderer {
 			if (snapToClose && p0 != null) {
 				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a✦ [ Left-Click to Close & Seal ] ✦", p0.getX() + 0.5D, p0.getY() + 1.85D, p0.getZ() + 0.5D);
 			}
+		}
+
+		// 3. Locked container badges
+		for (BlockPos lockedPos : lockedContainers) {
+			renderBillboardTag(matrices, camera, consumers, textRenderer, "§c[🔒 Protected]", lockedPos.getX() + 0.5D, lockedPos.getY() + 1.25D, lockedPos.getZ() + 0.5D);
 		}
 
 		matrices.pop();

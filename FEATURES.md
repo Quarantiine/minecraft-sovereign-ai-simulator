@@ -678,9 +678,8 @@ Commanders can customize the vertical height and underground depth of the constr
   - **Above Ground**: Scrolling or stepping upward increases vertical fill height ($+1 / +5$), clamped cleanly to `MAX_HEIGHT` and world build height. Decreasing height shrinks down toward the baseline surface layer (`initialBaseY`) where the player started the selection.
   - **Surface-Layer Isolation & Underground Expansion**: Decreasing past height 1 at `initialBaseY` first shifts the 1-block selection slice down once onto the block layer beneath (`baseY - 1`), letting players replace only the top floor layer (e.g. changing layer `50` instead of adding blocks at `51`) before further downward steps expand the bottom deeper underground.
   - **Seamless Bi-Directional Crossover**: When underground, increasing height shrinks underground depth back to the single top ground layer (`baseY - 1`), pops back onto `initialBaseY`, and smoothly crosses over into above-ground expansion. (`setHeight` and confirmation modals preserve the `baseY - 1` cap while underground.)
-- **In-World Scroll Keybinds**: Holding **`Ctrl` + Mouse Scroll** dynamically adjusts height and underground depth live in-world.
-- **Keyboard Shortcuts**: Pressing **`[`** / **`]`** or **`PageUp`** / **`PageDown`** steps bounds incrementally.
-- **Fast Stepping**: Holding **`Shift`** accelerates adjustments by 5 blocks per tick ($\pm 5$).
+- **In-World Scroll Keybinds**: Holding **`Ctrl`/`Cmd` + Mouse Scroll** dynamically adjusts height and underground depth live in-world.
+- **Keyboard Shortcuts**: Pressing **`[`** / **`]`** or **`PageUp`** / **`PageDown`** steps bounds by $\pm 1$ block; holding **`Cmd`/`Ctrl` + `[`/`]`** accelerates adjustments by 5 blocks ($\pm 5$).
 - **Live HUD Feedback**: The action bar displays real-time dimension feedback with depth indicator during adjustments (`✦ Build Area Height: H [↓ Xb deep] (WxHxL - V blocks)`).
 
 ### 6.4 In-World Ghost Grid Wireframes & Cyan/Aqua Highlighting (`BlueprintHologramRenderer`)
@@ -696,9 +695,8 @@ Right-clicking with both `Pos1` and `Pos2` armed opens the dedicated glassmorphi
 
 - **Volume & Dimension Inspection**: Displays clear width, height, length, and total volume calculation (`W × H × L • V blocks`).
 - **Interactive Fine-Tuning Steppers**: Provides quick `[-5]`, `[-1]`, `[+1]`, and `[+5]` height stepper buttons to adjust volume boundaries directly within the GUI.
-- **Block Selection & Slot Preview**:
-  - Displays the active fill block (defaulting to Stone Bricks `minecraft:stone_bricks`) with an interactive **`[ 🔍 Change ]`** button.
-  - Clicking `[ 🔍 Change ]` opens `BlockPickerModalScreen`, enabling commanders to search and select any valid block in Minecraft.
+- **Block Selection, MRU Memory & 3D Voxel Editor**:
+  - Defaults to the most recently used fill block (`ClientBuildCaptureTracker`, initially `minecraft:stone_bricks`), excludes `InfestedBlock` variants, filters out creative-only blocks in Survival Area Mode while keeping craftables/gatherables (and exposes all non-air blocks in Creative), preserves chosen vertical orientations (`Top`/`Bottom` slabs, `HANGING`, `BLOCK_FACE`, `VERTICAL_DIRECTION`), and provides the **`[ Cubes / 3D Editor ]`** (`BuildArea3DEditorModalScreen`) to exclude (`Leave Untouched`) or clear (`Remove to Air`) specific voxels before confirmation.
 - **Action Buttons**:
   - **`[ ✔ Fill Area ]`**: Dispatches `StartBuildAreaPayload` to the server to initiate construction.
   - **`[ ⌫ Reset ]`**: Wipes corners and returns to selection.
@@ -2402,7 +2400,8 @@ The **Sovereign Barrier Mode** (`BuildingMode.BARRIER`) is a defensive territory
 - **Left-Click (Primary Action: Place / Extend / Seal)**:
   - **Set Sequential Waypoints**: Left-clicking solid ground/blocks adds a perimeter waypoint (`Point 1, 2, 3... N`) to the active draft. Nodes are anchored directly on top of the clicked block face (`world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side)`).
   - **Dynamic Crosshair Ghost Tether**: A golden vector line tethers dynamically from the last placed node to your crosshair, previewing the next perimeter wall before clicking.
-  - **Extend Existing Barriers**: Left-clicking an existing confirmed waypoint while idle initiates a new barrier extension anchored directly at that node (`ClientBarrierTracker.startExtensionFrom`).
+  - **Protected Storage Control (`🔒 Lock Chests`)**: Toggle **`🔒 Lock Chests`** in `BUILD -> BARRIER` (or hold **`Cmd/Ctrl + Right-Click`** on a Chest, Trapped Chest, Barrel, Shulker Box, or modded storage container) to lock/unlock it (`ProtectedStorageManager`). Locked containers render red/gold lock wireframes with `[🔒 Protected]` badges and are ignored by minion scavenging and offloading; Furnaces, Hoppers, Dispensers, and Droppers are strictly excluded from minion storage.
+  - **Direct Floating Box Raycasting & Move/Merge**: Left-clicking and Right-clicking raycast directly against 3D waypoint `Box` volumes (`ClientBarrierTracker.raycastBestNode`), allowing floating sky waypoints to be moved, extended, merged, or removed cleanly even without solid terrain behind them.
   - **Close & Seal Perimeter**: Left-clicking Point 1 or any waypoint while drafting snaps the circuit closed with a vibrant pulsing emerald beacon (`§a✦ [ Left-Click to Close & Seal ] ✦`) and immediately opens the `BarrierConfirmModalScreen`.
   - **Shift + Left-Click (Reset)**: Clears all unsealed draft waypoints.
 - **Right-Click (Removal & Modal Trigger)**:

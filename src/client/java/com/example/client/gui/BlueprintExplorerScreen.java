@@ -604,6 +604,16 @@ public class BlueprintExplorerScreen extends Screen {
 
 		if (this.selectBtn != null) {
 			this.selectBtn.active = !modalOpen && hasSelection;
+			boolean isCurrentlyArmed = hasSelection
+				&& this.scepterStack != null
+				&& !this.scepterStack.isEmpty()
+				&& this.selectedBlueprint.getId().equalsIgnoreCase(CommandScepterItem.getBlueprintId(this.scepterStack));
+			this.selectBtn.setMessage(Text.literal(isCurrentlyArmed ? "§e✖ Disarm" : "§a✔ Arm"));
+			this.selectBtn.setTooltip(Tooltip.of(Text.literal(
+				isCurrentlyArmed
+					? "§e✖ Unselect this blueprint so right-clicks pass through to vanilla actions."
+					: "§aArm this blueprint on your Command Scepter."
+			)));
 		}
 		if (this.renameBtn != null) {
 			this.renameBtn.visible = !this.isMaximized ? (hasSelection && isCustom) : true;
@@ -658,13 +668,27 @@ public class BlueprintExplorerScreen extends Screen {
 
 	private void applyAndCloseSelection() {
 		if (this.selectedBlueprint != null && this.client != null) {
+			String currentId = (this.scepterStack != null && !this.scepterStack.isEmpty())
+				? CommandScepterItem.getBlueprintId(this.scepterStack)
+				: "";
+			boolean alreadyArmed = this.selectedBlueprint.getId().equalsIgnoreCase(currentId);
+			String nextId = alreadyArmed ? "" : this.selectedBlueprint.getId();
+
 			if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
-				CommandScepterItem.setBlueprintId(this.scepterStack, this.selectedBlueprint.getId());
+				CommandScepterItem.setBlueprintId(this.scepterStack, nextId);
 			}
-			ModClientNetworking.sendRequestResourceEstimation(this.selectedBlueprint.getId());
+			if (alreadyArmed) {
+				com.example.client.renderer.ClientStagedBlueprintTracker.clear();
+			} else {
+				ModClientNetworking.sendRequestResourceEstimation(nextId);
+			}
 
 			if (this.parentScreen instanceof CommandScepterScreen scepterScreen) {
-				scepterScreen.selectBlueprintFromExplorer(this.selectedBlueprint.getId());
+				if (alreadyArmed) {
+					scepterScreen.unselectBlueprint();
+				} else {
+					scepterScreen.selectBlueprintFromExplorer(nextId);
+				}
 				this.client.setScreen(scepterScreen);
 			} else {
 				this.client.setScreen(null);

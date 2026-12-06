@@ -277,7 +277,90 @@ public class ClientBarrierTracker {
 		return null;
 	}
 
+	private static net.minecraft.util.math.Vec3d[] resolveClientRay() {
+		try {
+			net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+			if (mc == null || mc.player == null) {
+				return null;
+			}
+			if (com.example.client.camera.TacticalBuildCameraController.isEnabled()
+					&& mc.gameRenderer != null && mc.gameRenderer.getCamera() != null && mc.gameRenderer.getCamera().isReady()) {
+				net.minecraft.client.render.Camera cam = mc.gameRenderer.getCamera();
+				float pitch = cam.getPitch();
+				float yaw = cam.getYaw();
+				net.minecraft.util.math.Vec3d dir = net.minecraft.util.math.Vec3d.fromPolar(pitch, yaw);
+				return new net.minecraft.util.math.Vec3d[] { cam.getPos(), dir };
+			}
+			return new net.minecraft.util.math.Vec3d[] { mc.player.getEyePos(), mc.player.getRotationVec(1.0F) };
+		} catch (Throwable ignored) {
+			return null;
+		}
+	}
+
+	private static double resolveClientRayReach() {
+		try {
+			return com.example.client.camera.TacticalBuildCameraController.isEnabled() ? 96.0D : 16.0D;
+		} catch (Throwable ignored) {
+			return 16.0D;
+		}
+	}
+
+	public static BlockPos raycastBestNode(
+		List<BlockPos> candidates,
+		BlockPos clickedBlockPos,
+		net.minecraft.util.math.Vec3d rayOrigin,
+		net.minecraft.util.math.Vec3d rayDir,
+		double maxReach
+	) {
+		if (candidates == null || candidates.isEmpty() || rayOrigin == null || rayDir == null || maxReach <= 0.0D) {
+			return null;
+		}
+		net.minecraft.util.math.Vec3d rayEnd = rayOrigin.add(rayDir.multiply(maxReach));
+		double maxAllowedDistSq = Double.MAX_VALUE;
+		if (clickedBlockPos != null) {
+			java.util.Optional<net.minecraft.util.math.Vec3d> bgHit = new net.minecraft.util.math.Box(clickedBlockPos).raycast(rayOrigin, rayEnd);
+			if (bgHit.isPresent()) {
+				maxAllowedDistSq = bgHit.get().squaredDistanceTo(rayOrigin) + 0.25D;
+			}
+		}
+		BlockPos closest = null;
+		double closestDistSq = Double.MAX_VALUE;
+		for (BlockPos p : candidates) {
+			if (p == null) continue;
+			java.util.Optional<net.minecraft.util.math.Vec3d> hit = new net.minecraft.util.math.Box(p).raycast(rayOrigin, rayEnd);
+			if (hit.isPresent()) {
+				double distSq = hit.get().squaredDistanceTo(rayOrigin);
+				if (distSq <= maxAllowedDistSq && distSq < closestDistSq) {
+					closestDistSq = distSq;
+					closest = p;
+				}
+			}
+		}
+		return closest;
+	}
+
 	public static synchronized BlockPos findConfirmedNodeAt(BlockPos targetPos, BlockPos clickedPos) {
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return findConfirmedNodeAt(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
+	}
+
+	public static synchronized BlockPos findConfirmedNodeAt(
+		BlockPos targetPos,
+		BlockPos clickedPos,
+		net.minecraft.util.math.Vec3d rayOrigin,
+		net.minecraft.util.math.Vec3d rayDir,
+		double maxReach
+	) {
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D && !confirmedZones.isEmpty()) {
+			List<BlockPos> allNodes = new ArrayList<>();
+			for (BarrierZone z : confirmedZones) {
+				allNodes.addAll(z.getNodes());
+			}
+			BlockPos rayHit = raycastBestNode(allNodes, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				return rayHit;
+			}
+		}
 		for (BarrierZone z : confirmedZones) {
 			for (BlockPos p : z.getNodes()) {
 				if (isNodeMatch(p, targetPos, clickedPos)) {
@@ -306,36 +389,47 @@ public class ClientBarrierTracker {
 	}
 
 	public static synchronized BlockPos findCloseTarget(BlockPos targetPos, BlockPos clickedPos) {
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return findCloseTarget(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
+	}
+
+	public static synchronized BlockPos findCloseTarget(
+		BlockPos targetPos,
+		BlockPos clickedPos,
+		net.minecraft.util.math.Vec3d rayOrigin,
+		net.minecraft.util.math.Vec3d rayDir,
+		double maxReach
+	) {
 		if (pendingNodes.isEmpty()) return null;
 
 		BlockPos lastNode = pendingNodes.get(pendingNodes.size() - 1);
-
-		// 1. Can close on Point #1 of current draft if size >= 2
+		List<BlockPos> closeCandidates = new ArrayList<>();
 		if (pendingNodes.size() >= 2) {
-			BlockPos firstNode = pendingNodes.get(0);
-			if (isNodeMatch(firstNode, targetPos, clickedPos)) {
-				return firstNode;
-			}
+			closeCandidates.add(pendingNodes.get(0));
 		}
-
-		// 2. Can close on any intermediate node in current draft (except the current extension tail)
 		if (pendingNodes.size() >= 3) {
 			for (int i = 1; i < pendingNodes.size() - 1; i++) {
-				BlockPos node = pendingNodes.get(i);
-				if (isNodeMatch(node, targetPos, clickedPos)) {
-					return node;
+				closeCandidates.add(pendingNodes.get(i));
+			}
+		}
+		for (BarrierZone zone : confirmedZones) {
+			for (BlockPos p : zone.getNodes()) {
+				if (!p.equals(lastNode)) {
+					closeCandidates.add(p);
 				}
 			}
 		}
 
-		// 3. Can close on any existing confirmed waypoint from any sealed barrier (except the current extension tail)
-		if (pendingNodes.size() >= 1) {
-			for (BarrierZone zone : confirmedZones) {
-				for (BlockPos p : zone.getNodes()) {
-					if (!p.equals(lastNode) && isNodeMatch(p, targetPos, clickedPos)) {
-						return p;
-					}
-				}
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D) {
+			BlockPos rayHit = raycastBestNode(closeCandidates, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				return rayHit;
+			}
+		}
+
+		for (BlockPos candidate : closeCandidates) {
+			if (isNodeMatch(candidate, targetPos, clickedPos)) {
+				return candidate;
 			}
 		}
 
@@ -456,81 +550,62 @@ public class ClientBarrierTracker {
 	}
 
 	public static synchronized BlockPos findMatchingPendingNode(BlockPos targetPos, BlockPos clickedPos) {
-		return findMatchingPendingNode(targetPos, clickedPos, null, null, 0.0D);
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return findMatchingPendingNode(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
 	}
 
 	public static synchronized BlockPos findMatchingPendingNode(BlockPos targetPos, BlockPos clickedPos, net.minecraft.util.math.Vec3d rayOrigin, net.minecraft.util.math.Vec3d rayDir, double maxReach) {
 		if (pendingNodes.isEmpty()) return null;
 
-		// 1. Exact coordinate match when a block is clicked or targeted
+		// 1. Direct 3D box raycast first (handles floating waypoints even when background blocks exist behind them)
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D) {
+			BlockPos rayHit = raycastBestNode(pendingNodes, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				return rayHit;
+			}
+		}
+
+		// 2. Fallback: exact coordinate match when a block is clicked or targeted
 		for (BlockPos p : pendingNodes) {
 			if (isNodeMatch(p, targetPos, clickedPos)) {
 				return p;
 			}
 		}
 
-		// 2. Raycast check ONLY when clicking open air (i.e. targetPos == null && clickedPos == null)
-		// and aiming directly at the floating hologram marker cube (within reach)
-		if (targetPos == null && clickedPos == null && rayOrigin != null && rayDir != null && maxReach > 0.0D) {
-			double reach = Math.min(maxReach, 6.0D);
-			net.minecraft.util.math.Vec3d rayEnd = rayOrigin.add(rayDir.multiply(reach));
-			BlockPos closest = null;
-			double closestDist = Double.MAX_VALUE;
-
-			for (BlockPos p : pendingNodes) {
-				net.minecraft.util.math.Box box = new net.minecraft.util.math.Box(p);
-				java.util.Optional<net.minecraft.util.math.Vec3d> hit = box.raycast(rayOrigin, rayEnd);
-				if (hit.isPresent()) {
-					double dist = hit.get().squaredDistanceTo(rayOrigin);
-					if (dist < closestDist) {
-						closestDist = dist;
-						closest = p;
-					}
-				}
-			}
-			return closest;
-		}
-
 		return null;
 	}
 
 	public static synchronized BarrierZone findMatchingConfirmedZone(BlockPos targetPos, BlockPos clickedPos) {
-		return findMatchingConfirmedZone(targetPos, clickedPos, null, null, 0.0D);
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return findMatchingConfirmedZone(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
 	}
 
 	public static synchronized BarrierZone findMatchingConfirmedZone(BlockPos targetPos, BlockPos clickedPos, net.minecraft.util.math.Vec3d rayOrigin, net.minecraft.util.math.Vec3d rayDir, double maxReach) {
 		if (confirmedZones.isEmpty()) return null;
 
-		// 1. Direct block hit check
+		// 1. Direct 3D box raycast first
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D) {
+			List<BlockPos> allNodes = new ArrayList<>();
+			for (BarrierZone z : confirmedZones) {
+				allNodes.addAll(z.getNodes());
+			}
+			BlockPos rayHit = raycastBestNode(allNodes, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				for (BarrierZone zone : confirmedZones) {
+					if (zone.getNodes().contains(rayHit)) {
+						return zone;
+					}
+				}
+			}
+		}
+
+		// 2. Direct block hit check
 		for (BarrierZone zone : confirmedZones) {
 			for (BlockPos p : zone.getNodes()) {
 				if (isNodeMatch(p, targetPos, clickedPos)) {
 					return zone;
 				}
 			}
-		}
-
-		// 2. Raycast check ONLY when clicking open air (targetPos == null && clickedPos == null)
-		if (targetPos == null && clickedPos == null && rayOrigin != null && rayDir != null && maxReach > 0.0D) {
-			double reach = Math.min(maxReach, 6.0D);
-			net.minecraft.util.math.Vec3d rayEnd = rayOrigin.add(rayDir.multiply(reach));
-			BarrierZone closest = null;
-			double closestDist = Double.MAX_VALUE;
-
-			for (BarrierZone zone : confirmedZones) {
-				for (BlockPos p : zone.getNodes()) {
-					net.minecraft.util.math.Box box = new net.minecraft.util.math.Box(p);
-					java.util.Optional<net.minecraft.util.math.Vec3d> hit = box.raycast(rayOrigin, rayEnd);
-					if (hit.isPresent()) {
-						double dist = hit.get().squaredDistanceTo(rayOrigin);
-						if (dist < closestDist) {
-							closestDist = dist;
-							closest = zone;
-						}
-					}
-				}
-			}
-			return closest;
 		}
 
 		return null;
@@ -554,42 +629,30 @@ public class ClientBarrierTracker {
 			return pending;
 		}
 
-		// 2. Check confirmed zones for matching individual node (exact coordinate match)
+		// 2. Direct 3D box raycast against confirmed zones first (even when background blocks exist behind floating marker)
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D && !confirmedZones.isEmpty()) {
+			List<BlockPos> allNodes = new ArrayList<>();
+			for (BarrierZone zone : confirmedZones) {
+				allNodes.addAll(zone.getNodes());
+			}
+			BlockPos rayHit = raycastBestNode(allNodes, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				for (BarrierZone zone : new ArrayList<>(confirmedZones)) {
+					if (zone.getNodes().contains(rayHit)) {
+						removeNodeFromConfirmedZone(zone, rayHit);
+						return rayHit;
+					}
+				}
+			}
+		}
+
+		// 3. Fallback: Check confirmed zones for matching individual node (exact coordinate match)
 		for (BarrierZone zone : new ArrayList<>(confirmedZones)) {
 			for (BlockPos p : new ArrayList<>(zone.getNodes())) {
 				if (isNodeMatch(p, targetPos, clickedPos)) {
 					removeNodeFromConfirmedZone(zone, p);
 					return p;
 				}
-			}
-		}
-
-		// 3. Raycast check against confirmed zones ONLY when clicking open air (targetPos == null && clickedPos == null)
-		if (targetPos == null && clickedPos == null && rayOrigin != null && rayDir != null && maxReach > 0.0D && !confirmedZones.isEmpty()) {
-			double reach = Math.min(maxReach, 6.0D);
-			net.minecraft.util.math.Vec3d rayEnd = rayOrigin.add(rayDir.multiply(reach));
-			BarrierZone closestRayZone = null;
-			BlockPos closestRayNode = null;
-			double closestRayDist = Double.MAX_VALUE;
-
-			for (BarrierZone zone : new ArrayList<>(confirmedZones)) {
-				for (BlockPos p : new ArrayList<>(zone.getNodes())) {
-					net.minecraft.util.math.Box box = new net.minecraft.util.math.Box(p);
-					java.util.Optional<net.minecraft.util.math.Vec3d> hit = box.raycast(rayOrigin, rayEnd);
-					if (hit.isPresent()) {
-						double dist = hit.get().squaredDistanceTo(rayOrigin);
-						if (dist < closestRayDist) {
-							closestRayDist = dist;
-							closestRayZone = zone;
-							closestRayNode = p;
-						}
-					}
-				}
-			}
-
-			if (closestRayZone != null && closestRayNode != null) {
-				removeNodeFromConfirmedZone(closestRayZone, closestRayNode);
-				return closestRayNode;
 			}
 		}
 
@@ -677,8 +740,39 @@ public class ClientBarrierTracker {
 	 * When idle (no pending draft), picks up a matching confirmed barrier waypoint to relocate it.
 	 */
 	public static synchronized boolean tryStartMoveConfirmedNode(BlockPos targetPos, BlockPos clickedPos) {
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return tryStartMoveConfirmedNode(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
+	}
+
+	public static synchronized boolean tryStartMoveConfirmedNode(
+		BlockPos targetPos,
+		BlockPos clickedPos,
+		net.minecraft.util.math.Vec3d rayOrigin,
+		net.minecraft.util.math.Vec3d rayDir,
+		double maxReach
+	) {
 		if (hasPendingNodes()) {
 			return false;
+		}
+		if (rayOrigin != null && rayDir != null && maxReach > 0.0D && !confirmedZones.isEmpty()) {
+			List<BlockPos> allNodes = new ArrayList<>();
+			for (BarrierZone z : confirmedZones) {
+				allNodes.addAll(z.getNodes());
+			}
+			BlockPos rayHit = raycastBestNode(allNodes, clickedPos, rayOrigin, rayDir, maxReach);
+			if (rayHit != null) {
+				for (BarrierZone z : confirmedZones) {
+					List<BlockPos> nodes = z.getNodes();
+					for (int i = 0; i < nodes.size(); i++) {
+						if (nodes.get(i).equals(rayHit)) {
+							movingZoneId = z.getId();
+							movingNodeIndex = i;
+							movingOriginalPos = rayHit;
+							return true;
+						}
+					}
+				}
+			}
 		}
 		for (BarrierZone z : confirmedZones) {
 			List<BlockPos> nodes = z.getNodes();
@@ -825,10 +919,33 @@ public class ClientBarrierTracker {
 	 *       into the zone (replacing the shorter arc between anchors) and merges them on client & server.</li>
 	 * </ul>
 	 */
+	private static List<BlockPos> collectAllConfirmedNodes() {
+		List<BlockPos> all = new ArrayList<>();
+		for (BarrierZone z : confirmedZones) {
+			all.addAll(z.getNodes());
+		}
+		return all;
+	}
+
 	public static synchronized SpliceResult trySpliceWithConfirmedNode(BlockPos targetPos, BlockPos clickedPos) {
+		net.minecraft.util.math.Vec3d[] ray = resolveClientRay();
+		return trySpliceWithConfirmedNode(targetPos, clickedPos, ray != null ? ray[0] : null, ray != null ? ray[1] : null, ray != null ? resolveClientRayReach() : 0.0D);
+	}
+
+	public static synchronized SpliceResult trySpliceWithConfirmedNode(
+		BlockPos targetPos,
+		BlockPos clickedPos,
+		net.minecraft.util.math.Vec3d rayOrigin,
+		net.minecraft.util.math.Vec3d rayDir,
+		double maxReach
+	) {
 		if (!hasPendingNodes()) {
 			return SpliceResult.noMatch();
 		}
+
+		BlockPos rayMatchedNode = (rayOrigin != null && rayDir != null && maxReach > 0.0D)
+			? raycastBestNode(collectAllConfirmedNodes(), clickedPos, rayOrigin, rayDir, maxReach)
+			: null;
 
 		BarrierZone matchedZone = null;
 		int matchedZoneIdx = -1;
@@ -844,7 +961,8 @@ public class ClientBarrierTracker {
 			}
 			if (!hasPendingContact) continue;
 			for (int i = 0; i < nodes.size(); i++) {
-				if (isNodeMatch(nodes.get(i), targetPos, clickedPos)) {
+				BlockPos nPos = nodes.get(i);
+				if ((rayMatchedNode != null && nPos.equals(rayMatchedNode)) || (rayMatchedNode == null && isNodeMatch(nPos, targetPos, clickedPos))) {
 					matchedZone = z;
 					matchedZoneIdx = i;
 					break;
@@ -858,7 +976,8 @@ public class ClientBarrierTracker {
 			for (BarrierZone z : confirmedZones) {
 				List<BlockPos> nodes = z.getNodes();
 				for (int i = 0; i < nodes.size(); i++) {
-					if (isNodeMatch(nodes.get(i), targetPos, clickedPos)) {
+					BlockPos nPos = nodes.get(i);
+					if ((rayMatchedNode != null && nPos.equals(rayMatchedNode)) || (rayMatchedNode == null && isNodeMatch(nPos, targetPos, clickedPos))) {
 						matchedZone = z;
 						matchedZoneIdx = i;
 						break;

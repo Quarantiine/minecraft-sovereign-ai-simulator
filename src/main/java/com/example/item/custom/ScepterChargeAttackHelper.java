@@ -234,7 +234,7 @@ public final class ScepterChargeAttackHelper {
 				return;
 			}
 
-			HitResult hit = raycastTarget(player, MINION_COMMAND_RADIUS);
+			HitResult hit = raycastTarget(player, Math.max(MINION_COMMAND_RADIUS, 128.0D));
 
 			// 1. Entity Hit: Individual Follow, Focus-fire, Pathway Assignment, or Transfigure (RECRUIT)
 			if (hit instanceof EntityHitResult entityHit && entityHit.getEntity() instanceof LivingEntity targetEntity) {

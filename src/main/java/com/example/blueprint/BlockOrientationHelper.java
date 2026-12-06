@@ -3,6 +3,7 @@ package com.example.blueprint;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.SlabBlock;
 import net.minecraft.block.StairsBlock;
+import net.minecraft.block.enums.BlockFace;
 import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.block.enums.SlabType;
 import net.minecraft.state.property.Properties;
@@ -25,7 +26,10 @@ public final class BlockOrientationHelper {
 			|| state.contains(Properties.FACING)
 			|| state.contains(Properties.AXIS)
 			|| state.contains(Properties.BLOCK_HALF)
-			|| state.contains(Properties.SLAB_TYPE);
+			|| state.contains(Properties.SLAB_TYPE)
+			|| state.contains(Properties.HANGING)
+			|| state.contains(Properties.BLOCK_FACE)
+			|| state.contains(Properties.VERTICAL_DIRECTION);
 	}
 
 	/**
@@ -46,6 +50,9 @@ public final class BlockOrientationHelper {
 		if (state == null) return false;
 		return state.contains(Properties.BLOCK_HALF)
 			|| state.contains(Properties.SLAB_TYPE)
+			|| state.contains(Properties.HANGING)
+			|| state.contains(Properties.BLOCK_FACE)
+			|| state.contains(Properties.VERTICAL_DIRECTION)
 			|| isPillar(state);
 	}
 
@@ -134,6 +141,21 @@ public final class BlockOrientationHelper {
 		// 4. Slab Type (Slabs)
 		if (result.contains(Properties.SLAB_TYPE)) {
 			result = result.with(Properties.SLAB_TYPE, invertedHalf ? SlabType.TOP : SlabType.BOTTOM);
+		}
+
+		// 5. Hanging state (Lanterns, Hanging Signs)
+		if (result.contains(Properties.HANGING)) {
+			result = result.with(Properties.HANGING, invertedHalf);
+		}
+
+		// 6. Block Face / Attachment (Buttons, Levers, Grindstones)
+		if (result.contains(Properties.BLOCK_FACE)) {
+			result = result.with(Properties.BLOCK_FACE, invertedHalf ? BlockFace.CEILING : BlockFace.FLOOR);
+		}
+
+		// 7. Vertical Direction (Pointed Dripstone, etc.)
+		if (result.contains(Properties.VERTICAL_DIRECTION)) {
+			result = result.with(Properties.VERTICAL_DIRECTION, invertedHalf ? Direction.DOWN : Direction.UP);
 		}
 
 		return result;

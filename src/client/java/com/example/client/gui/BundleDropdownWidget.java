@@ -123,6 +123,15 @@ public class BundleDropdownWidget {
 			&& mouseY >= this.y && mouseY < this.y + this.height;
 	}
 
+	public boolean isPopupHovered(double mouseX, double mouseY) {
+		if (!isExpanded()) return false;
+		int popW = getPopupWidth();
+		int popH = getPopupHeight();
+		int popX = this.x;
+		int popY = this.y + this.height + 2;
+		return mouseX >= popX && mouseX < popX + popW && mouseY >= popY && mouseY < popY + popH;
+	}
+
 	public void close() {
 		this.expanded = false;
 		if (this.searchField != null) {

@@ -257,6 +257,7 @@ public class BlueprintHologramRenderer {
 				WorldRenderer.drawBox(matrices, buffer, new Box(previewAnchorPos).expand(0.015D), 1.0F, 0.85F, 0.20F, 1.0F);
 			} else {
 				renderStructureHologram(matrices, buffer, previewAnchorPos, previewBlueprint, 0.0F, 0.85F, 1.0F, 0.90F, true, client.world, false);
+				WorldRenderer.drawBox(matrices, buffer, new Box(previewAnchorPos).expand(0.015D), 0.20F, 1.0F, 1.0F, 0.95F);
 			}
 		}
 

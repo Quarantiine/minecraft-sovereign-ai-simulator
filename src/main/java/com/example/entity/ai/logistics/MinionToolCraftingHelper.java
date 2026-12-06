@@ -133,7 +133,31 @@ public final class MinionToolCraftingHelper {
 			playCraftingFeedback(minion, world, null);
 			return true;
 		}
+		return tryCraftToolViaRecipes(minion, world, Items.IRON_HOE, Items.STONE_HOE, Items.WOODEN_HOE);
+	}
+
+	private static boolean tryCraftToolViaRecipes(MinionEntity minion, ServerWorld world, Item... candidates) {
+		if (minion == null || world == null || candidates == null) return false;
+		SimpleInventory inv = minion.getInventory();
+		for (Item toolItem : candidates) {
+			if (ModRecipeCraftHelper.tryCraftViaRecipeManager(minion, world, toolItem, null)) {
+				int slot = MinionInventoryStorageHelper.countItemInInventory(inv, toolItem) > 0 ? findExactSlot(inv, toolItem) : -1;
+				if (slot != -1) {
+					ItemStack crafted = inv.removeStack(slot, 1);
+					giveOrEquipTool(minion, crafted);
+					return true;
+				}
+			}
+		}
 		return false;
+	}
+
+	private static int findExactSlot(SimpleInventory inv, Item item) {
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack s = inv.getStack(i);
+			if (!s.isEmpty() && s.isOf(item)) return i;
+		}
+		return -1;
 	}
 
 	public static boolean craftShears(MinionEntity minion, ServerWorld world) {
@@ -145,7 +169,7 @@ public final class MinionToolCraftingHelper {
 			playCraftingFeedback(minion, world, null);
 			return true;
 		}
-		return false;
+		return tryCraftToolViaRecipes(minion, world, Items.SHEARS);
 	}
 
 	public static boolean craftFlintAndSteel(MinionEntity minion, ServerWorld world) {
@@ -159,7 +183,7 @@ public final class MinionToolCraftingHelper {
 			playCraftingFeedback(minion, world, null);
 			return true;
 		}
-		return false;
+		return tryCraftToolViaRecipes(minion, world, Items.FLINT_AND_STEEL);
 	}
 
 	private static void craftShovel(MinionEntity minion, ServerWorld world) {
@@ -182,7 +206,9 @@ public final class MinionToolCraftingHelper {
 			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STICK, 2);
 			giveOrEquipTool(minion, new ItemStack(Items.WOODEN_SHOVEL));
 			playCraftingFeedback(minion, world, null);
+			return;
 		}
+		tryCraftToolViaRecipes(minion, world, Items.IRON_SHOVEL, Items.STONE_SHOVEL, Items.WOODEN_SHOVEL);
 	}
 
 	private static void craftPickaxe(MinionEntity minion, ServerWorld world) {
@@ -206,21 +232,34 @@ public final class MinionToolCraftingHelper {
 			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STICK, 2);
 			giveOrEquipTool(minion, new ItemStack(Items.WOODEN_PICKAXE));
 			playCraftingFeedback(minion, world);
+			return;
 		}
+		tryCraftToolViaRecipes(minion, world, Items.IRON_PICKAXE, Items.STONE_PICKAXE, Items.WOODEN_PICKAXE);
 	}
 
 	private static void craftAxe(MinionEntity minion, ServerWorld world) {
 		ensureSticksAndPlanks(minion);
 		SimpleInventory inv = minion.getInventory();
 
-		int planks = MinionInventoryStorageHelper.countItemInInventory(inv, ItemTags.PLANKS);
+		int cobble = MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE);
 		int sticks = MinionInventoryStorageHelper.countItemInInventory(inv, Items.STICK);
+		if (cobble >= 3 && sticks >= 2) {
+			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 3);
+			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STICK, 2);
+			giveOrEquipTool(minion, new ItemStack(Items.STONE_AXE));
+			playCraftingFeedback(minion, world);
+			return;
+		}
+
+		int planks = MinionInventoryStorageHelper.countItemInInventory(inv, ItemTags.PLANKS);
 		if (planks >= 3 && sticks >= 2) {
 			MinionInventoryStorageHelper.consumeItemFromInventory(inv, ItemTags.PLANKS, 3);
 			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STICK, 2);
 			giveOrEquipTool(minion, new ItemStack(Items.WOODEN_AXE));
 			playCraftingFeedback(minion, world);
+			return;
 		}
+		tryCraftToolViaRecipes(minion, world, Items.IRON_AXE, Items.STONE_AXE, Items.WOODEN_AXE);
 	}
 
 	static void ensureSticksAndPlanks(MinionEntity minion) {
