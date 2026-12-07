@@ -253,7 +253,7 @@ public final class MarketplaceApiClient {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(summary.id());
-				String raw = getWithRetry(url, null);
+				String raw = getWithRetry(url, resolveOptionalBearer(false));
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 				JsonObject payloadObj = obj.has("payload") && obj.get("payload").isJsonObject()
 					? obj.getAsJsonObject("payload")
@@ -365,7 +365,7 @@ public final class MarketplaceApiClient {
 				if (viewer != null) {
 					url.append("?viewerUuid=").append(enc(viewer.toString()));
 				}
-				String raw = getWithRetry(url.toString(), null);
+				String raw = getWithRetry(url.toString(), resolveOptionalBearer(this.auth.isOwnProfileUuid(uuid)));
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.CreatorProfile profile = parseCreatorProfile(obj);
 				this.cache.putCreatorProfileIfCurrent(profile, fetchStartedAtMs, expectedGeneration);
@@ -1356,6 +1356,10 @@ public final class MarketplaceApiClient {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+				UUID selfUuid = this.auth.getCurrentSessionUuidOrNull();
+				if (selfUuid != null) {
+					this.cache.invalidateCreatorProfile(selfUuid.toString());
+				}
 				List<Long> localReads = this.cache.getLocalReadBroadcastIds();
 				if (!localReads.isEmpty()) {
 					try {
@@ -1473,7 +1477,7 @@ public final class MarketplaceApiClient {
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId.trim());
-				String raw = getWithRetry(url, null);
+				String raw = getWithRetry(url, resolveOptionalBearer(false));
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.BlueprintSummary summary = parseBlueprintSummary(obj);
 				if (summary.id().isBlank()) {
@@ -1484,6 +1488,17 @@ public final class MarketplaceApiClient {
 				throw wrapFetchException(e);
 			}
 		}, this.executor);
+	}
+
+	private String resolveOptionalBearer(boolean allowSilentRenew) {
+		if (!(this.auth.hasActiveSession() || (allowSilentRenew && this.auth.hasAuthenticatedThisSession()))) {
+			return null;
+		}
+		try {
+			return this.auth.ensureSessionToken(this.http, MarketplaceConfig.getApiBaseUrl());
+		} catch (Exception ignored) {
+			return null;
+		}
 	}
 
 	private MarketplaceModels.NotificationFeed fetchPublicBroadcastsSync() throws IOException, InterruptedException {

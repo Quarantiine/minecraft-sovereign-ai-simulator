@@ -41,12 +41,33 @@ public class CreatorProfileEditScreen extends Screen {
 		this.parentScreen = parentScreen;
 		this.initialProfile = profile;
 		if (profile != null && profile.pinnedBlueprintIds() != null) {
+			List<MarketplaceModels.BlueprintSummary> activeBuilds = getPinnableBuilds();
 			for (String id : profile.pinnedBlueprintIds()) {
-				if (this.selectedPins.size() < MarketplaceConfig.MAX_PINNED_BUILDS) {
+				boolean isActive = false;
+				for (MarketplaceModels.BlueprintSummary b : activeBuilds) {
+					if (b.id().equals(id)) {
+						isActive = true;
+						break;
+					}
+				}
+				if (isActive && this.selectedPins.size() < MarketplaceConfig.MAX_PINNED_BUILDS) {
 					this.selectedPins.add(id);
 				}
 			}
 		}
+	}
+
+	private List<MarketplaceModels.BlueprintSummary> getPinnableBuilds() {
+		if (this.initialProfile == null || this.initialProfile.builds() == null) {
+			return List.of();
+		}
+		List<MarketplaceModels.BlueprintSummary> out = new ArrayList<>();
+		for (MarketplaceModels.BlueprintSummary b : this.initialProfile.builds()) {
+			if (!b.archived()) {
+				out.add(b);
+			}
+		}
+		return out;
 	}
 
 	@Override
@@ -80,8 +101,8 @@ public class CreatorProfileEditScreen extends Screen {
 			this.addDrawableChild(hf);
 		}
 
-		// Pin Top 3 selector pills from own active builds (first 6 builds quick toggle)
-		List<MarketplaceModels.BlueprintSummary> ownBuilds = this.initialProfile != null ? this.initialProfile.builds() : List.of();
+		// Pin Top 3 selector pills from own active non-archived builds (first 6 builds quick toggle)
+		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
 		int maxShown = Math.min(6, ownBuilds.size());
 		for (int i = 0; i < maxShown; i++) {
 			final MarketplaceModels.BlueprintSummary b = ownBuilds.get(i);
@@ -198,7 +219,11 @@ public class CreatorProfileEditScreen extends Screen {
 	protected void applyBlur(float delta) {}
 
 	@Override
+	public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {}
+
+	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		context.fill(0, 0, this.width, this.height, 0x99000000);
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 		context.fill(winX, winY, winX + WINDOW_WIDTH, winY + WINDOW_HEIGHT, 0xF5111822);
@@ -230,7 +255,7 @@ public class CreatorProfileEditScreen extends Screen {
 		}
 
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§e📌 Pin Top 3 Builds §8(" + this.selectedPins.size() + "/3 selected):"), winX + 12, winY + 172, 0xFFCC00);
-		List<MarketplaceModels.BlueprintSummary> ownBuilds = this.initialProfile != null ? this.initialProfile.builds() : List.of();
+		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
 		if (ownBuilds.isEmpty()) {
 			int pinEmptyX = winX + 12;
 			int pinEmptyY = winY + 184;

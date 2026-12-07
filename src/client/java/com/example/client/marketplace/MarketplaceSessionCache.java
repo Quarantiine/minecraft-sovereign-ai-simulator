@@ -409,6 +409,14 @@ public final class MarketplaceSessionCache {
 		putCreatorProfileIfCurrent(profile, currentTimeMillis(), -1L);
 	}
 
+	public void invalidateCreatorProfile(String uuid) {
+		if (uuid == null || uuid.isBlank()) return;
+		String key = uuid.trim().toLowerCase(Locale.ROOT);
+		synchronized (this.creatorProfiles) {
+			this.creatorProfiles.remove(key);
+		}
+	}
+
 	public void putCreatorProfileIfCurrent(
 		MarketplaceModels.CreatorProfile profile,
 		long fetchStartedAtMs,
@@ -773,9 +781,13 @@ public final class MarketplaceSessionCache {
 					for (MarketplaceModels.BlueprintSummary item : profile.builds()) {
 						nextBuilds.add(item.id().equals(blueprintId) ? updated : item);
 					}
+					List<String> nextPins = new ArrayList<>(profile.pinnedBlueprintIds());
+					if (updated.archived()) {
+						nextPins.removeIf(p -> p.equals(blueprintId));
+					}
 					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
-						profile.socialHandles(), profile.pinnedBlueprintIds(),
+						profile.socialHandles(), List.copyOf(nextPins),
 						profile.followerCount(), profile.totalDownloads(),
 						profile.blueprintCount(), profile.official(), profile.founder(), profile.viewerFollowing(),
 						List.copyOf(nextBuilds),

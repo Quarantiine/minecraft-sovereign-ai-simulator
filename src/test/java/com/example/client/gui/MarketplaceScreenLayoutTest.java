@@ -377,4 +377,58 @@ public class MarketplaceScreenLayoutTest {
 			"CreatorProfileScreen must finish own-profile authentication before querying creator record and surface auth errors cleanly"
 		);
 	}
+
+	@Test
+	@DisplayName("Profile exposes separate Archive and Delete buttons with crisp unblurred modals")
+	void testSeparateArchiveAndDeleteModalsAreCrispAndUnblurred() throws IOException {
+		String profileSrc = Files.readString(CREATOR_PROFILE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String archiveModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorBlueprintArchiveModalScreen.java"), StandardCharsets.UTF_8);
+		String deleteModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorBlueprintDeleteModalScreen.java"), StandardCharsets.UTF_8);
+		String saveChoiceSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintSaveChoiceModalScreen.java"), StandardCharsets.UTF_8);
+		String apiClientSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			profileSrc.contains("buildArchiveButtons")
+				&& profileSrc.contains("archiveOwnBuild(build)")
+				&& profileSrc.contains("deleteOwnBuild(build)")
+				&& profileSrc.contains("new CreatorBlueprintArchiveModalScreen(")
+				&& profileSrc.contains("new CreatorBlueprintDeleteModalScreen("),
+			"CreatorProfileScreen must wire separate Archive and Delete buttons to dedicated modals"
+		);
+		Assertions.assertTrue(
+			archiveModalSrc.contains("protected void applyBlur(float delta)")
+				&& archiveModalSrc.contains("public void renderBackground(")
+				&& !archiveModalSrc.contains("this.renderBackground("),
+			"CreatorBlueprintArchiveModalScreen must suppress MC 1.21 blur and redundant renderBackground calls"
+		);
+		Assertions.assertTrue(
+			deleteModalSrc.contains("protected void applyBlur(float delta)")
+				&& deleteModalSrc.contains("public void renderBackground(")
+				&& !deleteModalSrc.contains("this.renderBackground(")
+				&& !deleteModalSrc.contains("Action.ARCHIVE_TOGGLE"),
+			"CreatorBlueprintDeleteModalScreen must be delete-only, unblurred, and crisp"
+		);
+		Assertions.assertTrue(
+			saveChoiceSrc.contains("protected void applyBlur(float delta)")
+				&& saveChoiceSrc.contains("public void renderBackground("),
+			"BlueprintSaveChoiceModalScreen must suppress MC 1.21 blur"
+		);
+		String profileEditSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorProfileEditScreen.java"), StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			apiClientSrc.contains("resolveOptionalBearer(")
+				&& apiClientSrc.contains("resolveOptionalBearer(this.auth.isOwnProfileUuid(uuid))")
+				&& apiClientSrc.contains("invalidateCreatorProfile("),
+			"MarketplaceApiClient must pass optional bearer token on own profile and blueprint fetches and clear pre-auth profile cache on sign-in"
+		);
+		Assertions.assertTrue(
+			profileEditSrc.contains("getPinnableBuilds()")
+				&& profileEditSrc.contains("renderBackground(DrawContext"),
+			"CreatorProfileEditScreen must exclude archived builds from pins and suppress blurred backgrounds"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("buildActionInFlight"),
+			"CreatorProfileScreen must guard overlapping archive/delete requests with buildActionInFlight"
+		);
+	}
 }

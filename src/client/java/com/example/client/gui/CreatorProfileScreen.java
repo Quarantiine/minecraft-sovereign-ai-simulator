@@ -63,10 +63,12 @@ public class CreatorProfileScreen extends Screen {
 	private ButtonWidget reportProfileBtn;
 	private BundleDropdownWidget bundleFilterDropdown;
 	private String selectedBundleId = "";
+	private boolean buildActionInFlight = false;
 	private final List<ButtonWidget> socialButtons = new ArrayList<>();
 	private final List<ButtonWidget> pinCardButtons = new ArrayList<>();
 	private final List<ButtonWidget> buildCardButtons = new ArrayList<>();
 	private final List<ButtonWidget> buildEditButtons = new ArrayList<>();
+	private final List<ButtonWidget> buildArchiveButtons = new ArrayList<>();
 	private final List<ButtonWidget> buildDeleteButtons = new ArrayList<>();
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
@@ -199,6 +201,10 @@ public class CreatorProfileScreen extends Screen {
 	}
 
 	private void refreshProfileData() {
+		refreshProfileData(null);
+	}
+
+	private void refreshProfileData(String nextStatusOverride) {
 		if ("offline".equalsIgnoreCase(this.creatorUuid)) {
 			this.loading = false;
 			this.profile = null;
@@ -252,7 +258,7 @@ public class CreatorProfileScreen extends Screen {
 						}
 					}
 					this.profile = resolved;
-					this.statusText = "";
+					this.statusText = nextStatusOverride != null ? nextStatusOverride : "";
 					if (!this.selectedBundleId.isBlank()
 							&& !BundleDropdownWidget.UNGROUPED_FILTER_ID.equals(this.selectedBundleId)
 							&& !profileHasBundleId(resolved, this.selectedBundleId)) {
@@ -439,6 +445,7 @@ public class CreatorProfileScreen extends Screen {
 		this.pinCardButtons.clear();
 		this.buildCardButtons.clear();
 		this.buildEditButtons.clear();
+		this.buildArchiveButtons.clear();
 		this.buildDeleteButtons.clear();
 
 		int winX = (this.width - WINDOW_WIDTH) / 2;
@@ -605,7 +612,7 @@ public class CreatorProfileScreen extends Screen {
 		for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
 			final MarketplaceModels.BlueprintSummary build = all.get(start + i);
 			int rowY = winY + 154 + i * 21;
-			int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
+			int rowW = showManage ? (WINDOW_WIDTH - 106) : (WINDOW_WIDTH - 24);
 			ButtonWidget cardBtn = new InvisibleSlotBtn(winX + 12, rowY, rowW, 19, b -> openBlueprintInMarketplace(build));
 			this.buildCardButtons.add(cardBtn);
 			this.addDrawableChild(cardBtn);
@@ -615,12 +622,26 @@ public class CreatorProfileScreen extends Screen {
 					if (this.client != null) {
 						this.client.setScreen(new MarketplacePublishModalScreen(this, build, updated -> refreshProfileData()));
 					}
-				}).dimensions(winX + WINDOW_WIDTH - 78, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Edit Metadata"))).build();
+				}).dimensions(winX + WINDOW_WIDTH - 90, rowY, 24, 19).tooltip(Tooltip.of(Text.literal("Edit Metadata"))).build();
+
+				boolean isArchived = build.archived();
+				ButtonWidget ab = ButtonWidget.builder(
+					Text.literal(isArchived ? "§a♻" : "§6📦"),
+					b -> archiveOwnBuild(build)
+				).dimensions(winX + WINDOW_WIDTH - 63, rowY, 24, 19).tooltip(Tooltip.of(Text.literal(
+					isArchived
+						? "§aUnarchive Blueprint\n§7Restore visibility on the Marketplace."
+						: "§6Archive Blueprint\n§7Hide from Marketplace while keeping stats."
+				))).build();
+
 				ButtonWidget db = ButtonWidget.builder(Text.literal("§c🗑"), b -> deleteOwnBuild(build))
-						.dimensions(winX + WINDOW_WIDTH - 44, rowY, 30, 19).tooltip(Tooltip.of(Text.literal("Archive or Delete Blueprint"))).build();
+						.dimensions(winX + WINDOW_WIDTH - 36, rowY, 24, 19).tooltip(Tooltip.of(Text.literal("§cDelete Blueprint Forever"))).build();
+
 				this.buildEditButtons.add(eb);
+				this.buildArchiveButtons.add(ab);
 				this.buildDeleteButtons.add(db);
 				this.addDrawableChild(eb);
+				this.addDrawableChild(ab);
 				this.addDrawableChild(db);
 			}
 		}
@@ -668,44 +689,59 @@ public class CreatorProfileScreen extends Screen {
 		});
 	}
 
-	private void deleteOwnBuild(MarketplaceModels.BlueprintSummary build) {
-		if (build == null || this.profile == null || this.client == null)
+	private void archiveOwnBuild(MarketplaceModels.BlueprintSummary build) {
+		if (build == null || this.profile == null || this.client == null || this.buildActionInFlight)
 			return;
-		this.client.setScreen(new CreatorBlueprintDeleteModalScreen(this, build, action -> {
-			if (action == CreatorBlueprintDeleteModalScreen.Action.ARCHIVE_TOGGLE) {
-				boolean nextArchived = !build.archived();
-				MarketplaceApiClient.getInstance().setBlueprintArchived(build.id(), this.profile.uuid(), nextArchived)
-					.whenComplete((updated, err) -> {
-						if (this.client == null) return;
-						this.client.execute(() -> {
-							if (err != null) {
-								String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
-								this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
-								this.statusText = "§c" + errMsg;
-							} else {
-								this.profileSuspended = false;
-								this.statusText = nextArchived
-									? "§6📦 Archived \"" + build.title() + "\" (downloads preserved)."
-									: "§a♻ Unarchived \"" + build.title() + "\" back to Marketplace.";
-								refreshProfileData();
-							}
-						});
-					});
-			} else if (action == CreatorBlueprintDeleteModalScreen.Action.DELETE_PERMANENTLY) {
-				MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
+		this.client.setScreen(new CreatorBlueprintArchiveModalScreen(this, build, () -> {
+			if (this.buildActionInFlight) return;
+			this.buildActionInFlight = true;
+			boolean nextArchived = !build.archived();
+			this.statusText = nextArchived ? "§7📦 Archiving..." : "§7♻ Unarchiving...";
+			MarketplaceApiClient.getInstance().setBlueprintArchived(build.id(), this.profile.uuid(), nextArchived)
+				.whenComplete((updated, err) -> {
 					if (this.client == null) return;
 					this.client.execute(() -> {
+						this.buildActionInFlight = false;
 						if (err != null) {
 							String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
 							this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
 							this.statusText = "§c" + errMsg;
 						} else {
 							this.profileSuspended = false;
-							refreshProfileData();
+							String msg = nextArchived
+								? "§6📦 Archived \"" + build.title() + "\" (downloads preserved)."
+								: "§a♻ Unarchived \"" + build.title() + "\" back to Marketplace.";
+							this.statusText = msg;
+							refreshProfileData(msg);
 						}
 					});
 				});
-			}
+		}));
+	}
+
+	private void deleteOwnBuild(MarketplaceModels.BlueprintSummary build) {
+		if (build == null || this.profile == null || this.client == null || this.buildActionInFlight)
+			return;
+		this.client.setScreen(new CreatorBlueprintDeleteModalScreen(this, build, () -> {
+			if (this.buildActionInFlight) return;
+			this.buildActionInFlight = true;
+			this.statusText = "§7🗑 Deleting...";
+			MarketplaceApiClient.getInstance().deleteBlueprint(build.id(), this.profile.uuid()).whenComplete((ignored, err) -> {
+				if (this.client == null) return;
+				this.client.execute(() -> {
+					this.buildActionInFlight = false;
+					if (err != null) {
+						String errMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+						this.profileSuspended = errMsg.toLowerCase(Locale.ROOT).contains("suspend");
+						this.statusText = "§c" + errMsg;
+					} else {
+						this.profileSuspended = false;
+						String msg = "§c🗑 Deleted \"" + build.title() + "\".";
+						this.statusText = msg;
+						refreshProfileData(msg);
+					}
+				});
+			});
 		}));
 	}
 
@@ -747,7 +783,7 @@ public class CreatorProfileScreen extends Screen {
 		List<MarketplaceModels.BlueprintSummary> out = new ArrayList<>();
 		for (String id : this.profile.pinnedBlueprintIds()) {
 			for (MarketplaceModels.BlueprintSummary b : this.profile.builds()) {
-				if (b.id().equals(id)) {
+				if (!b.archived() && b.id().equals(id)) {
 					out.add(b);
 					break;
 				}
@@ -996,7 +1032,7 @@ public class CreatorProfileScreen extends Screen {
 			for (int i = 0; i < LIST_PAGE_SIZE && (start + i) < all.size(); i++) {
 				MarketplaceModels.BlueprintSummary b = all.get(start + i);
 				int rowY = winY + 154 + i * 21;
-				int rowW = showManage ? (WINDOW_WIDTH - 96) : (WINDOW_WIDTH - 24);
+				int rowW = showManage ? (WINDOW_WIDTH - 106) : (WINDOW_WIDTH - 24);
 				context.fill(winX + 12, rowY, winX + 12 + rowW, rowY + 19, 0x44141E28);
 				context.drawBorder(winX + 12, rowY, rowW, 19, 0xFF253548);
 				boolean inWorld = MarketplaceSessionCache.getInstance().isBlueprintInWorld(b);

@@ -4,6 +4,7 @@ import com.example.blueprint.BlockOrientationHelper;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.StructureBlueprint;
 import com.example.client.gui.Area3DEditorWidget;
+import com.example.client.gui.CreatorBlueprintArchiveModalScreen;
 import com.example.client.gui.CreatorBlueprintDeleteModalScreen;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.client.renderer.BuildModeControlsHudRenderer;
@@ -340,7 +341,7 @@ public class RoadmapUpgradesAndFixesTest {
 
 		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
 		MarketplaceModels.CreatorProfile prof = new MarketplaceModels.CreatorProfile(
-				"author_1", "Builder", "", false, java.util.Map.of(), List.of(),
+				"author_1", "Builder", "", false, java.util.Map.of(), List.of("bp_1"),
 				1, 42, 1, false, false, false, List.of(active), List.of());
 		cache.putCreatorProfile(prof);
 		cache.onOwnBlueprintArchivedUpdated("bp_1", "author_1", archived);
@@ -348,13 +349,15 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertNotNull(afterArchive);
 		Assertions.assertEquals(42, afterArchive.totalDownloads());
 		Assertions.assertTrue(afterArchive.builds().get(0).archived());
+		Assertions.assertFalse(afterArchive.pinnedBlueprintIds().contains("bp_1"));
 
 		String pubSrc = Files
 				.readString(Path.of("src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"));
 		Assertions.assertTrue(pubSrc.contains("primaryCategoryDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertTrue(pubSrc.contains("addTagDropdown.isPopupHovered(mouseX, mouseY)"));
 		Assertions.assertTrue(pubSrc.contains("folderDropdown.isPopupHovered(mouseX, mouseY)"));
-		Assertions.assertNotNull(CreatorBlueprintDeleteModalScreen.Action.ARCHIVE_TOGGLE);
+		Assertions.assertEquals(CreatorBlueprintArchiveModalScreen.class.getSimpleName(), "CreatorBlueprintArchiveModalScreen");
+		Assertions.assertEquals(CreatorBlueprintDeleteModalScreen.class.getSimpleName(), "CreatorBlueprintDeleteModalScreen");
 	}
 
 	@Test

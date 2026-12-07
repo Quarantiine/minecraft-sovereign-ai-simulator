@@ -197,7 +197,16 @@ public class BlueprintSaveChoiceModalScreen extends Screen {
 	}
 
 	@Override
+	protected void applyBlur(float delta) {
+	}
+
+	@Override
+	public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+	}
+
+	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		context.fill(0, 0, this.width, this.height, 0x99000000);
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
