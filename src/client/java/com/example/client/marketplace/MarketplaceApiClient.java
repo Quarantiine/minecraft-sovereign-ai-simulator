@@ -209,6 +209,10 @@ public final class MarketplaceApiClient {
 				if (authorUuid != null && !authorUuid.isBlank()) {
 					url.append("&authorUuid=").append(enc(authorUuid));
 				}
+				long cacheBustSeq = this.cache.getActiveEdgeCacheBustSeq();
+				if (cacheBustSeq > 0L && tab != MarketplaceModels.FeedTab.FOLLOWING) {
+					url.append("&_r=").append(cacheBustSeq);
+				}
 
 				String bearer = null;
 				if (tab == MarketplaceModels.FeedTab.FOLLOWING) {
@@ -328,6 +332,10 @@ public final class MarketplaceApiClient {
 				if (!q.isEmpty()) {
 					url.append("&search=").append(enc(q));
 				}
+				long cacheBustSeq = this.cache.getActiveEdgeCacheBustSeq();
+				if (cacheBustSeq > 0L) {
+					url.append("&_r=").append(cacheBustSeq);
+				}
 				String raw = getWithRetry(url.toString(), null);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.PagedCreators paged = parsePagedCreators(root, page, limit);
@@ -365,7 +373,12 @@ public final class MarketplaceApiClient {
 				if (viewer != null) {
 					url.append("?viewerUuid=").append(enc(viewer.toString()));
 				}
-				String raw = getWithRetry(url.toString(), resolveOptionalBearer(this.auth.isOwnProfileUuid(uuid)));
+				boolean ownProfile = this.auth.isOwnProfileUuid(uuid);
+				long cacheBustSeq = this.cache.getActiveEdgeCacheBustSeq();
+				if (cacheBustSeq > 0L && !ownProfile) {
+					url.append(viewer != null ? "&_r=" : "?_r=").append(cacheBustSeq);
+				}
+				String raw = getWithRetry(url.toString(), resolveOptionalBearer(ownProfile));
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.CreatorProfile profile = parseCreatorProfile(obj);
 				this.cache.putCreatorProfileIfCurrent(profile, fetchStartedAtMs, expectedGeneration);
@@ -1165,6 +1178,12 @@ public final class MarketplaceApiClient {
 			}
 			bundles = normalizedBundles;
 		}
+		int publicFallbackCount = 0;
+		for (MarketplaceModels.BlueprintSummary b : builds) {
+			if (!b.archived()) {
+				publicFallbackCount++;
+			}
+		}
 		return new MarketplaceModels.CreatorProfile(
 			str(o, "uuid", ""),
 			str(o, "username", "Player"),
@@ -1174,7 +1193,7 @@ public final class MarketplaceApiClient {
 			List.copyOf(pins),
 			num(o, "followerCount", num(o, "follower_count", 0)),
 			num(o, "totalDownloads", num(o, "total_downloads", 0)),
-			num(o, "blueprintCount", num(o, "blueprint_count", builds.size())),
+			num(o, "blueprintCount", num(o, "blueprint_count", publicFallbackCount)),
 			bool(o, "official", bool(o, "is_official", false)),
 			bool(o, "founder", bool(o, "is_founder", false)),
 			bool(o, "viewerFollowing", bool(o, "viewer_following", false)),

@@ -5,6 +5,7 @@ import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBuildCaptureTracker;
 import com.example.client.renderer.ClientDesignCaptureTracker;
 import com.example.client.renderer.ClientMiningCaptureTracker;
+import com.example.client.renderer.ClientProtectedStorageTracker;
 import com.example.component.BuildingMode;
 import com.example.component.CommandMode;
 import com.example.component.MiningMode;
@@ -130,7 +131,9 @@ public class MouseMixin {
 						}
 
 						ci.cancel(); // Prevent cycling hotbar slots!
-					} else if (mode == CommandMode.BUILD && CommandScepterItem.getBuildingMode(stack) == BuildingMode.BARRIER) {
+					} else if (mode == CommandMode.BUILD
+							&& CommandScepterItem.getBuildingMode(stack) == BuildingMode.BARRIER
+							&& !ClientProtectedStorageTracker.isLockChestsMode()) {
 						int step = (vertical > 0.0D) ? 1 : -1;
 						if (Screen.hasShiftDown()) {
 							step *= 5;

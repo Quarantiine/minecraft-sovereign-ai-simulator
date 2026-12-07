@@ -35,6 +35,10 @@ public final class SovereignServerConfig {
 	public static final int MAX_AREA_HEIGHT_LIMIT = 96;
 	public static final int MIN_AREA_VOLUME = 64;
 	public static final int MAX_AREA_VOLUME_LIMIT = 393_216;
+	public static final int MIN_SPEED_PERCENT = 25;
+	public static final int MAX_BUILD_MINE_SPEED_PERCENT = 400;
+	public static final int MAX_MOVE_COMBAT_SPEED_PERCENT = 300;
+	public static final int DEFAULT_SPEED_PERCENT = 100;
 
 	public record Snapshot(
 		boolean allowPlayerAndMinionPvp,
@@ -59,14 +63,79 @@ public final class SovereignServerConfig {
 		boolean allowFrostGrenadeTerrainGrief,
 		boolean allowBarriers,
 		boolean allowCrossDimensionFollow,
-		boolean respectLandClaimProtection
+		boolean respectLandClaimProtection,
+		int minionBuildSpeedPercent,
+		int minionMineSpeedPercent,
+		int minionHarvestSpeedPercent,
+		int minionMoveSpeedPercent,
+		int minionCombatSpeedPercent
 	) {
+		/** Backwards-compatible 23-argument constructor preserving 100% default speed multipliers. */
+		public Snapshot(
+			boolean allowPlayerAndMinionPvp,
+			boolean respectVanillaTeamAlliances,
+			boolean allowAttackingOfflinePlayerMinions,
+			boolean allowAttackingRivalBuilders,
+			boolean notifyDefendingCommanderOnRaid,
+			int maxMinionsPerPlayer,
+			int maxMinionsServerWide,
+			int maxActiveSessionsPerPlayer,
+			int maxBarriersPerPlayer,
+			int maxAreaDimension,
+			int maxAreaHeight,
+			int maxAreaVolume,
+			boolean allowBuildFlight,
+			boolean allowMineFlight,
+			boolean allowDesignFlight,
+			boolean allowAreaMining,
+			boolean allowAreaBuilding,
+			boolean allowMobRecruitment,
+			boolean allowTntProjectiles,
+			boolean allowFrostGrenadeTerrainGrief,
+			boolean allowBarriers,
+			boolean allowCrossDimensionFollow,
+			boolean respectLandClaimProtection
+		) {
+			this(
+				allowPlayerAndMinionPvp,
+				respectVanillaTeamAlliances,
+				allowAttackingOfflinePlayerMinions,
+				allowAttackingRivalBuilders,
+				notifyDefendingCommanderOnRaid,
+				maxMinionsPerPlayer,
+				maxMinionsServerWide,
+				maxActiveSessionsPerPlayer,
+				maxBarriersPerPlayer,
+				maxAreaDimension,
+				maxAreaHeight,
+				maxAreaVolume,
+				allowBuildFlight,
+				allowMineFlight,
+				allowDesignFlight,
+				allowAreaMining,
+				allowAreaBuilding,
+				allowMobRecruitment,
+				allowTntProjectiles,
+				allowFrostGrenadeTerrainGrief,
+				allowBarriers,
+				allowCrossDimensionFollow,
+				respectLandClaimProtection,
+				DEFAULT_SPEED_PERCENT,
+				DEFAULT_SPEED_PERCENT,
+				DEFAULT_SPEED_PERCENT,
+				DEFAULT_SPEED_PERCENT,
+				DEFAULT_SPEED_PERCENT
+			);
+		}
+
 		public static Snapshot defaults() {
 			return new Snapshot(
 				true, true, true, true, true,
 				0, 0, 0, 0,
 				MAX_AREA_DIMENSION_LIMIT, MAX_AREA_HEIGHT_LIMIT, MAX_AREA_VOLUME_LIMIT,
-				true, true, true, true, true, true, true, true, true, true, true
+				true, true, true, true, true, true, true, true, true, true, true,
+				DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT,
+				DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT
 			);
 		}
 	}
@@ -89,6 +158,9 @@ public final class SovereignServerConfig {
 			}
 			if (this.min == 0 && "importCooldownSeconds".equals(this.key)) {
 				return this.min + ".." + this.max + " (0 = none, default: " + this.defaultValue + ")";
+			}
+			if (this.key.endsWith("SpeedPercent")) {
+				return this.min + ".." + this.max + "% (default: " + this.defaultValue + "%)";
 			}
 			return this.min + ".." + this.max + " (default: " + this.defaultValue + ")";
 		}
@@ -117,7 +189,12 @@ public final class SovereignServerConfig {
 		new KeyMetadata("allowFrostGrenadeTerrainGrief", "Protection", true, 0, 1, "true", "Allow Frost Grenades to freeze/place ice on unprotected terrain."),
 		new KeyMetadata("allowBarriers", "Protection", true, 0, 1, "true", "Allow creating and using Sovereign Barrier protection zones."),
 		new KeyMetadata("allowCrossDimensionFollow", "Capabilities", true, 0, 1, "true", "Allow minions to follow commanders through portals across dimensions."),
-		new KeyMetadata("respectLandClaimProtection", "Protection", true, 0, 1, "true", "Honor server spawn protection and Fabric land-claim block hooks for minions and projectiles.")
+		new KeyMetadata("respectLandClaimProtection", "Protection", true, 0, 1, "true", "Honor server spawn protection and Fabric land-claim block hooks for minions and projectiles."),
+		new KeyMetadata("minionBuildSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT, "100", "Scale minion block-placement speed during construction and area fills (25..400%)."),
+		new KeyMetadata("minionMineSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT, "100", "Scale minion block-breaking and area-quarry speed (25..400%)."),
+		new KeyMetadata("minionHarvestSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT, "100", "Scale Survival autonomous wood, stone, and resource harvesting speed (25..400%)."),
+		new KeyMetadata("minionMoveSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT, "100", "Scale minion ground navigation and arcane flight speed (25..300%)."),
+		new KeyMetadata("minionCombatSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT, "100", "Scale minion melee attack, bow/ranged fire, and Sentinel heal speed (25..300%).")
 	);
 
 	private static final SovereignServerConfig INSTANCE = new SovereignServerConfig();
@@ -162,6 +239,29 @@ public final class SovereignServerConfig {
 	public boolean isAllowBarriers() { return this.snapshot.allowBarriers(); }
 	public boolean isAllowCrossDimensionFollow() { return this.snapshot.allowCrossDimensionFollow(); }
 	public boolean isRespectLandClaimProtection() { return this.snapshot.respectLandClaimProtection(); }
+	public int getMinionBuildSpeedPercent() { return this.snapshot.minionBuildSpeedPercent(); }
+	public int getMinionMineSpeedPercent() { return this.snapshot.minionMineSpeedPercent(); }
+	public int getMinionHarvestSpeedPercent() { return this.snapshot.minionHarvestSpeedPercent(); }
+	public int getMinionMoveSpeedPercent() { return this.snapshot.minionMoveSpeedPercent(); }
+	public int getMinionCombatSpeedPercent() { return this.snapshot.minionCombatSpeedPercent(); }
+	public double getMoveSpeedMultiplier() { return this.snapshot.minionMoveSpeedPercent() / 100.0D; }
+
+	/** Scales a base tick delay or cooldown inversely with speedPercent, clamped cleanly to minTicks. */
+	public static int scaleIntervalTicks(int baseTicks, int speedPercent, int minTicks) {
+		int clampedPct = clamp(speedPercent, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT);
+		int scaled = (int) Math.round(Math.max(1, baseTicks) * 100.0D / clampedPct);
+		return Math.max(minTicks, scaled);
+	}
+
+	/** Expands navigation/progress timeouts proportionally when speedPercent is below 100%. */
+	public static int scaleTimeoutTicks(int baseTicks, int speedPercent, int maxFactor) {
+		if (speedPercent >= DEFAULT_SPEED_PERCENT) {
+			return baseTicks;
+		}
+		int clampedPct = Math.max(MIN_SPEED_PERCENT, speedPercent);
+		double factor = Math.min(maxFactor, 100.0D / clampedPct);
+		return Math.max(baseTicks, (int) Math.round(baseTicks * factor));
+	}
 
 	public synchronized void resetToDefaults() {
 		this.snapshot = Snapshot.defaults();
@@ -195,7 +295,12 @@ public final class SovereignServerConfig {
 			raw.allowFrostGrenadeTerrainGrief(),
 			raw.allowBarriers(),
 			raw.allowCrossDimensionFollow(),
-			raw.respectLandClaimProtection()
+			raw.respectLandClaimProtection(),
+			clamp(raw.minionBuildSpeedPercent(), MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT),
+			clamp(raw.minionMineSpeedPercent(), MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT),
+			clamp(raw.minionHarvestSpeedPercent(), MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT),
+			clamp(raw.minionMoveSpeedPercent(), MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT),
+			clamp(raw.minionCombatSpeedPercent(), MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT)
 		);
 	}
 
@@ -220,32 +325,7 @@ public final class SovereignServerConfig {
 		try {
 			String raw = Files.readString(path, StandardCharsets.UTF_8);
 			JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
-			Snapshot d = Snapshot.defaults();
-			applySnapshot(new Snapshot(
-				readBool(obj, "allowPlayerAndMinionPvp", d.allowPlayerAndMinionPvp()),
-				readBool(obj, "respectVanillaTeamAlliances", d.respectVanillaTeamAlliances()),
-				readBool(obj, "allowAttackingOfflinePlayerMinions", d.allowAttackingOfflinePlayerMinions()),
-				readBool(obj, "allowAttackingRivalBuilders", d.allowAttackingRivalBuilders()),
-				readBool(obj, "notifyDefendingCommanderOnRaid", d.notifyDefendingCommanderOnRaid()),
-				readInt(obj, "maxMinionsPerPlayer", d.maxMinionsPerPlayer()),
-				readInt(obj, "maxMinionsServerWide", d.maxMinionsServerWide()),
-				readInt(obj, "maxActiveSessionsPerPlayer", d.maxActiveSessionsPerPlayer()),
-				readInt(obj, "maxBarriersPerPlayer", d.maxBarriersPerPlayer()),
-				readInt(obj, "maxAreaDimension", d.maxAreaDimension()),
-				readInt(obj, "maxAreaHeight", d.maxAreaHeight()),
-				readInt(obj, "maxAreaVolume", d.maxAreaVolume()),
-				readBool(obj, "allowBuildFlight", d.allowBuildFlight()),
-				readBool(obj, "allowMineFlight", d.allowMineFlight()),
-				readBool(obj, "allowDesignFlight", d.allowDesignFlight()),
-				readBool(obj, "allowAreaMining", d.allowAreaMining()),
-				readBool(obj, "allowAreaBuilding", d.allowAreaBuilding()),
-				readBool(obj, "allowMobRecruitment", d.allowMobRecruitment()),
-				readBool(obj, "allowTntProjectiles", d.allowTntProjectiles()),
-				readBool(obj, "allowFrostGrenadeTerrainGrief", d.allowFrostGrenadeTerrainGrief()),
-				readBool(obj, "allowBarriers", d.allowBarriers()),
-				readBool(obj, "allowCrossDimensionFollow", d.allowCrossDimensionFollow()),
-				readBool(obj, "respectLandClaimProtection", d.respectLandClaimProtection())
-			));
+			applySnapshot(snapshotFromJson(obj));
 		} catch (Exception e) {
 			ExampleMod.LOGGER.warn("Failed to parse {}, falling back to defaults: {}", path, e.getMessage());
 			resetToDefaults();
@@ -262,7 +342,46 @@ public final class SovereignServerConfig {
 		if (path.getParent() != null) {
 			Files.createDirectories(path.getParent());
 		}
-		Snapshot s = this.snapshot;
+		JsonObject obj = snapshotToJson(this.snapshot);
+		Files.writeString(path, BlueprintJsonCodec.PRETTY_GSON.toJson(obj), StandardCharsets.UTF_8);
+		writeAdminReadmeQuietly(path.getParent());
+	}
+
+	private static Snapshot snapshotFromJson(JsonObject obj) {
+		Snapshot d = Snapshot.defaults();
+		return new Snapshot(
+			readBool(obj, "allowPlayerAndMinionPvp", d.allowPlayerAndMinionPvp()),
+			readBool(obj, "respectVanillaTeamAlliances", d.respectVanillaTeamAlliances()),
+			readBool(obj, "allowAttackingOfflinePlayerMinions", d.allowAttackingOfflinePlayerMinions()),
+			readBool(obj, "allowAttackingRivalBuilders", d.allowAttackingRivalBuilders()),
+			readBool(obj, "notifyDefendingCommanderOnRaid", d.notifyDefendingCommanderOnRaid()),
+			readInt(obj, "maxMinionsPerPlayer", d.maxMinionsPerPlayer()),
+			readInt(obj, "maxMinionsServerWide", d.maxMinionsServerWide()),
+			readInt(obj, "maxActiveSessionsPerPlayer", d.maxActiveSessionsPerPlayer()),
+			readInt(obj, "maxBarriersPerPlayer", d.maxBarriersPerPlayer()),
+			readInt(obj, "maxAreaDimension", d.maxAreaDimension()),
+			readInt(obj, "maxAreaHeight", d.maxAreaHeight()),
+			readInt(obj, "maxAreaVolume", d.maxAreaVolume()),
+			readBool(obj, "allowBuildFlight", d.allowBuildFlight()),
+			readBool(obj, "allowMineFlight", d.allowMineFlight()),
+			readBool(obj, "allowDesignFlight", d.allowDesignFlight()),
+			readBool(obj, "allowAreaMining", d.allowAreaMining()),
+			readBool(obj, "allowAreaBuilding", d.allowAreaBuilding()),
+			readBool(obj, "allowMobRecruitment", d.allowMobRecruitment()),
+			readBool(obj, "allowTntProjectiles", d.allowTntProjectiles()),
+			readBool(obj, "allowFrostGrenadeTerrainGrief", d.allowFrostGrenadeTerrainGrief()),
+			readBool(obj, "allowBarriers", d.allowBarriers()),
+			readBool(obj, "allowCrossDimensionFollow", d.allowCrossDimensionFollow()),
+			readBool(obj, "respectLandClaimProtection", d.respectLandClaimProtection()),
+			readInt(obj, "minionBuildSpeedPercent", d.minionBuildSpeedPercent()),
+			readInt(obj, "minionMineSpeedPercent", d.minionMineSpeedPercent()),
+			readInt(obj, "minionHarvestSpeedPercent", d.minionHarvestSpeedPercent()),
+			readInt(obj, "minionMoveSpeedPercent", d.minionMoveSpeedPercent()),
+			readInt(obj, "minionCombatSpeedPercent", d.minionCombatSpeedPercent())
+		);
+	}
+
+	private static JsonObject snapshotToJson(Snapshot s) {
 		JsonObject obj = new JsonObject();
 		obj.addProperty("allowPlayerAndMinionPvp", s.allowPlayerAndMinionPvp());
 		obj.addProperty("respectVanillaTeamAlliances", s.respectVanillaTeamAlliances());
@@ -287,8 +406,12 @@ public final class SovereignServerConfig {
 		obj.addProperty("allowBarriers", s.allowBarriers());
 		obj.addProperty("allowCrossDimensionFollow", s.allowCrossDimensionFollow());
 		obj.addProperty("respectLandClaimProtection", s.respectLandClaimProtection());
-		Files.writeString(path, BlueprintJsonCodec.PRETTY_GSON.toJson(obj), StandardCharsets.UTF_8);
-		writeAdminReadmeQuietly(path.getParent());
+		obj.addProperty("minionBuildSpeedPercent", s.minionBuildSpeedPercent());
+		obj.addProperty("minionMineSpeedPercent", s.minionMineSpeedPercent());
+		obj.addProperty("minionHarvestSpeedPercent", s.minionHarvestSpeedPercent());
+		obj.addProperty("minionMoveSpeedPercent", s.minionMoveSpeedPercent());
+		obj.addProperty("minionCombatSpeedPercent", s.minionCombatSpeedPercent());
+		return obj;
 	}
 
 	/**
@@ -300,36 +423,18 @@ public final class SovereignServerConfig {
 		if (key == null || key.isBlank() || rawValue == null || rawValue.isBlank()) {
 			throw new IllegalArgumentException("Key and value are required.");
 		}
-		String normalized = key.trim().toLowerCase(Locale.ROOT);
-		Snapshot s = this.snapshot;
-		Snapshot updated = switch (normalized) {
-			case "allowplayerandminionpvp" -> new Snapshot(parseBool(rawValue), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "respectvanillateamalliances" -> new Snapshot(s.allowPlayerAndMinionPvp(), parseBool(rawValue), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowattackingofflineplayerminions" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), parseBool(rawValue), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowattackingrivalbuilders" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), parseBool(rawValue), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "notifydefendingcommanderonraid" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), parseBool(rawValue), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxminionsperplayer" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), parseInt(rawValue), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxminionsserverwide" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), parseInt(rawValue), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxactivesessionsperplayer" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), parseInt(rawValue), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxbarriersperplayer" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), parseInt(rawValue), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxareadimension" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), parseInt(rawValue), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxareaheight" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), parseInt(rawValue), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "maxareavolume" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), parseInt(rawValue), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowbuildflight" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), parseBool(rawValue), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowmineflight" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), parseBool(rawValue), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowdesignflight" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), parseBool(rawValue), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowareamining" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), parseBool(rawValue), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowareabuilding" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), parseBool(rawValue), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowmobrecruitment" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), parseBool(rawValue), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowtntprojectiles" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), parseBool(rawValue), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowfrostgrenadeterraingrief" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), parseBool(rawValue), s.allowBarriers(), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowbarriers" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), parseBool(rawValue), s.allowCrossDimensionFollow(), s.respectLandClaimProtection());
-			case "allowcrossdimensionfollow" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), parseBool(rawValue), s.respectLandClaimProtection());
-			case "respectlandclaimprotection" -> new Snapshot(s.allowPlayerAndMinionPvp(), s.respectVanillaTeamAlliances(), s.allowAttackingOfflinePlayerMinions(), s.allowAttackingRivalBuilders(), s.notifyDefendingCommanderOnRaid(), s.maxMinionsPerPlayer(), s.maxMinionsServerWide(), s.maxActiveSessionsPerPlayer(), s.maxBarriersPerPlayer(), s.maxAreaDimension(), s.maxAreaHeight(), s.maxAreaVolume(), s.allowBuildFlight(), s.allowMineFlight(), s.allowDesignFlight(), s.allowAreaMining(), s.allowAreaBuilding(), s.allowMobRecruitment(), s.allowTntProjectiles(), s.allowFrostGrenadeTerrainGrief(), s.allowBarriers(), s.allowCrossDimensionFollow(), parseBool(rawValue));
-			default -> throw new IllegalArgumentException("Unknown config key: " + key);
-		};
-		applySnapshot(updated);
-		return describeAll().getOrDefault(findCanonicalKey(normalized), rawValue);
+		KeyMetadata meta = getKeyMetadata(key);
+		if (meta == null) {
+			throw new IllegalArgumentException("Unknown config key: " + key);
+		}
+		JsonObject obj = snapshotToJson(this.snapshot);
+		if (meta.isBoolean()) {
+			obj.addProperty(meta.key(), parseBool(rawValue));
+		} else {
+			obj.addProperty(meta.key(), parseInt(rawValue));
+		}
+		applySnapshot(snapshotFromJson(obj));
+		return describeAll().getOrDefault(meta.key(), rawValue);
 	}
 
 	public Map<String, String> describeAll() {
@@ -358,6 +463,11 @@ public final class SovereignServerConfig {
 		out.put("allowBarriers", String.valueOf(s.allowBarriers()));
 		out.put("allowCrossDimensionFollow", String.valueOf(s.allowCrossDimensionFollow()));
 		out.put("respectLandClaimProtection", String.valueOf(s.respectLandClaimProtection()));
+		out.put("minionBuildSpeedPercent", String.valueOf(s.minionBuildSpeedPercent()));
+		out.put("minionMineSpeedPercent", String.valueOf(s.minionMineSpeedPercent()));
+		out.put("minionHarvestSpeedPercent", String.valueOf(s.minionHarvestSpeedPercent()));
+		out.put("minionMoveSpeedPercent", String.valueOf(s.minionMoveSpeedPercent()));
+		out.put("minionCombatSpeedPercent", String.valueOf(s.minionCombatSpeedPercent()));
 		return out;
 	}
 

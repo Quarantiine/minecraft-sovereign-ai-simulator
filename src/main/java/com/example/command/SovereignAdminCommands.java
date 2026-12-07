@@ -85,7 +85,7 @@ public final class SovereignAdminCommands {
 		Set<String> candidates = new LinkedHashSet<>();
 		candidates.add(meta.defaultValue());
 		candidates.add(String.valueOf(meta.min()));
-		for (int preset : new int[] {0, 8, 12, 16, 24, 30, 32, 48, 60, 64, 96, 300, 1024, 4096, 16384, 32768}) {
+		for (int preset : new int[] {0, 8, 12, 16, 24, 25, 30, 32, 48, 50, 60, 64, 96, 100, 150, 200, 300, 400, 1024, 4096, 16384, 32768}) {
 			if (preset >= meta.min() && preset <= meta.max()) {
 				candidates.add(String.valueOf(preset));
 			}
@@ -228,7 +228,7 @@ public final class SovereignAdminCommands {
 			shown++;
 		}
 		if (shown == 0) {
-			src.sendError(Text.literal("§c⚠ Unknown config category: " + categoryFilter + ". Try: pvp, caps, area, capabilities, protection, marketplace"));
+			src.sendError(Text.literal("§c⚠ Unknown config category: " + categoryFilter + ". Try: pvp, caps, area, capabilities, protection, speed, marketplace"));
 			return 0;
 		}
 		return shown;

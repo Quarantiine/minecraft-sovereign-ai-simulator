@@ -98,7 +98,7 @@ public class SentinelHealAllyGoal extends Goal {
 		if (this.targetAlly == null || !this.targetAlly.isAlive()) {
 			return false;
 		}
-		if (this.channelTicks >= CHANNEL_TICKS_REQUIRED) {
+		if (this.channelTicks >= getScaledChannelTicksRequired()) {
 			return false;
 		}
 		return this.minion.squaredDistanceTo(this.targetAlly) <= (HEAL_RANGE_SQ + 9.0D);
@@ -165,7 +165,7 @@ public class SentinelHealAllyGoal extends Goal {
 			}
 
 			// Channel completion: deliver heal and buffs
-			if (this.channelTicks >= CHANNEL_TICKS_REQUIRED) {
+			if (this.channelTicks >= getScaledChannelTicksRequired()) {
 				// Heal direct HP
 				this.targetAlly.heal(HEAL_AMOUNT);
 
@@ -242,12 +242,26 @@ public class SentinelHealAllyGoal extends Goal {
 		this.channelTicks = 0;
 	}
 
+	private static int getScaledChannelTicksRequired() {
+		return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+				CHANNEL_TICKS_REQUIRED,
+				com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent(),
+				4);
+	}
+
+	private static int getScaledHealCooldownTicks() {
+		return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+				HEAL_COOLDOWN_TICKS,
+				com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent(),
+				20);
+	}
+
 	/**
 	 * @param currentWorldTime Current world game time in ticks.
 	 * @return true if the Sentinel heal cooldown has expired and healing can trigger immediately.
 	 */
 	public boolean isOffCooldown(long currentWorldTime) {
-		return currentWorldTime >= this.lastHealTime + HEAL_COOLDOWN_TICKS;
+		return currentWorldTime >= this.lastHealTime + getScaledHealCooldownTicks();
 	}
 
 	/**

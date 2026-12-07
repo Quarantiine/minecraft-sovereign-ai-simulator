@@ -112,10 +112,10 @@ public class MiningChainingEgressTest {
 			"setupTaskKinematics must clear egress state via clearBuildingEgress"
 		);
 
-		// 3. Levitation stall check allows extended flight up to 160 ticks
+		// 3. Levitation stall check allows extended flight up to 160 ticks (scaled when slow movement is configured)
 		Assertions.assertTrue(
-			goalSource.contains("ticksNavigating > 160"),
-			"Levitation flight stall timeout must allow up to 160 ticks (8s) before falling back to ground navigation"
+			goalSource.contains("ticksNavigating > 160") || goalSource.contains("scaleTimeoutTicks(160"),
+			"Levitation flight stall timeout must allow up to 160 ticks (8s base) before falling back to ground navigation"
 		);
 
 		// 4. Egress is gated behind absence of chained sessions in stop() and tick()

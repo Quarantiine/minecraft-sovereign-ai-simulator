@@ -223,10 +223,10 @@ public class UnifiedStationingAndBuildCompletionTest {
 			"MinionBuildGoal must NOT contain 400-tick timeout abandonment"
 		);
 
-		// 2. Arcane Phase-Shift resolution exists on 40-tick navigation obstacle
+		// 2. Arcane Phase-Shift resolution exists on 40-tick navigation obstacle (scaled when slow movement is configured)
 		Assertions.assertTrue(
-			buildGoalContent.contains("this.ticksNavigating > 40"),
-			"MinionBuildGoal must engage Arcane Phase-Shift when ticksNavigating exceeds 40"
+			buildGoalContent.contains("this.ticksNavigating > 40") || buildGoalContent.contains("scaleTimeoutTicks(40"),
+			"MinionBuildGoal must engage Arcane Phase-Shift when ticksNavigating exceeds 40 ticks (base)"
 		);
 		Assertions.assertTrue(
 			buildGoalContent.contains("this.minion.requestTeleport(phaseDest.x, phaseDest.y, phaseDest.z);"),

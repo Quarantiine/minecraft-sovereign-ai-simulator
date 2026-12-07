@@ -123,7 +123,7 @@ public class MinerFlyAwayAndFallDamageTest {
 
 		// Dismantle stall phase-shift directly to hover station
 		Assertions.assertTrue(
-			content.contains("isDismantle || this.minion.isPhasingBlocks() || this.ticksNavigating > 40 || this.stallCollisionTicks >= 80"),
+			content.contains("isDismantle || this.minion.isPhasingBlocks() || this.ticksNavigating > hoverStallTimeout || this.stallCollisionTicks >= 80"),
 			"MinionBuildGoal must phase-shift miners on stall instead of dropping to ground navigation"
 		);
 

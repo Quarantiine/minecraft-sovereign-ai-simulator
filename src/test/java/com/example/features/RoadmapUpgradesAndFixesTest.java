@@ -348,8 +348,12 @@ public class RoadmapUpgradesAndFixesTest {
 		MarketplaceModels.CreatorProfile afterArchive = cache.getCreatorProfile("author_1");
 		Assertions.assertNotNull(afterArchive);
 		Assertions.assertEquals(42, afterArchive.totalDownloads());
+		Assertions.assertEquals(0, afterArchive.blueprintCount());
+		Assertions.assertEquals(1, afterArchive.builds().size());
 		Assertions.assertTrue(afterArchive.builds().get(0).archived());
 		Assertions.assertFalse(afterArchive.pinnedBlueprintIds().contains("bp_1"));
+		Assertions.assertTrue(cache.isBlueprintHiddenFromFeeds("bp_1"));
+		Assertions.assertTrue(cache.getActiveEdgeCacheBustSeq() > 0L);
 
 		String pubSrc = Files
 				.readString(Path.of("src/client/java/com/example/client/gui/MarketplacePublishModalScreen.java"));
@@ -632,5 +636,91 @@ public class RoadmapUpgradesAndFixesTest {
 			"executeGroundWaypointPing must clear stale escort leaders so WaypointHoldGoal/SentinelGuardGoal can activate");
 		Assertions.assertTrue(directiveSrc.contains("groundStationPos.getX() + 0.5D"),
 			"executeGroundWaypointPing must align initial navigation target to groundStationPos block center");
+	}
+
+	@Test
+	@DisplayName("24. Left-Click Lock Chests disables barrier controls, prevents breaking, renders green/red boxes, and clamps Barrier UI text")
+	void testLockChestsLeftClickAndBarrierUiBounds() throws IOException {
+		// 1. HUD reflects Lock Chests: ON (Left-click lock/unlock, Right-click opens chests, barrier edits paused) and omits legacy Cmd+RC Lock Chest
+		List<String> lockOnHud = BuildModeControlsHudRenderer.buildControlLines(
+				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, true);
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LOCK CHESTS")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Lock / Unlock")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("RC") && s.contains("Open Chest")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("Green") && s.contains("Red")));
+		List<String> lockOffHud = BuildModeControlsHudRenderer.buildControlLines(
+				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, false);
+		Assertions.assertFalse(lockOffHud.stream().anyMatch(s -> s.contains("Lock Chest")),
+				"Normal BARRIER HUD should not advertise Cmd/Ctrl+RC Lock Chest");
+
+		// 2. Left-click handles Lock Chests (canceling block break via ActionResult.FAIL) and Right-click opens chests cleanly
+		String exampleModSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
+		Assertions.assertTrue(exampleModSrc.contains("ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE"));
+		Assertions.assertTrue(exampleModSrc.contains("ActionResult.FAIL"));
+		Assertions.assertTrue(exampleModSrc.contains("ProtectedStorageManager.getInstance().syncToPlayer(player)"));
+
+		String helperSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
+		Assertions.assertTrue(helperSrc.contains("STORAGE_LOCK_MODE_ACTIVE"));
+		Assertions.assertFalse(helperSrc.contains("ModClientNetworking.sendToggleProtectedStorage"),
+				"ScepterWorldInteractionHelper should not intercept chests on Right-Click");
+
+		String areaHelperSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterAreaSelectionHelper.java"));
+		Assertions.assertTrue(areaHelperSrc.contains("ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE"));
+
+		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
+		Assertions.assertTrue(clientSrc.contains("STORAGE_LOCK_MODE_ACTIVE")
+				&& clientSrc.contains("ClientProtectedStorageTracker::isLockChestsMode"));
+		Assertions.assertTrue(clientSrc.contains("ClientProtectedStorageTracker.toggleOptimisticPositions("));
+
+		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
+		Assertions.assertTrue(mouseSrc.contains("!ClientProtectedStorageTracker.isLockChestsMode()"));
+
+		// 3. Server networking validates loaded chunk & range and double-chest resolution
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netSrc.contains("world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)"));
+		String psmSrc = Files.readString(Path.of("src/main/java/com/example/barrier/ProtectedStorageManager.java"));
+		Assertions.assertTrue(psmSrc.contains("resolveContainerPositions(world, pos)"));
+
+		// 4. Renderer shows BOTH red locked boxes and green unlocked boxes when Barrier mode opens, and suppresses node tether when Lock Chests is ON
+		String rendererSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/BarrierHologramRenderer.java"));
+		Assertions.assertTrue(rendererSrc.contains("chunk.getBlockEntities().entrySet()"));
+		Assertions.assertTrue(rendererSrc.contains("0.20F, 0.85F, 0.45F"));
+		Assertions.assertTrue(rendererSrc.contains("if (!lockChestsMode)"));
+
+		// 5. Barrier menus clamp/wrap text within menu box bounds, disable edits while Lock Chests is ON, and avoid Gaussian blur
+		String screenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
+		Assertions.assertTrue(screenSrc.contains("topRowMaxW = (startX + 298) - (wsX + 2)"));
+		Assertions.assertTrue(screenSrc.contains("this.textRenderer.trimToWidth(z.getName()"));
+		Assertions.assertTrue(screenSrc.contains("ClientBarrierTracker.cancelMovingNode()"));
+
+		String editModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierEditModalScreen.java"));
+		Assertions.assertTrue(editModalSrc.contains("public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta)"));
+		Assertions.assertTrue(editModalSrc.contains("this.textRenderer.wrapLines("));
+
+		String confirmModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierConfirmModalScreen.java"));
+		Assertions.assertTrue(confirmModalSrc.contains("public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta)"));
+		Assertions.assertTrue(confirmModalSrc.contains("this.textRenderer.wrapLines("));
+
+		// 6. Barrier Overview & Search modal filtering and Blueprint footer Page X/Y spacing vs Unselect button
+		Assertions.assertTrue(screenSrc.contains("this.barrierSearchBtn = ButtonWidget.builder("));
+		Assertions.assertTrue(screenSrc.contains("int pageX = startX + 254;"),
+				"BLUEPRINT footer Page X/Y must remain centered between ◀ and [✖ Unselect] even when no blueprint is selected");
+
+		com.example.client.gui.BarrierOverviewModalScreen.OverviewEntry barrierEntry =
+				new com.example.client.gui.BarrierOverviewModalScreen.OverviewEntry(
+						com.example.client.gui.BarrierOverviewModalScreen.EntryType.BARRIER,
+						0, null, new BlockPos(10, 64, -20), -1,
+						"Village Wall", "Nodes: 4", "barrier zone #1 village wall 10 64 -20", true, false);
+		com.example.client.gui.BarrierOverviewModalScreen.OverviewEntry chestEntry =
+				new com.example.client.gui.BarrierOverviewModalScreen.OverviewEntry(
+						com.example.client.gui.BarrierOverviewModalScreen.EntryType.LOCKED_CHEST,
+						0, null, new BlockPos(120, 70, -45), -1,
+						"Chest (Double)", "Pos: 120, 70, -45", "locked protected lock chest storage chest (double) 120 70 -45", true, true);
+		Assertions.assertTrue(com.example.client.gui.BarrierOverviewModalScreen.matchesSearch(barrierEntry, "village 10"));
+		Assertions.assertFalse(com.example.client.gui.BarrierOverviewModalScreen.matchesSearch(barrierEntry, "chest"));
+		Assertions.assertTrue(com.example.client.gui.BarrierOverviewModalScreen.matchesSearch(chestEntry, "120 70"));
+		Assertions.assertTrue(com.example.client.gui.BarrierOverviewModalScreen.matchesSearch(chestEntry, "double locked"));
+		Assertions.assertEquals("Chest (Double)",
+				com.example.client.gui.BarrierOverviewModalScreen.formatContainerLabel("Chest", true));
 	}
 }

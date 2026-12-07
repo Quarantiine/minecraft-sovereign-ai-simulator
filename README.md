@@ -96,7 +96,7 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
   - **Smart Target Filters & Optional Player PvP**: Open `[ 🎯 Targets ]` to choose which mobs your army engages on sight (with instant search and saved presets like _Creeper Safe_ or _Undead Only_), or opt into rival player PvP targeting in the **Players** tab (off by default, honors server PvP, scoreboard teams, and land claims).
   - **Dual-Tier Retreats & Siege Ordnance**: Arm Warriors with craftable **TNT Sticks** and **Frost Grenades**, sweep-command enemies in a 90° cone, or call a local **Squad Retreat (`R`)** / fortress-wide **Emergency Citadel Call (`Cmd/Ctrl + R`)**.
   - **Never-Stall Survival & Cross-Mod Ready**: Builders automatically craft missing ingredients across multi-step vanilla and modded recipes (`RecipeManager`), interact safely with modded storage blocks (`Fabric Transfer API`), bridge grass/nylium precursors, rescue themselves across dimensions, and refuse unsafe lava/mid-air teleports.
-  - **Multiplayer Server Governance (`/sovereign`)**: Server operators can tune PvP, entity/session caps, flight/grief rules, Fabric Permissions (`sovereign.*`), and land-claim protection via `config/sovereign-sim/server_config.json` and `/sovereign` admin commands without changing singleplayer defaults.
+  - **Multiplayer Server Governance (`/sovereign`)**: Server operators can tune PvP, entity/session caps, flight/grief rules, live minion build/mine/harvest/movement/combat speeds (`25%–400%`), Fabric Permissions (`sovereign.*`), and land-claim protection via `config/sovereign-sim/server_config.json` and `/sovereign` admin commands without changing singleplayer defaults.
 
 ---
 
@@ -211,7 +211,7 @@ src/client/java/com/example/
 ├── mixin/client/                     # Client mixins (`KeyboardMixin` for hotkeys/arrows/`Esc`; `MouseMixin` for Cmd/Ctrl+LC & scroll; `CameraMixin`)
 └── client/
     ├── ExampleModClient.java         # Client entrypoint, UseBlockCallback/UseItemCallback routing, keybinds & tick validation
-    ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, Curation/Pathway/Archive modals, Marketplace & Profiles)
+    ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, Curation/Pathway/Barrier Search/Archive/Folder Search modals, Marketplace & Profiles)
     ├── marketplace/                  # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
     └── renderer/                     # 3D renderers, HUDs (`BuildModeControlsHudRenderer`, `SquadCommandHudRenderer`, `StagedBlueprintHudRenderer`), protected storage & capture trackers
 ```

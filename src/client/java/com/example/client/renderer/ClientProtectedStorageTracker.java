@@ -49,6 +49,37 @@ public final class ClientProtectedStorageTracker {
 		return pos != null && lockedPositions.contains(pos);
 	}
 
+	/**
+	 * Optimistically toggles all resolved positions of a container (e.g. both halves of a double chest)
+	 * while waiting for the authoritative server {@code SyncProtectedStoragePayload}.
+	 *
+	 * @return {@code true} if the container is now optimistically locked, {@code false} if unlocked.
+	 */
+	public static synchronized boolean toggleOptimisticPositions(List<BlockPos> positions) {
+		if (positions == null || positions.isEmpty()) return false;
+		boolean currentlyLocked = false;
+		for (BlockPos p : positions) {
+			if (p != null && lockedPositions.contains(p)) {
+				currentlyLocked = true;
+				break;
+			}
+		}
+		if (currentlyLocked) {
+			for (BlockPos p : positions) {
+				if (p != null) {
+					lockedPositions.remove(p);
+				}
+			}
+			return false;
+		}
+		for (BlockPos p : positions) {
+			if (p != null) {
+				lockedPositions.add(p.toImmutable());
+			}
+		}
+		return true;
+	}
+
 	public static synchronized void clear() {
 		lockedPositions.clear();
 		lockChestsMode = false;

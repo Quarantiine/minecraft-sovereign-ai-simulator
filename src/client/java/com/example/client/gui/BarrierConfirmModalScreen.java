@@ -27,7 +27,7 @@ import org.lwjgl.glfw.GLFW;
 public class BarrierConfirmModalScreen extends Screen {
 
 	public static final int WINDOW_WIDTH = 340;
-	public static final int WINDOW_HEIGHT = 160;
+	public static final int WINDOW_HEIGHT = 168;
 
 	private final ItemStack scepterStack;
 	private final Screen parentScreen;
@@ -139,9 +139,15 @@ public class BarrierConfirmModalScreen extends Screen {
 	}
 
 	@Override
+	public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+	}
+
+	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		context.fill(0, 0, this.width, this.height, 0x99000000);
 		int startX = (this.width - WINDOW_WIDTH) / 2;
 		int startY = (this.height - WINDOW_HEIGHT) / 2;
+		int contentWidth = WINDOW_WIDTH - 32;
 
 		// Background dark card with golden accent border
 		context.fill(startX, startY, startX + WINDOW_WIDTH, startY + WINDOW_HEIGHT, 0xF0101216);
@@ -164,10 +170,10 @@ public class BarrierConfirmModalScreen extends Screen {
 		int maxY = ClientBarrierTracker.getMaxY();
 		int height = maxY - minY + 1;
 
-		// Perimeter metrics - clean and compact
-		String pointsStr = "§6Perimeter: §f" + nodeCount + " Nodes   §8|   §eHeight: §f" + height + "b   §8(Y: " + minY
-				+ " → " + maxY + ")";
-		context.drawTextWithShadow(this.textRenderer, Text.literal(pointsStr), startX + 16, startY + 29, 0xFFA500);
+		// Perimeter metrics - clean and clamped within card bounds
+		String pointsStr = "§6Perimeter: §f" + nodeCount + " Nodes  §8|  §eHeight: §f" + height + "b §8(Y:" + minY
+				+ "→" + maxY + ")";
+		drawWrappedText(context, Text.literal(pointsStr), startX + 16, startY + 28, contentWidth, 0xFFA500);
 
 		// Name input row label
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§eName:"), startX + 16, startY + 49, 0xFFD700);
@@ -175,17 +181,27 @@ public class BarrierConfirmModalScreen extends Screen {
 			this.nameField.render(context, mouseX, mouseY, delta);
 		}
 
-		// Clean bulleted description that fits well within margins
-		int descY = startY + 68;
-		context.drawTextWithShadow(this.textRenderer,
-				Text.literal("§7Protects base & village territory from minion harvesting."), startX + 16, descY, 0xDDDDDD);
-		context.drawTextWithShadow(this.textRenderer,
-				Text.literal("§8• Minions will never break blocks or quarry stone inside."), startX + 16, descY + 13, 0x888888);
-		context.drawTextWithShadow(this.textRenderer,
-				Text.literal("§8• Follow, hold, patrol routes, and combat remain fully active."), startX + 16, descY + 25,
-				0x888888);
+		// Clean bulleted description wrapped strictly within card margins
+		int descY = drawWrappedText(context,
+				Text.literal("§7Protects base & village territory from minion harvesting."),
+				startX + 16, startY + 69, contentWidth, 0xDDDDDD);
+		descY = drawWrappedText(context,
+				Text.literal("§8• Minions will never break blocks or quarry stone inside."),
+				startX + 16, descY + 2, contentWidth, 0x888888);
+		drawWrappedText(context,
+				Text.literal("§8• Follow, hold, patrols, and combat stay active."),
+				startX + 16, descY + 2, contentWidth, 0x888888);
 
 		super.render(context, mouseX, mouseY, delta);
+	}
+
+	private int drawWrappedText(DrawContext context, Text text, int x, int y, int maxWidth, int color) {
+		int curY = y;
+		for (net.minecraft.text.OrderedText line : this.textRenderer.wrapLines(text, maxWidth)) {
+			context.drawTextWithShadow(this.textRenderer, line, x, curY, color);
+			curY += 10;
+		}
+		return curY;
 	}
 
 	@Override

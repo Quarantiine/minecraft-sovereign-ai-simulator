@@ -93,11 +93,13 @@ public class BarrierHologramRenderer {
 		float pulse = MathHelper.sin(player.age * 0.12F) * 0.15F;
 		float alpha = MathHelper.clamp(0.85F + pulse, 0.50F, 1.0F);
 
+		boolean lockChestsMode = ClientProtectedStorageTracker.isLockChestsMode();
+
 		// -------------------------------------------------------------
 		// PASS 1: Wireframe and Line Geometry (RenderLayer.getLines)
 		// -------------------------------------------------------------
 		BlockPos movingCursorTarget = null;
-		boolean isMovingNode = ClientBarrierTracker.isMovingNode();
+		boolean isMovingNode = !lockChestsMode && ClientBarrierTracker.isMovingNode();
 		if (isMovingNode) {
 			HitResult moveHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (!(moveHit instanceof BlockHitResult bhr) || bhr.getType() != HitResult.Type.BLOCK) {
@@ -143,48 +145,50 @@ public class BarrierHologramRenderer {
 			// Open chain drafting (closedLoop = false)
 			renderZoneWireframe(entry, lineBuffer, matrices, pending, minY, maxY, false, alpha);
 
-			// Render Crosshair Ghost Line Tether (Ping-Pong Ghost View)
-			BlockPos lastPos = pending.get(pending.size() - 1);
-			HitResult crossHit = client.crosshairTarget;
+			// Render Crosshair Ghost Line Tether (Ping-Pong Ghost View) unless Lock Chests mode disables barrier placement
+			if (!lockChestsMode) {
+				BlockPos lastPos = pending.get(pending.size() - 1);
+				HitResult crossHit = client.crosshairTarget;
 
-			if (crossHit instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
-				BlockPos clicked = bHit.getBlockPos();
-				BlockPos target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
-					? clicked
-					: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
-				ghostTarget = new Vec3d(target.getX() + 0.5D, target.getY() + 0.05D, target.getZ() + 0.5D);
+				if (crossHit instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
+					BlockPos clicked = bHit.getBlockPos();
+					BlockPos target = (client.world != null && client.world.getBlockState(clicked).isReplaceable())
+						? clicked
+						: (bHit.getSide() != null ? clicked.offset(bHit.getSide()) : clicked.up());
+					ghostTarget = new Vec3d(target.getX() + 0.5D, target.getY() + 0.05D, target.getZ() + 0.5D);
 
-				BlockPos closeTarget = ClientBarrierTracker.findCloseTarget(target, clicked);
-				if (closeTarget != null) {
-					snapToClose = true;
-					p0 = closeTarget;
-					ghostTarget = new Vec3d(p0.getX() + 0.5D, p0.getY() + 0.05D, p0.getZ() + 0.5D);
+					BlockPos closeTarget = ClientBarrierTracker.findCloseTarget(target, clicked);
+					if (closeTarget != null) {
+						snapToClose = true;
+						p0 = closeTarget;
+						ghostTarget = new Vec3d(p0.getX() + 0.5D, p0.getY() + 0.05D, p0.getZ() + 0.5D);
+					}
+				} else if (player != null) {
+					Vec3d eye = player.getEyePos();
+					Vec3d rot = player.getRotationVec(1.0F);
+					ghostTarget = eye.add(rot.multiply(6.0D));
 				}
-			} else if (player != null) {
-				Vec3d eye = player.getEyePos();
-				Vec3d rot = player.getRotationVec(1.0F);
-				ghostTarget = eye.add(rot.multiply(6.0D));
-			}
 
-			if (ghostTarget != null) {
-				Vec3d start = new Vec3d(lastPos.getX() + 0.5D, lastPos.getY() + 0.05D, lastPos.getZ() + 0.5D);
-				if (snapToClose && p0 != null) {
-					// Vibrant emerald pulse when snapping onto Point 1 to seal
-					float snapAlpha = MathHelper.clamp(0.85F + MathHelper.sin(player.age * 0.25F) * 0.2F, 0.4F, 1.0F);
-					drawVectorLine(entry, lineBuffer, start, ghostTarget, 0.2F, 1.0F, 0.4F, snapAlpha);
+				if (ghostTarget != null) {
+					Vec3d start = new Vec3d(lastPos.getX() + 0.5D, lastPos.getY() + 0.05D, lastPos.getZ() + 0.5D);
+					if (snapToClose && p0 != null) {
+						// Vibrant emerald pulse when snapping onto Point 1 to seal
+						float snapAlpha = MathHelper.clamp(0.85F + MathHelper.sin(player.age * 0.25F) * 0.2F, 0.4F, 1.0F);
+						drawVectorLine(entry, lineBuffer, start, ghostTarget, 0.2F, 1.0F, 0.4F, snapAlpha);
 
-					// Snap indicator beacon on Point 1
-					Box snapBox = new Box(p0).expand(0.08D);
-					WorldRenderer.drawBox(matrices, lineBuffer, snapBox, 0.2F, 1.0F, 0.4F, snapAlpha);
-				} else {
-					// Soft gold ghost line showing next wall segment
-					drawVectorLine(entry, lineBuffer, start, ghostTarget, GOLD_R, GOLD_G, GOLD_B, 0.55F + pulse * 0.2F);
+						// Snap indicator beacon on Point 1
+						Box snapBox = new Box(p0).expand(0.08D);
+						WorldRenderer.drawBox(matrices, lineBuffer, snapBox, 0.2F, 1.0F, 0.4F, snapAlpha);
+					} else {
+						// Soft gold ghost line showing next wall segment
+						drawVectorLine(entry, lineBuffer, start, ghostTarget, GOLD_R, GOLD_G, GOLD_B, 0.55F + pulse * 0.2F);
+					}
 				}
 			}
 		}
 
 		BlockPos hoveredConfirmed = null;
-		if (isBarrierMode && pending.isEmpty()) {
+		if (isBarrierMode && !lockChestsMode && pending.isEmpty()) {
 			BlockPos clicked = null;
 			BlockPos target = null;
 			if (client.crosshairTarget instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
@@ -200,24 +204,65 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// Locked / Protected Storage Containers ("Do Not Touch" chests/barrels/shulkers)
+		// Locked (red) & Unlocked (green) Storage Containers ("Do Not Touch" chests/barrels/shulkers)
 		java.util.Set<BlockPos> lockedContainers = ClientProtectedStorageTracker.getLockedPositions();
 		for (BlockPos lockedPos : lockedContainers) {
 			Box lockBox = new Box(lockedPos).expand(0.03D);
 			WorldRenderer.drawBox(matrices, lineBuffer, lockBox, 1.0F, 0.22F, 0.22F, alpha);
 			WorldRenderer.drawBox(matrices, lineBuffer, lockBox.shrink(0.08D, 0.08D, 0.08D), 1.0F, 0.55F, 0.20F, alpha * 0.75F);
 		}
-		if (ClientProtectedStorageTracker.isLockChestsMode() && client.crosshairTarget instanceof BlockHitResult lockHit && lockHit.getType() == HitResult.Type.BLOCK && client.world != null) {
-			BlockPos hoverStoragePos = lockHit.getBlockPos();
-			net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(hoverStoragePos);
-			boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
-				|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, hoverStoragePos, be);
-			if (isStorage) {
-				boolean already = lockedContainers.contains(hoverStoragePos);
-				WorldRenderer.drawBox(
-					matrices, lineBuffer, new Box(hoverStoragePos).expand(0.06D),
-					already ? 0.25F : 1.0F, already ? 0.90F : 0.30F, already ? 0.45F : 0.30F, 0.95F
-				);
+		if (client.world != null) {
+			BlockPos camCenter = BlockPos.ofFloored(cameraPos);
+			int centerChunkX = camCenter.getX() >> 4;
+			int centerChunkZ = camCenter.getZ() >> 4;
+			for (int cx = centerChunkX - 2; cx <= centerChunkX + 2; cx++) {
+				for (int cz = centerChunkZ - 2; cz <= centerChunkZ + 2; cz++) {
+					net.minecraft.world.chunk.WorldChunk chunk = client.world.getChunkManager().getWorldChunk(cx, cz, false);
+					if (chunk == null) continue;
+					for (java.util.Map.Entry<BlockPos, net.minecraft.block.entity.BlockEntity> beEntry : chunk.getBlockEntities().entrySet()) {
+						BlockPos pos = beEntry.getKey();
+						if (lockedContainers.contains(pos)) continue;
+						int dx = pos.getX() - camCenter.getX();
+						int dy = pos.getY() - camCenter.getY();
+						int dz = pos.getZ() - camCenter.getZ();
+						if (dx * dx + dz * dz > 32 * 32 || Math.abs(dy) > 16) continue;
+						net.minecraft.block.entity.BlockEntity be = beEntry.getValue();
+						boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+							|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, pos, be);
+						if (isStorage) {
+							Box unlockedBox = new Box(pos).expand(0.02D);
+							WorldRenderer.drawBox(matrices, lineBuffer, unlockedBox, 0.20F, 0.85F, 0.45F, alpha * 0.70F);
+						}
+					}
+				}
+			}
+		}
+
+		BlockPos hoveredStoragePos = null;
+		boolean hoveredStorageLocked = false;
+		if (client.world != null) {
+			HitResult lockHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+			if (!(lockHit instanceof BlockHitResult bhr) || bhr.getType() != HitResult.Type.BLOCK) {
+				lockHit = client.crosshairTarget;
+			}
+			if (lockHit instanceof BlockHitResult bHit && bHit.getType() == HitResult.Type.BLOCK) {
+				BlockPos candidate = bHit.getBlockPos();
+				net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(candidate);
+				boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+					|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, candidate, be);
+				if (isStorage) {
+					hoveredStoragePos = candidate;
+					hoveredStorageLocked = lockedContainers.contains(candidate);
+					if (lockChestsMode) {
+						WorldRenderer.drawBox(
+							matrices, lineBuffer, new Box(candidate).expand(0.06D),
+							hoveredStorageLocked ? 1.0F : 0.25F,
+							hoveredStorageLocked ? 0.55F : 0.95F,
+							hoveredStorageLocked ? 0.20F : 0.45F,
+							0.95F
+						);
+					}
+				}
 			}
 		}
 
@@ -258,9 +303,19 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// 3. Locked container badges
+		// 3. Locked / hovered storage container badges
 		for (BlockPos lockedPos : lockedContainers) {
 			renderBillboardTag(matrices, camera, consumers, textRenderer, "§c[🔒 Protected]", lockedPos.getX() + 0.5D, lockedPos.getY() + 1.25D, lockedPos.getZ() + 0.5D);
+		}
+		if (hoveredStoragePos != null) {
+			if (lockChestsMode) {
+				String actionTag = hoveredStorageLocked ? "§e[Left-Click: Unlock Chest]" : "§a[Left-Click: Lock Chest]";
+				renderBillboardTag(matrices, camera, consumers, textRenderer, actionTag,
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + (hoveredStorageLocked ? 1.55D : 1.25D), hoveredStoragePos.getZ() + 0.5D);
+			} else if (!hoveredStorageLocked) {
+				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Unlocked]",
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
+			}
 		}
 
 		matrices.pop();

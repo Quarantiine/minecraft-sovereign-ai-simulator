@@ -91,6 +91,7 @@ public class MarketplaceScreen extends Screen {
 	private long previewRequestSeqId = 0L;
 	private long feedRequestSeqId = 0L;
 	private boolean preserveCurrentSelectionOnce = false;
+	private boolean explicitExternalSelection = false;
 	private boolean loadingFeed = false;
 	private boolean offlineBanner = false;
 	private String statusNotice = "";
@@ -157,6 +158,7 @@ public class MarketplaceScreen extends Screen {
 		this.parentScreen = unwrapNonMarketplaceParent(parentScreen);
 		this.selectedSummary = initialFocus;
 		this.preserveCurrentSelectionOnce = initialFocus != null;
+		this.explicitExternalSelection = initialFocus != null;
 	}
 
 	public Screen getParentScreen() {
@@ -186,6 +188,7 @@ public class MarketplaceScreen extends Screen {
 		this.creatorRowButtons.clear();
 		if (this.selectedSummary != null) {
 			this.preserveCurrentSelectionOnce = true;
+		this.explicitExternalSelection = true;
 		}
 
 		if (this.client != null && this.client.runDirectory != null) {
@@ -450,6 +453,7 @@ public class MarketplaceScreen extends Screen {
 			this.categoryDropdown.close();
 		}
 		this.preserveCurrentSelectionOnce = true;
+		this.explicitExternalSelection = true;
 		if (this.activeTab == MarketplaceModels.FeedTab.TOP_CREATORS
 				|| this.activeTab == MarketplaceModels.FeedTab.LOCAL) {
 			this.activeTab = MarketplaceModels.FeedTab.TRENDING;
@@ -587,20 +591,34 @@ public class MarketplaceScreen extends Screen {
 
 	private void applyFeedSelectionAfterLoad() {
 		boolean preserve = this.preserveCurrentSelectionOnce;
+		boolean externalFocus = this.explicitExternalSelection;
 		this.preserveCurrentSelectionOnce = false;
+		this.explicitExternalSelection = false;
 		if (preserve && this.selectedSummary != null) {
+			boolean foundInFeed = false;
 			for (MarketplaceModels.BlueprintSummary item : this.currentItems) {
 				if (item.id().equals(this.selectedSummary.id())) {
 					this.selectedSummary = item;
+					foundInFeed = true;
 					break;
 				}
 			}
-			if (this.loadedPreviewBlueprint == null) {
-				loadPreviewForSelection(this.selectedSummary);
-			} else if (this.previewWidget.getBlueprint() != this.loadedPreviewBlueprint) {
-				this.previewWidget.setBlueprint(this.loadedPreviewBlueprint, null);
+			boolean deletedInSession = MarketplaceSessionCache.getInstance()
+					.isBlueprintDeletedInSession(this.selectedSummary.id());
+			boolean archivedSinceSelection = !this.selectedSummary.archived()
+					&& MarketplaceSessionCache.getInstance().isBlueprintHiddenFromFeeds(this.selectedSummary.id());
+			boolean dropStaleHiddenSelection = !foundInFeed
+					&& !externalFocus
+					&& !this.selectedSummary.isLocalFile()
+					&& (deletedInSession || archivedSinceSelection);
+			if (!dropStaleHiddenSelection) {
+				if (this.loadedPreviewBlueprint == null) {
+					loadPreviewForSelection(this.selectedSummary);
+				} else if (this.previewWidget.getBlueprint() != this.loadedPreviewBlueprint) {
+					this.previewWidget.setBlueprint(this.loadedPreviewBlueprint, null);
+				}
+				return;
 			}
-			return;
 		}
 		if (!this.currentItems.isEmpty()) {
 			selectSummary(this.currentItems.get(0));

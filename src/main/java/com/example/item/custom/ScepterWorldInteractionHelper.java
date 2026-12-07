@@ -66,7 +66,9 @@ public final class ScepterWorldInteractionHelper {
 	public static java.util.function.BooleanSupplier PATHWAY_MOVE_CANCELLER = null;
 	/** Optional client-side callback handling Pathway waypoint move pickup/drop and Option A seam splicing. */
 	public static CommandScepterItem.BarrierCloser PATHWAY_NODE_MOVER = null;
-	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks in BUILD -> BARRIER mode. */
+	/** Optional client-side supplier reporting whether {@code BUILD -> BARRIER} Lock Chests mode is currently ON. */
+	public static java.util.function.BooleanSupplier STORAGE_LOCK_MODE_ACTIVE = null;
+	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks on Left-Click when Lock Chests mode is ON. */
 	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
 	/** Optional client-side supplier reporting whether Cmd/Ctrl reset/action modifier is held during left-clicks. */
 	public static java.util.function.BooleanSupplier CLIENT_COMMAND_MODIFIER_CHECKER = null;
@@ -314,6 +316,11 @@ public final class ScepterWorldInteractionHelper {
 		if (mode == CommandMode.BUILD) {
 			BuildingMode buildingMode = getBuildingMode(stack);
 			if (buildingMode == BuildingMode.BARRIER) {
+				if (world.isClient() && STORAGE_LOCK_MODE_ACTIVE != null && STORAGE_LOCK_MODE_ACTIVE.getAsBoolean()) {
+					// Lock Chests mode disables barrier controls so right-click opens chests/containers normally.
+					return ActionResult.PASS;
+				}
+
 				BlockPos targetPos = world.getBlockState(clickedPos).isReplaceable()
 					? clickedPos
 					: (side != null ? clickedPos.offset(side) : clickedPos.up());
@@ -324,10 +331,6 @@ public final class ScepterWorldInteractionHelper {
 						return ActionResult.SUCCESS;
 					}
 					ScepterAreaSelectionHelper.lastBuildClickTimestamp = now;
-
-					if (STORAGE_LOCK_HANDLER != null && STORAGE_LOCK_HANDLER.test(clickedPos)) {
-						return ActionResult.SUCCESS;
-					}
 
 					// 0. Right-clicking while moving a waypoint cancels the move cleanly instead of deleting another node
 					if (BARRIER_MOVE_CANCELLER != null && BARRIER_MOVE_CANCELLER.getAsBoolean()) {
@@ -622,6 +625,10 @@ public final class ScepterWorldInteractionHelper {
 		}
 
 		if (mode == CommandMode.BUILD && getBuildingMode(stack) == BuildingMode.BARRIER) {
+			if (world.isClient() && STORAGE_LOCK_MODE_ACTIVE != null && STORAGE_LOCK_MODE_ACTIVE.getAsBoolean()) {
+				// Lock Chests mode disables barrier controls so right-click behaves normally.
+				return TypedActionResult.pass(stack);
+			}
 			if (world.isClient()) {
 				BlockHitResult tacticalHit = CLIENT_TARGET_RESOLVER != null ? CLIENT_TARGET_RESOLVER.getTarget(player) : null;
 				BlockPos targetPos = null;

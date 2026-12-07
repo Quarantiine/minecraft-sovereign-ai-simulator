@@ -240,17 +240,23 @@ public class MinionRangedAttackGoal extends Goal {
 		boolean isChargeable = useAction == UseAction.BOW || useAction == UseAction.SPEAR || useAction == UseAction.CROSSBOW;
 
 		if (isChargeable) {
+			int combatPct = com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent();
+			int scaledCooldown = com.example.config.SovereignServerConfig.scaleIntervalTicks(this.attackInterval, combatPct, 4);
 			if (this.minion.isUsingItem()) {
 				if (!canSee && this.targetSeeingTicker < -60) {
 					this.minion.clearActiveItem();
 				} else if (canSee) {
 					int pullTicks = this.minion.getItemUseTime();
-					int requiredTicks = (useAction == UseAction.SPEAR) ? 10 : 20;
+					int baseRequired = (useAction == UseAction.SPEAR) ? 10 : 20;
+					int requiredTicks = com.example.config.SovereignServerConfig.scaleIntervalTicks(baseRequired, combatPct, 3);
 					if (pullTicks >= requiredTicks) {
 						this.minion.clearActiveItem();
-						float pullProgress = (useAction == UseAction.SPEAR) ? 1.0F : BowItem.getPullProgress(pullTicks);
+						int normalizedPull = (requiredTicks > 0)
+								? Math.max(pullTicks, (int) Math.round(pullTicks * ((double) baseRequired / requiredTicks)))
+								: pullTicks;
+						float pullProgress = (useAction == UseAction.SPEAR) ? 1.0F : BowItem.getPullProgress(normalizedPull);
 						this.minion.shootAt(target, pullProgress);
-						this.cooldown = this.attackInterval;
+						this.cooldown = scaledCooldown;
 					}
 				}
 			} else if (--this.cooldown <= 0 && this.targetSeeingTicker >= -60 && canSee) {
@@ -263,7 +269,10 @@ public class MinionRangedAttackGoal extends Goal {
 			}
 			if (--this.cooldown <= 0 && canSee) {
 				this.minion.shootAt(target, 1.0F);
-				this.cooldown = this.attackInterval;
+				this.cooldown = com.example.config.SovereignServerConfig.scaleIntervalTicks(
+						this.attackInterval,
+						com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent(),
+						4);
 			}
 		}
 	}

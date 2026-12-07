@@ -88,6 +88,10 @@ public final class MarketplaceSessionCache {
 	private volatile long categoriesFetchedAtMs = 0L;
 	private final AtomicLong cacheGeneration = new AtomicLong(0L);
 	private final AtomicLong followingEpoch = new AtomicLong(0L);
+	private final Set<String> hiddenFromFeedIds = ConcurrentHashMap.newKeySet();
+	private final Set<String> deletedIdsThisSession = ConcurrentHashMap.newKeySet();
+	private final AtomicLong ownMutationSeq = new AtomicLong(0L);
+	private volatile long ownMutationBypassUntilMs = 0L;
 	private volatile LongSupplier clockMillis = System::currentTimeMillis;
 	private volatile Function<StructureBlueprint, String> contentHasher = BlueprintJsonCodec::computeContentHashSafe;
 	private volatile Path diskCacheDir = null;
@@ -417,6 +421,23 @@ public final class MarketplaceSessionCache {
 		}
 	}
 
+	public boolean isBlueprintHiddenFromFeeds(String blueprintId) {
+		return blueprintId != null && !blueprintId.isBlank() && this.hiddenFromFeedIds.contains(blueprintId);
+	}
+
+	public boolean isBlueprintDeletedInSession(String blueprintId) {
+		return blueprintId != null && !blueprintId.isBlank() && this.deletedIdsThisSession.contains(blueprintId);
+	}
+
+	public long getActiveEdgeCacheBustSeq() {
+		return currentTimeMillis() < this.ownMutationBypassUntilMs ? this.ownMutationSeq.get() : 0L;
+	}
+
+	private void recordOwnCatalogMutation(long now) {
+		this.ownMutationSeq.incrementAndGet();
+		this.ownMutationBypassUntilMs = now + 360_000L;
+	}
+
 	public void putCreatorProfileIfCurrent(
 		MarketplaceModels.CreatorProfile profile,
 		long fetchStartedAtMs,
@@ -574,6 +595,9 @@ public final class MarketplaceSessionCache {
 	public void onOwnBlueprintPublished(MarketplaceModels.BlueprintSummary summary) {
 		if (summary == null) return;
 		long now = currentTimeMillis();
+		this.hiddenFromFeedIds.remove(summary.id());
+		this.deletedIdsThisSession.remove(summary.id());
+		recordOwnCatalogMutation(now);
 		if (summary.authorUuid() != null && !summary.authorUuid().isBlank()) {
 			String key = summary.authorUuid().trim().toLowerCase(Locale.ROOT);
 			synchronized (this.creatorProfiles) {
@@ -590,7 +614,7 @@ public final class MarketplaceSessionCache {
 					this.creatorProfiles.put(key, new CachedCreatorProfile(new MarketplaceModels.CreatorProfile(
 						existing.uuid(), existing.username(), existing.bio(), existing.bioHiddenPendingReview(),
 						existing.socialHandles(), existing.pinnedBlueprintIds(),
-						existing.followerCount(), existing.totalDownloads(), updatedBuilds.size(),
+						existing.followerCount(), existing.totalDownloads(), countPublicBuilds(updatedBuilds),
 						existing.official(), existing.founder(), existing.viewerFollowing(),
 						List.copyOf(updatedBuilds),
 						syncBundleCountsFromBuilds(existing.bundles(), updatedBuilds)
@@ -631,6 +655,12 @@ public final class MarketplaceSessionCache {
 	public void onOwnBlueprintUpdated(MarketplaceModels.BlueprintSummary updated) {
 		if (updated == null) return;
 		long now = currentTimeMillis();
+		if (updated.archived()) {
+			this.hiddenFromFeedIds.add(updated.id());
+		} else {
+			this.hiddenFromFeedIds.remove(updated.id());
+		}
+		recordOwnCatalogMutation(now);
 		synchronized (this.feedPages) {
 			if (!clearFeedPagesIfExpiredLocked(now)) {
 				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
@@ -682,6 +712,9 @@ public final class MarketplaceSessionCache {
 	public void onOwnBlueprintDeleted(String blueprintId, String authorUuid) {
 		if (blueprintId == null || blueprintId.isBlank()) return;
 		long now = currentTimeMillis();
+		this.hiddenFromFeedIds.add(blueprintId);
+		this.deletedIdsThisSession.add(blueprintId);
+		recordOwnCatalogMutation(now);
 		this.payloadRamCache.remove(blueprintId);
 		this.decodedContentHashes.remove(blueprintId);
 		synchronized (this.feedPages) {
@@ -726,7 +759,7 @@ public final class MarketplaceSessionCache {
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 						profile.socialHandles(), List.copyOf(newPins),
 						profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
-						kept.size(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						countPublicBuilds(kept), profile.official(), profile.founder(), profile.viewerFollowing(),
 						List.copyOf(kept),
 						syncBundleCountsFromBuilds(profile.bundles(), kept)
 					), entry.cachedAtMs()));
@@ -746,6 +779,12 @@ public final class MarketplaceSessionCache {
 	) {
 		if (blueprintId == null || blueprintId.isBlank() || updated == null) return;
 		long now = currentTimeMillis();
+		recordOwnCatalogMutation(now);
+		if (updated.archived()) {
+			this.hiddenFromFeedIds.add(blueprintId);
+		} else {
+			this.hiddenFromFeedIds.remove(blueprintId);
+		}
 		synchronized (this.feedPages) {
 			if (updated.archived()) {
 				if (!clearFeedPagesIfExpiredLocked(now)) {
@@ -769,7 +808,12 @@ public final class MarketplaceSessionCache {
 				}
 			} else {
 				this.feedPages.clear();
+				this.feedCacheEpochStartedAtMs = 0L;
 			}
+		}
+		synchronized (this.topCreatorsPages) {
+			this.topCreatorsPages.clear();
+			this.topCreatorsEpochStartedAtMs = 0L;
 		}
 		if (authorUuid != null && !authorUuid.isBlank()) {
 			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
@@ -789,7 +833,7 @@ public final class MarketplaceSessionCache {
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 						profile.socialHandles(), List.copyOf(nextPins),
 						profile.followerCount(), profile.totalDownloads(),
-						profile.blueprintCount(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						countPublicBuilds(nextBuilds), profile.official(), profile.founder(), profile.viewerFollowing(),
 						List.copyOf(nextBuilds),
 						syncBundleCountsFromBuilds(profile.bundles(), nextBuilds)
 					), entry.cachedAtMs()));
@@ -1029,7 +1073,7 @@ public final class MarketplaceSessionCache {
 						profile.uuid(), profile.username(), profile.bio(), profile.bioHiddenPendingReview(),
 						profile.socialHandles(), List.copyOf(nextPins),
 						profile.followerCount(), Math.max(0, profile.totalDownloads() - lostDownloads),
-						nextBuilds.size(), profile.official(), profile.founder(), profile.viewerFollowing(),
+						countPublicBuilds(nextBuilds), profile.official(), profile.founder(), profile.viewerFollowing(),
 						List.copyOf(nextBuilds), List.copyOf(nextBundles)
 					), entry.cachedAtMs()));
 				}
@@ -1037,6 +1081,9 @@ public final class MarketplaceSessionCache {
 		}
 
 		if (deleteBuilds) {
+			recordOwnCatalogMutation(now);
+			this.hiddenFromFeedIds.addAll(removedIds);
+			this.deletedIdsThisSession.addAll(removedIds);
 			for (String id : removedIds) {
 				this.payloadRamCache.remove(id);
 			}
@@ -1045,6 +1092,18 @@ public final class MarketplaceSessionCache {
 				this.topCreatorsEpochStartedAtMs = 0L;
 			}
 		}
+	}
+
+	private static int countPublicBuilds(List<MarketplaceModels.BlueprintSummary> builds) {
+		int count = 0;
+		if (builds != null) {
+			for (MarketplaceModels.BlueprintSummary b : builds) {
+				if (b != null && !b.archived()) {
+					count++;
+				}
+			}
+		}
+		return count;
 	}
 
 	private static List<MarketplaceModels.CreatorBundle> syncBundleCountsFromBuilds(

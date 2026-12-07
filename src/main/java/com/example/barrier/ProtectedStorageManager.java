@@ -173,10 +173,12 @@ public class ProtectedStorageManager {
 		String dim = dimKey(world);
 		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
 		if (dimMap == null || dimMap.isEmpty()) return false;
-		BlockPos imm = pos.toImmutable();
+		List<BlockPos> candidates = resolveContainerPositions(world, pos);
 		for (Set<BlockPos> set : dimMap.values()) {
-			if (set.contains(imm)) {
-				return true;
+			for (BlockPos candidate : candidates) {
+				if (set.contains(candidate)) {
+					return true;
+				}
 			}
 		}
 		return false;

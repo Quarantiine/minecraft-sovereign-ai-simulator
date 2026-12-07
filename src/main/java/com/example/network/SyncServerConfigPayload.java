@@ -76,6 +76,11 @@ public record SyncServerConfigPayload(
 			buf.writeBoolean(s.allowBarriers());
 			buf.writeBoolean(s.allowCrossDimensionFollow());
 			buf.writeBoolean(s.respectLandClaimProtection());
+			buf.writeVarInt(s.minionBuildSpeedPercent());
+			buf.writeVarInt(s.minionMineSpeedPercent());
+			buf.writeVarInt(s.minionHarvestSpeedPercent());
+			buf.writeVarInt(s.minionMoveSpeedPercent());
+			buf.writeVarInt(s.minionCombatSpeedPercent());
 			buf.writeBoolean(payload.serverPvpEnabled());
 			buf.writeBoolean(payload.effectiveBuildFlight());
 			buf.writeBoolean(payload.effectiveMineFlight());
@@ -109,7 +114,12 @@ public record SyncServerConfigPayload(
 				buf.readBoolean(),
 				buf.readBoolean(),
 				buf.readBoolean(),
-				buf.readBoolean()
+				buf.readBoolean(),
+				buf.readVarInt(),
+				buf.readVarInt(),
+				buf.readVarInt(),
+				buf.readVarInt(),
+				buf.readVarInt()
 			);
 			return new SyncServerConfigPayload(
 				s,

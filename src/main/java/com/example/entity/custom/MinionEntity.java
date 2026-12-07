@@ -314,6 +314,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 	}
 
+	/** Identifier for dynamic server-configured movement speed scaling modifier. */
+	public static final Identifier SERVER_MOVE_SPEED_MODIFIER_ID = Identifier.of(com.example.ExampleMod.MOD_ID, "server_move_speed_scale");
+
 	/** Ticks without closing distance before a melee chase target is considered unreachable. */
 	public static final int UNREACHABLE_CHASE_TICKS = 100;
 	/** Ticks a melee-only minion ignores a target it could not reach (10s), then retries. */
@@ -1714,6 +1717,31 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			.add(EntityAttributes.GENERIC_STEP_HEIGHT, 1.25D);
 	}
 
+	private void syncServerMovementSpeedScale() {
+		net.minecraft.entity.attribute.EntityAttributeInstance moveAttr =
+				this.getAttributeInstance(EntityAttributes.GENERIC_MOVEMENT_SPEED);
+		if (moveAttr == null) {
+			return;
+		}
+		int targetPct = com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent();
+		if (targetPct == com.example.config.SovereignServerConfig.DEFAULT_SPEED_PERCENT) {
+			if (moveAttr.hasModifier(SERVER_MOVE_SPEED_MODIFIER_ID)) {
+				moveAttr.removeModifier(SERVER_MOVE_SPEED_MODIFIER_ID);
+			}
+			return;
+		}
+		double delta = (targetPct / 100.0D) - 1.0D;
+		net.minecraft.entity.attribute.EntityAttributeModifier existing = moveAttr.getModifier(SERVER_MOVE_SPEED_MODIFIER_ID);
+		if (existing == null || Math.abs(existing.value() - delta) > 0.0001D) {
+			moveAttr.removeModifier(SERVER_MOVE_SPEED_MODIFIER_ID);
+			moveAttr.addTemporaryModifier(new net.minecraft.entity.attribute.EntityAttributeModifier(
+				SERVER_MOVE_SPEED_MODIFIER_ID,
+				delta,
+				net.minecraft.entity.attribute.EntityAttributeModifier.Operation.ADD_MULTIPLIED_BASE
+			));
+		}
+	}
+
 	@Override
 	protected void initGoals() {
 		this.goalSelector.add(0, new SwimGoal(this) {
@@ -1747,6 +1775,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			private int unpathableChaseTicks = 0;
 			private int noProgressTicks = 0;
 			private double bestChaseDistSq = Double.MAX_VALUE;
+			private int scaledMeleeCooldown = 0;
 
 			@Override
 			public void start() {
@@ -1754,10 +1783,35 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.unpathableChaseTicks = 0;
 				this.noProgressTicks = 0;
 				this.bestChaseDistSq = Double.MAX_VALUE;
+				this.scaledMeleeCooldown = 0;
 				MinionEntity.this.setArcaneLevitating(false);
 				if (!MinionEntity.this.hasVehicle()) {
 					MinionEntity.this.setNoGravity(false);
 				}
+			}
+
+			@Override
+			protected int getMaxCooldown() {
+				return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+					super.getMaxCooldown(),
+					com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent(),
+					4
+				);
+			}
+
+			@Override
+			protected void resetCooldown() {
+				this.scaledMeleeCooldown = this.getMaxCooldown();
+			}
+
+			@Override
+			protected boolean isCooledDown() {
+				return this.scaledMeleeCooldown <= 0;
+			}
+
+			@Override
+			protected int getCooldown() {
+				return this.scaledMeleeCooldown;
 			}
 
 			@Override
@@ -1806,11 +1860,18 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 						|| (target instanceof PlayerEntity p && (p.isCreative() || p.isSpectator()))) {
 					return false;
 				}
-				return this.unpathableChaseTicks < 80 && this.noProgressTicks < UNREACHABLE_CHASE_TICKS;
+				int chaseLimit = com.example.config.SovereignServerConfig.scaleTimeoutTicks(
+						UNREACHABLE_CHASE_TICKS,
+						com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent(),
+						4);
+				return this.unpathableChaseTicks < 80 && this.noProgressTicks < chaseLimit;
 			}
 
 			@Override
 			public void tick() {
+				if (this.scaledMeleeCooldown > 0) {
+					this.scaledMeleeCooldown--;
+				}
 				if (MinionEntity.this.hasNoGravity() && !MinionEntity.this.isArcaneLevitating() && !MinionEntity.this.hasVehicle()) {
 					MinionEntity.this.setNoGravity(false);
 				}
@@ -1820,12 +1881,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					MinionEntity.this.getLookControl().lookAt(target, 30.0F, 30.0F);
 					if (!MinionEntity.this.isInAttackRange(target)) {
 						// Unreachable target detection (mob on pillar/cliff/across water): if no closing progress for
-						// UNREACHABLE_CHASE_TICKS, disengage temporarily so AUTO minions resume building/mining instead of freezing.
+						// scaled chaseLimit ticks, disengage temporarily so AUTO minions resume building/mining instead of freezing.
+						int chaseLimitTicks = com.example.config.SovereignServerConfig.scaleTimeoutTicks(
+								UNREACHABLE_CHASE_TICKS,
+								com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent(),
+								4);
 						double chaseDistSq = MinionEntity.this.squaredDistanceTo(target);
 						if (chaseDistSq < this.bestChaseDistSq - 1.0D) {
 							this.bestChaseDistSq = chaseDistSq;
 							this.noProgressTicks = 0;
-						} else if (++this.noProgressTicks >= UNREACHABLE_CHASE_TICKS) {
+						} else if (++this.noProgressTicks >= chaseLimitTicks) {
 							MinionEntity.this.markTargetTemporarilyUnreachable(target, UNREACHABLE_TARGET_COOLDOWN_TICKS);
 							return;
 						}
@@ -2062,6 +2127,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 
 		if (!this.getWorld().isClient()) {
+			this.syncServerMovementSpeedScale();
 			this.dataTracker.set(PHASING_BLOCKS, phasing);
 
 			if (this.getWorld() instanceof ServerWorld serverWorld) {

@@ -8,6 +8,7 @@ import com.example.marketplace.MarketplaceModels;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.DrawContext;
@@ -25,7 +26,7 @@ import org.lwjgl.glfw.GLFW;
 public class CreatorFoldersModalScreen extends Screen {
 
 	private static final int WINDOW_WIDTH = 376;
-	private static final int WINDOW_HEIGHT = 258;
+	private static final int WINDOW_HEIGHT = 266;
 	private static final int PAGE_SIZE = 5;
 
 	private final Screen parentScreen;
@@ -39,12 +40,16 @@ public class CreatorFoldersModalScreen extends Screen {
 	private TextFieldWidget renameField;
 	private ButtonWidget renameSaveBtn;
 	private ButtonWidget renameCancelBtn;
+	private TextFieldWidget searchField;
+	private ButtonWidget clearSearchBtn;
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
+	private final List<ButtonWidget> rowActionButtons = new ArrayList<>();
 
 	private String editingBundleId = "";
 	private String draftCreate = "";
 	private String draftRename = "";
+	private String searchQuery = "";
 	private int page = 0;
 	private boolean busy = false;
 	private String statusText = "";
@@ -107,6 +112,21 @@ public class CreatorFoldersModalScreen extends Screen {
 		return this.profile != null ? this.profile.bundles() : List.of();
 	}
 
+	private List<MarketplaceModels.CreatorBundle> getFilteredBundles() {
+		List<MarketplaceModels.CreatorBundle> all = getBundles();
+		String q = this.searchQuery != null ? this.searchQuery.trim().toLowerCase(Locale.ROOT) : "";
+		if (q.isEmpty()) {
+			return all;
+		}
+		List<MarketplaceModels.CreatorBundle> matched = new ArrayList<>();
+		for (MarketplaceModels.CreatorBundle b : all) {
+			if (b.name() != null && b.name().toLowerCase(Locale.ROOT).contains(q)) {
+				matched.add(b);
+			}
+		}
+		return matched;
+	}
+
 	private Map<String, Integer> computeLiveBuildCounts() {
 		Map<String, Integer> counts = new LinkedHashMap<>();
 		if (this.profile != null) {
@@ -122,14 +142,16 @@ public class CreatorFoldersModalScreen extends Screen {
 	private void rebuildWidgets() {
 		if (this.createField != null) this.draftCreate = this.createField.getText();
 		if (this.renameField != null) this.draftRename = this.renameField.getText();
+		if (this.searchField != null) this.searchQuery = this.searchField.getText();
 		this.clearChildren();
+		this.rowActionButtons.clear();
 
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
 		boolean isRenaming = !this.editingBundleId.isBlank();
 
-		// Create / Rename Input Strip at winY + 34
+		// Create / Rename Input Strip at winY + 38
 		if (!isRenaming) {
 			this.renameField = null;
 			this.renameSaveBtn = null;
@@ -160,8 +182,8 @@ public class CreatorFoldersModalScreen extends Screen {
 			this.renameField.setPlaceholder(Text.literal("§8Updated folder name..."));
 			this.renameField.setText(this.draftRename);
 			this.renameField.setChangedListener(s -> this.draftRename = s != null ? s : "");
-			this.renameField.setFocused(true);
 			this.addDrawableChild(this.renameField);
+			this.setFocused(this.renameField);
 
 			this.renameSaveBtn = ButtonWidget.builder(Text.literal("§aSave"), b -> submitRename())
 				.dimensions(winX + WINDOW_WIDTH - 86, winY + 38, 48, 17)
@@ -178,8 +200,75 @@ public class CreatorFoldersModalScreen extends Screen {
 			this.addDrawableChild(this.renameCancelBtn);
 		}
 
-		// Folder Rows
-		List<MarketplaceModels.CreatorBundle> bundles = getBundles();
+		// Folder Search Bar at winY + 59 (preserving focus & cursor across live filtering)
+		int searchX = winX + 148;
+		int clearW = 17;
+		int searchW = WINDOW_WIDTH - 160 - clearW - 2;
+		this.searchField = new TextFieldWidget(
+			this.textRenderer, searchX, winY + 59, searchW, 15, Text.literal("Search Folders")
+		);
+		this.searchField.setMaxLength(MarketplaceConfig.MAX_BUNDLE_NAME_LEN);
+		this.searchField.setPlaceholder(Text.literal("§8🔍 Search folders..."));
+		this.searchField.setText(this.searchQuery);
+		this.searchField.setChangedListener(s -> {
+			String next = s != null ? s : "";
+			if (!next.equals(this.searchQuery)) {
+				this.searchQuery = next;
+				this.page = 0;
+				rebuildFolderRowWidgets(winX, winY);
+			}
+		});
+		this.addDrawableChild(this.searchField);
+
+		this.clearSearchBtn = ButtonWidget.builder(Text.literal("§7✕"), b -> {
+			this.searchQuery = "";
+			this.page = 0;
+			if (this.searchField != null) {
+				this.searchField.setText("");
+			}
+			rebuildFolderRowWidgets(winX, winY);
+		}).dimensions(searchX + searchW + 2, winY + 59, clearW, 15)
+			.tooltip(Tooltip.of(Text.literal("Clear folder search")))
+			.build();
+		this.clearSearchBtn.visible = !this.searchQuery.isBlank();
+		this.clearSearchBtn.active = !this.busy && !this.searchQuery.isBlank();
+		this.addDrawableChild(this.clearSearchBtn);
+
+		int botY = winY + WINDOW_HEIGHT - 24;
+		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
+			if (this.page > 0) {
+				this.page--;
+				rebuildFolderRowWidgets(winX, winY);
+			}
+		}).dimensions(winX + 12, botY, 22, 16).build();
+		this.addDrawableChild(this.prevPageBtn);
+
+		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
+			List<MarketplaceModels.CreatorBundle> filtered = getFilteredBundles();
+			int totalPages = Math.max(1, (filtered.size() + PAGE_SIZE - 1) / PAGE_SIZE);
+			if (this.page + 1 < totalPages) {
+				this.page++;
+				rebuildFolderRowWidgets(winX, winY);
+			}
+		}).dimensions(winX + 102, botY, 22, 16).build();
+		this.addDrawableChild(this.nextPageBtn);
+
+		ButtonWidget doneBtn = ButtonWidget.builder(Text.literal("§aDone"), b -> closeScreen())
+			.dimensions(winX + WINDOW_WIDTH - 68, botY, 56, 16)
+			.build();
+		doneBtn.active = !this.busy;
+		this.addDrawableChild(doneBtn);
+
+		rebuildFolderRowWidgets(winX, winY);
+	}
+
+	private void rebuildFolderRowWidgets(int winX, int winY) {
+		for (ButtonWidget oldBtn : this.rowActionButtons) {
+			this.remove(oldBtn);
+		}
+		this.rowActionButtons.clear();
+
+		List<MarketplaceModels.CreatorBundle> bundles = getFilteredBundles();
 		Map<String, Integer> liveCounts = computeLiveBuildCounts();
 		int totalPages = Math.max(1, (bundles.size() + PAGE_SIZE - 1) / PAGE_SIZE);
 		if (this.page >= totalPages) this.page = totalPages - 1;
@@ -189,7 +278,7 @@ public class CreatorFoldersModalScreen extends Screen {
 		for (int i = 0; i < PAGE_SIZE && (start + i) < bundles.size(); i++) {
 			final MarketplaceModels.CreatorBundle bundle = bundles.get(start + i);
 			final int liveCount = liveCounts.containsKey(bundle.id()) ? liveCounts.get(bundle.id()) : bundle.buildCount();
-			int ry = winY + 74 + i * 28;
+			int ry = winY + 80 + i * 28;
 			int rx = winX + WINDOW_WIDTH - 12;
 
 			ButtonWidget delBtn = ButtonWidget.builder(Text.literal("§c🗑"), b -> openDeleteModal(bundle, liveCount))
@@ -197,6 +286,7 @@ public class CreatorFoldersModalScreen extends Screen {
 				.tooltip(Tooltip.of(Text.literal("Delete Folder (Ungroup or Delete Blueprints)")))
 				.build();
 			delBtn.active = !this.busy;
+			this.rowActionButtons.add(delBtn);
 			this.addDrawableChild(delBtn);
 
 			ButtonWidget renBtn = ButtonWidget.builder(Text.literal("§b✏"), b -> {
@@ -206,6 +296,7 @@ public class CreatorFoldersModalScreen extends Screen {
 				rebuildWidgets();
 			}).dimensions(rx - 52, ry + 2, 24, 19).tooltip(Tooltip.of(Text.literal("Rename Folder"))).build();
 			renBtn.active = !this.busy;
+			this.rowActionButtons.add(renBtn);
 			this.addDrawableChild(renBtn);
 
 			if (this.onSelectFilterCallback != null) {
@@ -216,34 +307,22 @@ public class CreatorFoldersModalScreen extends Screen {
 					.tooltip(Tooltip.of(Text.literal("Filter profile to builds in '" + bundle.name() + "'")))
 					.build();
 				viewBtn.active = !this.busy;
+				this.rowActionButtons.add(viewBtn);
 				this.addDrawableChild(viewBtn);
 			}
 		}
 
-		int botY = winY + WINDOW_HEIGHT - 24;
-		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
-			if (this.page > 0) {
-				this.page--;
-				rebuildWidgets();
-			}
-		}).dimensions(winX + 12, botY, 22, 16).build();
-		this.prevPageBtn.active = !this.busy && this.page > 0;
-		this.addDrawableChild(this.prevPageBtn);
-
-		this.nextPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
-			if (this.page + 1 < totalPages) {
-				this.page++;
-				rebuildWidgets();
-			}
-		}).dimensions(winX + 102, botY, 22, 16).build();
-		this.nextPageBtn.active = !this.busy && (this.page + 1) < totalPages;
-		this.addDrawableChild(this.nextPageBtn);
-
-		ButtonWidget doneBtn = ButtonWidget.builder(Text.literal("§aDone"), b -> closeScreen())
-			.dimensions(winX + WINDOW_WIDTH - 68, botY, 56, 16)
-			.build();
-		doneBtn.active = !this.busy;
-		this.addDrawableChild(doneBtn);
+		if (this.clearSearchBtn != null) {
+			boolean hasQuery = !this.searchQuery.isBlank();
+			this.clearSearchBtn.visible = hasQuery;
+			this.clearSearchBtn.active = !this.busy && hasQuery;
+		}
+		if (this.prevPageBtn != null) {
+			this.prevPageBtn.active = !this.busy && this.page > 0;
+		}
+		if (this.nextPageBtn != null) {
+			this.nextPageBtn.active = !this.busy && (this.page + 1) < totalPages;
+		}
 	}
 
 	private boolean hasDuplicateName(String candidateName, String ignoreBundleId) {
@@ -290,6 +369,8 @@ public class CreatorFoldersModalScreen extends Screen {
 					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 				} else {
 					this.draftCreate = "";
+					this.searchQuery = "";
+					this.page = 0;
 					this.statusText = "§a✔ Created folder '" + created.name() + "'";
 					syncProfileFromCache();
 					if (this.profile == null) {
@@ -402,7 +483,11 @@ public class CreatorFoldersModalScreen extends Screen {
 	protected void applyBlur(float delta) {}
 
 	@Override
+	public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {}
+
+	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		context.fill(0, 0, this.width, this.height, 0x99000000);
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
@@ -418,24 +503,34 @@ public class CreatorFoldersModalScreen extends Screen {
 			: "§bRenaming Folder:";
 		context.drawTextWithShadow(this.textRenderer, Text.literal(modeLabel), winX + 12, winY + 27, 0xCCCCCC);
 
-		List<MarketplaceModels.CreatorBundle> bundles = getBundles();
+		List<MarketplaceModels.CreatorBundle> allBundles = getBundles();
+		List<MarketplaceModels.CreatorBundle> bundles = getFilteredBundles();
 		Map<String, Integer> liveCounts = computeLiveBuildCounts();
+		String countLabel = this.searchQuery.isBlank()
+			? "§eYour Folders §7(" + allBundles.size() + "):"
+			: "§eFolders §7(" + bundles.size() + "/" + allBundles.size() + "):";
 		context.drawTextWithShadow(
 			this.textRenderer,
-			Text.literal("§eYour Folders §7(" + bundles.size() + "):"),
-			winX + 12, winY + 61, 0xFFCC00
+			Text.literal(countLabel),
+			winX + 12, winY + 62, 0xFFCC00
 		);
 
 		if (bundles.isEmpty()) {
 			int ex = winX + 12;
-			int ey = winY + 74;
+			int ey = winY + 80;
 			int ew = WINDOW_WIDTH - 24;
 			int eh = 136;
 			context.fill(ex, ey, ex + ew, ey + eh, 0x550D141F);
 			context.drawBorder(ex, ey, ew, eh, 0xFF1E2D3E);
+			String emptyText = this.searchQuery.isBlank()
+				? "§8[ No folders yet — create one above to organize builds ]"
+				: "§8[ No folders match \"" + this.searchQuery.trim() + "\" ]";
+			if (this.textRenderer.getWidth(emptyText) > ew - 16) {
+				emptyText = this.textRenderer.trimToWidth(emptyText, ew - 22) + "…§8 ]";
+			}
 			context.drawCenteredTextWithShadow(
 				this.textRenderer,
-				Text.literal("§8[ No folders yet — create one above to organize builds ]"),
+				Text.literal(emptyText),
 				ex + ew / 2, ey + eh / 2 - 4, 0x888888
 			);
 		} else {
@@ -444,7 +539,7 @@ public class CreatorFoldersModalScreen extends Screen {
 			for (int i = 0; i < PAGE_SIZE && (start + i) < bundles.size(); i++) {
 				MarketplaceModels.CreatorBundle b = bundles.get(start + i);
 				int count = liveCounts.containsKey(b.id()) ? liveCounts.get(b.id()) : b.buildCount();
-				int ry = winY + 74 + i * 28;
+				int ry = winY + 80 + i * 28;
 				int rowW = WINDOW_WIDTH - 24 - rightActionReserve;
 				boolean isEditing = b.id().equals(this.editingBundleId);
 				context.fill(winX + 12, ry, winX + 12 + rowW, ry + 23, isEditing ? 0x661B3A4B : 0x44141E28);

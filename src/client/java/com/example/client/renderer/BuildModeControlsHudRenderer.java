@@ -40,6 +40,18 @@ public final class BuildModeControlsHudRenderer {
 		boolean isStaged,
 		boolean isMac
 	) {
+		return buildControlLines(mode, buildingMode, miningMode, hasBlueprintSelected, isStaged, isMac, false);
+	}
+
+	public static List<String> buildControlLines(
+		CommandMode mode,
+		BuildingMode buildingMode,
+		MiningMode miningMode,
+		boolean hasBlueprintSelected,
+		boolean isStaged,
+		boolean isMac,
+		boolean lockChestsMode
+	) {
 		if (mode == null) {
 			return List.of();
 		}
@@ -72,11 +84,19 @@ public final class BuildModeControlsHudRenderer {
 					lines.add("§eR §7Rotate Facing   §aRC §7Confirm & 3D");
 				}
 				case BARRIER -> {
-					lines.add("§6✦ BUILD: BARRIER");
-					lines.add("§eLC §7Place / Click Box to Move");
-					lines.add("§c" + modKey + "+LC §7Reset   §e" + modKey + "+RC §7Lock Chest");
-					lines.add("§eRC §7Remove Box / Seal (≥2)");
-					lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5");
+					if (lockChestsMode) {
+						lines.add("§c🔒 BARRIER: LOCK CHESTS");
+						lines.add("§eLC §7Lock / Unlock Storage Container");
+						lines.add("§eRC §7Open Chest Normally");
+						lines.add("§aGreen §7Unlocked  §cRed §7Protected");
+						lines.add("§8Barrier edits paused (Toggle OFF in Hub)");
+					} else {
+						lines.add("§6✦ BUILD: BARRIER");
+						lines.add("§eLC §7Place / Click Box to Move");
+						lines.add("§c" + modKey + "+LC §7Reset All Nodes");
+						lines.add("§eRC §7Remove Box / Seal (≥2)");
+						lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5");
+					}
 				}
 			}
 		} else if (mode == CommandMode.DESIGN) {
@@ -136,7 +156,7 @@ public final class BuildModeControlsHudRenderer {
 		boolean hasBp = bpId != null && !bpId.isBlank();
 		boolean isStaged = ClientStagedBlueprintTracker.isActiveForPlayer(client.player);
 
-		List<String> lines = buildControlLines(mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC);
+		List<String> lines = buildControlLines(mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC, com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode());
 		if (lines.isEmpty()) {
 			return;
 		}

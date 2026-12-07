@@ -77,6 +77,7 @@ public class MinionBuildGoal extends Goal {
 	private int ticksNavigating = 0;
 	private int workTicks = 0;
 	private long failureCooldownUntilTick = 0L;
+	private long nextAutonomousHarvestTick = 0L;
 
 	private ConstructionTask pendingNextTask = null;
 	private Vec3d hoverStationVec = null;
@@ -266,6 +267,7 @@ public class MinionBuildGoal extends Goal {
 		this.minion.setActivelyBuilding(false);
 		this.ticksNavigating = 0;
 		this.workTicks = 0;
+		this.nextAutonomousHarvestTick = 0L;
 		this.minion.getNavigation().stop();
 		this.minion.fallDistance = 0.0F;
 
@@ -522,10 +524,13 @@ public class MinionBuildGoal extends Goal {
 					this.stallCollisionTicks = Math.max(0, this.stallCollisionTicks - 1);
 				}
 
-				// If stalled or colliding for 12+ ticks, fallback to ground navigation or phase-shift if persistent
-				if (this.stallCollisionTicks >= 12 || (this.stallCollisionTicks > 0 && this.ticksNavigating > 40) || this.ticksNavigating > 160) {
+				// If stalled or colliding persistently, fallback to ground navigation or phase-shift
+				int movePct = com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent();
+				int hoverStallTimeout = com.example.config.SovereignServerConfig.scaleTimeoutTicks(40, movePct, 4);
+				int hoverMaxNavTimeout = com.example.config.SovereignServerConfig.scaleTimeoutTicks(160, movePct, 4);
+				if (this.stallCollisionTicks >= 12 || (this.stallCollisionTicks > 0 && this.ticksNavigating > hoverStallTimeout) || this.ticksNavigating > hoverMaxNavTimeout) {
 					// Miners in dismantle sessions never drop to ground navigation in a pit; they phase-shift directly to their hover station.
-					if (isDismantle || this.minion.isPhasingBlocks() || this.ticksNavigating > 40 || this.stallCollisionTicks >= 80) {
+					if (isDismantle || this.minion.isPhasingBlocks() || this.ticksNavigating > hoverStallTimeout || this.stallCollisionTicks >= 80) {
 						Vec3d phaseDest = (this.hoverStationVec != null)
 							? this.hoverStationVec
 							: (isDismantle ? Vec3d.ofBottomCenter(targetPos).add(0, 1.25D, 0) : Vec3d.ofBottomCenter(targetPos));
@@ -561,8 +566,10 @@ public class MinionBuildGoal extends Goal {
 					}
 				}
 
-				// Distance-dampened velocity prevents overshooting and oscillation
-				double speed = Math.min(0.35D, Math.max(0.08D, distToHover * 0.5D));
+				// Distance-dampened velocity prevents overshooting and oscillation while scaling with minionMoveSpeedPercent
+				double moveMult = com.example.config.SovereignServerConfig.getInstance().getMoveSpeedMultiplier();
+				double maxHoverSpeed = Math.min(1.05D, 0.35D * moveMult);
+				double speed = Math.min(maxHoverSpeed, Math.max(0.04D, distToHover * 0.5D * moveMult));
 				Vec3d vel = delta.normalize().multiply(speed);
 
 				// Vertical velocity ceiling clamping: clamp vel.y <= 0 when solid blocks are within 1.9D overhead (unless phasing blocks)
@@ -660,7 +667,9 @@ public class MinionBuildGoal extends Goal {
 					}
 				}
 
-				if (this.ticksNavigating > 40) {
+				int groundMovePct = com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent();
+				int groundNavTimeout = com.example.config.SovereignServerConfig.scaleTimeoutTicks(40, groundMovePct, 4);
+				if (this.ticksNavigating > groundNavTimeout) {
 					// Arcane Phase-Shift: If physically obstructed, immediately teleport directly to work stand position or hover station
 					BlockPos standPos = findSafeStandPositionNear(serverWorld, targetPos);
 					Vec3d phaseDest = standPos != null ? Vec3d.ofBottomCenter(standPos) : (this.hoverStationVec != null ? this.hoverStationVec : Vec3d.ofBottomCenter(targetPos));
@@ -698,8 +707,8 @@ public class MinionBuildGoal extends Goal {
 
 		this.workTicks++;
 
-		// Small animation delay (4 ticks) so placement feels deliberate and tangible
-		if (this.workTicks < 4) {
+		// Delay scaled by SovereignServerConfig minionBuildSpeedPercent (default: 4 ticks)
+		if (this.workTicks < getScaledBuildDelayTicks()) {
 			return;
 		}
 
@@ -811,8 +820,18 @@ public class MinionBuildGoal extends Goal {
 			}
 
 			// 4. Natural World Harvesting (ONLY for blocks/non-blocks that can be found in the natural world)
-			if (!hasResources && com.example.entity.ai.logistics.MinionHarvestingHelper.isNaturallyOccurringWorldResource(requiredItem)) {
+			int harvestPct = com.example.config.SovereignServerConfig.getInstance().getMinionHarvestSpeedPercent();
+			int harvestDelayTicks = getScaledHarvestDelayTicks();
+			boolean needsHarvestCheck = com.example.entity.ai.logistics.MinionHarvestingHelper.isNaturallyOccurringWorldResource(requiredItem);
+			if (!hasResources && (needsHarvestCheck || !com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(serverWorld, requiredItem).isEmpty())) {
+				if (this.workTicks < harvestDelayTicks || serverWorld.getTime() < this.nextAutonomousHarvestTick) {
+					return;
+				}
+			}
+
+			if (!hasResources && needsHarvestCheck) {
 				boolean harvested = com.example.entity.ai.logistics.MinionHarvestingHelper.tryAutonomousHarvest(this.minion, serverWorld, requiredItem, this.currentSession);
+				this.nextAutonomousHarvestTick = computeNextAutonomousHarvestTick(serverWorld.getTime(), harvestPct);
 				if (harvested) {
 					int slot = findItemSlot(minionInv, requiredItem);
 					if (slot != -1) {
@@ -832,6 +851,9 @@ public class MinionBuildGoal extends Goal {
 						harvestAttempts++;
 						com.example.entity.ai.logistics.MinionHarvestingHelper.tryAutonomousHarvest(this.minion, serverWorld, ing, this.currentSession);
 					}
+				}
+				if (harvestAttempts > 0) {
+					this.nextAutonomousHarvestTick = computeNextAutonomousHarvestTick(serverWorld.getTime(), harvestPct);
 				}
 				if (harvestAttempts > 0 && com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, requiredItem, this.currentSession)) {
 					int slot = findItemSlot(minionInv, requiredItem);
@@ -2197,8 +2219,8 @@ public class MinionBuildGoal extends Goal {
 
 		this.workTicks++;
 
-		// 4 ticks deliberate work delay
-		if (this.workTicks < 4) {
+		// Delay scaled by SovereignServerConfig minionMineSpeedPercent (default: 4 ticks)
+		if (this.workTicks < getScaledMineDelayTicks()) {
 			return;
 		}
 
@@ -2721,6 +2743,38 @@ public class MinionBuildGoal extends Goal {
 			}
 		}
 		return false;
+	}
+
+	private static int getScaledBuildDelayTicks() {
+		return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+			4,
+			com.example.config.SovereignServerConfig.getInstance().getMinionBuildSpeedPercent(),
+			1
+		);
+	}
+
+	private static int getScaledMineDelayTicks() {
+		return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+			4,
+			com.example.config.SovereignServerConfig.getInstance().getMinionMineSpeedPercent(),
+			1
+		);
+	}
+
+	private static int getScaledHarvestDelayTicks() {
+		return com.example.config.SovereignServerConfig.scaleIntervalTicks(
+			4,
+			com.example.config.SovereignServerConfig.getInstance().getMinionHarvestSpeedPercent(),
+			1
+		);
+	}
+
+	private static long computeNextAutonomousHarvestTick(long currentWorldTime, int harvestSpeedPercent) {
+		if (harvestSpeedPercent >= com.example.config.SovereignServerConfig.DEFAULT_SPEED_PERCENT) {
+			return 0L;
+		}
+		int scaled = com.example.config.SovereignServerConfig.scaleIntervalTicks(6, harvestSpeedPercent, 1);
+		return currentWorldTime + Math.max(0L, scaled - 6L);
 	}
 
 	private static boolean consumeBoneMealIfPresent(SimpleInventory inv) {

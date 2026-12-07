@@ -101,6 +101,7 @@ public class CommandScepterScreen extends Screen {
 	private ButtonWidget buildConfirmModalBtn;
 	private ButtonWidget clearBuildCornersBtn;
 	private ButtonWidget sealBarrierBtn;
+	private ButtonWidget barrierSearchBtn;
 	private ButtonWidget clearBarrierBtn;
 	private ButtonWidget lockChestsBtn;
 	private ButtonWidget captureModalBtn;
@@ -509,11 +510,11 @@ public class CommandScepterScreen extends Screen {
 				&& this.selectedBuildingMode == BuildingMode.AREA;
 		this.addDrawableChild(this.clearBuildCornersBtn);
 
-		// Seal Barrier & Reset Nodes inside Right Workspace (BUILD -> BARRIER)
+		// Seal Barrier, Search Overview & Reset Nodes inside Right Workspace (BUILD -> BARRIER)
 		this.sealBarrierBtn = ButtonWidget.builder(
-				Text.literal("§6✦ Seal Barrier"),
+				Text.literal("§6✦ Seal"),
 				b -> sealBarrierGui())
-				.dimensions(startX + 204, workspaceFooterY, 108, 18)
+				.dimensions(startX + 203, workspaceFooterY, 68, 18)
 				.tooltip(Tooltip
 						.of(Text.literal("§6✦ Seal Barrier\n§7Opens modal to seal perimeter.\n§7Stops minions from harvesting inside.")))
 				.build();
@@ -521,10 +522,21 @@ public class CommandScepterScreen extends Screen {
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
 		this.addDrawableChild(this.sealBarrierBtn);
 
+		this.barrierSearchBtn = ButtonWidget.builder(
+				Text.literal("§b🔍 Search"),
+				b -> openBarrierOverviewModal())
+				.dimensions(startX + 274, workspaceFooterY, 62, 18)
+				.tooltip(Tooltip.of(Text.literal(
+						"§b🔍 Barriers & Chests Search\n§7Open searchable overview of all locked chests,\n§7nearby unlocked containers, barriers, and pending nodes.")))
+				.build();
+		this.barrierSearchBtn.visible = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BARRIER;
+		this.addDrawableChild(this.barrierSearchBtn);
+
 		this.clearBarrierBtn = ButtonWidget.builder(
 				Text.literal("§c⌫ Reset"),
 				b -> clearBarrierNodesGui())
-				.dimensions(startX + 316, workspaceFooterY, 76, 18)
+				.dimensions(startX + 339, workspaceFooterY, 54, 18)
 				.tooltip(Tooltip.of(Text.literal("§c⌫ Reset Barrier Nodes\n§7Clears all pending boundary points.")))
 				.build();
 		this.clearBarrierBtn.visible = this.selectedMode == CommandMode.BUILD
@@ -536,18 +548,23 @@ public class CommandScepterScreen extends Screen {
 				Text.literal(lockedMode ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"),
 				b -> {
 					boolean nowLocked = com.example.client.renderer.ClientProtectedStorageTracker.toggleLockChestsMode();
+					if (nowLocked) {
+						com.example.client.renderer.ClientBarrierTracker.cancelMovingNode();
+					}
 					b.setMessage(Text.literal(nowLocked ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"));
+					updateBarrierButtons();
+					updateConfirmationControls();
 					if (this.client != null && this.client.player != null) {
 						this.client.player.sendMessage(Text.literal(
 								nowLocked
-										? "§c🔒 Lock Chests ON: §7Right-click any chest, barrel, or shulker in Barrier mode to protect it from minions."
-										: "§7🔓 Lock Chests OFF. §8(Tip: Cmd/Ctrl + Right-click still toggles container locks.)"),
+										? "§c🔒 Lock Chests ON: §7Left-click chests, barrels, or shulkers to toggle red locks. §8(Barrier controls paused; Right-click opens chests.)"
+										: "§7🔓 Lock Chests OFF: §7Barrier placement and editing controls re-enabled."),
 								true);
 					}
 				})
 				.dimensions(startX + 302, startY + 106, 116, 15)
 				.tooltip(Tooltip.of(Text.literal(
-						"§c🔒 Protected Storage Toggle\n§7When ON, right-clicking Chests, Barrels, or Shulkers\n§7in Barrier mode locks them so minions never touch them.\n§8Shortcut: Hold Cmd/Ctrl + Right-Click anytime in Barrier mode.")))
+						"§c🔒 Protected Storage Toggle\n§7When ON, Left-clicking Chests, Barrels, or Shulkers\n§7in Barrier mode toggles red lock boxes (Right-click opens chests).\n§8Barrier editing controls pause while Lock Chests is ON.")))
 				.build();
 		this.lockChestsBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -1088,6 +1105,9 @@ public class CommandScepterScreen extends Screen {
 		if (this.sealBarrierBtn != null) {
 			this.sealBarrierBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
 		}
+		if (this.barrierSearchBtn != null) {
+			this.barrierSearchBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
+		}
 		if (this.clearBarrierBtn != null) {
 			this.clearBarrierBtn.visible = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
 		}
@@ -1134,6 +1154,14 @@ public class CommandScepterScreen extends Screen {
 		}
 
 		boolean isBarrier = isBuild && (this.selectedBuildingMode == BuildingMode.BARRIER);
+		boolean lockChestsPaused = isBarrier
+				&& com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
+		if (this.sealBarrierBtn != null) {
+			this.sealBarrierBtn.active = !lockChestsPaused && this.pendingConfirmation == ConfirmationType.NONE;
+		}
+		if (this.clearBarrierBtn != null) {
+			this.clearBarrierBtn.active = !lockChestsPaused && this.pendingConfirmation == ConfirmationType.NONE;
+		}
 		for (ButtonWidget btn : this.barrierDashboardWidgets) {
 			btn.visible = isBarrier;
 		}
@@ -1444,6 +1472,12 @@ public class CommandScepterScreen extends Screen {
 		refreshButtonLabels();
 	}
 
+	public void openBarrierOverviewModal() {
+		if (this.client != null) {
+			this.client.setScreen(new BarrierOverviewModalScreen(this.scepterStack, this));
+		}
+	}
+
 	public void sealBarrierGui() {
 		if (this.client != null) {
 			this.client.setScreen(new BarrierConfirmModalScreen(this.scepterStack, this));
@@ -1704,8 +1738,11 @@ public class CommandScepterScreen extends Screen {
 			b.active = !isConfirming;
 		for (ButtonWidget b : this.pathwayWidgets)
 			b.active = !isConfirming;
+		boolean barrierLockPaused = this.selectedMode == CommandMode.BUILD
+				&& this.selectedBuildingMode == BuildingMode.BARRIER
+				&& com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
 		for (ButtonWidget b : this.barrierDashboardWidgets)
-			b.active = !isConfirming;
+			b.active = !isConfirming && !barrierLockPaused;
 		if (this.quickGuideBtn != null)
 			this.quickGuideBtn.active = !isConfirming;
 		if (this.activeBuildGridBtn != null)
@@ -1723,9 +1760,11 @@ public class CommandScepterScreen extends Screen {
 		if (this.clearBuildCornersBtn != null)
 			this.clearBuildCornersBtn.active = !isConfirming;
 		if (this.sealBarrierBtn != null)
-			this.sealBarrierBtn.active = !isConfirming;
+			this.sealBarrierBtn.active = !isConfirming && !barrierLockPaused;
+		if (this.barrierSearchBtn != null)
+			this.barrierSearchBtn.active = !isConfirming;
 		if (this.clearBarrierBtn != null)
-			this.clearBarrierBtn.active = !isConfirming;
+			this.clearBarrierBtn.active = !isConfirming && !barrierLockPaused;
 		if (this.lockChestsBtn != null)
 			this.lockChestsBtn.active = !isConfirming;
 		if (this.rotateBtn != null)
@@ -2109,6 +2148,19 @@ public class CommandScepterScreen extends Screen {
 			this.barrierPage = 0;
 		}
 
+		boolean lockModePaused = isBarrier
+				&& com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
+		boolean barrierUiActive = !lockModePaused && (this.pendingConfirmation == ConfirmationType.NONE);
+		if (this.sealBarrierBtn != null) {
+			this.sealBarrierBtn.active = barrierUiActive;
+		}
+		if (this.barrierSearchBtn != null) {
+			this.barrierSearchBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+		}
+		if (this.clearBarrierBtn != null) {
+			this.clearBarrierBtn.active = barrierUiActive;
+		}
+
 		for (int slot = 0; slot < BARRIER_PAGE_SIZE; slot++) {
 			int index = this.barrierPage * BARRIER_PAGE_SIZE + slot;
 			boolean hasZone = index < zones.size();
@@ -2121,21 +2173,29 @@ public class CommandScepterScreen extends Screen {
 				com.example.barrier.BarrierZone z = zones.get(index);
 				if (selectBtn != null) {
 					selectBtn.visible = true;
-					selectBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
-					selectBtn.setMessage(Text.literal("§6" + z.getName() + " §8[" + z.getNodeCount() + "]"));
+					selectBtn.active = barrierUiActive;
+					String zSuffix = " §8[" + z.getNodeCount() + "]";
+					int maxNameWidth = Math.max(24, selectBtn.getWidth() - 14 - this.textRenderer.getWidth(zSuffix));
+					String zName = this.textRenderer.trimToWidth(z.getName(), maxNameWidth);
+					if (!zName.equals(z.getName())) {
+						zName = zName + "…";
+					}
+					selectBtn.setMessage(Text.literal("§6" + zName + zSuffix));
 					selectBtn.setTooltip(Tooltip.of(Text.literal(
 							"§6✦ " + z.getName() + "\n" +
 									"§7Nodes: §f" + z.getNodeCount() + " boundary points\n" +
 									"§7Height: §f" + (z.getMaxY() - z.getMinY() + 1) + " blocks (Y: " + z.getMinY() + " → " + z.getMaxY() + ")\n" +
-									"§eClick to resume editing or expand this barrier.")));
+									(lockModePaused
+											? "§cLocked while Lock Chests is ON."
+											: "§eClick to resume editing or expand this barrier."))));
 				}
 				if (editBtn != null) {
 					editBtn.visible = true;
-					editBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+					editBtn.active = barrierUiActive;
 				}
 				if (delBtn != null) {
 					delBtn.visible = true;
-					delBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+					delBtn.active = barrierUiActive;
 				}
 			} else {
 				if (selectBtn != null) {
@@ -2155,11 +2215,11 @@ public class CommandScepterScreen extends Screen {
 
 		if (this.prevBarrierPageBtn != null) {
 			this.prevBarrierPageBtn.visible = isBarrier;
-			this.prevBarrierPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE) && this.barrierPage > 0;
+			this.prevBarrierPageBtn.active = barrierUiActive && this.barrierPage > 0;
 		}
 		if (this.nextBarrierPageBtn != null) {
 			this.nextBarrierPageBtn.visible = isBarrier;
-			this.nextBarrierPageBtn.active = (this.pendingConfirmation == ConfirmationType.NONE)
+			this.nextBarrierPageBtn.active = barrierUiActive
 					&& (this.barrierPage + 1) < totalPages;
 		}
 	}
@@ -2436,8 +2496,9 @@ public class CommandScepterScreen extends Screen {
 								wsW - 12, 0xAAAAAA);
 					} else {
 						int totalPages = Math.max(1, (allBlueprints.size() + BLUEPRINT_PAGE_SIZE - 1) / BLUEPRINT_PAGE_SIZE);
-						boolean hasActiveBp = this.selectedBlueprintId != null && !this.selectedBlueprintId.isBlank();
-						int pageX = hasActiveBp ? (startX + 252) : wsCenterX;
+						// Always center Page X/Y between ◀ (startX + 178..200) and [✖ Unselect] (startX + 308..392)
+						// so page numbers never overlap the Unselect button even when no blueprint is selected.
+						int pageX = startX + 254;
 						context.drawCenteredTextWithShadow(
 								this.textRenderer,
 								Text.literal("§7Page §f" + (this.blueprintPage + 1) + "§7/§f" + totalPages),
@@ -2474,27 +2535,48 @@ public class CommandScepterScreen extends Screen {
 					zones.removeIf(z -> z == null || z.getNodeCount() < 2);
 					int pendingCount = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
 					int lockedCount = com.example.client.renderer.ClientProtectedStorageTracker.getLockedPositions().size();
-					String pendingStatus = pendingCount >= 3 ? " §a(Ready to Seal)" : " §7(Need 3+)";
+					boolean lockChestsActive = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
+					String pendingStatus = pendingCount >= 3 ? " §a(Ready)" : " §7(Need 3+)";
+					int topRowMaxW = (startX + 298) - (wsX + 2);
 
 					if (zones.isEmpty()) {
-						int nextY = drawWrappedLines(context,
-								Text.literal("§c🔒 Locked: §f" + lockedCount + " §8(Right-click chest)"), wsX + 2, startY + 109,
-								120, 0xFFAAAA);
-						nextY = drawWrappedLines(context,
-								Text.literal("§7Multi-point perimeter that stops minions from harvesting inside."), wsX + 2, startY + 124,
-								wsW - 4, 0xAAAAAA);
-						nextY = drawWrappedLines(context, Text.literal("§6Pending Boundary Nodes: §f" + pendingCount + pendingStatus),
-								wsX + 2, nextY + 5, wsW - 4, 0xFFA500);
-						nextY = drawWrappedLines(context, Text.literal("§7• Left-click points in-world to place boundary waypoints."),
-								wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
-						nextY = drawWrappedLines(context, Text.literal("§e• Snap to Point 1 (or click [✦ Seal Barrier]) to enclose."),
-								wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-						drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3,
-								wsW - 4, 0xFF8888);
+						String lockedHeader = this.textRenderer.trimToWidth("§c🔒 Locked: §f" + lockedCount, topRowMaxW);
+						context.drawTextWithShadow(this.textRenderer, Text.literal(lockedHeader), wsX + 2, startY + 109, 0xFFAAAA);
+
+						if (lockChestsActive) {
+							int nextY = drawWrappedLines(context,
+									Text.literal("§c🔒 Lock Chests ACTIVE — Barrier controls paused."), wsX + 2, startY + 125,
+									wsW - 4, 0xFF7777);
+							nextY = drawWrappedLines(context,
+									Text.literal("§a• Green Box: §7Unlocked chest/barrel/shulker."), wsX + 2, nextY + 4,
+									wsW - 4, 0xAAAAAA);
+							nextY = drawWrappedLines(context,
+									Text.literal("§c• Red Box: §7Protected (minions never touch)."), wsX + 2, nextY + 3,
+									wsW - 4, 0xAAAAAA);
+							nextY = drawWrappedLines(context,
+									Text.literal("§e• Left-Click container §7in-world to toggle lock."), wsX + 2, nextY + 3,
+									wsW - 4, 0xFFD700);
+							drawWrappedLines(context,
+									Text.literal("§7• Right-Click opens chests normally."), wsX + 2, nextY + 3,
+									wsW - 4, 0x999999);
+						} else {
+							int nextY = drawWrappedLines(context,
+									Text.literal("§7Multi-point perimeter stops minions from harvesting inside."), wsX + 2, startY + 125,
+									wsW - 4, 0xAAAAAA);
+							nextY = drawWrappedLines(context, Text.literal("§6Pending Nodes: §f" + pendingCount + pendingStatus),
+									wsX + 2, nextY + 4, wsW - 4, 0xFFA500);
+							nextY = drawWrappedLines(context, Text.literal("§7• Left-click points in-world to place waypoints."),
+									wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
+							nextY = drawWrappedLines(context, Text.literal("§e• Snap Point 1 or click [✦ Seal] to enclose."),
+									wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
+							drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3,
+									wsW - 4, 0xFF8888);
+						}
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
-						Text pendingText = Text.literal("§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")");
-						context.drawTextWithShadow(this.textRenderer, pendingText, wsX + 2, startY + 109, 0xFFA500);
+						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
+						String clippedSummary = this.textRenderer.trimToWidth(summary, topRowMaxW);
+						context.drawTextWithShadow(this.textRenderer, Text.literal(clippedSummary), wsX + 2, startY + 109, 0xFFA500);
 					}
 				}
 			} else if (this.selectedMode == CommandMode.DESIGN) {

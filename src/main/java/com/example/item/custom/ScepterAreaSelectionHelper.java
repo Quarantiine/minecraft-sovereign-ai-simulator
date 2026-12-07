@@ -868,6 +868,11 @@ public final class ScepterAreaSelectionHelper {
 		if (stack == null || stack.isEmpty()) return 0;
 		if (getBuildingMode(stack) == BuildingMode.BARRIER) {
 			if (world != null && world.isClient()) {
+				if (ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE != null
+					&& ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE.getAsBoolean()) {
+					// Lock Chests mode disables all barrier drafting/moving/clearing controls.
+					return 0;
+				}
 				if (isSneaking) {
 					if (BARRIER_RESETTER != null) {
 						BARRIER_RESETTER.clear();

@@ -85,4 +85,24 @@ public final class ClientServerConfigTracker {
 	public static int getMaxServerImportBlocks() {
 		return maxServerImportBlocks;
 	}
+
+	public static int getMinionBuildSpeedPercent() {
+		return snapshot.minionBuildSpeedPercent();
+	}
+
+	public static int getMinionMineSpeedPercent() {
+		return snapshot.minionMineSpeedPercent();
+	}
+
+	public static int getMinionHarvestSpeedPercent() {
+		return snapshot.minionHarvestSpeedPercent();
+	}
+
+	public static int getMinionMoveSpeedPercent() {
+		return snapshot.minionMoveSpeedPercent();
+	}
+
+	public static int getMinionCombatSpeedPercent() {
+		return snapshot.minionCombatSpeedPercent();
+	}
 }

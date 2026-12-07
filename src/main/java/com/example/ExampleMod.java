@@ -119,6 +119,9 @@ public class ExampleMod implements ModInitializer {
 
 		// Cross-dimension minion following across all dimensions (Overworld, Nether, End, modded)
 		ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register(MinionDimensionFollowHelper::onPlayerChangedWorld);
+		ServerEntityWorldChangeEvents.AFTER_PLAYER_CHANGE_WORLD.register((player, origin, destination) ->
+			com.example.barrier.ProtectedStorageManager.getInstance().syncToPlayer(player)
+		);
 
 		// Flush deferred cross-dimension minions once player reaches safe ground
 		ServerTickEvents.END_SERVER_TICK.register(MinionDimensionFollowHelper::tickPendingTransfers);
@@ -190,6 +193,21 @@ public class ExampleMod implements ModInitializer {
 					}
 					return ActionResult.SUCCESS;
 				} else if (mode == CommandMode.BUILD && (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA || CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER)) {
+					boolean isBarrier = CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER;
+					boolean lockChestsActive = isBarrier
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE != null
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE.getAsBoolean();
+					if (lockChestsActive) {
+						if (world.isClient() && !com.example.item.custom.ScepterAreaSelectionHelper.isBuildClickDebounced()) {
+							com.example.item.custom.ScepterAreaSelectionHelper.recordBuildClick();
+							boolean handled = com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null
+								&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(pos);
+							if (!handled && player != null) {
+								player.sendMessage(net.minecraft.text.Text.literal("§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (turn OFF in Hub to edit barriers)."), true);
+							}
+						}
+						return ActionResult.FAIL;
+					}
 					if (world.isClient()) {
 						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
 							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();

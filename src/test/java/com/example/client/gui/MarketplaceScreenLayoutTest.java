@@ -417,7 +417,8 @@ public class MarketplaceScreenLayoutTest {
 
 		Assertions.assertTrue(
 			apiClientSrc.contains("resolveOptionalBearer(")
-				&& apiClientSrc.contains("resolveOptionalBearer(this.auth.isOwnProfileUuid(uuid))")
+				&& apiClientSrc.contains("boolean ownProfile = this.auth.isOwnProfileUuid(uuid);")
+				&& apiClientSrc.contains("resolveOptionalBearer(ownProfile)")
 				&& apiClientSrc.contains("invalidateCreatorProfile("),
 			"MarketplaceApiClient must pass optional bearer token on own profile and blueprint fetches and clear pre-auth profile cache on sign-in"
 		);
@@ -429,6 +430,27 @@ public class MarketplaceScreenLayoutTest {
 		Assertions.assertTrue(
 			profileSrc.contains("buildActionInFlight"),
 			"CreatorProfileScreen must guard overlapping archive/delete requests with buildActionInFlight"
+		);
+		String marketSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+		String foldersModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorFoldersModalScreen.java"), StandardCharsets.UTF_8);
+		String cacheSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceSessionCache.java"), StandardCharsets.UTF_8);
+		Assertions.assertTrue(
+			marketSrc.contains("explicitExternalSelection")
+				&& marketSrc.contains("isBlueprintHiddenFromFeeds(")
+				&& marketSrc.contains("isBlueprintDeletedInSession(")
+				&& apiClientSrc.contains("getActiveEdgeCacheBustSeq()"),
+			"MarketplaceScreen must clear archived/deleted selection unless explicitly focused from external link and bypass CDN edge cache after own catalog mutations"
+		);
+		Assertions.assertTrue(
+			foldersModalSrc.contains("getFilteredBundles()")
+				&& foldersModalSrc.contains("Search folders...")
+				&& foldersModalSrc.contains("rebuildFolderRowWidgets(")
+				&& foldersModalSrc.contains("this.setFocused(this.renameField)"),
+			"CreatorFoldersModalScreen must provide a live-filtering folder search bar without losing focus"
+		);
+		Assertions.assertTrue(
+			cacheSrc.contains("countPublicBuilds("),
+			"MarketplaceSessionCache must compute public build counts excluding archived blueprints"
 		);
 	}
 }

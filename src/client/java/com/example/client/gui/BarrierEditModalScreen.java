@@ -18,7 +18,7 @@ import org.lwjgl.glfw.GLFW;
 public class BarrierEditModalScreen extends Screen {
 
 	public static final int WINDOW_WIDTH = 300;
-	public static final int WINDOW_HEIGHT = 160;
+	public static final int WINDOW_HEIGHT = 172;
 
 	private final int zoneId;
 	private final Screen parentScreen;
@@ -118,9 +118,15 @@ public class BarrierEditModalScreen extends Screen {
 	}
 
 	@Override
+	public void renderBackground(DrawContext context, int mouseX, int mouseY, float delta) {
+	}
+
+	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
+		context.fill(0, 0, this.width, this.height, 0x99000000);
 		int startX = (this.width - WINDOW_WIDTH) / 2;
 		int startY = (this.height - WINDOW_HEIGHT) / 2;
+		int contentWidth = WINDOW_WIDTH - 32;
 
 		// Card background with golden accent
 		context.fill(startX, startY, startX + WINDOW_WIDTH, startY + WINDOW_HEIGHT, 0xF0101216);
@@ -139,13 +145,14 @@ public class BarrierEditModalScreen extends Screen {
 			0xFFD700
 		);
 
-		// Perimeter metrics if available
+		// Perimeter metrics wrapped within card bounds
+		int metricsY = startY + 29;
 		if (this.zone != null) {
 			int height = this.zone.getMaxY() - this.zone.getMinY() + 1;
-			String stats = "§6Nodes: §f" + this.zone.getNodeCount() + " Waypoints  §8|  §eHeight: §f" + height + "b §8(Y: " + this.zone.getMinY() + " → " + this.zone.getMaxY() + ")";
-			context.drawTextWithShadow(this.textRenderer, Text.literal(stats), startX + 16, startY + 34, 0xFFA500);
+			String stats = "§6Nodes: §f" + this.zone.getNodeCount() + " pts  §8|  §eHeight: §f" + height + "b §8(Y:" + this.zone.getMinY() + "→" + this.zone.getMaxY() + ")";
+			drawWrappedText(context, Text.literal(stats), startX + 16, metricsY, contentWidth, 0xFFA500);
 		} else {
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Protected territory boundary zone."), startX + 16, startY + 34, 0xCCCCCC);
+			drawWrappedText(context, Text.literal("§7Protected territory boundary zone."), startX + 16, metricsY, contentWidth, 0xCCCCCC);
 		}
 
 		// Name label
@@ -154,11 +161,28 @@ public class BarrierEditModalScreen extends Screen {
 			this.nameField.render(context, mouseX, mouseY, delta);
 		}
 
-		// Helper sub-note
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§8Renames the sky banner and territory in the Command Scepter."), startX + 16, startY + 86, 0x888888);
-		context.drawTextWithShadow(this.textRenderer, Text.literal("§8To remove completely, click §c[✕ Delete] §8below."), startX + 16, startY + 100, 0x888888);
+		// Helper sub-notes strictly wrapped inside modal box above bottom buttons
+		int noteY = drawWrappedText(
+			context,
+			Text.literal("§8Renames sky banner & territory in Command Scepter."),
+			startX + 16, startY + 84, contentWidth, 0x888888
+		);
+		drawWrappedText(
+			context,
+			Text.literal("§8To remove completely, click §c[✕ Delete] §8below."),
+			startX + 16, noteY + 3, contentWidth, 0x888888
+		);
 
 		super.render(context, mouseX, mouseY, delta);
+	}
+
+	private int drawWrappedText(DrawContext context, Text text, int x, int y, int maxWidth, int color) {
+		int curY = y;
+		for (net.minecraft.text.OrderedText line : this.textRenderer.wrapLines(text, maxWidth)) {
+			context.drawTextWithShadow(this.textRenderer, line, x, curY, color);
+			curY += 10;
+		}
+		return curY;
 	}
 
 	@Override

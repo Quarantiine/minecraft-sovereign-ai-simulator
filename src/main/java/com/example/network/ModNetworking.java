@@ -177,15 +177,20 @@ public class ModNetworking {
 			context.server().execute(() -> {
 				if (player == null || payload == null || payload.pos() == null) return;
 				ServerWorld world = player.getServerWorld();
-				Boolean locked = com.example.barrier.ProtectedStorageManager.getInstance().toggleContainer(world, player, payload.pos());
+				BlockPos pos = payload.pos();
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
+				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				Boolean locked = com.example.barrier.ProtectedStorageManager.getInstance().toggleContainer(world, player, pos);
 				if (locked == null) {
 					player.sendMessage(Text.literal("§e⚠ Aim at a Chest, Barrel, Shulker Box, or modded storage block to lock/unlock it."), true);
 				} else if (locked) {
-					player.sendMessage(Text.literal("§c🔒 Container Protected — Minions will NOT touch [" + payload.pos().toShortString() + "]"), true);
-					world.playSound(null, payload.pos(), SoundEvents.BLOCK_IRON_DOOR_CLOSE, SoundCategory.PLAYERS, 0.8F, 1.4F);
+					player.sendMessage(Text.literal("§c🔒 Container Protected — Minions will NOT touch [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_IRON_DOOR_CLOSE, SoundCategory.PLAYERS, 0.8F, 1.4F);
 				} else {
-					player.sendMessage(Text.literal("§a🔓 Container Unlocked — Minions may use [" + payload.pos().toShortString() + "]"), true);
-					world.playSound(null, payload.pos(), SoundEvents.BLOCK_IRON_DOOR_OPEN, SoundCategory.PLAYERS, 0.8F, 1.3F);
+					player.sendMessage(Text.literal("§a🔓 Container Unlocked — Minions may use [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_IRON_DOOR_OPEN, SoundCategory.PLAYERS, 0.8F, 1.3F);
 				}
 			});
 		});
