@@ -298,6 +298,12 @@ public class ExampleMod implements ModInitializer {
 					}
 					return ActionResult.SUCCESS;
 				} else if (mode == CommandMode.BUILD && (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA || CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER)) {
+					boolean isBarrierLockActive = CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE != null
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE.getAsBoolean();
+					if (isBarrierLockActive) {
+						return ActionResult.PASS;
+					}
 					if (world.isClient()) {
 						BlockPos entityPos = entity.getBlockPos();
 						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null

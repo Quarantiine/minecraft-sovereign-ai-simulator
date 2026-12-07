@@ -3,13 +3,16 @@
 	"package": "com.example.mixin",
 	"compatibilityLevel": "JAVA_21",
 	"mixins": [
-		"TridentEntityMixin"
+		"TridentEntityMixin",
+		"ProjectileEntityAccessor",
+		"ProjectileEntityMixin"
 	],
 	"client": [
 		"client.CameraMixin",
 		"client.CameraAccessor",
 		"client.MouseMixin",
-		"client.KeyboardMixin"
+		"client.KeyboardMixin",
+		"client.MinecraftClientMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

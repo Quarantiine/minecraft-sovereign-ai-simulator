@@ -89,7 +89,7 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 
 		Entity target = entityHitResult.getEntity();
 		if (!this.getWorld().isClient() && target instanceof LivingEntity livingTarget) {
-			java.util.UUID attackerOwner = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(this.getOwner());
+			java.util.UUID attackerOwner = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(this);
 			if (attackerOwner != null
 					&& com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(livingTarget) != null
 					&& !com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(this.getWorld(), attackerOwner, livingTarget)) {
@@ -112,7 +112,7 @@ public class FrostGrenadeEntity extends ThrownItemEntity {
 			Vec3d hitPos = hitResult.getPos();
 			BlockPos centerPos = BlockPos.ofFloored(hitPos);
 			Entity thrower = this.getOwner();
-			java.util.UUID ownerUuid = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(thrower);
+			java.util.UUID ownerUuid = com.example.targeting.MinionPvpTargetingHelper.resolveFromProjectileOrEntity(this);
 			boolean terrainAllowed = com.example.config.SovereignServerConfig.getInstance().isAllowFrostGrenadeTerrainGrief();
 			if (terrainAllowed && ownerUuid != null && serverWorld.getServer() != null) {
 				net.minecraft.server.network.ServerPlayerEntity ownerPlayer = serverWorld.getServer().getPlayerManager().getPlayer(ownerUuid);

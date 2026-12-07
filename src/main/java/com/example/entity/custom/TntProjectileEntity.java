@@ -72,7 +72,7 @@ public class TntProjectileEntity extends ThrownItemEntity {
 				allowed = SovereignPermissions.canUseTnt(sp);
 			}
 			if (allowed && this.getWorld() instanceof ServerWorld serverWorld) {
-				UUID ownerUuid = MinionPvpTargetingHelper.resolveOwnerPlayerUuid(this.getOwner());
+				UUID ownerUuid = MinionPvpTargetingHelper.resolveFromProjectileOrEntity(this);
 				ExplosionBehavior protectionBehavior = new ExplosionBehavior() {
 					@Override
 					public Optional<Float> getBlastResistance(Explosion explosion, BlockView blockView, BlockPos pos, BlockState state, FluidState fluid) {

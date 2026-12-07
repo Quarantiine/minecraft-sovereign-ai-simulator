@@ -40,6 +40,60 @@ public final class MinionPvpTargetingHelper {
 	private MinionPvpTargetingHelper() {}
 
 	/**
+	 * Returns {@code true} when {@code target} is a tamed {@link MinionEntity} belonging to
+	 * {@code attackerOrOwner} (or belonging to the same commander as an allied minion), so
+	 * melee swings and player/squad projectiles pass harmlessly through friendly minions.
+	 */
+	public static boolean isSameCommanderMinion(Entity attackerOrOwner, Entity target) {
+		if (!(target instanceof MinionEntity targetMinion) || !targetMinion.isTamed()) {
+			return false;
+		}
+		UUID targetOwnerUuid = targetMinion.getOwnerUuid();
+		if (targetOwnerUuid == null || attackerOrOwner == null) {
+			return false;
+		}
+		if (targetOwnerUuid.equals(attackerOrOwner.getUuid())) {
+			return true;
+		}
+		return attackerOrOwner instanceof MinionEntity allyMinion
+			&& allyMinion.isTamed()
+			&& targetOwnerUuid.equals(allyMinion.getOwnerUuid());
+	}
+
+	/**
+	 * Returns {@code true} when {@code projectile} belongs to the same commander force as {@code target}
+	 * (targeting a friendly minion, or an ally-minion projectile passing harmlessly through its own commander),
+	 * safely falling back to {@link ProjectileEntityAccessor} when the owner minion died mid-flight or the
+	 * commander is offline, in another dimension, or untracked on the client.
+	 */
+	public static boolean isSameCommanderProjectile(ProjectileEntity projectile, Entity target) {
+		if (projectile == null || target == null) {
+			return false;
+		}
+		Entity resolvedOwner = projectile.getOwner();
+		if (resolvedOwner == null && projectile instanceof com.example.mixin.ProjectileEntityAccessor accessor) {
+			resolvedOwner = accessor.getSovereignCachedOwner();
+		}
+		if (isSameCommanderMinion(resolvedOwner, target)) {
+			return true;
+		}
+		if (target instanceof PlayerEntity targetPlayer
+				&& resolvedOwner instanceof MinionEntity allyMinion
+				&& allyMinion.isTamed()
+				&& targetPlayer.getUuid().equals(allyMinion.getOwnerUuid())) {
+			return true;
+		}
+		if (target instanceof MinionEntity targetMinion
+				&& targetMinion.isTamed()
+				&& targetMinion.getOwnerUuid() != null
+				&& projectile instanceof com.example.mixin.ProjectileEntityAccessor accessor) {
+			UUID projectileOwnerUuid = accessor.getSovereignOwnerUuid();
+			return targetMinion.getOwnerUuid().equals(projectileOwnerUuid);
+		}
+		return false;
+	}
+
+	/**
 	 * Checks whether PvP (player and rival-minion combat) is currently enabled on both the
 	 * Minecraft server ({@code server.isPvpEnabled()}) and {@link SovereignServerConfig}.
 	 */
@@ -91,8 +145,17 @@ public final class MinionPvpTargetingHelper {
 		}
 		if (entity instanceof ProjectileEntity projectile) {
 			Entity owner = projectile.getOwner();
+			if (owner == null && projectile instanceof com.example.mixin.ProjectileEntityAccessor accessor) {
+				owner = accessor.getSovereignCachedOwner();
+			}
 			if (owner != null && owner != entity) {
 				return resolveFromProjectileOrEntity(owner);
+			}
+			if (projectile instanceof com.example.mixin.ProjectileEntityAccessor accessor) {
+				UUID rawOwnerUuid = accessor.getSovereignOwnerUuid();
+				if (rawOwnerUuid != null && isKnownPlayerUuid(projectile.getWorld(), rawOwnerUuid)) {
+					return rawOwnerUuid;
+				}
 			}
 		}
 		if (entity instanceof TntEntity tnt) {
@@ -126,6 +189,17 @@ public final class MinionPvpTargetingHelper {
 		AbstractTeam teamA = resolveTeam(server, ownerA);
 		AbstractTeam teamB = resolveTeam(server, ownerB);
 		return teamA != null && teamA.equals(teamB) && !teamA.isFriendlyFireAllowed();
+	}
+
+	private static boolean isKnownPlayerUuid(World world, UUID uuid) {
+		if (uuid == null) {
+			return false;
+		}
+		if (world instanceof ServerWorld serverWorld && serverWorld.getServer() != null
+				&& serverWorld.getServer().getPlayerManager().getPlayer(uuid) != null) {
+			return true;
+		}
+		return MinionTargetFilterManager.getInstance().getKnownPlayerName(uuid) != null;
 	}
 
 	private static AbstractTeam resolveTeam(MinecraftServer server, UUID playerUuid) {
@@ -263,6 +337,9 @@ public final class MinionPvpTargetingHelper {
 		}
 		UUID attackerOwnerUuid = resolveAttackerOwnerUuid(source);
 		if (attackerOwnerUuid == null) {
+			if (source.getSource() instanceof ProjectileEntity proj && isSameCommanderProjectile(proj, victim)) {
+				return false;
+			}
 			return true;
 		}
 
@@ -308,7 +385,10 @@ public final class MinionPvpTargetingHelper {
 		if (src instanceof MinionEntity || atk instanceof MinionEntity) {
 			return true;
 		}
-		if (src instanceof ProjectileEntity proj && proj.getOwner() instanceof MinionEntity) {
+		if (src instanceof ProjectileEntity proj
+				&& (proj.getOwner() instanceof MinionEntity
+					|| (proj instanceof com.example.mixin.ProjectileEntityAccessor accessor
+						&& accessor.getSovereignCachedOwner() instanceof MinionEntity))) {
 			return true;
 		}
 		return src instanceof TntEntity tnt && tnt.getOwner() instanceof MinionEntity;

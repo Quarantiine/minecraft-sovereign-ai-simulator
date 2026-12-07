@@ -722,5 +722,36 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(com.example.client.gui.BarrierOverviewModalScreen.matchesSearch(chestEntry, "double locked"));
 		Assertions.assertEquals("Chest (Double)",
 				com.example.client.gui.BarrierOverviewModalScreen.formatContainerLabel("Chest", true));
+
+		// 7. Never drain attackKey.wasPressed() in START_CLIENT_TICK (would break vanilla mob punching);
+		// tactical/open-air interception lives inside MinecraftClientMixin.doAttack() -> handlePreDoAttack.
+		Assertions.assertFalse(clientSrc.contains("client.options.attackKey.wasPressed()"),
+				"START_CLIENT_TICK must never drain attackKey.wasPressed(), which breaks entity/mob punching");
+		String mcMixinSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MinecraftClientMixin.java"));
+		Assertions.assertTrue(mcMixinSrc.contains("handlePreDoAttack"));
+		Assertions.assertTrue(mcMixinSrc.contains("resolveMeleePassThroughTarget"));
+		Assertions.assertTrue(mcMixinSrc.contains("sovereignSavedCrosshairTarget"));
+		Assertions.assertTrue(mcMixinSrc.contains("handleBlockBreaking"));
+
+		// 8. Left-Click melee & projectile pass-through through own minions while keeping Right-Click intact
+		Assertions.assertTrue(clientSrc.contains("isSameCommanderMinion(client.player"));
+		Assertions.assertTrue(clientSrc.contains("le.isDead()"));
+		Assertions.assertTrue(clientSrc.contains("client.player.isSpectator()"));
+		Assertions.assertTrue(mcMixinSrc.contains("this.sovereignSavedCrosshairTarget == null"));
+		Assertions.assertTrue(mcMixinSrc.contains("this.sovereignSavedBreakingCrosshairTarget == null"));
+		String projMixinSrc = Files.readString(Path.of("src/main/java/com/example/mixin/ProjectileEntityMixin.java"));
+		Assertions.assertTrue(projMixinSrc.contains("isSameCommanderMinion(self.getOwner(), target)"));
+		Assertions.assertTrue(projMixinSrc.contains("isSameCommanderProjectile(self, target)"));
+		String projAccessorSrc = Files.readString(Path.of("src/main/java/com/example/mixin/ProjectileEntityAccessor.java"));
+		Assertions.assertTrue(projAccessorSrc.contains("getSovereignCachedOwner"));
+		Assertions.assertTrue(projAccessorSrc.contains("getSovereignOwnerUuid"));
+		String pvpHelperSrc = Files.readString(Path.of("src/main/java/com/example/targeting/MinionPvpTargetingHelper.java"));
+		Assertions.assertTrue(pvpHelperSrc.contains("public static boolean isSameCommanderMinion("));
+		Assertions.assertTrue(pvpHelperSrc.contains("public static boolean isSameCommanderProjectile("));
+		Assertions.assertTrue(pvpHelperSrc.contains("isKnownPlayerUuid("));
+		String frostSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/FrostGrenadeEntity.java"));
+		Assertions.assertTrue(frostSrc.contains("resolveFromProjectileOrEntity(this)"));
+		String tntSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/TntProjectileEntity.java"));
+		Assertions.assertTrue(tntSrc.contains("resolveFromProjectileOrEntity(this)"));
 	}
 }

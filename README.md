@@ -94,7 +94,7 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
   - **Sovereign Barriers & Locked Containers (`BUILD -> Barrier`)**: Draw polygonal defense perimeters around villages and bases so builders never chop decorative trees or quarry protected land inside—and toggle **`🔒 Lock Chests`** (or `Cmd/Ctrl + Right-Click` containers) to protect specific chests, barrels, shulkers, and modded drawers while keeping furnaces and hoppers untouched.
 - **Tactical Combat, Optional PvP & Modpack Support**:
   - **Smart Target Filters & Optional Player PvP**: Open `[ 🎯 Targets ]` to choose which mobs your army engages on sight (with instant search and saved presets like _Creeper Safe_ or _Undead Only_), or opt into rival player PvP targeting in the **Players** tab (off by default, honors server PvP, scoreboard teams, and land claims).
-  - **Dual-Tier Retreats & Siege Ordnance**: Arm Warriors with craftable **TNT Sticks** and **Frost Grenades**, sweep-command enemies in a 90° cone, or call a local **Squad Retreat (`R`)** / fortress-wide **Emergency Citadel Call (`Cmd/Ctrl + R`)**.
+  - **Dual-Tier Retreats, Melee/Projectile Pass-Through & Siege Ordnance**: Arm Warriors with craftable **TNT Sticks** and **Frost Grenades**, sweep-command enemies in a 90° cone, fight right beside your squad with Left-Click melee swings, held mining, and player/minion shots passing harmlessly through friendly minions (keeping Right-Click gear equipping intact), or call a local **Squad Retreat (`R`)** / fortress-wide **Emergency Citadel Call (`Cmd/Ctrl + R`)**.
   - **Never-Stall Survival & Cross-Mod Ready**: Builders automatically craft missing ingredients across multi-step vanilla and modded recipes (`RecipeManager`), interact safely with modded storage blocks (`Fabric Transfer API`), bridge grass/nylium precursors, rescue themselves across dimensions, and refuse unsafe lava/mid-air teleports.
   - **Multiplayer Server Governance (`/sovereign`)**: Server operators can tune PvP, entity/session caps, flight/grief rules, live minion build/mine/harvest/movement/combat speeds (`25%–400%`), Fabric Permissions (`sovereign.*`), and land-claim protection via `config/sovereign-sim/server_config.json` and `/sovereign` admin commands without changing singleplayer defaults.
 
@@ -125,7 +125,8 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
 
 | Key / Action           | Context                       | What It Does                                                                                               |
 | :--------------------- | :---------------------------- | :--------------------------------------------------------------------------------------------------------- |
-| **Left-Click**         | Owned Minion                  | Select or deselect an individual minion.                                                                   |
+| **Left-Click**         | Owned Minion                  | With Scepter (non-`DEFAULT`): select/deselect minion; Empty Hand / Weapon / `DEFAULT`: passes through onto enemies or blocks behind. |
+| **Shoot / Throw**      | Friendly Minions in Line      | Player & squad arrows, tridents, thrown items, Frost Grenades, and TNT projectiles pass cleanly through own minions.               |
 | **Shift + Left-Click** | Owned Minion                  | Assign selected minions as bodyguards for that Squad Leader (or untether if none selected).                |
 | **Right-Click**        | Mob / Ground / Sky            | Focus-fire target + nearby cluster, deploy formation to ground ping, or broadcast mode directive.          |
 | **Hold Right-Click**   | `FOLLOW` / `STAY` / `PATHWAY` | Sweeps a 90° forward cone to rally minions, mass-assault hostiles, or assign patrol routes.                |
@@ -202,13 +203,14 @@ src/main/java/com/example/
 │       └── logistics/                # Modular harvesting facade (`MinionHarvestingHelper`), storage/hygiene, world gathering, crafting & mob procurement helpers
 ├── item/custom/
 │   └── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
+├── mixin/                            # Common mixins (`ProjectileEntityMixin`, `ProjectileEntityAccessor`, `TridentEntityMixin`)
 ├── marketplace/                      # SBM lossless JSON codec, local .blueprint.json I/O, curated categories & models
 ├── network/                          # Fabric Networking API (Custom payloads, chunked sync & client-server state)
 ├── sound/                            # Custom SFX (amethyst chimes, war horns, bells, arcane resonance)
 └── targeting/                        # Global/preset mob & opt-in PvP player target filters + raid alerts
 
 src/client/java/com/example/
-├── mixin/client/                     # Client mixins (`KeyboardMixin` for hotkeys/arrows/`Esc`; `MouseMixin` for Cmd/Ctrl+LC & scroll; `CameraMixin`)
+├── mixin/client/                     # Client mixins (`MinecraftClientMixin` for pre-attack & melee minion pass-through; `KeyboardMixin` for hotkeys/arrows/`Esc`; `MouseMixin` for Cmd/Ctrl+LC & scroll; `CameraMixin`)
 └── client/
     ├── ExampleModClient.java         # Client entrypoint, UseBlockCallback/UseItemCallback routing, keybinds & tick validation
     ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, Curation/Pathway/Barrier Search/Archive/Folder Search modals, Marketplace & Profiles)

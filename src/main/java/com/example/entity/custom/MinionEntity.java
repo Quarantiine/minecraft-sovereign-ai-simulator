@@ -3611,10 +3611,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.arcaneLevitating && source.isOf(DamageTypes.IN_WALL)) {
 			return false;
 		}
-		if (this.isTamed() && source.getAttacker() != null) {
-			Entity attacker = source.getAttacker();
-			LivingEntity owner = this.getOwner();
-			if (owner != null && (attacker.equals(owner) || (attacker instanceof MinionEntity otherMinion && otherMinion.isOwner(owner)))) {
+		if (this.isTamed() && this.getOwnerUuid() != null) {
+			Entity directAttacker = source.getAttacker();
+			Entity indirectSource = source.getSource();
+			if (com.example.targeting.MinionPvpTargetingHelper.isSameCommanderMinion(directAttacker, this)
+					|| (indirectSource instanceof net.minecraft.entity.projectile.ProjectileEntity proj
+							&& com.example.targeting.MinionPvpTargetingHelper.isSameCommanderProjectile(proj, this))) {
+				return false;
+			}
+			UUID attackerOwnerUuid = com.example.targeting.MinionPvpTargetingHelper.resolveAttackerOwnerUuid(source);
+			if (this.getOwnerUuid().equals(attackerOwnerUuid)) {
 				return false;
 			}
 		}
