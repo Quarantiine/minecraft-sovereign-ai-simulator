@@ -794,12 +794,22 @@ public class ExampleModClient implements ClientModInitializer {
 						if (!isCommandOrControlModifierDown(client)) {
 							com.example.client.renderer.ClientBuildCaptureTracker.cycleFacing();
 							net.minecraft.util.math.Direction facing = com.example.client.renderer.ClientBuildCaptureTracker.getFacing();
-							String dirName = facing.asString().substring(0, 1).toUpperCase() + facing.asString().substring(1);
-							String arrow = com.example.blueprint.BlockOrientationHelper.getDirectionArrow(facing);
-							client.player.sendMessage(
-								Text.literal("§3⟳ Area Fill Facing: §e" + dirName + " " + arrow),
-								true
+							net.minecraft.util.Identifier selId = com.example.client.renderer.ClientBuildCaptureTracker.getLastSelectedBlockId();
+							net.minecraft.block.Block selBlock = selId != null ? net.minecraft.registry.Registries.BLOCK.get(selId) : null;
+							net.minecraft.block.BlockState selState = selBlock != null ? selBlock.getDefaultState() : null;
+							net.minecraft.util.math.Direction playerLook = client.player.getHorizontalFacing();
+							String summary = com.example.blueprint.BlockOrientationHelper.formatOrientationSummaryLine(
+								selState,
+								facing,
+								com.example.client.renderer.ClientBuildCaptureTracker.isInvertedHalf(),
+								playerLook
 							);
+							if (summary.isEmpty()) {
+								String rel = com.example.blueprint.BlockOrientationHelper.getRelativeDirectionLabel(facing, playerLook);
+								String card = com.example.blueprint.BlockOrientationHelper.formatCardinalName(facing);
+								summary = "§3⟳ Block Front: §a" + rel + " §7(" + card + ")";
+							}
+							client.player.sendMessage(Text.literal(summary), true);
 							client.player.playSound(net.minecraft.sound.SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
 						}
 					} else {

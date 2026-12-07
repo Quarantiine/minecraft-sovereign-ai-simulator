@@ -41,6 +41,15 @@ public class CommandScepterBuildingModeTest {
 		}
 	}
 
+	@org.junit.jupiter.api.BeforeAll
+	static void ensureBootstrapFlagSet() {
+		try {
+			net.minecraft.SharedConstants.createGameVersion();
+			net.minecraft.Bootstrap.initialize();
+		} catch (Throwable ignored) {
+		}
+	}
+
 	@BeforeEach
 	void setUp() {
 		CommandScepterItem.resetBuildClickDebounce();
@@ -516,5 +525,29 @@ public class CommandScepterBuildingModeTest {
 			sessionContent.contains("other.getBlueprintBlock().getEffectiveY() > targetEffectiveY && (world"),
 			"isDismantleTaskReady Rule 3 must not enforce a global whole-layer stall across differing columns"
 		);
+	}
+
+	@Test
+	@DisplayName("BlockOrientationHelper relative labels distinguish Stairs open step side from Climb direction")
+	void testRelativeOrientationLabelsAndStairsFront() {
+		// When Stairs climb NORTH while player looks NORTH:
+		// high back/climb = NORTH (Away), open steps = SOUTH (Toward You)
+		Assertions.assertEquals(Direction.SOUTH, BlockOrientationHelper.getEffectiveFrontDirection(true, Direction.NORTH));
+		Assertions.assertEquals("Toward You", BlockOrientationHelper.getRelativeDirectionLabel(Direction.SOUTH, Direction.NORTH));
+		Assertions.assertEquals("Away", BlockOrientationHelper.getRelativeDirectionLabel(Direction.NORTH, Direction.NORTH));
+		Assertions.assertEquals("Right", BlockOrientationHelper.getRelativeDirectionLabel(Direction.EAST, Direction.NORTH));
+		Assertions.assertEquals("Left", BlockOrientationHelper.getRelativeDirectionLabel(Direction.WEST, Direction.NORTH));
+
+		String stairBtn = BlockOrientationHelper.formatFacingButtonLabel(true, Direction.NORTH, Direction.NORTH);
+		Assertions.assertEquals("Steps→You (S)", stairBtn);
+		String stairSummary = BlockOrientationHelper.formatOrientationSummaryLine(true, false, false, true, true, Direction.NORTH, false, Direction.NORTH);
+		Assertions.assertTrue(stairSummary.contains("Steps face") && stairSummary.contains("Toward You") && stairSummary.contains("Walk up"));
+
+		// Non-stair front facing blocks point directly in blockFacing
+		Assertions.assertEquals(Direction.SOUTH, BlockOrientationHelper.getEffectiveFrontDirection(false, Direction.SOUTH));
+		String chestBtn = BlockOrientationHelper.formatFacingButtonLabel(false, Direction.SOUTH, Direction.NORTH);
+		Assertions.assertEquals("Front→You (S)", chestBtn);
+		String chestSummary = BlockOrientationHelper.formatOrientationSummaryLine(false, false, false, true, false, Direction.SOUTH, false, Direction.NORTH);
+		Assertions.assertTrue(chestSummary.contains("Front faces") && chestSummary.contains("Toward You"));
 	}
 }

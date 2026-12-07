@@ -23,6 +23,7 @@ public class ClientBuildCaptureTracker {
 	private static BlockPos pos2 = null;
 	private static Integer initialBaseY = null;
 	private static net.minecraft.util.math.Direction facing = net.minecraft.util.math.Direction.NORTH;
+	private static boolean customFacingSelected = false;
 	private static boolean invertedHalf = false;
 	private static net.minecraft.util.Identifier lastSelectedBlockId = net.minecraft.util.Identifier.of("minecraft", "stone_bricks");
 
@@ -40,14 +41,26 @@ public class ClientBuildCaptureTracker {
 		return facing;
 	}
 
+	public static synchronized boolean hasCustomFacing() {
+		return customFacingSelected;
+	}
+
 	public static synchronized void setFacing(net.minecraft.util.math.Direction dir) {
 		if (dir != null && dir.getAxis().isHorizontal()) {
+			facing = dir;
+			customFacingSelected = true;
+		}
+	}
+
+	public static synchronized void setDefaultFacingIfUnset(net.minecraft.util.math.Direction dir) {
+		if (!customFacingSelected && dir != null && dir.getAxis().isHorizontal()) {
 			facing = dir;
 		}
 	}
 
 	public static synchronized void cycleFacing() {
 		facing = facing.rotateYClockwise();
+		customFacingSelected = true;
 	}
 
 	public static synchronized boolean isInvertedHalf() {
@@ -113,6 +126,7 @@ public class ClientBuildCaptureTracker {
 		pos1 = null;
 		pos2 = null;
 		initialBaseY = null;
+		customFacingSelected = false;
 		try {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc != null && mc.player != null) {
@@ -149,6 +163,7 @@ public class ClientBuildCaptureTracker {
 	public static synchronized int stepCorner(BlockPos pos) {
 		if (pos == null) return 0;
 		if (pos1 == null) {
+			initDefaultFacingFromClient();
 			pos1 = pos.toImmutable();
 			pos2 = null;
 			initialBaseY = pos.getY();
@@ -165,11 +180,27 @@ public class ClientBuildCaptureTracker {
 				return 2;
 			}
 			// Restart cycle at Pos1
+			initDefaultFacingFromClient();
 			pos1 = pos.toImmutable();
 			pos2 = null;
 			initialBaseY = pos.getY();
 			syncWithHeldScepter();
 			return 1;
+		}
+	}
+
+	private static void initDefaultFacingFromClient() {
+		if (customFacingSelected) return;
+		try {
+			MinecraftClient mc = MinecraftClient.getInstance();
+			if (mc != null && mc.player != null) {
+				Direction look = mc.player.getHorizontalFacing();
+				if (look != null && look.getAxis().isHorizontal()) {
+					facing = look;
+				}
+			}
+		} catch (Throwable ignored) {
+			// Headless test environment safety
 		}
 	}
 

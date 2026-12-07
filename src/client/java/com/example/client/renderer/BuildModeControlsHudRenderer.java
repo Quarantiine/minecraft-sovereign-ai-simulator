@@ -51,10 +51,9 @@ public final class BuildModeControlsHudRenderer {
 			switch (bMode) {
 				case BLUEPRINT -> {
 					if (isStaged) {
-						lines.add("§6✦ BLUEPRINT [STAGED]");
-						lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
-						lines.add("§eR §7Rotate 90°   §aRC §7Confirm");
-						lines.add("§e" + modKey + "+G §7Grid   §cEsc §7Cancel");
+						// StagedBlueprintHudRenderer on the top-left already displays full staged status & controls;
+						// suppress the top-right controls card so two redundant HUD boxes never appear together.
+						return List.of();
 					} else if (!hasBlueprintSelected) {
 						lines.add("§b✦ BUILD: UNSELECTED");
 						lines.add("§7RC passes through to vanilla");

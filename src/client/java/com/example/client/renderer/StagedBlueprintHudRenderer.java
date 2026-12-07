@@ -90,7 +90,7 @@ public final class StagedBlueprintHudRenderer {
 			+ "  §8|  " + distColor + String.format("%.0fm", dist) + " §8(" + facingName + ")";
 		String verticalMod = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
 		String lineControls1 = "§e↑↓←→ §7NudgeXZ (Facing)   §e" + verticalMod + "+↑↓ §7Height Y";
-		String lineControls2 = "§eR §7Rotate 90°   §aRC §7Confirm   §cEsc §7Cancel";
+		String lineControls2 = "§eR §7Rotate 90°   §e" + verticalMod + "+G §7Grid   §aRC §7Confirm   §cEsc §7Cancel";
 
 		TextRenderer tr = client.textRenderer;
 		String[] lines = new String[] {

@@ -31,7 +31,7 @@ import org.lwjgl.glfw.GLFW;
 public class BuildAreaConfirmModalScreen extends Screen {
 
 	public static final int WINDOW_WIDTH = 300;
-	public static final int WINDOW_HEIGHT = 222;
+	public static final int WINDOW_HEIGHT = 238;
 
 	private BlockPos pos1;
 	private BlockPos pos2;
@@ -60,9 +60,11 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		this.parentScreen = parentScreen;
 
 		MinecraftClient mc = MinecraftClient.getInstance();
-		if (mc != null && mc.player != null) {
+		if (ClientBuildCaptureTracker.hasCustomFacing()) {
+			this.facing = ClientBuildCaptureTracker.getFacing();
+		} else if (mc != null && mc.player != null) {
 			this.facing = mc.player.getHorizontalFacing();
-			ClientBuildCaptureTracker.setFacing(this.facing);
+			ClientBuildCaptureTracker.setDefaultFacingIfUnset(this.facing);
 		} else {
 			this.facing = ClientBuildCaptureTracker.getFacing();
 		}
@@ -183,11 +185,11 @@ public class BuildAreaConfirmModalScreen extends Screen {
 
 		// 3.5 Interactive 3D Area Editor launch button
 		this.open3dEditorButton = ButtonWidget.builder(
-			Text.literal("§3🎨 Open 3D Area Editor (Select / Exclude)"),
+			Text.literal("§3🎨 Open 3D Area Editor (Preview / Custom)"),
 			b -> open3dEditor()
 		)
-			.dimensions(startX + 16, startY + 166, WINDOW_WIDTH - 32, 18)
-			.tooltip(Tooltip.of(Text.literal("§3Inspect the selected volume in 3D and pick individual blocks or air cells to Place, Remove, or Leave Untouched.")))
+			.dimensions(startX + 16, startY + 182, WINDOW_WIDTH - 32, 18)
+			.tooltip(Tooltip.of(Text.literal("§3Inspect the selected volume in 3D with real stair/slab shapes, rotate direction, or paint custom blocks.")))
 			.build();
 		this.addDrawableChild(this.open3dEditorButton);
 
@@ -244,17 +246,19 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		if (this.facingButton != null) {
 			this.facingButton.visible = (this.pos1 != null && this.pos2 != null && hasFacing);
 			if (hasFacing) {
-				String dirName = this.facing.asString().substring(0, 1).toUpperCase() + this.facing.asString().substring(1);
-				String arrow = BlockOrientationHelper.getDirectionArrow(this.facing);
-				this.facingButton.setMessage(Text.literal("§e⟳ " + dirName + " " + arrow));
-				this.facingButton.setTooltip(Tooltip.of(Text.literal("Cycle block facing: §f" + dirName + " " + arrow + "\n§7(Hotkey: [R] in-world)")));
+				MinecraftClient mc = MinecraftClient.getInstance();
+				Direction playerLook = (mc != null && mc.player != null) ? mc.player.getHorizontalFacing() : null;
+				String label = BlockOrientationHelper.formatFacingButtonLabel(state, this.facing, playerLook);
+				String tip = BlockOrientationHelper.formatOrientationSummaryLine(state, this.facing, this.invertedHalf, playerLook);
+				this.facingButton.setMessage(Text.literal("§e⟳ " + this.textRenderer.trimToWidth(label, 90)));
+				this.facingButton.setTooltip(Tooltip.of(Text.literal(tip + "\n§7Click or press [R] in-world to rotate 90°")));
 
 				if (hasHalf) {
 					this.facingButton.setX(startX + 80);
-					this.facingButton.setWidth(96);
+					this.facingButton.setWidth(100);
 				} else {
 					this.facingButton.setX(startX + 80);
-					this.facingButton.setWidth(120);
+					this.facingButton.setWidth(124);
 				}
 			}
 		}
@@ -279,14 +283,14 @@ public class BuildAreaConfirmModalScreen extends Screen {
 					halfLabel = this.invertedHalf ? "Top" : "Bottom";
 				}
 				this.halfButton.setMessage(Text.literal("§b⬍ " + halfLabel));
-				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half: §f" + halfLabel)));
+				this.halfButton.setTooltip(Tooltip.of(Text.literal("Toggle vertical half / axis: §f" + halfLabel)));
 
 				if (hasFacing) {
-					this.halfButton.setX(startX + 180);
-					this.halfButton.setWidth(104);
+					this.halfButton.setX(startX + 184);
+					this.halfButton.setWidth(100);
 				} else {
 					this.halfButton.setX(startX + 80);
-					this.halfButton.setWidth(120);
+					this.halfButton.setWidth(124);
 				}
 			}
 		}
@@ -473,17 +477,26 @@ public class BuildAreaConfirmModalScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, Text.literal("§f" + blockName), slotX + 24, matY + 4, 0xFFFFFF);
 			}
 
-			// Orientation Section
+			// Orientation Section + live player-relative preview
 			BlockState state = getSelectedBlockState();
-			if (BlockOrientationHelper.hasOrientation(state)) {
+			boolean hasOrient = BlockOrientationHelper.hasOrientation(state);
+			if (hasOrient) {
 				context.drawTextWithShadow(this.textRenderer, Text.literal("§eOrientation:"), startX + 16, startY + 112, 0xFFD700);
+				Direction playerLook = (this.client != null && this.client.player != null) ? this.client.player.getHorizontalFacing() : null;
+				String orientSummary = BlockOrientationHelper.formatOrientationSummaryLine(state, this.facing, this.invertedHalf, playerLook);
+				if (!orientSummary.isEmpty()) {
+					renderMiniOrientationDiagram(context, startX + 16, startY + 130, state, this.facing, this.invertedHalf, playerLook);
+					String clipped = this.textRenderer.trimToWidth(orientSummary, maxContentW - 22);
+					context.drawTextWithShadow(this.textRenderer, Text.literal(clipped), startX + 38, startY + 134, 0xFFFFFF);
+				}
 			}
 
 			// Instruction / Description lines
+			int hintY = hasOrient ? (startY + 150) : (startY + 134);
 			String methodLine = this.textRenderer.trimToWidth("§eMethod: §fBottom-to-Top Layers", maxContentW);
-			String editorHintLine = this.textRenderer.trimToWidth("§7Use 3D Editor to filter types, fill air, or paint.", maxContentW);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(methodLine), startX + 16, startY + 134, 0x00E5FF);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, startY + 148, 0xAAAAAA);
+			String editorHintLine = this.textRenderer.trimToWidth("§7Open 3D Area Editor to rotate & see true 3D stair shapes.", maxContentW);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(methodLine), startX + 16, hintY, 0x00E5FF);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, hintY + 14, 0xAAAAAA);
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Left-click blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
@@ -574,5 +587,58 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	@Override
 	public boolean shouldPause() {
 		return false;
+	}
+
+	/**
+	 * Draws a crisp 16x16 top-down / profile miniature showing how the selected block faces relative to the player.
+	 */
+	private void renderMiniOrientationDiagram(
+		DrawContext context,
+		int x,
+		int y,
+		BlockState state,
+		Direction blockFacing,
+		boolean invertedHalf,
+		Direction playerLook
+	) {
+		int w = 16;
+		int h = 16;
+		context.fill(x, y, x + w, y + h, 0xFF0A141E);
+		context.drawBorder(x, y, w, h, 0xFF00B4D8);
+
+		if (BlockOrientationHelper.isSlab(state)) {
+			if (invertedHalf) {
+				context.fill(x + 2, y + 2, x + w - 2, y + 8, 0xFF00D4FF);
+			} else {
+				context.fill(x + 2, y + 8, x + w - 2, y + h - 2, 0xFF00D4FF);
+			}
+			return;
+		}
+		if (BlockOrientationHelper.isPillar(state)) {
+			if (!invertedHalf) {
+				context.fill(x + 5, y + 2, x + 11, y + h - 2, 0xFFFFD54F);
+			} else {
+				context.fill(x + 2, y + 5, x + w - 2, y + 11, 0xFFFFD54F);
+			}
+			return;
+		}
+
+		// Relative front direction on the 2D mini-compass (top = Away, bottom = Toward You, left = Left, right = Right)
+		Direction front = BlockOrientationHelper.getEffectiveFrontDirection(state, blockFacing);
+		String rel = BlockOrientationHelper.getRelativeDirectionLabel(front, playerLook);
+		int col = BlockOrientationHelper.isStairs(state) ? 0xFFFFD54F : 0xFF2DD4BF;
+		if ("Toward You".equals(rel)) {
+			context.fill(x + 2, y + 2, x + w - 2, y + 8, col);
+			context.fill(x + 3, y + 8, x + w - 3, y + h - 2, 0x55FFFFFF);
+		} else if ("Away".equals(rel)) {
+			context.fill(x + 2, y + 8, x + w - 2, y + h - 2, col);
+			context.fill(x + 3, y + 2, x + w - 3, y + 8, 0x55FFFFFF);
+		} else if ("Left".equals(rel)) {
+			context.fill(x + 8, y + 2, x + w - 2, y + h - 2, col);
+			context.fill(x + 2, y + 3, x + 8, y + h - 3, 0x55FFFFFF);
+		} else {
+			context.fill(x + 2, y + 2, x + 8, y + h - 2, col);
+			context.fill(x + 8, y + 3, x + w - 2, y + h - 3, 0x55FFFFFF);
+		}
 	}
 }

@@ -20,6 +20,7 @@ import net.minecraft.util.math.Vec3d;
 public class SentinelGuardGoal extends Goal {
 
 	private final MinionEntity minion;
+	private int stuckTicks = 0;
 	private static final double PERIMETER_RADIUS = 8.0D;
 	private static final double PERIMETER_RADIUS_SQ = PERIMETER_RADIUS * PERIMETER_RADIUS;
 	private static final double LEASH_DISTANCE = 128.0D;
@@ -126,6 +127,7 @@ public class SentinelGuardGoal extends Goal {
 
 	@Override
 	public void start() {
+		this.stuckTicks = 0;
 		BlockPos anchor = this.getAnchorPos();
 		if (anchor != null) {
 			if (this.minion.getTarget() != null) {
@@ -148,36 +150,14 @@ public class SentinelGuardGoal extends Goal {
 		if (anchor == null) {
 			return;
 		}
-
-		double anchorCenterX = anchor.getX() + 0.5D;
-		double anchorCenterY = anchor.getY();
-		double anchorCenterZ = anchor.getZ() + 0.5D;
-		Vec3d anchorVec = new Vec3d(anchorCenterX, anchorCenterY, anchorCenterZ);
+		Vec3d anchorVec = new Vec3d(anchor.getX() + 0.5D, anchor.getY(), anchor.getZ() + 0.5D);
 		this.minion.setActiveTraversalDestination(anchorVec);
-
-		// Continually clear target if beyond leash
-		LivingEntity target = this.minion.getTarget();
-		if (target != null) {
-			double targetDistSq = target.squaredDistanceTo(anchorCenterX, anchorCenterY, anchorCenterZ);
-			double minionDistSq = this.minion.squaredDistanceTo(anchorCenterX, anchorCenterY, anchorCenterZ);
-			if (targetDistSq > LEASH_DISTANCE_SQ || minionDistSq > LEASH_DISTANCE_SQ) {
-				this.minion.setTarget(null);
-			}
-		}
-
-		double distSq = this.minion.squaredDistanceTo(anchorCenterX, anchorCenterY, anchorCenterZ);
-		if (distSq > ARRIVAL_TOLERANCE_SQ) {
-			if (this.minion.getNavigation().isIdle()) {
-				this.minion.getNavigation().startMovingTo(anchorCenterX, anchorCenterY, anchorCenterZ, SPRINT_SPEED);
-			}
-		} else {
-			this.minion.getNavigation().stop();
-		}
-		this.minion.getLookControl().lookAt(anchorCenterX, anchorCenterY + 1.0D, anchorCenterZ);
+		this.stuckTicks = WaypointHoldGoal.tickMoveToAnchor(this.minion, anchor, this.stuckTicks);
 	}
 
 	@Override
 	public void stop() {
+		this.stuckTicks = 0;
 		this.minion.clearActiveTraversalDestination();
 		this.minion.getNavigation().stop();
 	}

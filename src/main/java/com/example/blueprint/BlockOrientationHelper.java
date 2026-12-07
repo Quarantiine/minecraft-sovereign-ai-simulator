@@ -157,4 +157,137 @@ public final class BlockOrientationHelper {
 
 		return result;
 	}
+
+	/**
+	 * For Stairs, Minecraft's {@code HORIZONTAL_FACING} points toward the high back wall (climb direction),
+	 * while the low open steps players walk onto face the opposite direction.
+	 */
+	public static Direction getEffectiveFrontDirection(BlockState state, Direction blockFacing) {
+		return getEffectiveFrontDirection(isStairs(state), blockFacing);
+	}
+
+	public static Direction getEffectiveFrontDirection(boolean stairs, Direction blockFacing) {
+		Direction f = (blockFacing != null && blockFacing.getAxis().isHorizontal()) ? blockFacing : Direction.NORTH;
+		return stairs ? f.getOpposite() : f;
+	}
+
+	/**
+	 * Formats a capitalized compass name ("North", "East", "South", "West").
+	 */
+	public static String formatCardinalName(Direction dir) {
+		if (dir == null) return "North";
+		String raw = dir.asString();
+		return Character.toUpperCase(raw.charAt(0)) + raw.substring(1);
+	}
+
+	/**
+	 * Returns a short single-letter cardinal code ("N", "E", "S", "W").
+	 */
+	public static String getShortCardinal(Direction dir) {
+		if (dir == Direction.EAST) return "E";
+		if (dir == Direction.SOUTH) return "S";
+		if (dir == Direction.WEST) return "W";
+		return "N";
+	}
+
+	/**
+	 * Returns a plain-English player-relative label ("Away", "Toward You", "Left", "Right")
+	 * comparing a target world direction against the player's current horizontal gaze.
+	 */
+	public static String getRelativeDirectionLabel(Direction worldDir, Direction playerLook) {
+		if (worldDir == null || !worldDir.getAxis().isHorizontal()
+				|| playerLook == null || !playerLook.getAxis().isHorizontal()) {
+			return formatCardinalName(worldDir);
+		}
+		if (worldDir == playerLook) return "Away";
+		if (worldDir == playerLook.getOpposite()) return "Toward You";
+		if (worldDir == playerLook.rotateYClockwise()) return "Right";
+		if (worldDir == playerLook.rotateYCounterclockwise()) return "Left";
+		return formatCardinalName(worldDir);
+	}
+
+	/**
+	 * Short relative token suitable for compact buttons ("You", "Away", "Left", "Right").
+	 */
+	public static String getShortRelativeLabel(Direction worldDir, Direction playerLook) {
+		String rel = getRelativeDirectionLabel(worldDir, playerLook);
+		return "Toward You".equals(rel) ? "You" : rel;
+	}
+
+	/**
+	 * Builds the compact orientation button text showing user-facing block direction
+	 * ("Steps->You (S)" for Stairs, "Front->You (S)" for Chests/Furnaces/Pistons, etc.).
+	 */
+	public static String formatFacingButtonLabel(BlockState state, Direction blockFacing, Direction playerLook) {
+		return formatFacingButtonLabel(isStairs(state), blockFacing, playerLook);
+	}
+
+	public static String formatFacingButtonLabel(boolean stairs, Direction blockFacing, Direction playerLook) {
+		Direction front = getEffectiveFrontDirection(stairs, blockFacing);
+		String prefix = stairs ? "Steps→" : "Front→";
+		if (playerLook != null && playerLook.getAxis().isHorizontal()) {
+			return prefix + getShortRelativeLabel(front, playerLook) + " (" + getShortCardinal(front) + ")";
+		}
+		return prefix + formatCardinalName(front);
+	}
+
+	/**
+	 * Builds the clear in-world actionbar / modal explanation for the current AREA orientation.
+	 */
+	public static String formatOrientationSummaryLine(
+		BlockState state,
+		Direction blockFacing,
+		boolean invertedHalf,
+		Direction playerLook
+	) {
+		return formatOrientationSummaryLine(
+			isStairs(state),
+			isSlab(state),
+			isPillar(state),
+			hasFacing(state),
+			hasHalf(state),
+			blockFacing,
+			invertedHalf,
+			playerLook
+		);
+	}
+
+	public static String formatOrientationSummaryLine(
+		boolean stairs,
+		boolean slab,
+		boolean pillar,
+		boolean facingCapable,
+		boolean halfCapable,
+		Direction blockFacing,
+		boolean invertedHalf,
+		Direction playerLook
+	) {
+		Direction facing = (blockFacing != null && blockFacing.getAxis().isHorizontal()) ? blockFacing : Direction.NORTH;
+		if (stairs) {
+			Direction stepsDir = facing.getOpposite();
+			String stepsRel = getRelativeDirectionLabel(stepsDir, playerLook);
+			String climbRel = getRelativeDirectionLabel(facing, playerLook);
+			String halfTxt = invertedHalf ? "Upside-Down" : "Normal";
+			return "§aSteps face §f" + stepsRel + " (" + getShortCardinal(stepsDir) + ")"
+				+ " §8• §7Walk up §f" + climbRel + " (" + getShortCardinal(facing) + ") §8[" + halfTxt + "]";
+		}
+		if (pillar) {
+			if (!invertedHalf) {
+				return "§eOrientation: §fVertical Pillar (Standing Upright)";
+			}
+			String axisName = (facing.getAxis() == Direction.Axis.X) ? "East–West (X)" : "North–South (Z)";
+			return "§eOrientation: §fHorizontal Beam §8(" + axisName + ")";
+		}
+		if (slab) {
+			return "§eOrientation: §f" + (invertedHalf ? "Top Half Slab (Upper)" : "Bottom Half Slab (Lower)");
+		}
+		if (facingCapable) {
+			String frontRel = getRelativeDirectionLabel(facing, playerLook);
+			return "§aFront faces §f" + frontRel + " §7(" + formatCardinalName(facing) + ")";
+		}
+		if (halfCapable) {
+			return "§ePlacement: §f" + (invertedHalf ? "Top / Ceiling" : "Bottom / Floor");
+		}
+		return "";
+	}
 }

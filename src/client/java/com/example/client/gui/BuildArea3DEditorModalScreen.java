@@ -36,7 +36,7 @@ import org.lwjgl.glfw.GLFW;
 public class BuildArea3DEditorModalScreen extends Screen {
 
 	private static final int WINDOW_WIDTH = 456;
-	private static final int WINDOW_HEIGHT = 304;
+	private static final int WINDOW_HEIGHT = 318;
 	private static final int LIST_ROW_HEIGHT = 18;
 	private static final int LIST_VISIBLE_ROWS = 4;
 
@@ -46,8 +46,8 @@ public class BuildArea3DEditorModalScreen extends Screen {
 	private final ItemStack scepterStack;
 
 	private Identifier brushBlockId;
-	private final Direction facing;
-	private final boolean invertedHalf;
+	private Direction facing;
+	private boolean invertedHalf;
 	private Area3DEditorWidget editor;
 
 	private int winX, winY, vpX, vpY, vpW, vpH;
@@ -66,6 +66,8 @@ public class BuildArea3DEditorModalScreen extends Screen {
 	private ButtonWidget untouchSelBtn;
 	private ButtonWidget undoBtn;
 	private ButtonWidget redoBtn;
+	private ButtonWidget dirBtn;
+	private ButtonWidget halfBtn;
 	private ButtonWidget confirmBtn;
 
 	public BuildArea3DEditorModalScreen(
@@ -111,7 +113,7 @@ public class BuildArea3DEditorModalScreen extends Screen {
 		this.vpX = this.winX + 10;
 		this.vpY = this.winY + 26;
 		this.vpW = 272;
-		this.vpH = 240;
+		this.vpH = 252;
 
 		int sideX = this.winX + 290;
 		int sideW = 156;
@@ -172,7 +174,7 @@ public class BuildArea3DEditorModalScreen extends Screen {
 		this.addDrawableChild(this.replaceSelBtn);
 
 		this.clearSelBtn = ButtonWidget.builder(Text.literal("§7Clear"), b -> {
-			this.editor.clearSelection();
+			this.editor.clearSelectionWithUndo();
 			refreshButtonLabels();
 		}).dimensions(sideX + 99, this.winY + 188, 57, 18)
 			.tooltip(Tooltip.of(Text.literal("Clear current block selection & checkboxes")))
@@ -202,15 +204,28 @@ public class BuildArea3DEditorModalScreen extends Screen {
 		// Undo / Redo row
 		this.undoBtn = ButtonWidget.builder(Text.literal("↶ Undo"), b -> performUndo())
 			.dimensions(sideX, this.winY + 228, 76, 18)
-			.tooltip(Tooltip.of(Text.literal("Undo last block replacement or edit (Cmd/Ctrl+Z)")))
+			.tooltip(Tooltip.of(Text.literal("Undo last selection, replacement, or edit (Cmd/Ctrl+Z)")))
 			.build();
 		this.addDrawableChild(this.undoBtn);
 
 		this.redoBtn = ButtonWidget.builder(Text.literal("↷ Redo"), b -> performRedo())
 			.dimensions(sideX + 79, this.winY + 228, 77, 18)
-			.tooltip(Tooltip.of(Text.literal("Redo undone block replacement or edit (Cmd/Ctrl+Y)")))
+			.tooltip(Tooltip.of(Text.literal("Redo undone selection, replacement, or edit (Cmd/Ctrl+Y)")))
 			.build();
 		this.addDrawableChild(this.redoBtn);
+
+		// Direction / Half rotation controls for live 3D orientation preview
+		this.dirBtn = ButtonWidget.builder(Text.literal(""), b -> rotateBrushDirection())
+			.dimensions(sideX, this.winY + 248, 76, 18)
+			.tooltip(Tooltip.of(Text.literal("Rotate brush facing 90° clockwise (Hotkey: R)")))
+			.build();
+		this.addDrawableChild(this.dirBtn);
+
+		this.halfBtn = ButtonWidget.builder(Text.literal(""), b -> toggleBrushHalf())
+			.dimensions(sideX + 79, this.winY + 248, 77, 18)
+			.tooltip(Tooltip.of(Text.literal("Toggle Top / Bottom half or Vertical / Horizontal axis")))
+			.build();
+		this.addDrawableChild(this.halfBtn);
 
 		// Bottom action bar
 		int botY = this.winY + WINDOW_HEIGHT - 26;
@@ -245,6 +260,40 @@ public class BuildArea3DEditorModalScreen extends Screen {
 		}
 	}
 
+	private void rotateBrushDirection() {
+		this.facing = this.facing.rotateYClockwise();
+		ClientBuildCaptureTracker.setFacing(this.facing);
+		if (this.parentModal != null) {
+			this.parentModal.setFacing(this.facing);
+		}
+		if (this.editor != null) {
+			BlockState oriented = resolveBrushState();
+			this.editor.reorientPlacedBlocks(oriented);
+			this.editor.updateFillAirBlockState(oriented);
+		}
+		if (this.client != null && this.client.player != null) {
+			this.client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.7F, 1.4F);
+		}
+		refreshButtonLabels();
+	}
+
+	private void toggleBrushHalf() {
+		this.invertedHalf = !this.invertedHalf;
+		ClientBuildCaptureTracker.setInvertedHalf(this.invertedHalf);
+		if (this.parentModal != null) {
+			this.parentModal.setInvertedHalf(this.invertedHalf);
+		}
+		if (this.editor != null) {
+			BlockState oriented = resolveBrushState();
+			this.editor.reorientPlacedBlocks(oriented);
+			this.editor.updateFillAirBlockState(oriented);
+		}
+		if (this.client != null && this.client.player != null) {
+			this.client.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.7F, 1.1F);
+		}
+		refreshButtonLabels();
+	}
+
 	private void openBrushPicker() {
 		if (this.client == null) return;
 		this.client.setScreen(new BlockPickerModalScreen(this, newId -> {
@@ -254,7 +303,26 @@ public class BuildArea3DEditorModalScreen extends Screen {
 				if (this.parentModal != null) {
 					this.parentModal.setSelectedBlockId(newId);
 				}
-				if (this.editor != null) {
+				if (this.dirBtn != null && this.halfBtn != null) {
+			Block b = Registries.BLOCK.get(this.brushBlockId);
+			BlockState bs = b != null ? b.getDefaultState() : null;
+			boolean hasF = BlockOrientationHelper.hasFacing(bs);
+			boolean hasH = BlockOrientationHelper.hasHalf(bs);
+			this.dirBtn.visible = hasF;
+			this.halfBtn.visible = hasH;
+			if (hasF) {
+				Direction playerLook = (this.client != null && this.client.player != null) ? this.client.player.getHorizontalFacing() : null;
+				String label = "§e⟳ " + BlockOrientationHelper.formatFacingButtonLabel(bs, this.facing, playerLook);
+				this.dirBtn.setMessage(Text.literal(trimText(label, 70)));
+			}
+			if (hasH) {
+				String hLbl = BlockOrientationHelper.isPillar(bs)
+					? (this.invertedHalf ? "§b⬍ Horiz" : "§b⬍ Vert")
+					: (this.invertedHalf ? "§b⬍ Top" : "§b⬍ Bot");
+				this.halfBtn.setMessage(Text.literal(hLbl));
+			}
+		}
+		if (this.editor != null) {
 					this.editor.updateFillAirBlockState(resolveBrushState());
 				}
 				refreshButtonLabels();
@@ -275,6 +343,25 @@ public class BuildArea3DEditorModalScreen extends Screen {
 			String name = b != null ? b.getName().getString() : this.brushBlockId.toString();
 			String label = "§b🔍 " + name;
 			this.pickBlockBtn.setMessage(Text.literal(trimText(label, 146)));
+		}
+		if (this.dirBtn != null && this.halfBtn != null) {
+			Block b = Registries.BLOCK.get(this.brushBlockId);
+			BlockState bs = b != null ? b.getDefaultState() : null;
+			boolean hasF = BlockOrientationHelper.hasFacing(bs);
+			boolean hasH = BlockOrientationHelper.hasHalf(bs);
+			this.dirBtn.visible = hasF;
+			this.halfBtn.visible = hasH;
+			if (hasF) {
+				Direction playerLook = (this.client != null && this.client.player != null) ? this.client.player.getHorizontalFacing() : null;
+				String label = "§e⟳ " + BlockOrientationHelper.formatFacingButtonLabel(bs, this.facing, playerLook);
+				this.dirBtn.setMessage(Text.literal(trimText(label, 70)));
+			}
+			if (hasH) {
+				String hLbl = BlockOrientationHelper.isPillar(bs)
+					? (this.invertedHalf ? "§b⬍ Horiz" : "§b⬍ Vert")
+					: (this.invertedHalf ? "§b⬍ Top" : "§b⬍ Bot");
+				this.halfBtn.setMessage(Text.literal(hLbl));
+			}
 		}
 		if (this.editor != null) {
 			boolean hasSel = this.editor.getSelectedCount() > 0;
@@ -438,7 +525,15 @@ public class BuildArea3DEditorModalScreen extends Screen {
 			this.close();
 			return true;
 		}
-		if (Screen.hasControlDown() || (modifiers & GLFW.GLFW_MOD_CONTROL) != 0) {
+		if (keyCode == GLFW.GLFW_KEY_R) {
+			rotateBrushDirection();
+			return true;
+		}
+		boolean cmdOrCtrl = Screen.hasControlDown()
+			|| (net.minecraft.client.MinecraftClient.IS_SYSTEM_MAC
+				? (modifiers & GLFW.GLFW_MOD_SUPER) != 0
+				: (modifiers & GLFW.GLFW_MOD_CONTROL) != 0);
+		if (cmdOrCtrl) {
 			if (keyCode == GLFW.GLFW_KEY_Z) {
 				if (Screen.hasShiftDown()) {
 					performRedo();
@@ -470,6 +565,25 @@ public class BuildArea3DEditorModalScreen extends Screen {
 		int sideW = 156;
 		int hoveredCell = this.editor != null ? this.editor.pickHoveredCell(mouseX, mouseY) : -1;
 
+		if (this.dirBtn != null && this.halfBtn != null) {
+			Block b = Registries.BLOCK.get(this.brushBlockId);
+			BlockState bs = b != null ? b.getDefaultState() : null;
+			boolean hasF = BlockOrientationHelper.hasFacing(bs);
+			boolean hasH = BlockOrientationHelper.hasHalf(bs);
+			this.dirBtn.visible = hasF;
+			this.halfBtn.visible = hasH;
+			if (hasF) {
+				Direction playerLook = (this.client != null && this.client.player != null) ? this.client.player.getHorizontalFacing() : null;
+				String label = "§e⟳ " + BlockOrientationHelper.formatFacingButtonLabel(bs, this.facing, playerLook);
+				this.dirBtn.setMessage(Text.literal(trimText(label, 70)));
+			}
+			if (hasH) {
+				String hLbl = BlockOrientationHelper.isPillar(bs)
+					? (this.invertedHalf ? "§b⬍ Horiz" : "§b⬍ Vert")
+					: (this.invertedHalf ? "§b⬍ Top" : "§b⬍ Bot");
+				this.halfBtn.setMessage(Text.literal(hLbl));
+			}
+		}
 		if (this.editor != null) {
 			this.editor.render(context, this.textRenderer, this.vpX, this.vpY, this.vpW, this.vpH, hoveredCell);
 
@@ -483,7 +597,7 @@ public class BuildArea3DEditorModalScreen extends Screen {
 			int r = this.editor.countByAction(Area3DEditorWidget.ACTION_REMOVE);
 			int sel = this.editor.getSelectedCount();
 			String summary = this.textRenderer.trimToWidth("§bPlace:" + p + " §cRm:" + r + (sel > 0 ? (" §eSel:" + sel) : ""), sideW);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(summary), sideX, this.winY + 250, 0xFFFFFF);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(summary), sideX, this.winY + 271, 0xFFFFFF);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

@@ -101,7 +101,7 @@ public class Area3DEditorWidget {
 	private final Deque<EditorSnapshot> undoStack = new ArrayDeque<>();
 	private final Deque<EditorSnapshot> redoStack = new ArrayDeque<>();
 
-	private record EditorSnapshot(byte[] actions, BlockState[] targetStates, boolean fillAirEnabled) {}
+	private record EditorSnapshot(byte[] actions, BlockState[] targetStates, boolean[] selected, boolean fillAirEnabled) {}
 
 	private boolean meshDirty = true;
 	private Face[] cachedFaces = new Face[0];
@@ -314,9 +314,24 @@ public class Area3DEditorWidget {
 		this.undoStack.push(new EditorSnapshot(
 			this.actions.clone(),
 			this.targetStates.clone(),
+			this.selected.clone(),
 			this.fillAirEnabled
 		));
 		this.redoStack.clear();
+	}
+
+	private void restoreSnapshot(EditorSnapshot snap) {
+		System.arraycopy(snap.actions(), 0, this.actions, 0, Math.min(snap.actions().length, this.totalCells));
+		System.arraycopy(snap.targetStates(), 0, this.targetStates, 0, Math.min(snap.targetStates().length, this.totalCells));
+		if (snap.selected() != null) {
+			System.arraycopy(snap.selected(), 0, this.selected, 0, Math.min(snap.selected().length, this.totalCells));
+		} else {
+			Arrays.fill(this.selected, false);
+		}
+		this.fillAirEnabled = snap.fillAirEnabled();
+		rebuildBlockTypes();
+		syncBlockTypeCheckboxes();
+		this.meshDirty = true;
 	}
 
 	public boolean undo() {
@@ -326,15 +341,10 @@ public class Area3DEditorWidget {
 		this.redoStack.push(new EditorSnapshot(
 			this.actions.clone(),
 			this.targetStates.clone(),
+			this.selected.clone(),
 			this.fillAirEnabled
 		));
-		EditorSnapshot prev = this.undoStack.pop();
-		System.arraycopy(prev.actions(), 0, this.actions, 0, Math.min(prev.actions().length, this.totalCells));
-		System.arraycopy(prev.targetStates(), 0, this.targetStates, 0, Math.min(prev.targetStates().length, this.totalCells));
-		this.fillAirEnabled = prev.fillAirEnabled();
-		clearSelection();
-		rebuildBlockTypes();
-		this.meshDirty = true;
+		restoreSnapshot(this.undoStack.pop());
 		return true;
 	}
 
@@ -345,15 +355,10 @@ public class Area3DEditorWidget {
 		this.undoStack.push(new EditorSnapshot(
 			this.actions.clone(),
 			this.targetStates.clone(),
+			this.selected.clone(),
 			this.fillAirEnabled
 		));
-		EditorSnapshot next = this.redoStack.pop();
-		System.arraycopy(next.actions(), 0, this.actions, 0, Math.min(next.actions().length, this.totalCells));
-		System.arraycopy(next.targetStates(), 0, this.targetStates, 0, Math.min(next.targetStates().length, this.totalCells));
-		this.fillAirEnabled = next.fillAirEnabled();
-		clearSelection();
-		rebuildBlockTypes();
-		this.meshDirty = true;
+		restoreSnapshot(this.redoStack.pop());
 		return true;
 	}
 
@@ -377,6 +382,34 @@ public class Area3DEditorWidget {
 		}
 		rebuildBlockTypes();
 		this.meshDirty = true;
+	}
+
+	/**
+	 * Re-orients all existing {@link #ACTION_PLACE} cells matching {@code orientedState.getBlock()}
+	 * (plus Air-fill targets when enabled) so rotating inside the 3D Editor updates placed stairs,
+	 * slabs, chests, logs, and directional blocks live in 3D without losing their coordinates.
+	 */
+	public void reorientPlacedBlocks(BlockState orientedState) {
+		if (orientedState == null || isAirState(orientedState)) {
+			return;
+		}
+		Block targetBlock = orientedState.getBlock();
+		boolean changed = false;
+		for (int i = 0; i < this.totalCells; i++) {
+			if (this.actions[i] == ACTION_PLACE && this.targetStates[i] != null && this.targetStates[i].getBlock() == targetBlock) {
+				if (!Objects.equals(this.targetStates[i], orientedState)) {
+					if (!changed) {
+						pushUndoSnapshot();
+						changed = true;
+					}
+					this.targetStates[i] = orientedState;
+				}
+			}
+		}
+		if (changed) {
+			rebuildBlockTypes();
+			this.meshDirty = true;
+		}
 	}
 
 	public void updateFillAirBlockState(BlockState newState) {
@@ -406,7 +439,46 @@ public class Area3DEditorWidget {
 	public void selectCell(int idx, boolean value) {
 		if (idx < 0 || idx >= this.totalCells) return;
 		this.selected[idx] = value;
+		syncBlockTypeCheckboxes();
 		this.meshDirty = true;
+	}
+
+	/**
+	 * Toggles selection state of a single cell as an undoable history step.
+	 */
+	public boolean toggleCellSelectionWithUndo(int idx) {
+		if (idx < 0 || idx >= this.totalCells) return false;
+		pushUndoSnapshot();
+		this.selected[idx] = !this.selected[idx];
+		syncBlockTypeCheckboxes();
+		this.meshDirty = true;
+		return true;
+	}
+
+	/**
+	 * Applies a uniform selection change across one or more cells as a single undoable history step.
+	 */
+	public int selectCellsWithUndo(boolean value, int... indices) {
+		if (indices == null || indices.length == 0) return 0;
+		boolean anyChange = false;
+		for (int idx : indices) {
+			if (idx >= 0 && idx < this.totalCells && this.selected[idx] != value) {
+				anyChange = true;
+				break;
+			}
+		}
+		if (!anyChange) return 0;
+		pushUndoSnapshot();
+		int changed = 0;
+		for (int idx : indices) {
+			if (idx >= 0 && idx < this.totalCells && this.selected[idx] != value) {
+				this.selected[idx] = value;
+				changed++;
+			}
+		}
+		syncBlockTypeCheckboxes();
+		this.meshDirty = true;
+		return changed;
 	}
 
 	public void toggleBlockTypeSelection(int typeIndex) {
@@ -414,12 +486,24 @@ public class Area3DEditorWidget {
 			return;
 		}
 		BlockTypeEntry entry = this.blockTypes.get(typeIndex);
-		entry.checked = !entry.checked;
+		boolean targetChecked = !entry.checked;
+		boolean anyChange = false;
 		for (int i = 0; i < this.totalCells; i++) {
-			if (effectiveListBlock(i) == entry.block) {
-				this.selected[i] = entry.checked;
+			if (effectiveListBlock(i) == entry.block && this.selected[i] != targetChecked) {
+				anyChange = true;
+				break;
 			}
 		}
+		if (anyChange) {
+			pushUndoSnapshot();
+		}
+		entry.checked = targetChecked;
+		for (int i = 0; i < this.totalCells; i++) {
+			if (effectiveListBlock(i) == entry.block) {
+				this.selected[i] = targetChecked;
+			}
+		}
+		syncBlockTypeCheckboxes();
 		this.meshDirty = true;
 	}
 
@@ -467,6 +551,17 @@ public class Area3DEditorWidget {
 			e.checked = false;
 		}
 		this.meshDirty = true;
+	}
+
+	/**
+	 * Clears the active block selection as an undoable history step (no-op when nothing is selected).
+	 */
+	public void clearSelectionWithUndo() {
+		if (getSelectedCount() <= 0) {
+			return;
+		}
+		pushUndoSnapshot();
+		clearSelection();
 	}
 
 	public int applyActionToSelection(byte action, BlockState fillState) {
@@ -571,6 +666,7 @@ public class Area3DEditorWidget {
 		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
 			int cell = pickHoveredCell(mouseX, mouseY);
 			if (cell >= 0) {
+				pushUndoSnapshot();
 				this.dragSelecting = true;
 				this.dragTargetValue = !this.selected[cell];
 				this.dragPrevX = mouseX;
@@ -694,7 +790,7 @@ public class Area3DEditorWidget {
 
 	public void render(DrawContext context, TextRenderer textRenderer, int vpX, int vpY, int vpW, int vpH, int hoveredCell) {
 		context.fill(vpX, vpY, vpX + vpW, vpY + vpH, 0xFF0A0F16);
-		context.drawBorder(vpX, vpY, vpW, vpH, 0xFF2A3D54);
+		context.drawBorder(vpX, vpY, vpW, vpH, 0xFF00B4D8);
 		String layerTxt = "§e" + getSliceLabel();
 		int layerW = textRenderer.getWidth(layerTxt);
 		String title = textRenderer.trimToWidth("§33D Area §8(" + this.sizeX + "×" + this.sizeY + "×" + this.sizeZ + ")", vpW - layerW - 18);
@@ -769,6 +865,16 @@ public class Area3DEditorWidget {
 
 		VertexConsumer buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
 		Matrix4f matrix = context.getMatrices().peek().getPositionMatrix();
+
+		// Back edges of the 3D Area bounding box (behind blocks)
+		drawProjectedBoundingBoxEdges(
+			buffer, matrix,
+			-0.5D - cx, -0.5D - cy, -0.5D - cz,
+			(this.sizeX - 0.5D) - cx, (this.sizeY - 0.5D) - cy, (this.sizeZ - 0.5D) - cz,
+			cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale,
+			0x6600B4D8, false
+		);
+
 		for (int i = 0; i < survivorCount; i++) {
 			int sIdx = (int) (this.sortBuffer[i] & 0xFFFFFFFFL);
 			int bv = sIdx * 4;
@@ -778,12 +884,138 @@ public class Area3DEditorWidget {
 			buffer.vertex(matrix, this.projQuadX[bv + 2], this.projQuadY[bv + 2], 0.0F).color(col);
 			buffer.vertex(matrix, this.projQuadX[bv + 3], this.projQuadY[bv + 3], 0.0F).color(col);
 		}
+
+		// Front edges of the 3D Area bounding box (in front of blocks) + Y-slice plane highlight if sliced
+		drawProjectedBoundingBoxEdges(
+			buffer, matrix,
+			-0.5D - cx, -0.5D - cy, -0.5D - cz,
+			(this.sizeX - 0.5D) - cx, (this.sizeY - 0.5D) - cy, (this.sizeZ - 0.5D) - cz,
+			cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale,
+			0xDD00E5FF, true
+		);
+		if (this.sliceY < this.sizeY - 1) {
+			double sy = (this.sliceY + 0.5D) - cy;
+			drawProjectedHorizontalRect(
+				buffer, matrix,
+				-0.5D - cx, sy, -0.5D - cz,
+				(this.sizeX - 0.5D) - cx, (this.sizeZ - 0.5D) - cz,
+				cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale,
+				0xCCFFD54F
+			);
+		}
+
 		context.draw();
 
 		String guide = textRenderer.trimToWidth("§8LC Block+Drag: Select • LC Empty+Drag: Orbit • Scroll: Zoom", vpW - 12);
 		context.drawTextWithShadow(textRenderer, Text.literal(guide), vpX + 6, vpY + vpH - 12, 0x778899);
 
 		context.disableScissor();
+	}
+
+	private static void drawProjectedBoundingBoxEdges(
+		VertexConsumer buffer,
+		Matrix4f matrix,
+		double minX, double minY, double minZ,
+		double maxX, double maxY, double maxZ,
+		double cosYaw, double sinYaw,
+		double cosPitch, double sinPitch,
+		double centerX, double centerY, double baseScale,
+		int color,
+		boolean frontPass
+	) {
+		double[][] edges = {
+			// Bottom 4
+			{minX, minY, minZ, maxX, minY, minZ},
+			{maxX, minY, minZ, maxX, minY, maxZ},
+			{maxX, minY, maxZ, minX, minY, maxZ},
+			{minX, minY, maxZ, minX, minY, minZ},
+			// Top 4
+			{minX, maxY, minZ, maxX, maxY, minZ},
+			{maxX, maxY, minZ, maxX, maxY, maxZ},
+			{maxX, maxY, maxZ, minX, maxY, maxZ},
+			{minX, maxY, maxZ, minX, maxY, minZ},
+			// Vertical 4
+			{minX, minY, minZ, minX, maxY, minZ},
+			{maxX, minY, minZ, maxX, maxY, minZ},
+			{maxX, minY, maxZ, maxX, maxY, maxZ},
+			{minX, minY, maxZ, minX, maxY, maxZ},
+		};
+		for (double[] e : edges) {
+			double mx = (e[0] + e[3]) * 0.5D;
+			double my = (e[1] + e[4]) * 0.5D;
+			double mz = (e[2] + e[5]) * 0.5D;
+			double depth = my * sinPitch + (mx * sinYaw + mz * cosYaw) * cosPitch;
+			if (frontPass ? (depth > 0.0D) : (depth <= 0.0D)) {
+				drawProjectedLineQuad(
+					buffer, matrix,
+					e[0], e[1], e[2], e[3], e[4], e[5],
+					cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale,
+					0.65F, color
+				);
+			}
+		}
+	}
+
+	private static void drawProjectedHorizontalRect(
+		VertexConsumer buffer,
+		Matrix4f matrix,
+		double minX, double y, double minZ,
+		double maxX, double maxZ,
+		double cosYaw, double sinYaw,
+		double cosPitch, double sinPitch,
+		double centerX, double centerY, double baseScale,
+		int color
+	) {
+		double[][] edges = {
+			{minX, y, minZ, maxX, y, minZ},
+			{maxX, y, minZ, maxX, y, maxZ},
+			{maxX, y, maxZ, minX, y, maxZ},
+			{minX, y, maxZ, minX, y, minZ},
+		};
+		for (double[] e : edges) {
+			drawProjectedLineQuad(
+				buffer, matrix,
+				e[0], e[1], e[2], e[3], e[4], e[5],
+				cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale,
+				0.65F, color
+			);
+		}
+	}
+
+	private static void drawProjectedLineQuad(
+		VertexConsumer buffer,
+		Matrix4f matrix,
+		double x0, double y0, double z0,
+		double x1, double y1, double z1,
+		double cosYaw, double sinYaw,
+		double cosPitch, double sinPitch,
+		double centerX, double centerY, double baseScale,
+		float halfThickness,
+		int color
+	) {
+		double ax = x0 * cosYaw - z0 * sinYaw;
+		double az = x0 * sinYaw + z0 * cosYaw;
+		double ay = y0 * cosPitch - az * sinPitch;
+		float sx0 = (float) (centerX + ax * baseScale);
+		float sy0 = (float) (centerY - ay * baseScale);
+
+		double bx = x1 * cosYaw - z1 * sinYaw;
+		double bz = x1 * sinYaw + z1 * cosYaw;
+		double by = y1 * cosPitch - bz * sinPitch;
+		float sx1 = (float) (centerX + bx * baseScale);
+		float sy1 = (float) (centerY - by * baseScale);
+
+		float dx = sx1 - sx0;
+		float dy = sy1 - sy0;
+		float len = (float) Math.hypot(dx, dy);
+		if (len < 0.25F) return;
+		float px = (-dy / len) * halfThickness;
+		float py = (dx / len) * halfThickness;
+
+		buffer.vertex(matrix, sx0 - px, sy0 - py, 0.0F).color(color);
+		buffer.vertex(matrix, sx0 + px, sy0 + py, 0.0F).color(color);
+		buffer.vertex(matrix, sx1 + px, sy1 + py, 0.0F).color(color);
+		buffer.vertex(matrix, sx1 - px, sy1 - py, 0.0F).color(color);
 	}
 
 	private BlockState renderedStateForCell(int idx) {
@@ -809,7 +1041,12 @@ public class Area3DEditorWidget {
 					// Air blocks never appear unless actively filled (ACTION_PLACE with non-air target)
 					boolean vis = worldSolid || (act == ACTION_PLACE && this.targetStates[idx] != null && !isAirState(this.targetStates[idx]));
 					visible[idx] = vis;
-					opaque[idx] = vis && act != ACTION_REMOVE && !isNonOpaqueOrNonFull(renderedStateForCell(idx));
+					BlockState eff = vis ? renderedStateForCell(idx) : null;
+					boolean nonFullShape = eff != null && (com.example.blueprint.BlockOrientationHelper.isStairs(eff)
+						|| (com.example.blueprint.BlockOrientationHelper.isSlab(eff)
+							&& eff.contains(net.minecraft.state.property.Properties.SLAB_TYPE)
+							&& eff.get(net.minecraft.state.property.Properties.SLAB_TYPE) != net.minecraft.block.enums.SlabType.DOUBLE));
+					opaque[idx] = vis && act != ACTION_REMOVE && !nonFullShape && !isNonOpaqueOrNonFull(eff);
 				}
 			}
 		}
@@ -828,6 +1065,39 @@ public class Area3DEditorWidget {
 					double relX = x - cx;
 					double relY = y - cy;
 					double relZ = z - cz;
+
+					// Render real 3D half-Slab and L-Stair geometry when non-Removed
+					if (this.actions[idx] != ACTION_REMOVE && com.example.blueprint.BlockOrientationHelper.isSlab(selfState)
+							&& selfState.contains(net.minecraft.state.property.Properties.SLAB_TYPE)) {
+						net.minecraft.block.enums.SlabType st = selfState.get(net.minecraft.state.property.Properties.SLAB_TYPE);
+						if (st == net.minecraft.block.enums.SlabType.BOTTOM) {
+							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, -0.48, -0.48, 0.48, 0.0, 0.48);
+							continue;
+						} else if (st == net.minecraft.block.enums.SlabType.TOP) {
+							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, 0.0, -0.48, 0.48, 0.48, 0.48);
+							continue;
+						}
+					} else if (this.actions[idx] != ACTION_REMOVE && com.example.blueprint.BlockOrientationHelper.isStairs(selfState)
+							&& selfState.contains(net.minecraft.state.property.Properties.HORIZONTAL_FACING)) {
+						Direction sf = selfState.get(net.minecraft.state.property.Properties.HORIZONTAL_FACING);
+						boolean top = selfState.contains(net.minecraft.state.property.Properties.BLOCK_HALF)
+							&& selfState.get(net.minecraft.state.property.Properties.BLOCK_HALF) == net.minecraft.block.enums.BlockHalf.TOP;
+						if (top) {
+							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, 0.0, -0.48, 0.48, 0.48, 0.48);
+						} else {
+							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, -0.48, -0.48, 0.48, 0.0, 0.48);
+						}
+						double sx0 = -0.48, sx1 = 0.48, sz0 = -0.48, sz1 = 0.48;
+						if (sf == Direction.NORTH) sz1 = 0.0;
+						else if (sf == Direction.SOUTH) sz0 = 0.0;
+						else if (sf == Direction.WEST) sx1 = 0.0;
+						else if (sf == Direction.EAST) sx0 = 0.0;
+						double sy0 = top ? -0.48 : 0.0;
+						double sy1 = top ? 0.0 : 0.48;
+						addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, sx0, sy0, sz0, sx1, sy1, sz1);
+						continue;
+					}
+
 					for (int f = 0; f < 6; f++) {
 						int[] norm = NORMALS[f];
 						int nx = x + norm[0], ny = y + norm[1], nz = z + norm[2];
@@ -854,6 +1124,42 @@ public class Area3DEditorWidget {
 			}
 		}
 		this.cachedFaces = list.toArray(new Face[0]);
+	}
+
+	private void addSubBoxFaces(
+		List<Face> list,
+		int idx,
+		BlockPos worldPos,
+		double relX,
+		double relY,
+		double relZ,
+		double x0, double y0, double z0,
+		double x1, double y1, double z1
+	) {
+		double fcx = (x0 + x1) * 0.5;
+		double fcy = (y0 + y1) * 0.5;
+		double fcz = (z0 + z1) * 0.5;
+		double[][][] boxFaces = {
+			{ {x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0} }, // UP
+			{ {x0, y0, z1}, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1} }, // DOWN
+			{ {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1} }, // EAST
+			{ {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0} }, // WEST
+			{ {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1} }, // SOUTH
+			{ {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0} }  // NORTH
+		};
+		for (int f = 0; f < 6; f++) {
+			int[] norm = NORMALS[f];
+			double[][] c = boxFaces[f];
+			int col = resolveCellFaceColor(idx, f, worldPos);
+			list.add(new Face(
+				idx, (byte) f, col,
+				(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
+				(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
+				(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
+				(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
+				(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2])
+			));
+		}
 	}
 
 	private int resolveCellFaceColor(int idx, int face, BlockPos worldPos) {

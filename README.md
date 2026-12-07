@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-907%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-908%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -82,7 +82,7 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
   - **Free Survival Aerial Survey Flight**: Holding your Command Scepter in `BUILD`, `MINE`, or `DESIGN` lets you fly freely (even over deep oceans and underwater) with fall-damage protection so you can frame builds and inspect quarries from any angle.
   - **Two-Step Staged Blueprint Placement**: Right-click once to lock a gold preview hologram, nudge it smoothly with the **Arrow Keys** (`↑↓←→` horizontally, **`Cmd/Ctrl + ↑/↓`** vertically) and **`R`** to rotate 90°, then right-click again to start building—or press **`Esc`** to cancel. Placing hollow blueprints underground automatically clears enclosed interior rooms first while leaving the outside earth intact.
   - **3D Area Voxel Editor (`BUILD -> Area Fill`)**: Open `[ 🎨 Open 3D Area Editor ]` to inspect captured world blocks in true textures, drag-select or unselect regions (or filter by block type), replace multiple areas with different blocks, undo/redo edits (`Cmd/Ctrl + Z`/`Y`), or fill empty air pockets automatically. Toggle Top/Bottom orientation cleanly from the confirmation modal.
-  - **Selective Mining Curation (`MINE`)**: Pick exactly what minions mine or skip in `[ 🎯 Curate Blocks ]` using **`[ ⇄ Flip ]`**, **`[ Mine✔ / Skip✕ ]`**, search, and bulk buttons—hiding excluded blocks from the world preview grid and preserving skipped blocks even when you resize or move the mining box.
+  - **Selective Mining Curation (`MINE`)**: Pick exactly what minions mine or skip in `[ 🎯 Curate Blocks ]` using **`[ ⇄ Flip ]`**, **`[ ✔ All ]`**, **`[ ✖ Clear ]`**, and live search—automatically skipping unchecked (`✕ Don't Mine`) blocks on the preview grid and across quarry box resizes/moves.
   - **Blueprint Capture & Palette Remapping (`DESIGN`)**: Frame any existing structure, adjust its size with Arrow keys or height shortcuts, swap or erase block types before saving, and inspect layers in the fullscreen **3D Blueprint Explorer** alongside a live Survival **Bill of Materials (BOM)** checklist.
 - **Blueprint Marketplace (SBM) & `.blueprint.json` Sharing**:
   - **Browse, 3D Preview & 1-Click Import**: Explore local `.blueprint.json` files offline or browse cloud community builds across 51 categories and **All / Vanilla / Modded** filters. Builds using other mods automatically check your installed mods locally and link missing dependencies safely on Modrinth/CurseForge.

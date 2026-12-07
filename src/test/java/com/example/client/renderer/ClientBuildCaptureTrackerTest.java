@@ -188,16 +188,27 @@ public class ClientBuildCaptureTrackerTest {
 	}
 
 	@Test
-	@DisplayName("Orientation and half cycle functionality operates correctly")
+	@DisplayName("Orientation and half cycle functionality preserves custom facing across modal open")
 	void testOrientationAndHalfSettings() {
-		ClientBuildCaptureTracker.setFacing(Direction.NORTH);
-		Assertions.assertEquals(Direction.NORTH, ClientBuildCaptureTracker.getFacing());
+		ClientBuildCaptureTracker.clear();
+		Assertions.assertFalse(ClientBuildCaptureTracker.hasCustomFacing());
+
+		ClientBuildCaptureTracker.setDefaultFacingIfUnset(Direction.WEST);
+		Assertions.assertEquals(Direction.WEST, ClientBuildCaptureTracker.getFacing());
+		Assertions.assertFalse(ClientBuildCaptureTracker.hasCustomFacing());
 
 		ClientBuildCaptureTracker.cycleFacing();
-		Assertions.assertEquals(Direction.EAST, ClientBuildCaptureTracker.getFacing());
+		Assertions.assertEquals(Direction.NORTH, ClientBuildCaptureTracker.getFacing());
+		Assertions.assertTrue(ClientBuildCaptureTracker.hasCustomFacing());
 
+		// Opening the modal when custom facing was already picked via [R] must NOT overwrite it
+		ClientBuildCaptureTracker.setDefaultFacingIfUnset(Direction.SOUTH);
+		Assertions.assertEquals(Direction.NORTH, ClientBuildCaptureTracker.getFacing());
+
+		ClientBuildCaptureTracker.setInvertedHalf(false);
 		Assertions.assertFalse(ClientBuildCaptureTracker.isInvertedHalf());
 		ClientBuildCaptureTracker.toggleInvertedHalf();
 		Assertions.assertTrue(ClientBuildCaptureTracker.isInvertedHalf());
+		ClientBuildCaptureTracker.setInvertedHalf(false);
 	}
 }

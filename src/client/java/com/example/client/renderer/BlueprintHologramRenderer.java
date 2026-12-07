@@ -353,6 +353,7 @@ public class BlueprintHologramRenderer {
 					int maxY = Math.max(buildP1.getY(), buildP2.getY());
 					int maxZ = Math.max(buildP1.getZ(), buildP2.getZ());
 					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F);
+					renderBuildAreaOrientationGizmo(matrices, buffer, minX, minY, minZ, maxX, maxY, maxZ);
 				}
 			} else if (buildP1 != null) {
 				if (buildTargetHit != null) {
@@ -543,6 +544,92 @@ public class BlueprintHologramRenderer {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Renders a glowing 3D Sovereign Gold directional indicator (and miniature L-stair / slab / pillar
+	 * wireframe when applicable) directly above the center of the active BUILD (AREA) box so players
+	 * see exact block facing & step orientation in 3D before opening the confirmation modal.
+	 */
+	private static void renderBuildAreaOrientationGizmo(
+		MatrixStack matrices,
+		VertexConsumer buffer,
+		int minX,
+		int minY,
+		int minZ,
+		int maxX,
+		int maxY,
+		int maxZ
+	) {
+		net.minecraft.util.math.Direction facing = ClientBuildCaptureTracker.getFacing();
+		boolean invertedHalf = ClientBuildCaptureTracker.isInvertedHalf();
+		net.minecraft.util.Identifier blockId = ClientBuildCaptureTracker.getLastSelectedBlockId();
+		net.minecraft.block.Block block = blockId != null ? net.minecraft.registry.Registries.BLOCK.get(blockId) : null;
+		BlockState selectedState = block != null ? block.getDefaultState() : null;
+
+		double cx = (minX + maxX + 1.0D) * 0.5D;
+		double cy = maxY + 1.25D;
+		double cz = (minZ + maxZ + 1.0D) * 0.5D;
+
+		boolean isStairs = com.example.blueprint.BlockOrientationHelper.isStairs(selectedState);
+		boolean isSlab = com.example.blueprint.BlockOrientationHelper.isSlab(selectedState);
+		boolean isPillar = com.example.blueprint.BlockOrientationHelper.isPillar(selectedState);
+
+		if (isStairs) {
+			// Render an unmistakable 1×1×1 3D Gold L-shaped Staircase preview at the exact climb facing & half
+			double x0 = cx - 0.5D, x1 = cx + 0.5D;
+			double y0 = cy, yMid = cy + 0.5D, y1 = cy + 1.0D;
+			double z0 = cz - 0.5D, z1 = cz + 0.5D;
+			// Base slab
+			Box base = invertedHalf ? new Box(x0, yMid, z0, x1, y1, z1) : new Box(x0, y0, z0, x1, yMid, z1);
+			WorldRenderer.drawBox(matrices, buffer, base, 1.0F, 0.85F, 0.15F, 0.95F);
+			// Back raised step sits on `facing` side
+			double bx0 = x0, bx1 = x1, bz0 = z0, bz1 = z1;
+			if (facing == net.minecraft.util.math.Direction.NORTH) bz1 = cz;
+			else if (facing == net.minecraft.util.math.Direction.SOUTH) bz0 = cz;
+			else if (facing == net.minecraft.util.math.Direction.WEST) bx1 = cx;
+			else if (facing == net.minecraft.util.math.Direction.EAST) bx0 = cx;
+			Box backStep = invertedHalf ? new Box(bx0, y0, bz0, bx1, yMid, bz1) : new Box(bx0, yMid, bz0, bx1, y1, bz1);
+			WorldRenderer.drawBox(matrices, buffer, backStep, 1.0F, 0.65F, 0.05F, 1.0F);
+		} else if (isSlab) {
+			Box slab = invertedHalf
+				? new Box(cx - 0.5D, cy + 0.5D, cz - 0.5D, cx + 0.5D, cy + 1.0D, cz + 0.5D)
+				: new Box(cx - 0.5D, cy, cz - 0.5D, cx + 0.5D, cy + 0.5D, cz + 0.5D);
+			WorldRenderer.drawBox(matrices, buffer, slab, 1.0F, 0.85F, 0.15F, 0.95F);
+			return;
+		} else if (isPillar) {
+			Box bar = !invertedHalf
+				? new Box(cx - 0.25D, cy, cz - 0.25D, cx + 0.25D, cy + 1.0D, cz + 0.25D)
+				: (facing.getAxis() == net.minecraft.util.math.Direction.Axis.X
+					? new Box(cx - 0.5D, cy + 0.25D, cz - 0.25D, cx + 0.5D, cy + 0.75D, cz + 0.25D)
+					: new Box(cx - 0.25D, cy + 0.25D, cz - 0.5D, cx + 0.25D, cy + 0.75D, cz + 0.5D));
+			WorldRenderer.drawBox(matrices, buffer, bar, 1.0F, 0.85F, 0.15F, 0.95F);
+			return;
+		} else if (!com.example.blueprint.BlockOrientationHelper.hasFacing(selectedState)) {
+			// Plain full-cube material doesn't need a horizontal direction arrow cluttering the sky
+			return;
+		}
+
+		// Render a bright green directional arrow showing where the OPEN steps face (for Stairs)
+		// or where the FRONT face points (for Chests/Furnaces/Pistons)
+		net.minecraft.util.math.Direction frontDir = com.example.blueprint.BlockOrientationHelper.getEffectiveFrontDirection(selectedState, facing);
+		double dx = frontDir.getOffsetX();
+		double dz = frontDir.getOffsetZ();
+		double arrowY = isStairs ? (cy + 0.25D) : (cy + 0.45D);
+		double tailX = cx - dx * 0.45D;
+		double tailZ = cz - dz * 0.45D;
+		double tipX = cx + dx * 0.95D;
+		double tipZ = cz + dz * 0.95D;
+		// Side perpendicular vector for arrow wings
+		double px = -dz;
+		double pz = dx;
+		org.joml.Matrix4f mat = matrices.peek().getPositionMatrix();
+		buffer.vertex(mat, (float) tailX, (float) arrowY, (float) tailZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
+		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
+		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
+		buffer.vertex(mat, (float) (tipX - dx * 0.35D + px * 0.28D), (float) arrowY, (float) (tipZ - dz * 0.35D + pz * 0.28D)).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
+		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
+		buffer.vertex(mat, (float) (tipX - dx * 0.35D - px * 0.28D), (float) arrowY, (float) (tipZ - dz * 0.35D - pz * 0.28D)).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
 	}
 
 	/**

@@ -298,6 +298,9 @@ public final class ScepterCommandDirectiveHelper {
 		minion.setSelected(willSelect);
 
 		if (willSelect) {
+			if (hadLeader) {
+				minion.clearLeader();
+			}
 			if (hadPatrolRoute) {
 				minion.setPatrolRouteId(-1);
 			}
@@ -327,42 +330,16 @@ public final class ScepterCommandDirectiveHelper {
 			String name = minion.hasCustomName() ? minion.getCustomName().getString() : "Minion (" + minion.getRole().getDisplayName() + ")";
 
 			if (willSelect) {
-				serverWorld.spawnParticles(
-					ParticleTypes.HEART,
-					minion.getX(),
-					minion.getY() + minion.getHeight() + 0.25D,
-					minion.getZ(),
-					6,
-					0.25D,
-					0.25D,
-					0.25D,
-					0.1D
-				);
+				serverWorld.spawnParticles(ParticleTypes.HEART, minion.getX(), minion.getY() + minion.getHeight() + 0.25D, minion.getZ(), 6, 0.25D, 0.25D, 0.25D, 0.1D);
 				serverWorld.playSound(null, minion.getX(), minion.getY(), minion.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.5F);
 				serverWorld.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_CHIME, SoundCategory.PLAYERS, 0.8F, 1.5F);
 				String escortNote = hadLeader ? " §e(Detached from escort)§r" : (hadPatrolRoute ? " §e(Detached from patrol route)§r" : "");
-				player.sendMessage(
-					Text.literal("§a✦ Minion Selected: §f" + name + escortNote + " §8[Selected: " + selectedCount + "]§r"),
-					true
-				);
+				player.sendMessage(Text.literal("§a✦ Minion Selected: §f" + name + escortNote + " §8[Selected: " + selectedCount + "]§r"), true);
 			} else {
-				serverWorld.spawnParticles(
-					ParticleTypes.SMOKE,
-					minion.getX(),
-					minion.getY() + minion.getHeight() + 0.25D,
-					minion.getZ(),
-					6,
-					0.2D,
-					0.2D,
-					0.2D,
-					0.05D
-				);
+				serverWorld.spawnParticles(ParticleTypes.SMOKE, minion.getX(), minion.getY() + minion.getHeight() + 0.25D, minion.getZ(), 6, 0.2D, 0.2D, 0.2D, 0.05D);
 				serverWorld.playSound(null, minion.getX(), minion.getY(), minion.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS, SoundCategory.PLAYERS, 1.0F, 0.8F);
 				serverWorld.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS, SoundCategory.PLAYERS, 0.8F, 0.8F);
-				player.sendMessage(
-					Text.literal("§7✦ Minion Deselected: §f" + name + " §8[Selected: " + selectedCount + "]§r"),
-					true
-				);
+				player.sendMessage(Text.literal("§7✦ Minion Deselected: §f" + name + " §8[Selected: " + selectedCount + "]§r"), true);
 			}
 		}
 	}
@@ -468,39 +445,38 @@ public final class ScepterCommandDirectiveHelper {
 				: player.getYaw();
 
 			for (MinionEntity minion : minions) {
-				int rank = MinionFormationFollowGoal.resolveRank(minions, minion, MinionEntity::getRole, Entity::getId);
+				int rank = MinionFormationFollowGoal.resolveRank(minions, minion, MinionEntity::getEffectiveRole, Entity::getId);
 				Vec3d rawStation = MinionFormationFollowGoal.calculateFormationStation(
 					targetPos.getX() + 0.5D,
 					targetPos.getY(),
 					targetPos.getZ() + 0.5D,
 					facingYaw,
-					minion.getRole(),
+					minion.getEffectiveRole(),
 					rank
 				);
 
 				BlockPos groundStationPos = findSafeWaypointGround(serverWorld, BlockPos.ofFloored(rawStation.x, targetPos.getY(), rawStation.z), targetPos.getY());
-				double stationX = rawStation.x;
+				double stationX = groundStationPos.getX() + 0.5D;
 				double stationY = groundStationPos.getY();
-				double stationZ = rawStation.z;
+				double stationZ = groundStationPos.getZ() + 0.5D;
 
+				if (minion.hasLeader()) {
+					minion.clearLeader();
+				}
+				if (minion.getPatrolRouteId() >= 0) {
+					minion.setPatrolRouteId(-1);
+				}
 				minion.setSelected(false);
 				minion.setSitting(false);
 				minion.clearAssaultTargets();
+				minion.clearUnreachableTargets();
 				minion.setTarget(null);
 				minion.setGuardAnchorPos(groundStationPos);
 				minion.setActiveTraversalDestination(new Vec3d(stationX, stationY, stationZ));
-				minion.getNavigation().startMovingTo(
-					stationX,
-					stationY,
-					stationZ,
-					1.35D
-				);
-
-				// Subtle formation footprint particle marker
+				minion.getNavigation().startMovingTo(stationX, stationY, stationZ, 1.35D);
 				serverWorld.spawnParticles(ParticleTypes.PORTAL, stationX, stationY + 0.1D, stationZ, 3, 0.05, 0.05, 0.05, 0.02);
 			}
 
-			// Beacon beam particle column (vertical column of END_ROD and GLOW)
 			double px = targetPos.getX() + 0.5D;
 			double pz = targetPos.getZ() + 0.5D;
 			for (int y = 0; y <= 6; y++) {
@@ -508,24 +484,10 @@ public final class ScepterCommandDirectiveHelper {
 				serverWorld.spawnParticles(ParticleTypes.END_ROD, px, py, pz, 3, 0.08, 0.1, 0.08, 0.01);
 				serverWorld.spawnParticles(ParticleTypes.GLOW, px, py, pz, 4, 0.12, 0.15, 0.12, 0.02);
 			}
-
-			// Beacon activation SFX
-			serverWorld.playSound(
-				null,
-				px,
-				targetPos.getY() + 0.5D,
-				pz,
-				SoundEvents.BLOCK_BEACON_ACTIVATE,
-				SoundCategory.PLAYERS,
-				1.2F,
-				1.2F
-			);
+			serverWorld.playSound(null, px, targetPos.getY() + 0.5D, pz, SoundEvents.BLOCK_BEACON_ACTIVATE, SoundCategory.PLAYERS, 1.2F, 1.2F);
 
 			String squadLabel = filterSquad.getFormattedName();
-			player.sendMessage(
-				Text.literal("§b✦ Waypoint Formation [" + squadLabel + "§b]: " + minions.size() + " selected minion(s) deployed into formation around [" + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + "]!§r"),
-				true
-			);
+			player.sendMessage(Text.literal("§b✦ Waypoint Formation [" + squadLabel + "§b]: " + minions.size() + " selected minion(s) deployed into formation around [" + targetPos.getX() + ", " + targetPos.getY() + ", " + targetPos.getZ() + "]!§r"), true);
 		}
 	}
 
@@ -540,7 +502,10 @@ public final class ScepterCommandDirectiveHelper {
 			BlockState groundState = world.getBlockState(check);
 			BlockState feetState = world.getBlockState(check.up());
 			BlockState headState = world.getBlockState(check.up(2));
-			if (!groundState.isAir() && groundState.isSolidBlock(world, check) && feetState.isAir() && headState.isAir()) {
+			boolean solidGround = !groundState.getCollisionShape(world, check).isEmpty() && groundState.getFluidState().isEmpty();
+			boolean clearFeet = feetState.getCollisionShape(world, check.up()).isEmpty() && feetState.getFluidState().isEmpty();
+			boolean clearHead = headState.getCollisionShape(world, check.up(2)).isEmpty() && headState.getFluidState().isEmpty();
+			if (solidGround && clearFeet && clearHead) {
 				return check.up();
 			}
 		}

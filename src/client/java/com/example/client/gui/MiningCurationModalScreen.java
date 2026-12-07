@@ -67,7 +67,6 @@ public class MiningCurationModalScreen extends Screen {
 	private ButtonWidget selectAllButton;
 	private ButtonWidget clearAllButton;
 	private ButtonWidget invertButton;
-	private ButtonWidget modeButton;
 	private ButtonWidget applyButton;
 	private ButtonWidget cancelButton;
 
@@ -82,11 +81,9 @@ public class MiningCurationModalScreen extends Screen {
 	private boolean draggingScrollbar = false;
 	private boolean isClosed = false;
 	private boolean applied = false;
-	private boolean excludeMode = false;
 	private final Set<Identifier> originalSelectedIds = new LinkedHashSet<>();
 	private final Set<Identifier> excludedBlockIds = new LinkedHashSet<>();
 	private final Set<Identifier> originalExcludedIds = new LinkedHashSet<>();
-	private final boolean originalExcludeMode;
 
 	public MiningCurationModalScreen(
 		BlockPos pos1,
@@ -100,14 +97,11 @@ public class MiningCurationModalScreen extends Screen {
 		this.pos2 = pos2;
 		this.parentScreen = parentScreen;
 		this.onApplyCallback = onApplyCallback;
-		this.excludeMode = ClientMiningCaptureTracker.isCurationExcludeMode();
-		this.originalExcludeMode = this.excludeMode;
 		this.originalExcludedIds.addAll(ClientMiningCaptureTracker.getExcludedBlockIds());
 
 		scanDetectedBlocks();
 
 		if (ClientMiningCaptureTracker.isSkipAllSelection(initialSelectedIds)) {
-			this.excludeMode = true;
 			this.selectedBlockIds.clear();
 			this.originalSelectedIds.addAll(initialSelectedIds);
 		} else if (initialSelectedIds != null && !initialSelectedIds.isEmpty()) {
@@ -124,7 +118,6 @@ public class MiningCurationModalScreen extends Screen {
 		syncExcludedIdsFromSelected();
 		ClientMiningCaptureTracker.setCuratedBlockIds(this.selectedBlockIds);
 		ClientMiningCaptureTracker.setExcludedBlockIds(this.excludedBlockIds);
-		ClientMiningCaptureTracker.setCurationExcludeMode(this.excludeMode);
 		updateFilteredEntries();
 	}
 
@@ -229,7 +222,7 @@ public class MiningCurationModalScreen extends Screen {
 			this.textRenderer,
 			this.winX + 16,
 			this.winY + 34,
-			124,
+			164,
 			18,
 			Text.literal("Search Blocks")
 		);
@@ -242,30 +235,24 @@ public class MiningCurationModalScreen extends Screen {
 		});
 		this.addDrawableChild(this.searchField);
 
-		// 2. Bulk & Mode controls
+		// 2. Bulk controls ([✔ All], [✖ Clear], [⇄ Flip])
 		this.selectAllButton = ButtonWidget.builder(Text.literal("§a✔ All"), b -> selectAll(true))
-			.dimensions(this.winX + 144, this.winY + 34, 42, 18)
+			.dimensions(this.winX + 184, this.winY + 34, 48, 18)
 			.tooltip(Tooltip.of(Text.literal("Mark all detected blocks as ✔ Mine")))
 			.build();
 		this.addDrawableChild(this.selectAllButton);
 
 		this.clearAllButton = ButtonWidget.builder(Text.literal("§c✖ Clear"), b -> selectAll(false))
-			.dimensions(this.winX + 189, this.winY + 34, 48, 18)
+			.dimensions(this.winX + 235, this.winY + 34, 52, 18)
 			.tooltip(Tooltip.of(Text.literal("Mark all detected blocks as ✕ Don't Mine")))
 			.build();
 		this.addDrawableChild(this.clearAllButton);
 
 		this.invertButton = ButtonWidget.builder(Text.literal("§e⇄ Flip"), b -> invertSelection())
-			.dimensions(this.winX + 240, this.winY + 34, 48, 18)
+			.dimensions(this.winX + 290, this.winY + 34, 54, 18)
 			.tooltip(Tooltip.of(Text.literal("Flip ✔ Mine and ✕ Don't Mine on all block types")))
 			.build();
 		this.addDrawableChild(this.invertButton);
-
-		this.modeButton = ButtonWidget.builder(getModeButtonLabel(), b -> toggleSelectionMode())
-			.dimensions(this.winX + 291, this.winY + 34, 53, 18)
-			.tooltip(Tooltip.of(Text.literal("Switch between Pick ✔ (whitelist) and Pick ✕ (skip selected blocks, even when resizing area)")))
-			.build();
-		this.addDrawableChild(this.modeButton);
 
 		// 3. Bottom Action Buttons (Clean row below selected status bar)
 		int bottomY = this.winY + WINDOW_HEIGHT - 26;
@@ -283,31 +270,6 @@ public class MiningCurationModalScreen extends Screen {
 		this.addDrawableChild(this.applyButton);
 	}
 
-	private Text getModeButtonLabel() {
-		return this.excludeMode ? Text.literal("§dSkip✕") : Text.literal("§bMine✔");
-	}
-
-	public boolean isExcludeMode() {
-		return this.excludeMode;
-	}
-
-	public void setExcludeMode(boolean excludeMode) {
-		this.excludeMode = excludeMode;
-		if (this.modeButton != null) {
-			this.modeButton.setMessage(getModeButtonLabel());
-		}
-		syncExcludedIdsFromSelected();
-		ClientMiningCaptureTracker.setCurationExcludeMode(this.excludeMode);
-		ClientMiningCaptureTracker.setExcludedBlockIds(this.excludedBlockIds);
-	}
-
-	public void toggleSelectionMode() {
-		setExcludeMode(!this.excludeMode);
-		if (this.client != null && this.client.getSoundManager() != null) {
-			this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.05F));
-		}
-	}
-
 	public void invertSelection() {
 		Set<Identifier> flipped = new LinkedHashSet<>();
 		for (CurationEntry e : this.allEntries) {
@@ -317,13 +279,6 @@ public class MiningCurationModalScreen extends Screen {
 		}
 		this.selectedBlockIds.clear();
 		this.selectedBlockIds.addAll(flipped);
-		// Flipping from an empty manual filter naturally expresses an exclude choice
-		if (!this.excludeMode && !this.allEntries.isEmpty() && this.selectedBlockIds.size() < this.allEntries.size()) {
-			this.excludeMode = true;
-			if (this.modeButton != null) {
-				this.modeButton.setMessage(getModeButtonLabel());
-			}
-		}
 		syncTrackerState();
 		if (this.client != null && this.client.getSoundManager() != null) {
 			this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.15F));
@@ -342,10 +297,9 @@ public class MiningCurationModalScreen extends Screen {
 	private void syncTrackerState() {
 		syncExcludedIdsFromSelected();
 		Set<Identifier> trackerIds = new LinkedHashSet<>(this.selectedBlockIds);
-		if (this.excludeMode && trackerIds.isEmpty() && !this.excludedBlockIds.isEmpty()) {
+		if (trackerIds.isEmpty() && !this.excludedBlockIds.isEmpty()) {
 			trackerIds.add(ClientMiningCaptureTracker.SKIP_ALL_SENTINEL);
 		}
-		ClientMiningCaptureTracker.setCurationExcludeMode(this.excludeMode);
 		ClientMiningCaptureTracker.setExcludedBlockIds(this.excludedBlockIds);
 		ClientMiningCaptureTracker.setCuratedBlockIds(trackerIds);
 	}
@@ -384,19 +338,11 @@ public class MiningCurationModalScreen extends Screen {
 
 		syncExcludedIdsFromSelected();
 		Set<Identifier> result = new LinkedHashSet<>(this.selectedBlockIds);
-		if (result.isEmpty()) {
-			if (this.excludeMode && !this.excludedBlockIds.isEmpty()) {
-				// Exclude mode explicitly skipping every detected block must NOT silently revert to mining all!
-				result.add(ClientMiningCaptureTracker.SKIP_ALL_SENTINEL);
-			} else {
-				// Fail-safe in default whitelist mode: if player unchecked every block, revert to mining all blocks in the area
-				for (CurationEntry e : this.allEntries) {
-					result.add(e.id());
-				}
-			}
+		if (result.isEmpty() && !this.excludedBlockIds.isEmpty()) {
+			// Unchecking every block explicitly skips all of them rather than silently reverting to mining everything
+			result.add(ClientMiningCaptureTracker.SKIP_ALL_SENTINEL);
 		}
 
-		ClientMiningCaptureTracker.setCurationExcludeMode(this.excludeMode);
 		ClientMiningCaptureTracker.setExcludedBlockIds(this.excludedBlockIds);
 		ClientMiningCaptureTracker.setCuratedBlockIds(result);
 		this.close();
@@ -525,9 +471,7 @@ public class MiningCurationModalScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, escText, this.winX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, this.winY + 7, 0xAAAAAA);
 
 		// Subheader instructions
-		String subheader = this.excludeMode
-			? "§dSkip Mode: §7Set blocks to §c✕ Don't Mine §7to leave them intact:"
-			: "§7Click rows to toggle §a✔ Mine §7/ §c✕ Don't Mine §8(⇄ Flip):";
+		String subheader = "§7Toggle §a✔ Mine §7/ §c✕ Don't Mine §8(Skipped blocks stay skipped):";
 		context.drawTextWithShadow(
 			this.textRenderer,
 			Text.literal(subheader),
@@ -635,10 +579,8 @@ public class MiningCurationModalScreen extends Screen {
 
 		String summaryText;
 		int skippedTypes = Math.max(0, totalTypes - selectedTypes);
-		if (selectedTypes == 0) {
-			summaryText = this.excludeMode
-				? "§c⚠ Skipping ALL §f" + totalTypes + " §ctypes §8(0 blocks mined)"
-				: "§c⚠ 0 checked — click §e⇄ Flip §cor rows §8(Apply->All)";
+		if (selectedTypes == 0 && totalTypes > 0) {
+			summaryText = "§c⚠ Skipping ALL §f" + totalTypes + " §ctypes §8(0 blocks mined)";
 		} else if (selectedTypes == totalTypes) {
 			summaryText = "§eSelected: §aAll Types §8(§f" + curatedBlocks + " blocks to mine§8)";
 		} else {
@@ -684,7 +626,6 @@ public class MiningCurationModalScreen extends Screen {
 	public void close() {
 		this.isClosed = true;
 		if (!this.applied) {
-			ClientMiningCaptureTracker.setCurationExcludeMode(this.originalExcludeMode);
 			ClientMiningCaptureTracker.setExcludedBlockIds(this.originalExcludedIds);
 			ClientMiningCaptureTracker.setCuratedBlockIds(this.originalSelectedIds);
 		}

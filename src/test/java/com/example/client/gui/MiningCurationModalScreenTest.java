@@ -145,8 +145,9 @@ public class MiningCurationModalScreenTest {
 	}
 
 	@Test
-	@DisplayName("Fail-safe apply logic: unchecking all blocks reverts to all detected blocks")
+	@DisplayName("Unchecking every detected block skips all blocks cleanly via SKIP_ALL_SENTINEL")
 	void testFailSafeApplyLogic() {
+		com.example.client.renderer.ClientMiningCaptureTracker.clear();
 		Identifier stone = Identifier.of("minecraft", "stone");
 		Identifier dirt = Identifier.of("minecraft", "dirt");
 
@@ -163,17 +164,17 @@ public class MiningCurationModalScreenTest {
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(stone, null, null, null, "Stone", 40));
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(dirt, null, null, null, "Dirt", 20));
 
-		// Uncheck all
+		// Uncheck all -> should skip everything cleanly rather than silently mining all
 		modal.selectAll(false);
 		Assertions.assertTrue(modal.getSelectedBlockIds().isEmpty());
 
-		// Apply should trigger fail-safe and yield all blocks
 		modal.applyAndClose();
 		Assertions.assertTrue(modal.isClosed());
 		Assertions.assertNotNull(applied.get());
-		Assertions.assertEquals(2, applied.get().size());
-		Assertions.assertTrue(applied.get().contains(stone));
-		Assertions.assertTrue(applied.get().contains(dirt));
+		Assertions.assertTrue(
+			com.example.client.renderer.ClientMiningCaptureTracker.isSkipAllSelection(applied.get()),
+			"Unchecking all blocks should emit SKIP_ALL_SENTINEL"
+		);
 	}
 
 	@Test
@@ -267,13 +268,12 @@ public class MiningCurationModalScreenTest {
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(dirt, null, null, null, "Dirt", 20));
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(ironOre, null, null, null, "Iron Ore", 8));
 
-		// User clears, checks stone & dirt intending to exclude them, then clicks Invert -> excludes stone & dirt
+		// User clears, checks stone & dirt intending to exclude them, then clicks Invert -> excludes stone & dirt automatically
 		modal.selectAll(false);
 		modal.toggleEntry(stone);
 		modal.toggleEntry(dirt);
 		modal.invertSelection();
 
-		Assertions.assertTrue(modal.isExcludeMode(), "Inverting partial manual selection should enable Exclude Mode");
 		Assertions.assertEquals(Set.of(ironOre), modal.getSelectedBlockIds());
 		Assertions.assertEquals(Set.of(stone, dirt), modal.getExcludedBlockIds());
 
@@ -283,7 +283,7 @@ public class MiningCurationModalScreenTest {
 		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(dirt));
 		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(ironOre));
 
-		// When expanding the quarry deeper exposes deepslate, Exclude Mode keeps stone/dirt skipped and mines deepslate + iron_ore
+		// When expanding the quarry deeper exposes deepslate, skipped exclusions keep stone/dirt skipped automatically
 		com.example.client.renderer.ClientMiningCaptureTracker.applyExclusionsToDetectedBlocks(
 			Set.of(stone, dirt, ironOre, deepslate)
 		);
@@ -294,7 +294,7 @@ public class MiningCurationModalScreenTest {
 	}
 
 	@Test
-	@DisplayName("Skip Mode: skipping every detected block emits SKIP_ALL_SENTINEL instead of reverting to mining all blocks")
+	@DisplayName("Skipping every detected block individually emits SKIP_ALL_SENTINEL without extra mode toggles")
 	void testExcludeModeSkipAllDoesNotMineEverything() {
 		com.example.client.renderer.ClientMiningCaptureTracker.clear();
 
@@ -312,13 +312,12 @@ public class MiningCurationModalScreenTest {
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(stone, null, null, null, "Stone", 40));
 		modal.addEntryForTesting(new MiningCurationModalScreen.CurationEntry(dirt, null, null, null, "Dirt", 20));
 
-		modal.setExcludeMode(true);
 		modal.toggleEntry(stone);
 		modal.toggleEntry(dirt);
 		modal.applyAndClose();
 
 		Assertions.assertTrue(com.example.client.renderer.ClientMiningCaptureTracker.isSkipAllSelection(applied.get()),
-			"Skipping every block in Exclude Mode must send SKIP_ALL_SENTINEL rather than empty=all");
+			"Unchecking every block must send SKIP_ALL_SENTINEL rather than empty=all");
 		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(stone));
 		Assertions.assertFalse(com.example.client.renderer.ClientMiningCaptureTracker.isBlockCurated(dirt));
 	}

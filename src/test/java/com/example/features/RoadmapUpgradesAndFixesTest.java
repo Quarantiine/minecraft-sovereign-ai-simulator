@@ -197,8 +197,15 @@ public class RoadmapUpgradesAndFixesTest {
 				null, false, false, true);
 		List<String> areaHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.AREA, null,
 				false, false, true);
+		List<String> stagedHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.BUILD, BuildingMode.BLUEPRINT,
+				null, true, true, true);
 		List<String> mineHints = BuildModeControlsHudRenderer.buildControlLines(CommandMode.MINE, BuildingMode.BLUEPRINT,
 				com.example.component.MiningMode.AREA, false, false, true);
+		Assertions.assertTrue(stagedHints.isEmpty(),
+			"Top-right BuildModeControlsHudRenderer must suppress duplicate card when top-left StagedBlueprintHudRenderer is active");
+		String stagedHudSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/StagedBlueprintHudRenderer.java"));
+		Assertions.assertTrue(stagedHudSrc.contains("+G"),
+			"Left StagedBlueprintHudRenderer card must retain the Cmd/Ctrl+G grid toggle hint");
 		Assertions.assertFalse(designHints.isEmpty());
 		Assertions.assertFalse(barrierHints.isEmpty());
 		Assertions.assertTrue(designHints.stream().anyMatch(s -> s.contains("Ctrl+LC")));
@@ -443,8 +450,37 @@ public class RoadmapUpgradesAndFixesTest {
 			Assertions.assertTrue(widget.undo());
 			Assertions.assertEquals(Area3DEditorWidget.ACTION_UNTOUCHED, widget.getCellAction(6));
 			Assertions.assertSame(stateA, widget.getTargetState(0));
+			Assertions.assertTrue(widget.isCellSelected(6));
 			Assertions.assertTrue(widget.redo());
 			Assertions.assertSame(stateB, widget.getTargetState(6));
+			Assertions.assertFalse(widget.isCellSelected(6));
+
+			// Single-block selection undo & redo
+			widget.clearSelection();
+			Assertions.assertTrue(widget.toggleCellSelectionWithUndo(2));
+			Assertions.assertTrue(widget.isCellSelected(2));
+			Assertions.assertTrue(widget.undo());
+			Assertions.assertFalse(widget.isCellSelected(2));
+			Assertions.assertTrue(widget.redo());
+			Assertions.assertTrue(widget.isCellSelected(2));
+
+			// Multi-block selection / unselection undo & redo
+			Assertions.assertEquals(3, widget.selectCellsWithUndo(true, 3, 4, 5));
+			Assertions.assertEquals(4, widget.getSelectedCount());
+			Assertions.assertTrue(widget.undo());
+			Assertions.assertEquals(1, widget.getSelectedCount());
+			Assertions.assertFalse(widget.isCellSelected(4));
+			Assertions.assertTrue(widget.redo());
+			Assertions.assertEquals(4, widget.getSelectedCount());
+			Assertions.assertTrue(widget.isCellSelected(5));
+
+			// Clear selection button undo & redo
+			widget.clearSelectionWithUndo();
+			Assertions.assertEquals(0, widget.getSelectedCount());
+			Assertions.assertTrue(widget.undo());
+			Assertions.assertEquals(4, widget.getSelectedCount());
+			Assertions.assertTrue(widget.redo());
+			Assertions.assertEquals(0, widget.getSelectedCount());
 		} catch (InstantiationException ignored) {}
 
 		// Verify source contracts for drag multi-select, real sprite colors, type list, undo/redo, and trimmed modal labels
@@ -460,6 +496,12 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(widgetSrc.contains("BiomeColors.getWaterColor"));
 		Assertions.assertTrue(widgetSrc.contains("rebuildBlockTypes"));
 		Assertions.assertTrue(widgetSrc.contains("effectiveListBlock"));
+		Assertions.assertTrue(widgetSrc.contains("drawProjectedBoundingBoxEdges"));
+		Assertions.assertTrue(widgetSrc.contains("drawProjectedHorizontalRect"));
+		Assertions.assertTrue(widgetSrc.contains("boolean[] selected"));
+		Assertions.assertTrue(widgetSrc.contains("restoreSnapshot"));
+		Assertions.assertTrue(widgetSrc.contains("clearSelectionWithUndo"));
+		Assertions.assertTrue(widgetSrc.contains("toggleCellSelectionWithUndo"));
 		Assertions.assertFalse(widgetSrc.contains("retargetBrushState"));
 
 		String editorScreenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildArea3DEditorModalScreen.java"));
@@ -468,6 +510,7 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(editorScreenSrc.contains("typeScrollbarDragging"));
 		Assertions.assertTrue(editorScreenSrc.contains("performUndo"));
 		Assertions.assertTrue(editorScreenSrc.contains("performRedo"));
+		Assertions.assertTrue(editorScreenSrc.contains("clearSelectionWithUndo"));
 		Assertions.assertFalse(editorScreenSrc.contains("Air:ON"));
 
 		String buildModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
@@ -551,5 +594,40 @@ public class RoadmapUpgradesAndFixesTest {
 		// Verify halfButton tooltip no longer advertises Cmd/Ctrl+R
 		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
 		Assertions.assertFalse(modalSrc.contains("Hotkey: [Cmd/Ctrl+R]"));
+
+		// Verify AttackBlockCallback / AttackEntityCallback no longer swallow Shift+Left-Click as Deselect
+		// so players can mine/break blocks while crouching or flying downward in BUILD (BLUEPRINT) mode.
+		String modSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
+		Assertions.assertFalse(modSrc.contains("} else if (player.isSneaking()) {\n\t\t\t\t\tif (!world.isClient()) {\n\t\t\t\t\t\tCommandScepterItem.deselectAllMinions"));
+	}
+
+	@Test
+	@DisplayName("13. Builder minions march to FOLLOW waypoints, escort detaches on select, and long-range anchors step cleanly")
+	void testBuilderWaypointMovementAndDetachment() throws IOException {
+		String waypointHoldSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/WaypointHoldGoal.java"));
+		Assertions.assertTrue(waypointHoldSrc.contains("shouldYieldForRole()"),
+			"WaypointHoldGoal must use shouldYieldForRole so idle BUILDER minions can still march to and hold waypoints");
+		Assertions.assertTrue(waypointHoldSrc.contains("isMinionEngagedInConstruction(this.minion)"),
+			"WaypointHoldGoal must only yield for BUILDER when actively building/phasing/engaged in construction");
+		Assertions.assertTrue(waypointHoldSrc.contains("tickMoveToAnchor("),
+			"WaypointHoldGoal must provide shared tickMoveToAnchor for long-range stepping & stuck catch-up");
+
+		String sentinelGuardSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/SentinelGuardGoal.java"));
+		Assertions.assertTrue(sentinelGuardSrc.contains("WaypointHoldGoal.tickMoveToAnchor("),
+			"SentinelGuardGoal must share WaypointHoldGoal.tickMoveToAnchor");
+
+		String minionSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		int buildIdx = minionSrc.indexOf("this.goalSelector.add(3, new MinionBuildGoal(this));");
+		int waypointIdx = minionSrc.indexOf("this.goalSelector.add(3, new WaypointHoldGoal(this));");
+		Assertions.assertTrue(buildIdx > 0 && waypointIdx > buildIdx,
+			"MinionEntity.initGoals must register MinionBuildGoal before WaypointHoldGoal at priority 3");
+
+		String directiveSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
+		Assertions.assertTrue(directiveSrc.contains("if (hadLeader) {\n\t\t\t\tminion.clearLeader();"),
+			"toggleMinionSelection must actually clear leader when detaching an escort minion");
+		Assertions.assertTrue(directiveSrc.contains("if (minion.hasLeader()) {\n\t\t\t\t\tminion.clearLeader();"),
+			"executeGroundWaypointPing must clear stale escort leaders so WaypointHoldGoal/SentinelGuardGoal can activate");
+		Assertions.assertTrue(directiveSrc.contains("groundStationPos.getX() + 0.5D"),
+			"executeGroundWaypointPing must align initial navigation target to groundStationPos block center");
 	}
 }

@@ -31,7 +31,6 @@ public class ClientMiningCaptureTracker {
 	private static Integer initialBaseY = null;
 	private static final Set<Identifier> curatedBlockIds = new LinkedHashSet<>();
 	private static final Set<Identifier> excludedBlockIds = new LinkedHashSet<>();
-	private static boolean curationExcludeMode = false;
 
 	public static synchronized Set<Identifier> getCuratedBlockIds() {
 		return Collections.unmodifiableSet(curatedBlockIds);
@@ -55,14 +54,6 @@ public class ClientMiningCaptureTracker {
 		}
 	}
 
-	public static synchronized boolean isCurationExcludeMode() {
-		return curationExcludeMode;
-	}
-
-	public static synchronized void setCurationExcludeMode(boolean excludeMode) {
-		curationExcludeMode = excludeMode;
-	}
-
 	public static boolean isSkipAllSelection(Set<Identifier> ids) {
 		return ids != null && ids.size() == 1 && ids.contains(SKIP_ALL_SENTINEL);
 	}
@@ -80,10 +71,10 @@ public class ClientMiningCaptureTracker {
 
 	/**
 	 * Recomputes {@code curatedBlockIds} from the provided set of detected world block IDs
-	 * while preserving {@code excludedBlockIds} when Exclude Mode is active.
+	 * while automatically preserving any unchecked {@code excludedBlockIds} across box resizes.
 	 */
 	public static synchronized void applyExclusionsToDetectedBlocks(Set<Identifier> detectedBlockIds) {
-		if (!curationExcludeMode || detectedBlockIds == null || detectedBlockIds.isEmpty()) {
+		if (excludedBlockIds.isEmpty() || detectedBlockIds == null || detectedBlockIds.isEmpty()) {
 			return;
 		}
 		Set<Identifier> nextCurated = new LinkedHashSet<>();
@@ -152,7 +143,6 @@ public class ClientMiningCaptureTracker {
 		initialBaseY = null;
 		curatedBlockIds.clear();
 		excludedBlockIds.clear();
-		curationExcludeMode = false;
 		try {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc != null && mc.player != null) {
@@ -194,7 +184,6 @@ public class ClientMiningCaptureTracker {
 			initialBaseY = pos.getY();
 			curatedBlockIds.clear();
 			excludedBlockIds.clear();
-			curationExcludeMode = false;
 			syncWithHeldScepter();
 			return 1;
 		} else if (pos2 == null) {
@@ -212,7 +201,6 @@ public class ClientMiningCaptureTracker {
 			initialBaseY = pos.getY();
 			curatedBlockIds.clear();
 			excludedBlockIds.clear();
-			curationExcludeMode = false;
 			syncWithHeldScepter();
 			return 1;
 		}
@@ -445,7 +433,7 @@ public class ClientMiningCaptureTracker {
 	}
 
 	private static void syncExclusionsWithWorldScan() {
-		if (!curationExcludeMode || pos1 == null || pos2 == null) {
+		if (excludedBlockIds.isEmpty() || pos1 == null || pos2 == null) {
 			return;
 		}
 		try {

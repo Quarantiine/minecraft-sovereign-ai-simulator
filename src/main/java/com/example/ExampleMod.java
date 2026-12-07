@@ -153,8 +153,9 @@ public class ExampleMod implements ModInitializer {
 		// Register attack block callback for the Command Scepter:
 		// In DESIGN mode: steps corner coordinates (Pos1 -> Pos2 -> restart)
 		// In PATHWAY mode: Option A Barrier workflow (left-click places draft nodes / picks up node to move / splices)
-		// In other modes: sneak + left-click deselects all minions
-		// Note: In BUILD mode, left-click is standard Minecraft hit (survival) / break (creative); rotation is via 'R' or GUI.
+		// Deselect All Minions uses Cmd/Ctrl + Left-Click (handled before vanilla attackKey/mouse hooks) so crouching
+		// with Shift (e.g. descending in Arcane Flight or sneaking on a ledge) never blocks mining/attacking in BUILD mode.
+		// Note: In BUILD (BLUEPRINT) mode, left-click is standard Minecraft hit (survival) / break (creative); rotation is via 'R' or GUI.
 		AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
 			ItemStack stack = CommandScepterItem.getHeldScepter(player);
 			if (!stack.isEmpty()) {
@@ -214,11 +215,6 @@ public class ExampleMod implements ModInitializer {
 						}
 					}
 					return ActionResult.SUCCESS;
-				} else if (player.isSneaking()) {
-					if (!world.isClient()) {
-						CommandScepterItem.deselectAllMinions(player, world);
-					}
-					return ActionResult.SUCCESS;
 				}
 			}
 			return ActionResult.PASS;
@@ -226,8 +222,8 @@ public class ExampleMod implements ModInitializer {
 
 		// Register attack entity callback:
 		// 1. Prevents damaging owned minions with the Command Scepter, toggling selection instead.
-		// 2. In other modes: handles sneak + left-click deselecting.
-		// Note: In BUILD mode, left-clicking non-minion entities attacks them normally.
+		// 2. Owned minion + Shift + Left-Click assigns/clears Squad Leader escorts.
+		// Note: In BUILD (BLUEPRINT) mode, left-clicking non-minion entities attacks them normally even while crouching.
 		AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
 			ItemStack stack = CommandScepterItem.getHeldScepter(player);
 			if (!stack.isEmpty()) {
@@ -264,8 +260,9 @@ public class ExampleMod implements ModInitializer {
 				if (mode == CommandMode.DESIGN) {
 					if (world.isClient()) {
 						BlockPos entityPos = entity.getBlockPos();
-						boolean sneaking = player.isSneaking();
-						CommandScepterItem.handleDesignClick(player, world, stack, entityPos, sneaking);
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						CommandScepterItem.handleDesignClick(player, world, stack, entityPos, resetModifier);
 						if (CommandScepterItem.DESIGN_CLICK_CONSUMER != null) {
 							CommandScepterItem.DESIGN_CLICK_CONSUMER.run();
 						}
@@ -274,8 +271,9 @@ public class ExampleMod implements ModInitializer {
 				} else if (mode == CommandMode.MINE && CommandScepterItem.getMiningMode(stack) == com.example.component.MiningMode.AREA) {
 					if (world.isClient()) {
 						BlockPos entityPos = entity.getBlockPos();
-						boolean sneaking = player.isSneaking();
-						CommandScepterItem.handleMineClick(player, world, stack, entityPos, sneaking);
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						CommandScepterItem.handleMineClick(player, world, stack, entityPos, resetModifier);
 						if (CommandScepterItem.MINE_CLICK_CONSUMER != null) {
 							CommandScepterItem.MINE_CLICK_CONSUMER.run();
 						}
@@ -284,8 +282,9 @@ public class ExampleMod implements ModInitializer {
 				} else if (mode == CommandMode.BUILD && (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA || CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BARRIER)) {
 					if (world.isClient()) {
 						BlockPos entityPos = entity.getBlockPos();
-						boolean sneaking = player.isSneaking();
-						CommandScepterItem.handleBuildClick(player, world, stack, entityPos, entityPos, sneaking);
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						CommandScepterItem.handleBuildClick(player, world, stack, entityPos, entityPos, resetModifier);
 						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
 							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}
@@ -294,16 +293,12 @@ public class ExampleMod implements ModInitializer {
 				} else if (mode == CommandMode.PATHWAY) {
 					if (world.isClient()) {
 						BlockPos entityPos = entity.getBlockPos();
-						boolean sneaking = player.isSneaking();
-						CommandScepterItem.handlePathwayClick(player, world, stack, entityPos, entityPos, sneaking);
+						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
+							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						CommandScepterItem.handlePathwayClick(player, world, stack, entityPos, entityPos, resetModifier);
 						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
 							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}
-					}
-					return ActionResult.SUCCESS;
-				} else if (player.isSneaking()) {
-					if (!world.isClient()) {
-						CommandScepterItem.deselectAllMinions(player, world);
 					}
 					return ActionResult.SUCCESS;
 				}
