@@ -215,6 +215,9 @@ public class MarketplaceScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.topCloseBtn);
 
+		updateNotificationBellButton();
+		updateProfileStatusButton();
+
 		// Row 3 Left: Search Bar positioned directly above the blueprint list
 		this.searchField = new TextFieldWidget(this.textRenderer, winX + 10, winY + 50, 156, 16, Text.literal("Search"));
 		this.searchField.setPlaceholder(Text.literal("§8🔍 Search builds..."));
@@ -1868,27 +1871,65 @@ public class MarketplaceScreen extends Screen {
 	}
 
 	private void refreshNotifications(boolean forceRefresh) {
+		refreshNotifications(forceRefresh, false);
+	}
+
+	private void refreshNotifications(boolean forceRefresh, boolean preserveStatusMsg) {
 		this.loadingNotifs = true;
-		this.notifStatusMsg = "";
+		if (!preserveStatusMsg) {
+			this.notifStatusMsg = "";
+		}
 		MarketplaceApiClient.getInstance().fetchNotificationsWithStatus(forceRefresh).whenComplete((res, err) -> {
 			if (this.client == null) return;
 			this.client.execute(() -> {
 				this.loadingNotifs = false;
 				if (err != null || res == null) {
-					this.notifStatusMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+					if (!preserveStatusMsg || this.notifStatusMsg.isEmpty()) {
+						this.notifStatusMsg = MarketplaceApiClient.formatFetchErrorMessage(err);
+					}
 				} else {
 					if (res.feed() != null) {
 						this.notifFeed = res.feed();
 						clampNotifPage();
 					}
-					this.notifStatusMsg = res.statusMessage() != null ? res.statusMessage() : "";
+					if (!preserveStatusMsg || this.notifStatusMsg.isEmpty()) {
+						this.notifStatusMsg = res.statusMessage() != null ? res.statusMessage() : "";
+					}
 				}
 				updateNotificationBellButton();
+				updateProfileStatusButton();
 			});
 		});
 	}
 
+	private void handleNotifRefreshClicked() {
+		if (this.signingInForNotifs || this.loadingNotifs) {
+			return;
+		}
+		boolean hasAuth = MarketplaceApiClient.getInstance().hasActiveSession()
+				|| MarketplaceApiClient.getInstance().hasAuthenticatedThisSession();
+		if (!hasAuth) {
+			if (MarketplaceConfig.isPlaceholderUrl()) {
+				refreshNotifications(true);
+				return;
+			}
+			String sessionIssue = MarketplaceAuthManager.getInstance().getOnlineSessionIssue();
+			if (sessionIssue != null) {
+				this.notifStatusMsg = "§e" + sessionIssue;
+				refreshNotifications(true, true);
+				return;
+			}
+			triggerSignInForPersonalNotifications(this.notifFilter != MarketplaceModels.NotificationFilter.PERSONAL);
+			return;
+		}
+		refreshNotifications(true);
+	}
+
 	private void triggerSignInForPersonalNotifications() {
+		triggerSignInForPersonalNotifications(false);
+	}
+
+	private void triggerSignInForPersonalNotifications(boolean fallbackPublicOnError) {
 		if (this.signingInForNotifs) return;
 		this.signingInForNotifs = true;
 		this.notifStatusMsg = "§7⏳ Verifying Mojang session...";
@@ -1901,13 +1942,21 @@ public class MarketplaceScreen extends Screen {
 							? MarketplaceApiClient.formatFetchErrorMessage(err)
 							: "Sign-in unavailable";
 					this.notifStatusMsg = "§c" + msg;
+					updateNotificationBellButton();
+					updateProfileStatusButton();
+					if (fallbackPublicOnError) {
+						refreshNotifications(true, true);
+					}
 				} else {
 					this.notifFeed = feed;
 					this.notifStatusMsg = "";
 					clampNotifPage();
+					updateNotificationBellButton();
+					updateProfileStatusButton();
+					if (this.activeTab == MarketplaceModels.FeedTab.FOLLOWING) {
+						loadActiveView();
+					}
 				}
-				updateNotificationBellButton();
-				updateProfileStatusButton();
 			});
 		});
 	}
@@ -2029,10 +2078,10 @@ public class MarketplaceScreen extends Screen {
 			updateNotificationBellButton();
 			return true;
 		}
-		// Refresh button
+		// Refresh button (triggers Mojang sign-in when unauthenticated, or force-refreshes inbox when signed in)
 		int refX = ddX + NOTIF_DD_WIDTH - 18;
 		if (isInsideRect(mouseX, mouseY, refX, tabY, 14, tabH)) {
-			refreshNotifications(true);
+			handleNotifRefreshClicked();
 			return true;
 		}
 
@@ -2227,8 +2276,8 @@ public class MarketplaceScreen extends Screen {
 		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canNext ? "§f▶" : "§8▶"), ddX + 104, footY + 3, 0xFFFFFF);
 
 		String rightFoot = !this.notifStatusMsg.isEmpty()
-				? "§e⚠ " + this.notifStatusMsg
-				: (authed ? "§8Click a notice to open" : "§8Global only (open Profile to sign in)");
+				? (this.notifStatusMsg.startsWith("§7⏳") ? this.notifStatusMsg : "§e⚠ " + this.notifStatusMsg)
+				: (authed ? "§8Click a notice to open" : "§8Global only (click ↻ or Profile to sign in)");
 		int maxFootW = NOTIF_DD_WIDTH - 122;
 		if (this.textRenderer.getWidth(rightFoot) > maxFootW) {
 			rightFoot = this.textRenderer.trimToWidth(rightFoot, Math.max(16, maxFootW - 6)) + "…";
@@ -2238,6 +2287,16 @@ public class MarketplaceScreen extends Screen {
 
 		if (this.notifFilterMenuOpen) {
 			renderNotifFilterMenu(context, filterX, tabY + tabH + 1, filterW, mouseX, mouseY);
+		} else if (refHov) {
+			List<Text> refTip = this.signingInForNotifs
+					? List.of(Text.literal("§7⏳ Verifying Mojang session & syncing..."))
+					: (authed
+							? List.of(Text.literal("§bRefresh Notifications"))
+							: List.of(
+									Text.literal("§bRefresh & Sign In"),
+									Text.literal("§7Verifies Mojang session to unlock Personal notifications")
+							));
+			context.drawTooltip(this.textRenderer, refTip, mouseX, mouseY);
 		}
 
 		context.getMatrices().pop();

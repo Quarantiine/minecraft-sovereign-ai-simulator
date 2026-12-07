@@ -94,35 +94,50 @@ public class CreatorProfileScreen extends Screen {
 			rebuildWidgets();
 			return;
 		}
-		refreshProfileData();
-		// Opening your own profile triggers a silent background Mojang session check so your
-		// verified creator record syncs immediately and personal notifications unlock for this session.
-		if (isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl()
-				&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null) {
-			if (MarketplaceApiClient.getInstance().hasActiveSession()
-					|| MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession()) {
+		// Opening your own profile triggers a silent background Mojang session check BEFORE fetching
+		// your profile so brand-new creators aren't met with a transient 404 and banned/deleted standing syncs cleanly.
+		boolean needsOwnSignInFirst = isOwnProfile()
+				&& !MarketplaceConfig.isPlaceholderUrl()
+				&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null
+				&& !(MarketplaceApiClient.getInstance().hasActiveSession()
+						|| MarketplaceAuthManager.getInstance().hasAuthenticatedThisSession());
+		if (needsOwnSignInFirst) {
+			this.loading = true;
+			this.statusText = "";
+			MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
+				if (this.client == null) {
+					return;
+				}
+				this.client.execute(() -> {
+					if (this.client.currentScreen != this) {
+						return;
+					}
+					this.accountDeletedState = MarketplaceAuthManager.getInstance().isAccountDeleted();
+					this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
+					this.profileSuspended = MarketplaceAuthManager.getInstance().isAccountBanned();
+					if (err != null) {
+						this.loading = false;
+						this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
+						rebuildWidgets();
+					} else if (this.profileSuspended || this.accountDeletedState) {
+						this.profile = null;
+						this.loading = false;
+						rebuildWidgets();
+						refreshOwnStanding();
+					} else {
+						refreshProfileData();
+						refreshOwnStanding();
+					}
+				});
+			});
+		} else {
+			refreshProfileData();
+			if (isOwnProfile() && !MarketplaceConfig.isPlaceholderUrl()
+					&& MarketplaceAuthManager.getInstance().getOnlineSessionIssue() == null) {
 				this.accountDeletedState = MarketplaceAuthManager.getInstance().isAccountDeleted();
 				this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
 				this.profileSuspended = MarketplaceAuthManager.getInstance().isAccountBanned();
 				refreshOwnStanding();
-			} else {
-				MarketplaceApiClient.getInstance().authenticateSilentlyAndSyncNotifications().whenComplete((feed, err) -> {
-					if (err == null && this.client != null) {
-						this.client.execute(() -> {
-							if (this.client.currentScreen == this) {
-								this.accountDeletedState = MarketplaceAuthManager.getInstance().isAccountDeleted();
-								this.deletionCooldownUntil = MarketplaceAuthManager.getInstance().getDeletionCooldownUntil();
-								this.profileSuspended = MarketplaceAuthManager.getInstance().isAccountBanned();
-								if ((this.profileSuspended || this.accountDeletedState) && this.profile == null) {
-									rebuildWidgets();
-								} else {
-									refreshProfileData();
-								}
-								refreshOwnStanding();
-							}
-						});
-					}
-				});
 			}
 		}
 		this.nextRealtimeSyncMs = System.currentTimeMillis() + 5000L;

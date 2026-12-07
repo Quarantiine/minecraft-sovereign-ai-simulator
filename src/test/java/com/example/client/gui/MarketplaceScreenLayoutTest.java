@@ -357,5 +357,24 @@ public class MarketplaceScreenLayoutTest {
 				&& profileSrc.contains("existingMarket.focusExternalBlueprint(summary);"),
 			"CreatorProfileScreen must reuse ancestor MarketplaceScreen when opening a build"
 		);
+
+		// Notification Refresh (↻) & Profile sign-in contracts + edge-case guards
+		Assertions.assertTrue(
+			screenSrc.contains("handleNotifRefreshClicked()")
+				&& screenSrc.contains("triggerSignInForPersonalNotifications(this.notifFilter != MarketplaceModels.NotificationFilter.PERSONAL)")
+				&& screenSrc.contains("click ↻ or Profile to sign in")
+				&& screenSrc.contains("Refresh & Sign In"),
+			"MarketplaceScreen notification Refresh button must trigger sign-in when unauthenticated and preserve public fallback"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("if (this.activeTab == MarketplaceModels.FeedTab.FOLLOWING)")
+				&& screenSrc.contains("updateProfileStatusButton();\n\t\t\t});"),
+			"MarketplaceScreen must sync Profile button standing and FOLLOWING feed right after notification sign-in/refresh"
+		);
+		Assertions.assertTrue(
+			profileSrc.contains("needsOwnSignInFirst")
+				&& profileSrc.contains("formatFetchErrorMessage(err)"),
+			"CreatorProfileScreen must finish own-profile authentication before querying creator record and surface auth errors cleanly"
+		);
 	}
 }
