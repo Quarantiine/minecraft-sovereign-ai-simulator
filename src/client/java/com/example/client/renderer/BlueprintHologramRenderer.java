@@ -1,5 +1,6 @@
 package com.example.client.renderer;
 
+import com.example.blueprint.BlockOrientationHelper;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
@@ -9,8 +10,12 @@ import com.example.component.CommandMode;
 import com.example.component.MiningMode;
 import com.example.item.ModItems;
 import com.example.item.custom.CommandScepterItem;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderContext;
 import net.fabricmc.fabric.api.client.rendering.v1.WorldRenderEvents;
 import net.minecraft.block.AnvilBlock;
@@ -34,7 +39,9 @@ import net.minecraft.block.TintedGlassBlock;
 import net.minecraft.block.TorchBlock;
 import net.minecraft.block.WallBlock;
 import net.minecraft.block.WallTorchBlock;
+import net.minecraft.block.enums.BlockHalf;
 import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.block.enums.StairShape;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.network.ClientPlayerEntity;
 import net.minecraft.client.render.Camera;
@@ -45,6 +52,7 @@ import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.util.math.MatrixStack;
 import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
@@ -53,6 +61,8 @@ import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Direction;
 import net.minecraft.util.math.Vec3d;
+import net.minecraft.util.shape.VoxelShape;
+import net.minecraft.world.EmptyBlockView;
 
 /**
  * Client-side holographic 3D wireframe preview renderer for architectural blueprints and DESIGN mode spatial capture.
@@ -67,6 +77,11 @@ import net.minecraft.util.math.Vec3d;
 public class BlueprintHologramRenderer {
 
 	private static final double MAX_PREVIEW_REACH = 24.0D;
+	private static final long BUILD_AREA_OUTER_CAGE_MAX_VOLUME = 8192L;
+	private static final long BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME = 16384L;
+	private static final int MAX_COVERING_CACHE_ENTRIES = 8192;
+	private static final Map<BlockState, List<Box>> BLUEPRINT_SHAPE_CACHE = new ConcurrentHashMap<>();
+	private static final Map<BlockState, List<Box>> AREA_SHAPE_CACHE = new ConcurrentHashMap<>();
 
 	public static void register() {
 		WorldRenderEvents.AFTER_TRANSLUCENT.register(BlueprintHologramRenderer::render);
@@ -342,6 +357,7 @@ public class BlueprintHologramRenderer {
 
 		// 5. BUILD AREA Mode In-World Bounding Volume & Ghost Grid Hologram
 		if (isBuildAreaMode) {
+			BlockState areaPreviewState = resolveBuildAreaPreviewState();
 			if (ClientBuildCaptureTracker.hasCompleteSelection()) {
 				Box buildBox = ClientBuildCaptureTracker.getBox();
 				if (buildBox != null) {
@@ -352,8 +368,7 @@ public class BlueprintHologramRenderer {
 					int maxX = Math.max(buildP1.getX(), buildP2.getX());
 					int maxY = Math.max(buildP1.getY(), buildP2.getY());
 					int maxZ = Math.max(buildP1.getZ(), buildP2.getZ());
-					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F);
-					renderBuildAreaOrientationGizmo(matrices, buffer, minX, minY, minZ, maxX, maxY, maxZ);
+					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, areaPreviewState);
 				}
 			} else if (buildP1 != null) {
 				if (buildTargetHit != null) {
@@ -369,12 +384,12 @@ public class BlueprintHologramRenderer {
 					int maxZ = Math.max(buildP1.getZ(), targetPos.getZ());
 					Box candidateBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
 					renderBuildBoundingBox(matrices, buffer, candidateBox, 0.0F, 0.75F, 0.95F, 0.55F, buildP1, targetPos);
-					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 0.65F);
+					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 0.65F, areaPreviewState);
 				} else {
-					WorldRenderer.drawBox(matrices, buffer, new Box(buildP1), 0.0F, 0.90F, 1.0F, 0.95F);
+					renderBuildSingleCornerBox(matrices, buffer, buildP1, 0.0F, 0.90F, 1.0F, 0.95F, areaPreviewState);
 				}
 			} else if (buildP2 != null) {
-				WorldRenderer.drawBox(matrices, buffer, new Box(buildP2), 0.20F, 0.70F, 1.0F, 0.95F);
+				renderBuildSingleCornerBox(matrices, buffer, buildP2, 0.20F, 0.70F, 1.0F, 0.95F, areaPreviewState);
 			}
 		}
 
@@ -507,6 +522,236 @@ public class BlueprintHologramRenderer {
 		}
 	}
 
+	/**
+	 * Returns {@code true} strictly for vanilla Minecraft blocks so modded blocks stay default 1x1x1 blue boxes.
+	 */
+	static boolean isVanillaBlock(Block block) {
+		if (block == null) {
+			return false;
+		}
+		Identifier id = Registries.BLOCK.getId(block);
+		return id != null && "minecraft".equals(id.getNamespace());
+	}
+
+	/**
+	 * Resolves the oriented BlockState currently configured for BUILD (AREA) mode,
+	 * or {@code null} when non-vanilla (modded) or unset so modded blocks stay default blue boxes.
+	 */
+	static BlockState resolveBuildAreaPreviewState() {
+		Identifier blockId = ClientBuildCaptureTracker.getLastSelectedBlockId();
+		if (blockId == null || !"minecraft".equals(blockId.getNamespace())) {
+			return null;
+		}
+		Block block = Registries.BLOCK.getOrEmpty(blockId).orElse(null);
+		if (block == null || block.getDefaultState().isAir() || !isVanillaBlock(block)) {
+			return null;
+		}
+		return BlockOrientationHelper.applyOrientation(
+			block.getDefaultState(),
+			ClientBuildCaptureTracker.getFacing(),
+			ClientBuildCaptureTracker.isInvertedHalf()
+		);
+	}
+
+	/**
+	 * Resolves simple unit-space [0..1]^3 wireframe covering boxes for non-full vanilla blocks
+	 * (2-box L-shapes for straight stairs, tight covering bounding boxes for slabs, trapdoors, carpets,
+	 * walls, fences, panes, beds, chests, lanterns, etc.). Returns empty list for full cubes or modded blocks.
+	 */
+	static List<Box> resolveCoveringBoxes(BlockState state) {
+		return resolveCoveringBoxes(state, false);
+	}
+
+	static List<Box> resolveCoveringBoxes(BlockState state, boolean includePillarCore) {
+		if (state == null || state.isAir() || !isVanillaBlock(state.getBlock())) {
+			return Collections.emptyList();
+		}
+		Map<BlockState, List<Box>> cache = includePillarCore ? AREA_SHAPE_CACHE : BLUEPRINT_SHAPE_CACHE;
+		List<Box> cached = cache.get(state);
+		if (cached != null) {
+			return cached;
+		}
+		List<Box> computed = computeCoveringBoxes(state, includePillarCore);
+		if (cache.size() >= MAX_COVERING_CACHE_ENTRIES) {
+			cache.clear();
+		}
+		cache.put(state, computed);
+		return computed;
+	}
+
+	private static List<Box> computeCoveringBoxes(BlockState state, boolean includePillarCore) {
+		Block blk = state.getBlock();
+		if (blk instanceof StairsBlock) {
+			StairShape stairShape = state.contains(Properties.STAIR_SHAPE)
+				? state.get(Properties.STAIR_SHAPE)
+				: StairShape.STRAIGHT;
+			if (stairShape != StairShape.STRAIGHT) {
+				try {
+					VoxelShape shape = state.getOutlineShape(EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
+					if (shape != null && !shape.isEmpty()) {
+						List<Box> raw = shape.getBoundingBoxes();
+						if (raw != null && !raw.isEmpty() && raw.size() <= 4) {
+							List<Box> clamped = new ArrayList<>(raw.size());
+							for (Box b : raw) {
+								Box c = clampToUnitCell(b);
+								if (c != null) {
+									clamped.add(c);
+								}
+							}
+							if (!clamped.isEmpty()) {
+								return List.copyOf(clamped);
+							}
+						}
+					}
+				} catch (Throwable ignored) {}
+			}
+			Direction facing = state.contains(Properties.HORIZONTAL_FACING)
+				? state.get(Properties.HORIZONTAL_FACING)
+				: Direction.NORTH;
+			boolean top = state.contains(Properties.BLOCK_HALF)
+				&& state.get(Properties.BLOCK_HALF) == BlockHalf.TOP;
+			return buildStraightStairBoxes(facing, top);
+		}
+
+		// Pillars & Logs in BUILD -> AREA mode show a centered axis bar inside the outer blue cell
+		if (includePillarCore && BlockOrientationHelper.isPillar(state)) {
+			Direction.Axis axis = state.contains(Properties.AXIS) ? state.get(Properties.AXIS) : Direction.Axis.Y;
+			Box bar = switch (axis) {
+				case X -> new Box(0.05D, 0.28D, 0.28D, 0.95D, 0.72D, 0.72D);
+				case Z -> new Box(0.28D, 0.28D, 0.05D, 0.72D, 0.72D, 0.95D);
+				case Y -> new Box(0.28D, 0.05D, 0.28D, 0.72D, 0.95D, 0.72D);
+			};
+			return List.of(bar);
+		}
+
+		try {
+			VoxelShape shape = state.getOutlineShape(EmptyBlockView.INSTANCE, BlockPos.ORIGIN);
+			if (shape == null || shape.isEmpty() || Block.isShapeFullCube(shape)) {
+				return Collections.emptyList();
+			}
+			Box bb = clampToUnitCell(shape.getBoundingBox());
+			if (bb == null) {
+				return Collections.emptyList();
+			}
+			double spanX = bb.maxX - bb.minX;
+			double spanY = bb.maxY - bb.minY;
+			double spanZ = bb.maxZ - bb.minZ;
+			// Treat full and near-full 15/16 terrain blocks (dirt path / farmland) as standard 1x1x1 cubes
+			if (spanX >= 0.92D && spanY >= 0.92D && spanZ >= 0.92D) {
+				return Collections.emptyList();
+			}
+			return List.of(bb);
+		} catch (Throwable ignored) {
+			return Collections.emptyList();
+		}
+	}
+
+	static List<Box> buildStraightStairBoxes(Direction facing, boolean top) {
+		Box base = top
+			? new Box(0.0D, 0.5D, 0.0D, 1.0D, 1.0D, 1.0D)
+			: new Box(0.0D, 0.0D, 0.0D, 1.0D, 0.5D, 1.0D);
+		double bx0 = 0.0D;
+		double bx1 = 1.0D;
+		double bz0 = 0.0D;
+		double bz1 = 1.0D;
+		if (facing == Direction.NORTH) {
+			bz1 = 0.5D;
+		} else if (facing == Direction.SOUTH) {
+			bz0 = 0.5D;
+		} else if (facing == Direction.WEST) {
+			bx1 = 0.5D;
+		} else if (facing == Direction.EAST) {
+			bx0 = 0.5D;
+		}
+		Box step = new Box(bx0, top ? 0.0D : 0.5D, bz0, bx1, top ? 0.5D : 1.0D, bz1);
+		List<Box> boxes = new ArrayList<>(2);
+		boxes.add(base);
+		boxes.add(step);
+		return Collections.unmodifiableList(boxes);
+	}
+
+	static Box clampToUnitCell(Box b) {
+		if (b == null) {
+			return null;
+		}
+		double minX = Math.max(0.0D, Math.min(1.0D, b.minX));
+		double minY = Math.max(0.0D, Math.min(1.0D, b.minY));
+		double minZ = Math.max(0.0D, Math.min(1.0D, b.minZ));
+		double maxX = Math.max(0.0D, Math.min(1.0D, b.maxX));
+		double maxY = Math.max(0.0D, Math.min(1.0D, b.maxY));
+		double maxZ = Math.max(0.0D, Math.min(1.0D, b.maxZ));
+		if (maxX - minX < 1.0E-3D || maxY - minY < 1.0E-3D || maxZ - minZ < 1.0E-3D) {
+			return null;
+		}
+		return new Box(minX, minY, minZ, maxX, maxY, maxZ);
+	}
+
+	static Box contractSafe(Box unitBox, int x, int y, int z) {
+		double insetX = Math.min(0.004D, (unitBox.maxX - unitBox.minX) * 0.08D);
+		double insetY = Math.min(0.004D, (unitBox.maxY - unitBox.minY) * 0.08D);
+		double insetZ = Math.min(0.004D, (unitBox.maxZ - unitBox.minZ) * 0.08D);
+		return new Box(
+			x + unitBox.minX + insetX,
+			y + unitBox.minY + insetY,
+			z + unitBox.minZ + insetZ,
+			x + unitBox.maxX - insetX,
+			y + unitBox.maxY - insetY,
+			z + unitBox.maxZ - insetZ
+		);
+	}
+
+	private static Box createFrontFaceMarker(int x, int y, int z, Direction frontFace) {
+		double minX = x + 0.28D;
+		double maxX = x + 0.72D;
+		double minY = y + 0.28D;
+		double maxY = y + 0.72D;
+		double minZ = z + 0.28D;
+		double maxZ = z + 0.72D;
+		if (frontFace == Direction.NORTH) {
+			minZ = z + 0.005D;
+			maxZ = z + 0.025D;
+		} else if (frontFace == Direction.SOUTH) {
+			minZ = z + 0.975D;
+			maxZ = z + 0.995D;
+		} else if (frontFace == Direction.WEST) {
+			minX = x + 0.005D;
+			maxX = x + 0.025D;
+		} else if (frontFace == Direction.EAST) {
+			minX = x + 0.975D;
+			maxX = x + 0.995D;
+		}
+		return new Box(minX, minY, minZ, maxX, maxY, maxZ);
+	}
+
+	private static void renderBuildSingleCornerBox(
+		MatrixStack matrices,
+		VertexConsumer buffer,
+		BlockPos pos,
+		float r,
+		float g,
+		float b,
+		float a,
+		BlockState previewState
+	) {
+		WorldRenderer.drawBox(matrices, buffer, new Box(pos), r, g, b, a);
+		List<Box> covering = resolveCoveringBoxes(previewState, true);
+		if (!covering.isEmpty()) {
+			for (Box sub : covering) {
+				WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, pos.getX(), pos.getY(), pos.getZ()), 0.40F, 0.92F, 1.0F, Math.min(1.0F, a));
+			}
+		}
+		if (previewState != null
+			&& isVanillaBlock(previewState.getBlock())
+			&& BlockOrientationHelper.hasFacing(previewState)
+			&& !(previewState.getBlock() instanceof StairsBlock)
+			&& !BlockOrientationHelper.isPillar(previewState)) {
+			Direction frontFace = BlockOrientationHelper.getEffectiveFrontDirection(previewState, ClientBuildCaptureTracker.getFacing());
+			if (frontFace != null && frontFace.getAxis().isHorizontal()) {
+				WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(pos.getX(), pos.getY(), pos.getZ(), frontFace), 0.20F, 1.0F, 0.65F, Math.min(1.0F, a));
+			}
+		}
+	}
+
 	private static void renderBuildGhostGrid(
 		MatrixStack matrices,
 		VertexConsumer buffer,
@@ -519,16 +764,46 @@ public class BlueprintHologramRenderer {
 		int maxZ,
 		float alphaMultiplier
 	) {
+		renderBuildGhostGrid(matrices, buffer, world, minX, minY, minZ, maxX, maxY, maxZ, alphaMultiplier, null);
+	}
+
+	private static void renderBuildGhostGrid(
+		MatrixStack matrices,
+		VertexConsumer buffer,
+		net.minecraft.world.World world,
+		int minX,
+		int minY,
+		int minZ,
+		int maxX,
+		int maxY,
+		int maxZ,
+		float alphaMultiplier,
+		BlockState previewState
+	) {
 		if (world == null) return;
 		int sizeX = maxX - minX + 1;
 		int sizeY = maxY - minY + 1;
 		int sizeZ = maxZ - minZ + 1;
+		long volume = (long) sizeX * sizeY * sizeZ;
 		if (sizeX > ClientBuildCaptureTracker.MAX_DIMENSION
 			|| sizeY > ClientBuildCaptureTracker.MAX_HEIGHT
 			|| sizeZ > ClientBuildCaptureTracker.MAX_DIMENSION
-			|| (long) sizeX * sizeY * sizeZ > ClientBuildCaptureTracker.MAX_VOLUME) {
+			|| volume > ClientBuildCaptureTracker.MAX_VOLUME) {
 			return;
 		}
+
+		List<Box> coveringBoxes = resolveCoveringBoxes(previewState, true);
+		boolean hasShapeCovering = !coveringBoxes.isEmpty() && volume <= BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME;
+		boolean renderOuterCage = volume <= BUILD_AREA_OUTER_CAGE_MAX_VOLUME;
+		boolean showFrontFace = previewState != null
+			&& isVanillaBlock(previewState.getBlock())
+			&& BlockOrientationHelper.hasFacing(previewState)
+			&& !(previewState.getBlock() instanceof StairsBlock)
+			&& !BlockOrientationHelper.isPillar(previewState)
+			&& renderOuterCage;
+		Direction frontFace = showFrontFace
+			? BlockOrientationHelper.getEffectiveFrontDirection(previewState, ClientBuildCaptureTracker.getFacing())
+			: null;
 
 		BlockPos.Mutable mutPos = new BlockPos.Mutable();
 		for (int y = minY; y <= maxY; y++) {
@@ -537,99 +812,28 @@ public class BlueprintHologramRenderer {
 					mutPos.set(x, y, z);
 					BlockState state = world.getBlockState(mutPos);
 					if (state.isAir() || state.isReplaceable()) {
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.85F, 1.0F, 0.35F * alphaMultiplier);
+						if (hasShapeCovering) {
+							if (renderOuterCage) {
+								WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.65F, 0.95F, 0.14F * alphaMultiplier);
+							}
+							for (Box sub : coveringBoxes) {
+								WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, x, y, z), 0.40F, 0.92F, 1.0F, 0.58F * alphaMultiplier);
+							}
+							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
+								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
+							}
+						} else {
+							WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.85F, 1.0F, 0.35F * alphaMultiplier);
+							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
+								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
+							}
+						}
 					} else {
 						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.2F, 0.6F, 0.8F, 0.15F * alphaMultiplier);
 					}
 				}
 			}
 		}
-	}
-
-	/**
-	 * Renders a glowing 3D Sovereign Gold directional indicator (and miniature L-stair / slab / pillar
-	 * wireframe when applicable) directly above the center of the active BUILD (AREA) box so players
-	 * see exact block facing & step orientation in 3D before opening the confirmation modal.
-	 */
-	private static void renderBuildAreaOrientationGizmo(
-		MatrixStack matrices,
-		VertexConsumer buffer,
-		int minX,
-		int minY,
-		int minZ,
-		int maxX,
-		int maxY,
-		int maxZ
-	) {
-		net.minecraft.util.math.Direction facing = ClientBuildCaptureTracker.getFacing();
-		boolean invertedHalf = ClientBuildCaptureTracker.isInvertedHalf();
-		net.minecraft.util.Identifier blockId = ClientBuildCaptureTracker.getLastSelectedBlockId();
-		net.minecraft.block.Block block = blockId != null ? net.minecraft.registry.Registries.BLOCK.get(blockId) : null;
-		BlockState selectedState = block != null ? block.getDefaultState() : null;
-
-		double cx = (minX + maxX + 1.0D) * 0.5D;
-		double cy = maxY + 1.25D;
-		double cz = (minZ + maxZ + 1.0D) * 0.5D;
-
-		boolean isStairs = com.example.blueprint.BlockOrientationHelper.isStairs(selectedState);
-		boolean isSlab = com.example.blueprint.BlockOrientationHelper.isSlab(selectedState);
-		boolean isPillar = com.example.blueprint.BlockOrientationHelper.isPillar(selectedState);
-
-		if (isStairs) {
-			// Render an unmistakable 1×1×1 3D Gold L-shaped Staircase preview at the exact climb facing & half
-			double x0 = cx - 0.5D, x1 = cx + 0.5D;
-			double y0 = cy, yMid = cy + 0.5D, y1 = cy + 1.0D;
-			double z0 = cz - 0.5D, z1 = cz + 0.5D;
-			// Base slab
-			Box base = invertedHalf ? new Box(x0, yMid, z0, x1, y1, z1) : new Box(x0, y0, z0, x1, yMid, z1);
-			WorldRenderer.drawBox(matrices, buffer, base, 1.0F, 0.85F, 0.15F, 0.95F);
-			// Back raised step sits on `facing` side
-			double bx0 = x0, bx1 = x1, bz0 = z0, bz1 = z1;
-			if (facing == net.minecraft.util.math.Direction.NORTH) bz1 = cz;
-			else if (facing == net.minecraft.util.math.Direction.SOUTH) bz0 = cz;
-			else if (facing == net.minecraft.util.math.Direction.WEST) bx1 = cx;
-			else if (facing == net.minecraft.util.math.Direction.EAST) bx0 = cx;
-			Box backStep = invertedHalf ? new Box(bx0, y0, bz0, bx1, yMid, bz1) : new Box(bx0, yMid, bz0, bx1, y1, bz1);
-			WorldRenderer.drawBox(matrices, buffer, backStep, 1.0F, 0.65F, 0.05F, 1.0F);
-		} else if (isSlab) {
-			Box slab = invertedHalf
-				? new Box(cx - 0.5D, cy + 0.5D, cz - 0.5D, cx + 0.5D, cy + 1.0D, cz + 0.5D)
-				: new Box(cx - 0.5D, cy, cz - 0.5D, cx + 0.5D, cy + 0.5D, cz + 0.5D);
-			WorldRenderer.drawBox(matrices, buffer, slab, 1.0F, 0.85F, 0.15F, 0.95F);
-			return;
-		} else if (isPillar) {
-			Box bar = !invertedHalf
-				? new Box(cx - 0.25D, cy, cz - 0.25D, cx + 0.25D, cy + 1.0D, cz + 0.25D)
-				: (facing.getAxis() == net.minecraft.util.math.Direction.Axis.X
-					? new Box(cx - 0.5D, cy + 0.25D, cz - 0.25D, cx + 0.5D, cy + 0.75D, cz + 0.25D)
-					: new Box(cx - 0.25D, cy + 0.25D, cz - 0.5D, cx + 0.25D, cy + 0.75D, cz + 0.5D));
-			WorldRenderer.drawBox(matrices, buffer, bar, 1.0F, 0.85F, 0.15F, 0.95F);
-			return;
-		} else if (!com.example.blueprint.BlockOrientationHelper.hasFacing(selectedState)) {
-			// Plain full-cube material doesn't need a horizontal direction arrow cluttering the sky
-			return;
-		}
-
-		// Render a bright green directional arrow showing where the OPEN steps face (for Stairs)
-		// or where the FRONT face points (for Chests/Furnaces/Pistons)
-		net.minecraft.util.math.Direction frontDir = com.example.blueprint.BlockOrientationHelper.getEffectiveFrontDirection(selectedState, facing);
-		double dx = frontDir.getOffsetX();
-		double dz = frontDir.getOffsetZ();
-		double arrowY = isStairs ? (cy + 0.25D) : (cy + 0.45D);
-		double tailX = cx - dx * 0.45D;
-		double tailZ = cz - dz * 0.45D;
-		double tipX = cx + dx * 0.95D;
-		double tipZ = cz + dz * 0.95D;
-		// Side perpendicular vector for arrow wings
-		double px = -dz;
-		double pz = dx;
-		org.joml.Matrix4f mat = matrices.peek().getPositionMatrix();
-		buffer.vertex(mat, (float) tailX, (float) arrowY, (float) tailZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
-		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
-		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
-		buffer.vertex(mat, (float) (tipX - dx * 0.35D + px * 0.28D), (float) arrowY, (float) (tipZ - dz * 0.35D + pz * 0.28D)).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
-		buffer.vertex(mat, (float) tipX, (float) arrowY, (float) tipZ).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
-		buffer.vertex(mat, (float) (tipX - dx * 0.35D - px * 0.28D), (float) arrowY, (float) (tipZ - dz * 0.35D - pz * 0.28D)).color(0.2F, 1.0F, 0.45F, 1.0F).normal(0.0F, 1.0F, 0.0F);
 	}
 
 	/**
@@ -881,6 +1085,9 @@ public class BlueprintHologramRenderer {
 		// Semantic Color-Coded Ghost Block Outlines
 		if (renderGhostBlocks) {
 			for (BlueprintBlock block : blueprint.getBlocks()) {
+				if (block == null || block.state() == null || block.state().isAir()) {
+					continue;
+				}
 				BlockPos bPos = anchorPos.add(block.offset());
 
 				// Real-time per-block ghost grid disappearance:
@@ -906,6 +1113,12 @@ public class BlueprintHologramRenderer {
 
 				Block blk = block.state().getBlock();
 
+				// Modded blocks stay default 1x1x1 blue box only
+				if (!isVanillaBlock(blk)) {
+					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.0F, 0.72F, 0.95F, 0.30F);
+					continue;
+				}
+
 				// 🚪 DOORS: Bright Emerald Green full 2-block portal box
 				if (blk instanceof DoorBlock) {
 					if (block.state().get(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
@@ -915,45 +1128,54 @@ public class BlueprintHologramRenderer {
 					continue;
 				}
 
+				float colR;
+				float colG;
+				float colB;
+				float colA;
+
 				// 🏮 LIGHTING: Warm Amber Gold
 				if (blk instanceof LanternBlock || blk instanceof TorchBlock || blk instanceof WallTorchBlock || blk instanceof CampfireBlock ||
 					blk == Blocks.GLOWSTONE || blk == Blocks.SEA_LANTERN || blk == Blocks.OCHRE_FROGLIGHT || blk == Blocks.VERDANT_FROGLIGHT ||
 					blk == Blocks.PEARLESCENT_FROGLIGHT || blk instanceof RedstoneLampBlock || blk instanceof EndRodBlock) {
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 1.0F, 0.80F, 0.0F, 0.70F);
-					continue;
+					colR = 1.0F; colG = 0.80F; colB = 0.0F; colA = 0.70F;
 				}
-
 				// 📦 CONTAINERS, BEDS & WORKSTATIONS: Arcane Purple
-				if (blk instanceof BedBlock || blk == Blocks.CHEST || blk == Blocks.TRAPPED_CHEST || blk == Blocks.BARREL ||
+				else if (blk instanceof BedBlock || blk == Blocks.CHEST || blk == Blocks.TRAPPED_CHEST || blk == Blocks.BARREL ||
 					blk == Blocks.FURNACE || blk == Blocks.BLAST_FURNACE || blk == Blocks.SMOKER ||
 					blk == Blocks.CRAFTING_TABLE || blk instanceof AnvilBlock ||
 					blk == Blocks.GRINDSTONE || blk == Blocks.SMITHING_TABLE || blk == Blocks.LOOM || blk == Blocks.CARTOGRAPHY_TABLE ||
 					blk == Blocks.BREWING_STAND || blk == Blocks.ENCHANTING_TABLE || blk == Blocks.ENDER_CHEST ||
 					blk == Blocks.HOPPER || blk == Blocks.DISPENSER || blk == Blocks.DROPPER || blk instanceof ShulkerBoxBlock) {
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.70F, 0.25F, 1.0F, 0.75F);
-					continue;
+					colR = 0.70F; colG = 0.25F; colB = 1.0F; colA = 0.75F;
 				}
-
 				// 🏠 ROOFING, STAIRS & SLABS: Soft Ice Blue
-				if (blk instanceof StairsBlock || blk instanceof SlabBlock) {
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.45F, 0.75F, 1.0F, 0.40F);
-					continue;
+				else if (blk instanceof StairsBlock || blk instanceof SlabBlock) {
+					colR = 0.45F; colG = 0.75F; colB = 1.0F; colA = 0.55F;
 				}
-
 				// 🛡 DEFENSES, WALLS, FENCES & GATES: Arcane Orange-Gold
-				if (blk instanceof WallBlock || blk instanceof FenceBlock || blk instanceof FenceGateBlock || blk == Blocks.IRON_BARS) {
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 1.0F, 0.60F, 0.15F, 0.50F);
-					continue;
+				else if (blk instanceof WallBlock || blk instanceof FenceBlock || blk instanceof FenceGateBlock || blk == Blocks.IRON_BARS) {
+					colR = 1.0F; colG = 0.60F; colB = 0.15F; colA = 0.55F;
 				}
-
 				// 🪟 WINDOWS & GLASS: Crystal Cyan
-				if (blk == Blocks.GLASS || blk instanceof StainedGlassBlock || blk instanceof PaneBlock || blk instanceof TintedGlassBlock) {
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.30F, 0.95F, 0.90F, 0.35F);
-					continue;
+				else if (blk == Blocks.GLASS || blk instanceof StainedGlassBlock || blk instanceof PaneBlock || blk instanceof TintedGlassBlock) {
+					colR = 0.30F; colG = 0.95F; colB = 0.90F; colA = 0.40F;
+				}
+				// 🧱 GENERAL WALLS & FOUNDATION: Neon Cyan Blue
+				else {
+					colR = r * 0.8F; colG = g * 0.8F; colB = b * 0.8F; colA = 0.30F;
 				}
 
-				// 🧱 GENERAL WALLS & FOUNDATION: Neon Cyan Blue
-				WorldRenderer.drawBox(matrices, buffer, new Box(bPos), r * 0.8F, g * 0.8F, b * 0.8F, 0.30F);
+				List<Box> coveringBoxes = resolveCoveringBoxes(block.state(), false);
+				if (coveringBoxes.isEmpty()) {
+					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), colR, colG, colB, colA);
+				} else {
+					// Keep soft outer blue cell box around non-full shaped blocks for clear grid/Y-level alignment
+					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.0F, 0.70F, 1.0F, 0.16F);
+					float innerAlpha = Math.max(colA, 0.55F);
+					for (Box sub : coveringBoxes) {
+						WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, bPos.getX(), bPos.getY(), bPos.getZ()), colR, colG, colB, innerAlpha);
+					}
+				}
 			}
 		}
 
