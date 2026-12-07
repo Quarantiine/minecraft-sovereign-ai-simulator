@@ -105,12 +105,14 @@ public class BuildShapeHologramTest {
 			"Modded blocks must bypass shape covering and render as default 1x1x1 blue boxes only"
 		);
 
-		// 3. Outer blue box + inner shape covering applied to both BUILD -> AREA and BUILD -> BLUEPRINT
+		// 3. Outer blue box + yellow inner shape covering applied to both BUILD -> AREA and BUILD -> BLUEPRINT
 		Assertions.assertTrue(
 			content.contains("resolveBuildAreaPreviewState()")
 				&& content.contains("resolveCoveringBoxes(previewState, true)")
-				&& content.contains("resolveCoveringBoxes(block.state(), false)"),
-			"Both BUILD -> AREA and BUILD -> BLUEPRINT must render shape-aware coverings inside the outer blue cell box"
+				&& content.contains("resolveCoveringBoxes(block.state(), false)")
+				&& content.contains("0.0F, 0.72F, 1.0F")
+				&& content.contains("1.0F, 0.86F, 0.12F"),
+			"Both BUILD -> AREA and BUILD -> BLUEPRINT must render yellow shape-aware coverings inside the outer blue cell box"
 		);
 
 		// 4. MINE (isDismantle) and DESIGN remain excluded from BUILD shape changes

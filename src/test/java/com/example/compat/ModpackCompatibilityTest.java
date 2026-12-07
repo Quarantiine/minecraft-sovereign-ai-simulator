@@ -313,6 +313,8 @@ public class ModpackCompatibilityTest {
 			"MinionEntity.isRangedWeapon must delegate to ModEquipmentCompat");
 		Assertions.assertTrue(minionSrc.contains("ModEquipmentCompat.isModdedShield"),
 			"MinionEntity.isShield must delegate to ModEquipmentCompat");
+		Assertions.assertTrue(minionSrc.contains("if (isShield(off)") && minionSrc.contains("if (isShield(main)"),
+			"MinionEntity.findUsableShieldHand must use isShield() so modded shields actively raise and block");
 		Assertions.assertTrue(minionSrc.contains("ModEquipmentCompat.isMiningTool"),
 			"MinionEntity.canRoleAutoEquipMainhand must recognize modded mining tools");
 

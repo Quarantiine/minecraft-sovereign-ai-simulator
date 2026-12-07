@@ -224,4 +224,30 @@ public class SurvivalBuilderNeverStallTest {
 		Assertions.assertTrue(goalSource.contains("WATERLOGGED"),
 			"MinionBuildGoal must preserve water if target block contains WATERLOGGED property");
 	}
+
+	@Test
+	@DisplayName("Water and Lava blocks are allowed in Area Mode and map to Water/Lava Buckets")
+	void testFluidBlocksInAreaModeAndBucketMapping() throws IOException {
+		String bpBlockSource = Files.readString(Path.of("src/main/java/com/example/blueprint/BlueprintBlock.java"));
+		Assertions.assertTrue(bpBlockSource.contains("Blocks.WATER") && bpBlockSource.contains("Blocks.LAVA"),
+			"BlueprintBlock must handle Blocks.WATER and Blocks.LAVA");
+		Assertions.assertTrue(bpBlockSource.contains("Items.WATER_BUCKET") && bpBlockSource.contains("Items.LAVA_BUCKET"),
+			"BlueprintBlock must map Water/Lava to Water/Lava Buckets");
+
+		String pickerSource = Files.readString(Path.of("src/client/java/com/example/client/gui/BlockPickerModalScreen.java"));
+		Assertions.assertTrue(pickerSource.contains("Blocks.WATER") && pickerSource.contains("Items.WATER_BUCKET"),
+			"BlockPickerModalScreen must include Water mapped to Water Bucket");
+		Assertions.assertTrue(pickerSource.contains("Blocks.LAVA") && pickerSource.contains("Items.LAVA_BUCKET"),
+			"BlockPickerModalScreen must include Lava mapped to Lava Bucket");
+
+		String confirmSource = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
+		Assertions.assertTrue(confirmSource.contains("Blocks.WATER") && confirmSource.contains("Items.WATER_BUCKET"),
+			"BuildAreaConfirmModalScreen must render Water Bucket icon/name for Blocks.WATER");
+		Assertions.assertTrue(confirmSource.contains("Blocks.LAVA") && confirmSource.contains("Items.LAVA_BUCKET"),
+			"BuildAreaConfirmModalScreen must render Lava Bucket icon/name for Blocks.LAVA");
+
+		String goalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		Assertions.assertTrue(goalSource.contains("isFilledFluidBucket(requiredItem)"),
+			"MinionBuildGoal must return empty buckets when scavenging fluid buckets for placement");
+	}
 }

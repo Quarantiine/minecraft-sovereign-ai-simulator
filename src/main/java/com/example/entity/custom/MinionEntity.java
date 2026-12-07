@@ -3904,11 +3904,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 	private Hand findUsableShieldHand() {
 		ItemStack off = this.getOffHandStack();
-		if (off.getItem() instanceof net.minecraft.item.ShieldItem && (!off.isDamageable() || off.getDamage() < off.getMaxDamage())) {
+		if (isShield(off) && (!off.isDamageable() || off.getDamage() < off.getMaxDamage())) {
 			return Hand.OFF_HAND;
 		}
 		ItemStack main = this.getMainHandStack();
-		if (main.getItem() instanceof net.minecraft.item.ShieldItem && (!main.isDamageable() || main.getDamage() < main.getMaxDamage())) {
+		if (isShield(main) && (!main.isDamageable() || main.getDamage() < main.getMaxDamage())) {
 			return Hand.MAIN_HAND;
 		}
 		return null;

@@ -413,7 +413,19 @@ public class BlueprintPaletteRemapModalScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, Text.literal("§c✕ Erased"), this.listX + 118, rowY + 4, 0xFF5555);
 			} else {
 				Block targetBlock = Registries.BLOCK.get(targetId);
-				ItemStack targetStack = targetBlock != null ? new ItemStack(targetBlock.asItem()) : ItemStack.EMPTY;
+				ItemStack targetStack;
+				if (targetBlock == net.minecraft.block.Blocks.WATER) {
+					targetStack = new ItemStack(Items.WATER_BUCKET);
+				} else if (targetBlock == net.minecraft.block.Blocks.LAVA) {
+					targetStack = new ItemStack(Items.LAVA_BUCKET);
+				} else if (targetBlock == net.minecraft.block.Blocks.FARMLAND || targetBlock == net.minecraft.block.Blocks.DIRT_PATH) {
+					targetStack = new ItemStack(Items.DIRT);
+				} else if (targetBlock instanceof net.minecraft.block.FluidBlock) {
+					Item bucket = targetBlock.getDefaultState().getFluidState().getFluid().getBucketItem();
+					targetStack = (bucket != null && bucket != Items.AIR) ? new ItemStack(bucket) : ItemStack.EMPTY;
+				} else {
+					targetStack = targetBlock != null ? new ItemStack(targetBlock.asItem()) : ItemStack.EMPTY;
+				}
 				if (!targetStack.isEmpty()) {
 					context.drawItem(targetStack, this.listX + 116, rowY + 3);
 				}

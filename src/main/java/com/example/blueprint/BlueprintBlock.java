@@ -409,8 +409,18 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 
 		// Explicit survival-friendly blocks that lack a direct item form
 		if (block == net.minecraft.block.Blocks.FARMLAND || block == net.minecraft.block.Blocks.DIRT_PATH
+				|| block == net.minecraft.block.Blocks.WATER || block == net.minecraft.block.Blocks.LAVA
 				|| block instanceof net.minecraft.block.FlowerPotBlock) {
 			return true;
+		}
+		if (block instanceof net.minecraft.block.FluidBlock) {
+			net.minecraft.fluid.FluidState fluidState = block.getDefaultState().getFluidState();
+			if (fluidState != null && fluidState.isStill()) {
+				net.minecraft.item.Item bucketItem = fluidState.getFluid().getBucketItem();
+				if (bucketItem != null && bucketItem != net.minecraft.item.Items.AIR) {
+					return true;
+				}
+			}
 		}
 
 		// Exclude infested blocks, creative-only/operator-only, unbreakable, and unobtainable blocks

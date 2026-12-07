@@ -121,6 +121,20 @@ public class BlockPickerModalScreen extends Screen {
 					item = net.minecraft.item.Items.DIRT;
 					stack = new ItemStack(net.minecraft.item.Items.DIRT);
 					name = "Dirt Path (Flattened Dirt)";
+				} else if (block == net.minecraft.block.Blocks.WATER) {
+					item = net.minecraft.item.Items.WATER_BUCKET;
+					stack = new ItemStack(net.minecraft.item.Items.WATER_BUCKET);
+					name = "Water (Water Bucket)";
+				} else if (block == net.minecraft.block.Blocks.LAVA) {
+					item = net.minecraft.item.Items.LAVA_BUCKET;
+					stack = new ItemStack(net.minecraft.item.Items.LAVA_BUCKET);
+					name = "Lava (Lava Bucket)";
+				} else if (block instanceof net.minecraft.block.FluidBlock
+						&& block.getDefaultState().getFluidState().isStill()
+						&& block.getDefaultState().getFluidState().getFluid().getBucketItem() != net.minecraft.item.Items.AIR) {
+					item = block.getDefaultState().getFluidState().getFluid().getBucketItem();
+					stack = new ItemStack(item);
+					name = block.getName().getString() + " (" + item.getName().getString() + ")";
 				} else if (item instanceof BlockItem blockItem && !blockItem.getBlock().getDefaultState().isAir()) {
 					stack = new ItemStack(item);
 					name = item.getName().getString();
@@ -455,7 +469,7 @@ public class BlockPickerModalScreen extends Screen {
 			for (int i = 0; i < RECENT_PICKED_BLOCKS.size() && i < MAX_RECENT_BLOCKS; i++) {
 				Identifier rId = RECENT_PICKED_BLOCKS.get(i);
 				Block rBlock = Registries.BLOCK.get(rId);
-				ItemStack rStack = new ItemStack(rBlock);
+				ItemStack rStack = resolveDisplayStack(rBlock);
 
 				int col = i % 4;
 				int row = i / 4;
@@ -528,5 +542,24 @@ public class BlockPickerModalScreen extends Screen {
 	@Override
 	public boolean shouldPause() {
 		return false;
+	}
+
+	private static ItemStack resolveDisplayStack(Block block) {
+		if (block == net.minecraft.block.Blocks.WATER) {
+			return new ItemStack(net.minecraft.item.Items.WATER_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.LAVA) {
+			return new ItemStack(net.minecraft.item.Items.LAVA_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.FARMLAND || block == net.minecraft.block.Blocks.DIRT_PATH) {
+			return new ItemStack(net.minecraft.item.Items.DIRT);
+		}
+		if (block instanceof net.minecraft.block.FluidBlock) {
+			Item bucket = block.getDefaultState().getFluidState().getFluid().getBucketItem();
+			if (bucket != null && bucket != net.minecraft.item.Items.AIR) {
+				return new ItemStack(bucket);
+			}
+		}
+		return block != null ? new ItemStack(block) : ItemStack.EMPTY;
 	}
 }

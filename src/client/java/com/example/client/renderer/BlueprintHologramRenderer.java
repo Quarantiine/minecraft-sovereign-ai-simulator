@@ -71,7 +71,7 @@ import net.minecraft.world.EmptyBlockView;
  * - 🏮 Lighting: Warm Amber Gold.
  * - 📦 Containers, Beds & Workstations: Arcane Purple.
  * - 🧱 Structural Walls & Pillars: Neon Cyan Blue.
- * - 🏠 Roofing & Stairs: Soft Ice Blue.
+ * - 🏠 Roofing & Stairs: Soft Ice Blue (with outer blue cell box and bright yellow inner slab/stair/partial covering shapes in BUILD mode).
  * - 📐 In-World DESIGN Mode: Holographic spatial bounding volume with Pos1/Pos2 corner markers and live vertex guides.
  */
 public class BlueprintHologramRenderer {
@@ -737,7 +737,7 @@ public class BlueprintHologramRenderer {
 		List<Box> covering = resolveCoveringBoxes(previewState, true);
 		if (!covering.isEmpty()) {
 			for (Box sub : covering) {
-				WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, pos.getX(), pos.getY(), pos.getZ()), 0.40F, 0.92F, 1.0F, Math.min(1.0F, a));
+				WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, pos.getX(), pos.getY(), pos.getZ()), 1.0F, 0.86F, 0.12F, Math.min(1.0F, a));
 			}
 		}
 		if (previewState != null
@@ -814,10 +814,10 @@ public class BlueprintHologramRenderer {
 					if (state.isAir() || state.isReplaceable()) {
 						if (hasShapeCovering) {
 							if (renderOuterCage) {
-								WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.65F, 0.95F, 0.14F * alphaMultiplier);
+								WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.72F, 1.0F, 0.20F * alphaMultiplier);
 							}
 							for (Box sub : coveringBoxes) {
-								WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, x, y, z), 0.40F, 0.92F, 1.0F, 0.58F * alphaMultiplier);
+								WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, x, y, z), 1.0F, 0.86F, 0.12F, 0.80F * alphaMultiplier);
 							}
 							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
 								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
@@ -1169,11 +1169,10 @@ public class BlueprintHologramRenderer {
 				if (coveringBoxes.isEmpty()) {
 					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), colR, colG, colB, colA);
 				} else {
-					// Keep soft outer blue cell box around non-full shaped blocks for clear grid/Y-level alignment
-					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.0F, 0.70F, 1.0F, 0.16F);
-					float innerAlpha = Math.max(colA, 0.55F);
+					// Keep outer blue cell box and highlight non-full shaped blocks inside in bright yellow for clear contrast
+					WorldRenderer.drawBox(matrices, buffer, new Box(bPos), 0.0F, 0.72F, 1.0F, 0.20F);
 					for (Box sub : coveringBoxes) {
-						WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, bPos.getX(), bPos.getY(), bPos.getZ()), colR, colG, colB, innerAlpha);
+						WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, bPos.getX(), bPos.getY(), bPos.getZ()), 1.0F, 0.86F, 0.12F, 0.80F);
 					}
 				}
 			}

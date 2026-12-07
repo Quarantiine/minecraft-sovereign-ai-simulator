@@ -374,8 +374,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 
 		// Audio and chat feedback
 		if (this.client != null && this.client.world != null && this.client.player != null) {
-			Item blockItem = Registries.ITEM.get(blockId);
-			String blockName = blockItem != null ? blockItem.getName().getString() : blockId.toString();
+			String blockName = resolveDisplayName(blockId);
 
 			BlockState state = getSelectedBlockState();
 			String orientSuffix = "";
@@ -469,11 +468,10 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			context.fill(slotX - 1, slotY - 1, slotX + 19, slotY + 19, 0xFF222B38);
 			context.drawBorder(slotX - 1, slotY - 1, 20, 20, 0xFF00B4D8);
 
-			Item blockItem = Registries.ITEM.get(this.selectedBlockId);
-			if (blockItem != null) {
-				ItemStack iconStack = new ItemStack(blockItem);
+			ItemStack iconStack = resolveDisplayStack(this.selectedBlockId);
+			if (!iconStack.isEmpty()) {
 				context.drawItem(iconStack, slotX + 1, slotY + 1);
-				String blockName = this.textRenderer.trimToWidth(iconStack.getName().getString(), (startX + WINDOW_WIDTH - 100) - (slotX + 24));
+				String blockName = this.textRenderer.trimToWidth(resolveDisplayName(this.selectedBlockId), (startX + WINDOW_WIDTH - 100) - (slotX + 24));
 				context.drawTextWithShadow(this.textRenderer, Text.literal("§f" + blockName), slotX + 24, matY + 4, 0xFFFFFF);
 			}
 
@@ -640,5 +638,52 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			context.fill(x + 2, y + 2, x + 8, y + h - 2, col);
 			context.fill(x + 8, y + 3, x + w - 2, y + h - 3, 0x55FFFFFF);
 		}
+	}
+
+	private static ItemStack resolveDisplayStack(Identifier blockId) {
+		if (blockId == null) return ItemStack.EMPTY;
+		net.minecraft.block.Block block = Registries.BLOCK.get(blockId);
+		if (block == net.minecraft.block.Blocks.WATER) {
+			return new ItemStack(net.minecraft.item.Items.WATER_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.LAVA) {
+			return new ItemStack(net.minecraft.item.Items.LAVA_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.FARMLAND || block == net.minecraft.block.Blocks.DIRT_PATH) {
+			return new ItemStack(net.minecraft.item.Items.DIRT);
+		}
+		if (block instanceof net.minecraft.block.FluidBlock) {
+			Item bucket = block.getDefaultState().getFluidState().getFluid().getBucketItem();
+			if (bucket != null && bucket != net.minecraft.item.Items.AIR) {
+				return new ItemStack(bucket);
+			}
+		}
+		Item item = block != null ? block.asItem() : Registries.ITEM.get(blockId);
+		return item != null && item != net.minecraft.item.Items.AIR ? new ItemStack(item) : ItemStack.EMPTY;
+	}
+
+	private static String resolveDisplayName(Identifier blockId) {
+		if (blockId == null) return "None";
+		net.minecraft.block.Block block = Registries.BLOCK.get(blockId);
+		if (block == net.minecraft.block.Blocks.WATER) {
+			return "Water (Water Bucket)";
+		}
+		if (block == net.minecraft.block.Blocks.LAVA) {
+			return "Lava (Lava Bucket)";
+		}
+		if (block == net.minecraft.block.Blocks.FARMLAND) {
+			return "Farmland (Tilled Dirt)";
+		}
+		if (block == net.minecraft.block.Blocks.DIRT_PATH) {
+			return "Dirt Path (Flattened Dirt)";
+		}
+		if (block instanceof net.minecraft.block.FluidBlock) {
+			Item bucket = block.getDefaultState().getFluidState().getFluid().getBucketItem();
+			if (bucket != null && bucket != net.minecraft.item.Items.AIR) {
+				return block.getName().getString() + " (" + bucket.getName().getString() + ")";
+			}
+		}
+		ItemStack stack = resolveDisplayStack(blockId);
+		return !stack.isEmpty() ? stack.getName().getString() : blockId.toString();
 	}
 }

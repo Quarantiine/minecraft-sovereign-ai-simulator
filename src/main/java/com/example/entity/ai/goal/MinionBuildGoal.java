@@ -1237,9 +1237,15 @@ public class MinionBuildGoal extends Goal {
 		}
 	}
 
+	private static boolean isFilledFluidBucket(Item item) {
+		return item == Items.WATER_BUCKET
+			|| item == Items.LAVA_BUCKET
+			|| (item instanceof net.minecraft.item.BucketItem && item != Items.BUCKET);
+	}
+
 	private void consumeResourceFromInventory(SimpleInventory minionInv, int slot, Item item) {
 		minionInv.removeStack(slot, 1);
-		if (item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET) {
+		if (isFilledFluidBucket(item)) {
 			ItemStack emptyBucket = new ItemStack(Items.BUCKET);
 			if (!minionInv.addStack(emptyBucket).isEmpty()) {
 				this.minion.dropStack(emptyBucket);
@@ -1298,6 +1304,12 @@ public class MinionBuildGoal extends Goal {
 						// 1 block used directly for this placement
 						containerInv.removeStack(slot, 1);
 						be.markDirty();
+						if (isFilledFluidBucket(requiredItem)) {
+							ItemStack emptyBucket = new ItemStack(Items.BUCKET);
+							if (!this.minion.getInventory().addStack(emptyBucket).isEmpty()) {
+								this.minion.dropStack(emptyBucket);
+							}
+						}
 
 						// Batch restock up to 15 additional blocks into minion backpack if space permits
 						if (totalCount > 1) {
@@ -1362,6 +1374,12 @@ public class MinionBuildGoal extends Goal {
 					if (!extracted.isEmpty()) {
 						// 1 block used directly for this placement; remainder restocks backpack
 						extracted.decrement(1);
+						if (isFilledFluidBucket(requiredItem)) {
+							ItemStack emptyBucket = new ItemStack(Items.BUCKET);
+							if (!minionInv.addStack(emptyBucket).isEmpty()) {
+								this.minion.dropStack(emptyBucket);
+							}
+						}
 						if (!extracted.isEmpty()) {
 							minionInv.addStack(extracted);
 							minionInv.markDirty();
