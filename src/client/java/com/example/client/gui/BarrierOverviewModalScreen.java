@@ -8,6 +8,7 @@ import com.example.client.renderer.ClientProtectedStorageTracker;
 import com.example.entity.ai.logistics.MinionInventoryStorageHelper;
 import com.example.entity.ai.logistics.ModStorageCompat;
 import net.minecraft.block.BlockState;
+import net.minecraft.block.Blocks;
 import net.minecraft.block.ChestBlock;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.enums.ChestType;
@@ -18,13 +19,16 @@ import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.item.ItemStack;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
+import net.minecraft.util.Language;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.chunk.WorldChunk;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -323,26 +327,49 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.allEntries.add(new OverviewEntry(EntryType.BARRIER, i, z, anchor, -1, title, subtitle, searchBlob, true, false));
 		}
 
-		// 2. Locked Containers
+		// 2. Locked Containers (deduplicated per double chest when loaded)
 		Set<BlockPos> lockedSet = ClientProtectedStorageTracker.getLockedPositions();
 		List<BlockPos> sortedLocked = new ArrayList<>(lockedSet);
 		sortedLocked.sort(Comparator.comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY));
-		this.countLocked = sortedLocked.size();
-		for (int i = 0; i < sortedLocked.size(); i++) {
-			BlockPos pos = sortedLocked.get(i);
-			boolean loaded = isPosChunkLoaded(pos);
+		Set<BlockPos> seenLocked = new HashSet<>();
+		List<OverviewEntry> lockedEntries = new ArrayList<>();
+		for (BlockPos rawPos : sortedLocked) {
+			if (rawPos == null || seenLocked.contains(rawPos)) {
+				continue;
+			}
+			boolean loaded = isPosChunkLoaded(rawPos);
+			BlockPos pos = rawPos;
+			List<BlockPos> group = List.of(rawPos);
+			if (loaded && this.client != null && this.client.world != null) {
+				group = ProtectedStorageManager.resolveContainerPositions(this.client.world, rawPos);
+				seenLocked.addAll(group);
+				BlockPos candidateCanonical = ProtectedStorageManager.getCanonicalContainerPos(this.client.world, rawPos);
+				if (isPosChunkLoaded(candidateCanonical)) {
+					pos = candidateCanonical;
+				}
+			} else {
+				seenLocked.add(rawPos);
+			}
 			String blockName = loaded ? resolveBlockName(pos) : "Protected Storage (Unloaded)";
-			boolean isDouble = loaded && isDoubleChestAt(pos);
+			boolean hasLoadedContainer = loaded && !blockName.equals("Protected Storage (Unloaded)");
+			boolean isDouble = hasLoadedContainer && isDoubleChestAt(pos);
 			String label = formatContainerLabel(blockName, isDouble);
 			String title = "§c🔒 " + label;
 			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ()
-					+ (loaded ? " §8• §cProtected from minions" : " §8• §7Chunk unloaded");
-			String searchBlob = "locked protected lock chest storage " + label + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ();
-			this.allEntries.add(new OverviewEntry(EntryType.LOCKED_CHEST, i, null, pos, -1, title, subtitle, searchBlob, loaded, isDouble));
+					+ (hasLoadedContainer ? " §8• §cProtected from minions" : " §8• §7Chunk unloaded");
+			StringBuilder groupCoords = new StringBuilder();
+			for (BlockPos gp : group) {
+				groupCoords.append(' ').append(gp.getX()).append(' ').append(gp.getY()).append(' ').append(gp.getZ());
+			}
+			String searchBlob = "locked protected lock chest storage " + label + groupCoords;
+			lockedEntries.add(new OverviewEntry(EntryType.LOCKED_CHEST, lockedEntries.size(), null, pos, -1, title, subtitle, searchBlob, hasLoadedContainer, isDouble));
 		}
+		this.countLocked = lockedEntries.size();
+		this.allEntries.addAll(lockedEntries);
 
-		// 3. Nearby Unlocked Storage Containers (32m horizontal / 16m vertical)
+		// 3. Nearby Unlocked Storage Containers (32m horizontal / 16m vertical, deduplicated per double chest)
 		List<BlockPos> unlockedPositions = new ArrayList<>();
+		Set<BlockPos> seenUnlocked = new HashSet<>();
 		if (this.client != null && this.client.world != null && this.client.player != null) {
 			BlockPos origin = this.client.gameRenderer != null && this.client.gameRenderer.getCamera() != null
 					? BlockPos.ofFloored(this.client.gameRenderer.getCamera().getPos())
@@ -355,7 +382,7 @@ public class BarrierOverviewModalScreen extends Screen {
 					if (chunk == null) continue;
 					for (Map.Entry<BlockPos, BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
 						BlockPos pos = entry.getKey();
-						if (lockedSet.contains(pos)) continue;
+						if (lockedSet.contains(pos) || seenLocked.contains(pos) || seenUnlocked.contains(pos)) continue;
 						int dx = pos.getX() - origin.getX();
 						int dy = pos.getY() - origin.getY();
 						int dz = pos.getZ() - origin.getZ();
@@ -366,7 +393,19 @@ public class BarrierOverviewModalScreen extends Screen {
 						BlockEntity be = entry.getValue();
 						if (MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
 								|| ModStorageCompat.isModdedStorage(this.client.world, pos, be)) {
-							unlockedPositions.add(pos.toImmutable());
+							List<BlockPos> group = ProtectedStorageManager.resolveContainerPositions(this.client.world, pos);
+							boolean anyHalfLocked = false;
+							for (BlockPos member : group) {
+								if (lockedSet.contains(member) || seenLocked.contains(member)) {
+									anyHalfLocked = true;
+									break;
+								}
+							}
+							seenUnlocked.addAll(group);
+							if (!anyHalfLocked) {
+								BlockPos canonical = ProtectedStorageManager.getCanonicalContainerPos(this.client.world, pos);
+								unlockedPositions.add(isPosChunkLoaded(canonical) ? canonical : pos.toImmutable());
+							}
 						}
 					}
 				}
@@ -381,7 +420,15 @@ public class BarrierOverviewModalScreen extends Screen {
 			String label = formatContainerLabel(blockName, isDouble);
 			String title = "§a🔓 " + label;
 			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + " §8• §aUnlocked (within 32m)";
-			String searchBlob = "unlocked nearby open storage " + label + " " + pos.getX() + " " + pos.getY() + " " + pos.getZ();
+			StringBuilder groupCoords = new StringBuilder();
+			if (this.client != null && this.client.world != null) {
+				for (BlockPos gp : ProtectedStorageManager.resolveContainerPositions(this.client.world, pos)) {
+					groupCoords.append(' ').append(gp.getX()).append(' ').append(gp.getY()).append(' ').append(gp.getZ());
+				}
+			} else {
+				groupCoords.append(' ').append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ());
+			}
+			String searchBlob = "unlocked nearby open storage " + label + groupCoords;
 			this.allEntries.add(new OverviewEntry(EntryType.UNLOCKED_CHEST, i, null, pos, -1, title, subtitle, searchBlob, true, isDouble));
 		}
 
@@ -607,13 +654,20 @@ public class BarrierOverviewModalScreen extends Screen {
 		return this.client != null
 				&& this.client.world != null
 				&& pos != null
-				&& this.client.world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4);
+				&& this.client.world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null;
 	}
 
 	private String resolveBlockName(BlockPos pos) {
-		if (this.client == null || this.client.world == null || pos == null) return "Storage";
+		if (!isPosChunkLoaded(pos)) return "Protected Storage (Unloaded)";
 		BlockState state = this.client.world.getBlockState(pos);
+		if (state.isAir() || state.isOf(Blocks.VOID_AIR)) {
+			return "Protected Storage (Unloaded)";
+		}
 		return state.getBlock().getName().getString();
+	}
+
+	private OrderedText trimStyledText(String legacyText, int maxWidth) {
+		return Language.getInstance().reorder(this.textRenderer.trimToWidth(Text.literal(legacyText), maxWidth));
 	}
 
 	private boolean isDoubleChestAt(BlockPos pos) {
@@ -655,15 +709,13 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.searchField.render(context, mouseX, mouseY, delta);
 		}
 
-		// Summary bar
-		String summaryText = this.textRenderer.trimToWidth(
-				"§7Showing §f" + this.filteredEntries.size() + "§7/§f" + this.countAll
-						+ "  §8|  §6Zones:§f" + this.countBarriers
-						+ "  §c🔒Locked:§f" + this.countLocked
-						+ "  §a🔓Nearby:§f" + this.countUnlocked
-						+ "  §eDraft:§f" + this.countDraft,
-				WINDOW_WIDTH - 24);
-		context.drawTextWithShadow(this.textRenderer, Text.literal(summaryText), startX + 12, startY + 68, 0xCCCCCC);
+		// Summary bar (trimmed by visible glyph width, ignoring § formatting codes)
+		String summaryRaw = "§7Showing §f" + this.filteredEntries.size() + "§7/§f" + this.countAll
+				+ " §8| §6Zones:§f" + this.countBarriers
+				+ " §c🔒Locked:§f" + this.countLocked
+				+ " §a🔓Nearby:§f" + this.countUnlocked
+				+ " §eDraft:§f" + this.countDraft;
+		context.drawTextWithShadow(this.textRenderer, trimStyledText(summaryRaw, WINDOW_WIDTH - 24), startX + 12, startY + 68, 0xCCCCCC);
 
 		// List panel
 		int listX = startX + 12;
@@ -708,10 +760,8 @@ public class BarrierOverviewModalScreen extends Screen {
 					case LOCKED_CHEST, UNLOCKED_CHEST, PENDING_NODE -> 76;
 				};
 				int maxTextW = listW - actionReserveW - 14;
-				String clippedTitle = this.textRenderer.trimToWidth(entry.title(), maxTextW);
-				String clippedSub = this.textRenderer.trimToWidth(entry.subtitle(), maxTextW);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(clippedTitle), listX + 8, rowY + 3, 0xFFFFFF);
-				context.drawTextWithShadow(this.textRenderer, Text.literal(clippedSub), listX + 8, rowY + 14, 0xAAAAAA);
+				context.drawTextWithShadow(this.textRenderer, trimStyledText(entry.title(), maxTextW), listX + 8, rowY + 3, 0xFFFFFF);
+				context.drawTextWithShadow(this.textRenderer, trimStyledText(entry.subtitle(), maxTextW), listX + 8, rowY + 14, 0xAAAAAA);
 			}
 		}
 

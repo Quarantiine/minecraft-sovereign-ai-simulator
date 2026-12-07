@@ -50,6 +50,28 @@ public final class ClientProtectedStorageTracker {
 	}
 
 	/**
+	 * Counts unique locked containers in {@code world}, collapsing loaded double-chest
+	 * halves into a single count while preserving unloaded entries individually.
+	 */
+	public static synchronized int countUniqueLockedContainers(net.minecraft.world.World world) {
+		if (lockedPositions.isEmpty()) return 0;
+		if (world == null) return lockedPositions.size();
+		Set<BlockPos> seen = new LinkedHashSet<>();
+		int count = 0;
+		for (BlockPos pos : lockedPositions) {
+			if (pos == null || seen.contains(pos)) continue;
+			boolean loaded = world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null;
+			if (loaded) {
+				seen.addAll(com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos));
+			} else {
+				seen.add(pos);
+			}
+			count++;
+		}
+		return count;
+	}
+
+	/**
 	 * Optimistically toggles all resolved positions of a container (e.g. both halves of a double chest)
 	 * while waiting for the authoritative server {@code SyncProtectedStoragePayload}.
 	 *

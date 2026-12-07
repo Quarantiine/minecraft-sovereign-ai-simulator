@@ -2534,14 +2534,16 @@ public class CommandScepterScreen extends Screen {
 					List<com.example.barrier.BarrierZone> zones = com.example.client.renderer.ClientBarrierTracker.getConfirmedZones();
 					zones.removeIf(z -> z == null || z.getNodeCount() < 2);
 					int pendingCount = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
-					int lockedCount = com.example.client.renderer.ClientProtectedStorageTracker.getLockedPositions().size();
+					int lockedCount = com.example.client.renderer.ClientProtectedStorageTracker.countUniqueLockedContainers(
+							this.client != null ? this.client.world : null);
 					boolean lockChestsActive = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
 					String pendingStatus = pendingCount >= 3 ? " §a(Ready)" : " §7(Need 3+)";
 					int topRowMaxW = (startX + 298) - (wsX + 2);
 
 					if (zones.isEmpty()) {
-						String lockedHeader = this.textRenderer.trimToWidth("§c🔒 Locked: §f" + lockedCount, topRowMaxW);
-						context.drawTextWithShadow(this.textRenderer, Text.literal(lockedHeader), wsX + 2, startY + 109, 0xFFAAAA);
+						net.minecraft.text.OrderedText lockedHeader = net.minecraft.util.Language.getInstance().reorder(
+								this.textRenderer.trimToWidth(Text.literal("§c🔒 Locked: §f" + lockedCount), topRowMaxW));
+						context.drawTextWithShadow(this.textRenderer, lockedHeader, wsX + 2, startY + 109, 0xFFAAAA);
 
 						if (lockChestsActive) {
 							int nextY = drawWrappedLines(context,
@@ -2575,8 +2577,9 @@ public class CommandScepterScreen extends Screen {
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
 						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
-						String clippedSummary = this.textRenderer.trimToWidth(summary, topRowMaxW);
-						context.drawTextWithShadow(this.textRenderer, Text.literal(clippedSummary), wsX + 2, startY + 109, 0xFFA500);
+						net.minecraft.text.OrderedText clippedSummary = net.minecraft.util.Language.getInstance().reorder(
+								this.textRenderer.trimToWidth(Text.literal(summary), topRowMaxW));
+						context.drawTextWithShadow(this.textRenderer, clippedSummary, wsX + 2, startY + 109, 0xFFA500);
 					}
 				}
 			} else if (this.selectedMode == CommandMode.DESIGN) {

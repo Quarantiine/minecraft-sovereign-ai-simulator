@@ -112,23 +112,56 @@ public class ProtectedStorageManager {
 	}
 
 	/**
+	 * Returns a canonical representative {@link BlockPos} across a container and any
+	 * paired double-chest partner (smallest coordinate by X, Z, then Y) so UI lists
+	 * and HUD counters show one entry per double chest.
+	 */
+	public static BlockPos getCanonicalContainerPos(World world, BlockPos pos) {
+		List<BlockPos> positions = resolveContainerPositions(world, pos);
+		if (positions.isEmpty()) return pos;
+		BlockPos best = positions.get(0);
+		for (int i = 1; i < positions.size(); i++) {
+			BlockPos cand = positions.get(i);
+			if (cand.getX() < best.getX()
+					|| (cand.getX() == best.getX() && (cand.getZ() < best.getZ()
+							|| (cand.getZ() == best.getZ() && cand.getY() < best.getY())))) {
+				best = cand;
+			}
+		}
+		return best;
+	}
+
+	/**
 	 * Toggles protected lock state for the storage container at {@code pos} (including double-chest partner).
 	 *
 	 * @return {@code true} if locked, {@code false} if unlocked, or {@code null} if not a valid storage container.
 	 */
 	public synchronized Boolean toggleContainer(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
 		if (world == null || player == null || pos == null) return null;
-		BlockEntity be = world.getBlockEntity(pos);
-		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
-			return null;
-		}
 		String dim = dimKey(world);
 		UUID owner = player.getUuid();
+		BlockEntity be = world.getBlockEntity(pos);
+		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
+			Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
+			Set<BlockPos> existingSet = dimMap != null ? dimMap.get(owner) : null;
+			if (existingSet != null && existingSet.remove(pos.toImmutable())) {
+				markDirty();
+				syncToPlayer(player);
+				return false;
+			}
+			return null;
+		}
 		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
 		Set<BlockPos> set = dimMap.computeIfAbsent(owner, k -> Collections.synchronizedSet(new LinkedHashSet<>()));
 
 		List<BlockPos> targets = resolveContainerPositions(world, pos);
-		boolean currentlyLocked = set.contains(pos.toImmutable());
+		boolean currentlyLocked = false;
+		for (BlockPos p : targets) {
+			if (set.contains(p)) {
+				currentlyLocked = true;
+				break;
+			}
+		}
 		if (currentlyLocked) {
 			for (BlockPos p : targets) {
 				set.remove(p);

@@ -205,7 +205,14 @@ public class BarrierHologramRenderer {
 		}
 
 		// Locked (red) & Unlocked (green) Storage Containers ("Do Not Touch" chests/barrels/shulkers)
-		java.util.Set<BlockPos> lockedContainers = ClientProtectedStorageTracker.getLockedPositions();
+		java.util.Set<BlockPos> rawLockedContainers = ClientProtectedStorageTracker.getLockedPositions();
+		java.util.Set<BlockPos> lockedContainers = new java.util.HashSet<>();
+		for (BlockPos lockedPos : rawLockedContainers) {
+			if (client.world == null || client.world.getChunkManager().getWorldChunk(lockedPos.getX() >> 4, lockedPos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			lockedContainers.addAll(com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, lockedPos));
+		}
 		for (BlockPos lockedPos : lockedContainers) {
 			Box lockBox = new Box(lockedPos).expand(0.03D);
 			WorldRenderer.drawBox(matrices, lineBuffer, lockBox, 1.0F, 0.22F, 0.22F, alpha);
@@ -303,9 +310,23 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// 3. Locked / hovered storage container badges
+		// 3. Locked / hovered storage container badges (only in loaded chunks, once per double chest)
+		java.util.Set<BlockPos> badgedLocked = new java.util.HashSet<>();
 		for (BlockPos lockedPos : lockedContainers) {
-			renderBillboardTag(matrices, camera, consumers, textRenderer, "§c[🔒 Protected]", lockedPos.getX() + 0.5D, lockedPos.getY() + 1.25D, lockedPos.getZ() + 0.5D);
+			if (badgedLocked.contains(lockedPos) || client.world == null
+					|| client.world.getChunkManager().getWorldChunk(lockedPos.getX() >> 4, lockedPos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, lockedPos);
+			badgedLocked.addAll(group);
+			double sumX = 0.0D, sumY = 0.0D, sumZ = 0.0D;
+			for (BlockPos p : group) {
+				sumX += p.getX() + 0.5D;
+				sumY += p.getY() + 1.25D;
+				sumZ += p.getZ() + 0.5D;
+			}
+			int n = Math.max(1, group.size());
+			renderBillboardTag(matrices, camera, consumers, textRenderer, "§c[🔒 Protected]", sumX / n, sumY / n, sumZ / n);
 		}
 		if (hoveredStoragePos != null) {
 			if (lockChestsMode) {

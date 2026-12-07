@@ -753,5 +753,18 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(frostSrc.contains("resolveFromProjectileOrEntity(this)"));
 		String tntSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/TntProjectileEntity.java"));
 		Assertions.assertTrue(tntSrc.contains("resolveFromProjectileOrEntity(this)"));
+
+		// 9. Double-chest deduplication, real client chunk-loaded check (avoiding Void Air), and glyph-width styled text trimming
+		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
+		Assertions.assertTrue(overviewSrc.contains("getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null"),
+				"ClientWorld.isChunkLoaded always returns true; must check getWorldChunk(..., false) != null to avoid Void Air");
+		Assertions.assertTrue(overviewSrc.contains("Blocks.VOID_AIR"));
+		Assertions.assertTrue(overviewSrc.contains("getCanonicalContainerPos(this.client.world"));
+		Assertions.assertTrue(overviewSrc.contains("trimStyledText("));
+		Assertions.assertTrue(psmSrc.contains("getCanonicalContainerPos("));
+		String trackerSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/ClientProtectedStorageTracker.java"));
+		Assertions.assertTrue(trackerSrc.contains("countUniqueLockedContainers("));
+		Assertions.assertTrue(screenSrc.contains("countUniqueLockedContainers("));
+		Assertions.assertTrue(rendererSrc.contains("getWorldChunk(lockedPos.getX() >> 4, lockedPos.getZ() >> 4, false) == null"));
 	}
 }
