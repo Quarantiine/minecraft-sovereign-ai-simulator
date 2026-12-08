@@ -75,8 +75,16 @@ public class MiningGhostGridAndHeightAdjustmentTest {
 			"BlueprintHologramRenderer must render brilliant golden/amber ghost grid boxes for valuable ores"
 		);
 		Assertions.assertTrue(
-			content.contains("hardness < 0.0F"),
-			"BlueprintHologramRenderer must safeguard indestructible bedrock blocks in ghost grid"
+			content.contains("ConstructionSession.isIndestructible(state, world, mutPos)"),
+			"BlueprintHologramRenderer must skip indestructible bedrock blocks in the mining ghost grid"
+		);
+		Assertions.assertFalse(
+			content.contains("0.35F, 0.35F, 0.35F, 0.25F * alphaMultiplier"),
+			"BlueprintHologramRenderer must not draw gray safeguard outlines for unmined blocks in the mining ghost grid"
+		);
+		Assertions.assertTrue(
+			content.contains("ConstructionSession.isFluid(state) && !state.getFluidState().isStill()"),
+			"BlueprintHologramRenderer must skip flowing fluids that minions never mine"
 		);
 		Assertions.assertTrue(
 			content.contains("ClientMiningCaptureTracker.isBlockCurated(blockId)"),

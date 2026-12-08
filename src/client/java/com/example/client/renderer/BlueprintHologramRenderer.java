@@ -903,10 +903,14 @@ public class BlueprintHologramRenderer {
 						continue;
 					}
 
-					float hardness = state.getHardness(world, mutPos);
-					if (hardness < 0.0F) {
-						// Indestructible / Bedrock: safeguard outline (subtle dark barrier gray)
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.35F, 0.35F, 0.35F, 0.25F * alphaMultiplier);
+					// Only blocks that minions will actually mine are highlighted:
+					// skip indestructible blocks (bedrock, barriers, etc.) entirely - no gray safeguard outline.
+					if (com.example.construction.ConstructionSession.isIndestructible(state, world, mutPos)) {
+						continue;
+					}
+
+					// Skip flowing / non-source fluids: the server never mines them.
+					if (com.example.construction.ConstructionSession.isFluid(state) && !state.getFluidState().isStill()) {
 						continue;
 					}
 
