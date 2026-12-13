@@ -1,12 +1,14 @@
 package com.example.client.gui;
 
 import com.example.network.StartCustomAreaEditPayload;
+import com.mojang.blaze3d.systems.RenderSystem;
 import java.io.InputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -104,14 +106,33 @@ public class Area3DEditorWidget {
 	private record EditorSnapshot(byte[] actions, BlockState[] targetStates, boolean[] selected, boolean fillAirEnabled) {}
 
 	private boolean meshDirty = true;
+	private int meshVersion = 0;
+	private boolean useTexturedAtlas = false;
 	private Face[] cachedFaces = new Face[0];
 	private long[] sortBuffer = new long[2048];
 	private float[] projQuadX = new float[2048 * 4];
 	private float[] projQuadY = new float[2048 * 4];
+	private float[] projU = new float[2048 * 4];
+	private float[] projV = new float[2048 * 4];
 	private int[] projColor = new int[2048];
+	private int[] projColorV0 = new int[2048];
+	private int[] projColorV1 = new int[2048];
+	private int[] projColorV2 = new int[2048];
+	private int[] projColorV3 = new int[2048];
 	private int[] survivorCellIndices = new int[2048];
+	private Face[] survivorFaces = new Face[2048];
+	private float[] survivorBrightness = new float[2048];
 	private int lastSurvivorCount = 0;
 	private int lastVpX, lastVpY, lastVpW, lastVpH;
+
+	private int cachedProjMeshVersion = -1;
+	private float cachedProjYaw = Float.NaN;
+	private float cachedProjPitch = Float.NaN;
+	private float cachedProjZoom = Float.NaN;
+	private float cachedProjPanX = Float.NaN;
+	private float cachedProjPanY = Float.NaN;
+	private int cachedProjVpX = -1, cachedProjVpY = -1, cachedProjVpW = -1, cachedProjVpH = -1;
+	private int cachedProjHoveredCell = Integer.MIN_VALUE;
 
 	private float yaw = 0.785F;
 	private float pitch = 0.48F;
@@ -816,50 +837,105 @@ public class Area3DEditorWidget {
 		double centerX = vpX + vpW / 2.0 + this.panX;
 		double centerY = vpY + vpH / 2.0 + this.panY + 4;
 
-		final double sunX = 0.355;
-		final double sunY = 0.862;
-		final double sunZ = -0.355;
+		boolean geomCacheHit = this.cachedProjMeshVersion == this.meshVersion
+			&& this.cachedProjYaw == this.yaw
+			&& this.cachedProjPitch == this.pitch
+			&& this.cachedProjZoom == this.zoom
+			&& this.cachedProjPanX == this.panX
+			&& this.cachedProjPanY == this.panY
+			&& this.cachedProjVpX == vpX
+			&& this.cachedProjVpY == vpY
+			&& this.cachedProjVpW == vpW
+			&& this.cachedProjVpH == vpH;
 
-		ensureBufferCapacity(this.cachedFaces.length);
-		int survivorCount = 0;
-
-		for (Face face : this.cachedFaces) {
-			int[] norm = NORMALS[face.faceIndex];
-			int nx = norm[0], ny = norm[1], nz = norm[2];
-			double rnz1 = nx * sinYaw + nz * cosYaw;
-			double rnz2 = ny * sinPitch + rnz1 * cosPitch;
-			if (rnz2 <= 0.001) continue;
-
-			double dot = nx * sunX + ny * sunY + nz * sunZ;
-			float brightness = (float) MathHelper.clamp(0.72 + 0.28 * Math.max(0.0, dot), 0.65, 1.12);
-			int baseCol = face.baseColor;
-			if (face.cellIndex == hoveredCell) {
-				baseCol = blendColor(baseCol, 0xFFFFFFFF, 0.38F);
-			} else if (this.selected[face.cellIndex]) {
-				baseCol = blendColor(baseCol, 0xFFFFD54F, 0.48F);
+		int survivorCount;
+		if (geomCacheHit) {
+			survivorCount = this.lastSurvivorCount;
+			if (this.cachedProjHoveredCell != hoveredCell) {
+				for (int sIdx = 0; sIdx < survivorCount; sIdx++) {
+					Face fRef = this.survivorFaces[sIdx];
+					if (fRef == null) continue;
+					int baseCol = applyHoverAndSelectionTint(fRef.baseColor, fRef.cellIndex, hoveredCell);
+					float br = this.survivorBrightness[sIdx];
+					int c0 = shadeColor(baseCol, br * fRef.ao0);
+					this.projColor[sIdx] = c0;
+					this.projColorV0[sIdx] = c0;
+					this.projColorV1[sIdx] = shadeColor(baseCol, br * fRef.ao1);
+					this.projColorV2[sIdx] = shadeColor(baseCol, br * fRef.ao2);
+					this.projColorV3[sIdx] = shadeColor(baseCol, br * fRef.ao3);
+				}
+				this.cachedProjHoveredCell = hoveredCell;
 			}
-			int shadedColor = shadeColor(baseCol, brightness);
+		} else {
+			final double sunX = 0.355;
+			final double sunY = 0.862;
+			final double sunZ = -0.355;
 
-			int bv = survivorCount * 4;
-			projectVertex(bv, face.c0x, face.c0y, face.c0z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
-			projectVertex(bv + 1, face.c1x, face.c1y, face.c1z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
-			projectVertex(bv + 2, face.c2x, face.c2y, face.c2z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
-			projectVertex(bv + 3, face.c3x, face.c3y, face.c3z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
-			this.projColor[survivorCount] = shadedColor;
-			this.survivorCellIndices[survivorCount] = face.cellIndex;
+			ensureBufferCapacity(this.cachedFaces.length);
+			survivorCount = 0;
 
-			double cz1 = face.fcX * sinYaw + face.fcZ * cosYaw;
-			float depth = (float) (face.fcY * sinPitch + cz1 * cosPitch);
-			this.sortBuffer[survivorCount] = (((long) Float.floatToIntBits(depth + 100000.0F)) << 32) | (survivorCount & 0xFFFFFFFFL);
-			survivorCount++;
+			for (Face face : this.cachedFaces) {
+				int[] norm = NORMALS[face.faceIndex];
+				int nx = norm[0], ny = norm[1], nz = norm[2];
+				double rnz1 = nx * sinYaw + nz * cosYaw;
+				double rnz2 = ny * sinPitch + rnz1 * cosPitch;
+				if (rnz2 <= 0.001) continue;
+
+				float brightness;
+				if (face.emissive) {
+					brightness = 1.12F;
+				} else {
+					double dot = nx * sunX + ny * sunY + nz * sunZ;
+					brightness = (float) MathHelper.clamp(0.72 + 0.28 * Math.max(0.0, dot), 0.65, 1.12);
+				}
+				int baseCol = applyHoverAndSelectionTint(face.baseColor, face.cellIndex, hoveredCell);
+
+				int bv = survivorCount * 4;
+				projectVertex(bv, face.c0x, face.c0y, face.c0z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+				projectVertex(bv + 1, face.c1x, face.c1y, face.c1z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+				projectVertex(bv + 2, face.c2x, face.c2y, face.c2z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+				projectVertex(bv + 3, face.c3x, face.c3y, face.c3z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
+				VoxelPreviewRenderHelper.applyTaperedSeamPad(this.projQuadX, this.projQuadY, bv, rnz2);
+
+				this.projU[bv] = face.u0; this.projV[bv] = face.v0;
+				this.projU[bv + 1] = face.u1; this.projV[bv + 1] = face.v1;
+				this.projU[bv + 2] = face.u2; this.projV[bv + 2] = face.v2;
+				this.projU[bv + 3] = face.u3; this.projV[bv + 3] = face.v3;
+
+				int c0 = shadeColor(baseCol, brightness * face.ao0);
+				this.projColor[survivorCount] = c0;
+				this.projColorV0[survivorCount] = c0;
+				this.projColorV1[survivorCount] = shadeColor(baseCol, brightness * face.ao1);
+				this.projColorV2[survivorCount] = shadeColor(baseCol, brightness * face.ao2);
+				this.projColorV3[survivorCount] = shadeColor(baseCol, brightness * face.ao3);
+				this.survivorCellIndices[survivorCount] = face.cellIndex;
+				this.survivorFaces[survivorCount] = face;
+				this.survivorBrightness[survivorCount] = brightness;
+
+				double cz1 = face.fcX * sinYaw + face.fcZ * cosYaw;
+				float depth = (float) (face.fcY * sinPitch + cz1 * cosPitch);
+				this.sortBuffer[survivorCount] = (((long) Float.floatToIntBits(depth + 100000.0F)) << 32) | (survivorCount & 0xFFFFFFFFL);
+				survivorCount++;
+			}
+
+			Arrays.sort(this.sortBuffer, 0, survivorCount);
+			this.lastSurvivorCount = survivorCount;
+			this.lastVpX = vpX;
+			this.lastVpY = vpY;
+			this.lastVpW = vpW;
+			this.lastVpH = vpH;
+			this.cachedProjMeshVersion = this.meshVersion;
+			this.cachedProjYaw = this.yaw;
+			this.cachedProjPitch = this.pitch;
+			this.cachedProjZoom = this.zoom;
+			this.cachedProjPanX = this.panX;
+			this.cachedProjPanY = this.panY;
+			this.cachedProjVpX = vpX;
+			this.cachedProjVpY = vpY;
+			this.cachedProjVpW = vpW;
+			this.cachedProjVpH = vpH;
+			this.cachedProjHoveredCell = hoveredCell;
 		}
-
-		Arrays.sort(this.sortBuffer, 0, survivorCount);
-		this.lastSurvivorCount = survivorCount;
-		this.lastVpX = vpX;
-		this.lastVpY = vpY;
-		this.lastVpW = vpW;
-		this.lastVpH = vpH;
 
 		context.enableScissor(vpX + 1, vpY + 1, vpX + vpW - 1, vpY + vpH - 1);
 
@@ -875,14 +951,32 @@ public class Area3DEditorWidget {
 			0x6600B4D8, false
 		);
 
-		for (int i = 0; i < survivorCount; i++) {
-			int sIdx = (int) (this.sortBuffer[i] & 0xFFFFFFFFL);
-			int bv = sIdx * 4;
-			int col = this.projColor[sIdx];
-			buffer.vertex(matrix, this.projQuadX[bv], this.projQuadY[bv], 0.0F).color(col);
-			buffer.vertex(matrix, this.projQuadX[bv + 1], this.projQuadY[bv + 1], 0.0F).color(col);
-			buffer.vertex(matrix, this.projQuadX[bv + 2], this.projQuadY[bv + 2], 0.0F).color(col);
-			buffer.vertex(matrix, this.projQuadX[bv + 3], this.projQuadY[bv + 3], 0.0F).color(col);
+		if (this.useTexturedAtlas) {
+			context.draw();
+			VoxelPreviewRenderHelper.drawTexturedBlockQuadBatch(
+				matrix,
+				survivorCount,
+				this.sortBuffer,
+				this.projQuadX,
+				this.projQuadY,
+				this.projU,
+				this.projV,
+				this.projColorV0,
+				this.projColorV1,
+				this.projColorV2,
+				this.projColorV3
+			);
+			RenderSystem.disableBlend();
+			buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
+		} else {
+			for (int i = 0; i < survivorCount; i++) {
+				int sIdx = (int) (this.sortBuffer[i] & 0xFFFFFFFFL);
+				int bv = sIdx * 4;
+				buffer.vertex(matrix, this.projQuadX[bv], this.projQuadY[bv], 0.0F).color(this.projColorV0[sIdx]);
+				buffer.vertex(matrix, this.projQuadX[bv + 1], this.projQuadY[bv + 1], 0.0F).color(this.projColorV1[sIdx]);
+				buffer.vertex(matrix, this.projQuadX[bv + 2], this.projQuadY[bv + 2], 0.0F).color(this.projColorV2[sIdx]);
+				buffer.vertex(matrix, this.projQuadX[bv + 3], this.projQuadY[bv + 3], 0.0F).color(this.projColorV3[sIdx]);
+			}
 		}
 
 		// Front edges of the 3D Area bounding box (in front of blocks) + Y-slice plane highlight if sliced
@@ -1025,6 +1119,16 @@ public class Area3DEditorWidget {
 		return this.worldStates[idx];
 	}
 
+	private int applyHoverAndSelectionTint(int baseCol, int cellIndex, int hoveredCell) {
+		if (cellIndex == hoveredCell) {
+			return blendColor(baseCol, 0xFFFFFFFF, 0.38F);
+		}
+		if (this.selected[cellIndex]) {
+			return blendColor(baseCol, 0xFFFFD54F, 0.48F);
+		}
+		return baseCol;
+	}
+
 	private void rebuildFaces() {
 		double cx = (this.sizeX - 1) / 2.0;
 		double cy = (this.sizeY - 1) / 2.0;
@@ -1051,6 +1155,16 @@ public class Area3DEditorWidget {
 			}
 		}
 
+		float[] whiteUv = VoxelPreviewRenderHelper.resolveFallbackWhiteUv();
+		this.useTexturedAtlas = (whiteUv != null);
+		Map<BlockState, VoxelPreviewRenderHelper.FaceVisual[]> visualCache = new IdentityHashMap<>();
+		VoxelPreviewRenderHelper.OccluderLookup occluder = (ox, oy, oz) -> {
+			if (ox < 0 || ox >= this.sizeX || oy < 0 || oy > this.sliceY || oy >= this.sizeY || oz < 0 || oz >= this.sizeZ) {
+				return false;
+			}
+			return opaque[cellIndex(ox, oy, oz)];
+		};
+
 		BlockPos.Mutable worldMut = new BlockPos.Mutable();
 		List<Face> list = new ArrayList<>(Math.min(65536, this.totalCells * 2));
 		for (int y = 0; y <= this.sliceY && y < this.sizeY; y++) {
@@ -1061,47 +1175,77 @@ public class Area3DEditorWidget {
 
 					BlockState selfState = renderedStateForCell(idx);
 					worldMut.set(this.minX + x, this.minY + y, this.minZ + z);
-
 					double relX = x - cx;
 					double relY = y - cy;
 					double relZ = z - cz;
 
-					// Render real 3D half-Slab and L-Stair geometry when non-Removed
-					if (this.actions[idx] != ACTION_REMOVE && com.example.blueprint.BlockOrientationHelper.isSlab(selfState)
-							&& selfState.contains(net.minecraft.state.property.Properties.SLAB_TYPE)) {
-						net.minecraft.block.enums.SlabType st = selfState.get(net.minecraft.state.property.Properties.SLAB_TYPE);
-						if (st == net.minecraft.block.enums.SlabType.BOTTOM) {
-							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, -0.48, -0.48, 0.48, 0.0, 0.48);
-							continue;
-						} else if (st == net.minecraft.block.enums.SlabType.TOP) {
-							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, 0.0, -0.48, 0.48, 0.48, 0.48);
-							continue;
+					boolean needsPosTint = selfState != null && (selfState.isOf(Blocks.GRASS_BLOCK) || selfState.isOf(Blocks.WATER) || isTranslucentMaterial(selfState));
+					VoxelPreviewRenderHelper.FaceVisual[] visuals = needsPosTint
+						? null
+						: visualCache.computeIfAbsent(selfState, st -> {
+							VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
+							for (int f = 0; f < 6; f++) {
+								arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, worldMut, resolveRealBlockColor(st, f, worldMut));
+							}
+							return arr;
+						});
+
+					// Render real seamless [-0.5, +0.5] 3D half-Slab and Stair geometry when non-Removed
+					List<VoxelPreviewRenderHelper.SubBox> subBoxes = this.actions[idx] != ACTION_REMOVE
+						? VoxelPreviewRenderHelper.resolveNonFullSubBoxes(selfState)
+						: List.of();
+
+					if (!subBoxes.isEmpty()) {
+						boolean isSlab = VoxelPreviewRenderHelper.isSlabBottom(selfState) || VoxelPreviewRenderHelper.isSlabTop(selfState);
+						for (VoxelPreviewRenderHelper.SubBox box : subBoxes) {
+							float fcx = (box.x0() + box.x1()) * 0.5F;
+							float fcy = (box.y0() + box.y1()) * 0.5F;
+							float fcz = (box.z0() + box.z1()) * 0.5F;
+							for (int f = 0; f < 6; f++) {
+								if ((box.hiddenFaceMask() & (1 << f)) != 0) continue;
+								int[] norm = NORMALS[f];
+								int nx = x + norm[0], ny = y + norm[1], nz = z + norm[2];
+								if (nx >= 0 && nx < this.sizeX && ny >= 0 && ny <= this.sliceY && ny < this.sizeY && nz >= 0 && nz < this.sizeZ) {
+									int nIdx = cellIndex(nx, ny, nz);
+									if (visible[nIdx] && this.actions[nIdx] != ACTION_REMOVE) {
+										if (isSlab) {
+											if (VoxelPreviewRenderHelper.shouldCullSlabFace(f, selfState, renderedStateForCell(nIdx), opaque[nIdx])) {
+												continue;
+											}
+										} else if (isBoxFaceFlushOnCellBoundary(f, box) && opaque[nIdx]) {
+											continue;
+										}
+									}
+								}
+								VoxelPreviewRenderHelper.FaceVisual fv = visuals != null
+									? visuals[f]
+									: VoxelPreviewRenderHelper.resolveFaceVisual(selfState, f, worldMut, resolveRealBlockColor(selfState, f, worldMut));
+								int col = resolveAreaVisualColor(idx, f, worldMut, fv);
+								float[] uvs = resolveAreaFaceUvs(fv, whiteUv, f, box.x0(), box.y0(), box.z0(), box.x1(), box.y1(), box.z1());
+								float[] ao = fv.emissive()
+									? new float[] { 1.0F, 1.0F, 1.0F, 1.0F }
+									: (isBoxFaceFlushOnCellBoundary(f, box)
+										? VoxelPreviewRenderHelper.computeFaceCornerAo(f, x, y, z, occluder)
+										: new float[] { 0.94F, 0.94F, 0.94F, 0.94F });
+								float[][] c = VoxelPreviewRenderHelper.getSubBoxFaceCorners(f, box.x0(), box.y0(), box.z0(), box.x1(), box.y1(), box.z1());
+								list.add(new Face(
+									idx, (byte) f, fv.emissive(), col,
+									(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
+									(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
+									(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
+									(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
+									(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2]),
+									uvs, ao
+								));
+							}
 						}
-					} else if (this.actions[idx] != ACTION_REMOVE && com.example.blueprint.BlockOrientationHelper.isStairs(selfState)
-							&& selfState.contains(net.minecraft.state.property.Properties.HORIZONTAL_FACING)) {
-						Direction sf = selfState.get(net.minecraft.state.property.Properties.HORIZONTAL_FACING);
-						boolean top = selfState.contains(net.minecraft.state.property.Properties.BLOCK_HALF)
-							&& selfState.get(net.minecraft.state.property.Properties.BLOCK_HALF) == net.minecraft.block.enums.BlockHalf.TOP;
-						if (top) {
-							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, 0.0, -0.48, 0.48, 0.48, 0.48);
-						} else {
-							addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, -0.48, -0.48, -0.48, 0.48, 0.0, 0.48);
-						}
-						double sx0 = -0.48, sx1 = 0.48, sz0 = -0.48, sz1 = 0.48;
-						if (sf == Direction.NORTH) sz1 = 0.0;
-						else if (sf == Direction.SOUTH) sz0 = 0.0;
-						else if (sf == Direction.WEST) sx1 = 0.0;
-						else if (sf == Direction.EAST) sx0 = 0.0;
-						double sy0 = top ? -0.48 : 0.0;
-						double sy1 = top ? 0.0 : 0.48;
-						addSubBoxFaces(list, idx, worldMut, relX, relY, relZ, sx0, sy0, sz0, sx1, sy1, sz1);
 						continue;
 					}
 
 					for (int f = 0; f < 6; f++) {
 						int[] norm = NORMALS[f];
 						int nx = x + norm[0], ny = y + norm[1], nz = z + norm[2];
-						if (nx >= 0 && nx < this.sizeX && ny >= 0 && ny <= this.sliceY && nz >= 0 && nz < this.sizeZ) {
+						if (nx >= 0 && nx < this.sizeX && ny >= 0 && ny <= this.sliceY && ny < this.sizeY && nz >= 0 && nz < this.sizeZ) {
 							int nIdx = cellIndex(nx, ny, nz);
 							if (opaque[idx] && opaque[nIdx] && !this.selected[idx] && !this.selected[nIdx]
 									&& this.actions[idx] == this.actions[nIdx]
@@ -1109,57 +1253,68 @@ public class Area3DEditorWidget {
 								continue;
 							}
 						}
-						int col = resolveCellFaceColor(idx, f, worldMut);
+						VoxelPreviewRenderHelper.FaceVisual fv = visuals != null
+							? visuals[f]
+							: VoxelPreviewRenderHelper.resolveFaceVisual(selfState, f, worldMut, resolveRealBlockColor(selfState, f, worldMut));
+						int col = resolveAreaVisualColor(idx, f, worldMut, fv);
+						float[] uvs = resolveAreaFaceUvs(fv, whiteUv, f, -0.5F, -0.5F, -0.5F, 0.5F, 0.5F, 0.5F);
+						float[] ao = fv.emissive()
+							? new float[] { 1.0F, 1.0F, 1.0F, 1.0F }
+							: VoxelPreviewRenderHelper.computeFaceCornerAo(f, x, y, z, occluder);
 						double[][] c = getFaceCorners(f);
 						list.add(new Face(
-							idx, (byte) f, col,
+							idx, (byte) f, fv.emissive(), col,
 							(float) (relX + norm[0] * 0.02), (float) (relY + norm[1] * 0.02), (float) (relZ + norm[2] * 0.02),
 							(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 							(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
 							(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
-							(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2])
+							(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2]),
+							uvs, ao
 						));
 					}
 				}
 			}
 		}
 		this.cachedFaces = list.toArray(new Face[0]);
+		this.meshVersion++;
 	}
 
-	private void addSubBoxFaces(
-		List<Face> list,
-		int idx,
-		BlockPos worldPos,
-		double relX,
-		double relY,
-		double relZ,
-		double x0, double y0, double z0,
-		double x1, double y1, double z1
-	) {
-		double fcx = (x0 + x1) * 0.5;
-		double fcy = (y0 + y1) * 0.5;
-		double fcz = (z0 + z1) * 0.5;
-		double[][][] boxFaces = {
-			{ {x0, y1, z0}, {x0, y1, z1}, {x1, y1, z1}, {x1, y1, z0} }, // UP
-			{ {x0, y0, z1}, {x0, y0, z0}, {x1, y0, z0}, {x1, y0, z1} }, // DOWN
-			{ {x1, y0, z0}, {x1, y1, z0}, {x1, y1, z1}, {x1, y0, z1} }, // EAST
-			{ {x0, y0, z1}, {x0, y1, z1}, {x0, y1, z0}, {x0, y0, z0} }, // WEST
-			{ {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1} }, // SOUTH
-			{ {x1, y0, z0}, {x0, y0, z0}, {x0, y1, z0}, {x1, y1, z0} }  // NORTH
+	private static boolean isBoxFaceFlushOnCellBoundary(int f, VoxelPreviewRenderHelper.SubBox box) {
+		return switch (f) {
+			case 0 -> box.y1() >= 0.499F;
+			case 1 -> box.y0() <= -0.499F;
+			case 2 -> box.x1() >= 0.499F;
+			case 3 -> box.x0() <= -0.499F;
+			case 4 -> box.z1() >= 0.499F;
+			default -> box.z0() <= -0.499F;
 		};
-		for (int f = 0; f < 6; f++) {
-			int[] norm = NORMALS[f];
-			double[][] c = boxFaces[f];
-			int col = resolveCellFaceColor(idx, f, worldPos);
-			list.add(new Face(
-				idx, (byte) f, col,
-				(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
-				(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
-				(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
-				(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
-				(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2])
-			));
+	}
+
+	private int resolveAreaVisualColor(int idx, int face, BlockPos worldPos, VoxelPreviewRenderHelper.FaceVisual fv) {
+		if (!this.useTexturedAtlas || !fv.hasSprite()) {
+			return resolveCellFaceColor(idx, face, worldPos);
 		}
+		int col = fv.tintArgb();
+		if (this.actions[idx] == ACTION_REMOVE) {
+			return blendColor(col, 0xFFE53935, 0.62F);
+		}
+		return col;
+	}
+
+	private static float[] resolveAreaFaceUvs(
+		VoxelPreviewRenderHelper.FaceVisual fv,
+		float[] whiteUv,
+		int f,
+		float x0, float y0, float z0,
+		float x1, float y1, float z1
+	) {
+		if (fv.hasSprite()) {
+			return VoxelPreviewRenderHelper.mapSubBoxUvs(f, fv.u0(), fv.v0(), fv.u1(), fv.v1(), x0, y0, z0, x1, y1, z1);
+		}
+		if (whiteUv != null) {
+			return new float[] { whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1] };
+		}
+		return new float[] { 0, 0, 0, 0, 0, 0, 0, 0 };
 	}
 
 	private int resolveCellFaceColor(int idx, int face, BlockPos worldPos) {
@@ -1328,8 +1483,16 @@ public class Area3DEditorWidget {
 			this.sortBuffer = new long[newCap];
 			this.projQuadX = new float[newCap * 4];
 			this.projQuadY = new float[newCap * 4];
+			this.projU = new float[newCap * 4];
+			this.projV = new float[newCap * 4];
 			this.projColor = new int[newCap];
+			this.projColorV0 = new int[newCap];
+			this.projColorV1 = new int[newCap];
+			this.projColorV2 = new int[newCap];
+			this.projColorV3 = new int[newCap];
 			this.survivorCellIndices = new int[newCap];
+			this.survivorFaces = new Face[newCap];
+			this.survivorBrightness = new float[newCap];
 		}
 	}
 
@@ -1385,12 +1548,12 @@ public class Area3DEditorWidget {
 
 	private static double[][] getFaceCorners(int f) {
 		return switch (f) {
-			case 0 -> new double[][]{{-0.48, 0.48, -0.48}, {-0.48, 0.48, 0.48}, {0.48, 0.48, 0.48}, {0.48, 0.48, -0.48}};
-			case 1 -> new double[][]{{-0.48, -0.48, 0.48}, {-0.48, -0.48, -0.48}, {0.48, -0.48, -0.48}, {0.48, -0.48, 0.48}};
-			case 2 -> new double[][]{{0.48, -0.48, -0.48}, {0.48, 0.48, -0.48}, {0.48, 0.48, 0.48}, {0.48, -0.48, 0.48}};
-			case 3 -> new double[][]{{-0.48, -0.48, 0.48}, {-0.48, 0.48, 0.48}, {-0.48, 0.48, -0.48}, {-0.48, -0.48, -0.48}};
-			case 4 -> new double[][]{{-0.48, -0.48, 0.48}, {0.48, -0.48, 0.48}, {0.48, 0.48, 0.48}, {-0.48, 0.48, 0.48}};
-			default -> new double[][]{{0.48, -0.48, -0.48}, {-0.48, -0.48, -0.48}, {-0.48, 0.48, -0.48}, {0.48, 0.48, -0.48}};
+			case 0 -> new double[][]{{-0.50, 0.50, -0.50}, {-0.50, 0.50, 0.50}, {0.50, 0.50, 0.50}, {0.50, 0.50, -0.50}};
+			case 1 -> new double[][]{{-0.50, -0.50, 0.50}, {-0.50, -0.50, -0.50}, {0.50, -0.50, -0.50}, {0.50, -0.50, 0.50}};
+			case 2 -> new double[][]{{0.50, -0.50, -0.50}, {0.50, 0.50, -0.50}, {0.50, 0.50, 0.50}, {0.50, -0.50, 0.50}};
+			case 3 -> new double[][]{{-0.50, -0.50, 0.50}, {-0.50, 0.50, 0.50}, {-0.50, 0.50, -0.50}, {-0.50, -0.50, -0.50}};
+			case 4 -> new double[][]{{-0.50, -0.50, 0.50}, {0.50, -0.50, 0.50}, {0.50, 0.50, 0.50}, {-0.50, 0.50, 0.50}};
+			default -> new double[][]{{0.50, -0.50, -0.50}, {-0.50, -0.50, -0.50}, {-0.50, 0.50, -0.50}, {0.50, 0.50, -0.50}};
 		};
 	}
 
@@ -1415,22 +1578,32 @@ public class Area3DEditorWidget {
 	private static final class Face {
 		final int cellIndex;
 		final byte faceIndex;
+		final boolean emissive;
 		final int baseColor;
 		final float fcX, fcY, fcZ;
 		final float c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z, c3x, c3y, c3z;
+		final float u0, v0, u1, v1, u2, v2, u3, v3;
+		final float ao0, ao1, ao2, ao3;
 
-		Face(int cellIndex, byte faceIndex, int baseColor,
+		Face(int cellIndex, byte faceIndex, boolean emissive, int baseColor,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z, float c1x, float c1y, float c1z,
-			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z) {
+			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z,
+			float[] uvs, float[] ao) {
 			this.cellIndex = cellIndex;
 			this.faceIndex = faceIndex;
+			this.emissive = emissive;
 			this.baseColor = baseColor;
 			this.fcX = fcX; this.fcY = fcY; this.fcZ = fcZ;
 			this.c0x = c0x; this.c0y = c0y; this.c0z = c0z;
 			this.c1x = c1x; this.c1y = c1y; this.c1z = c1z;
 			this.c2x = c2x; this.c2y = c2y; this.c2z = c2z;
 			this.c3x = c3x; this.c3y = c3y; this.c3z = c3z;
+			this.u0 = uvs[0]; this.v0 = uvs[1];
+			this.u1 = uvs[2]; this.v1 = uvs[3];
+			this.u2 = uvs[4]; this.v2 = uvs[5];
+			this.u3 = uvs[6]; this.v3 = uvs[7];
+			this.ao0 = ao[0]; this.ao1 = ao[1]; this.ao2 = ao[2]; this.ao3 = ao[3];
 		}
 	}
 }

@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
-> **Verified Test Suite**: `956` passing automated tests across `112` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+> **Verified Test Suite**: `962` passing automated tests across `113` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 #### Added
+
+- **Seamless Slab/Stair Geometry, Cached Block-Atlas Textures, Baked Corner AO & Idle-Frame 3D Viewer Caching (`VoxelPreviewRenderHelper`, `Blueprint3DPreviewWidget`, `Area3DEditorWidget`, `VoxelPreviewRenderHelperTest`)**:
+  - Replaced legacy `-0.48F` inset / full-cube slab stubs across `Area3DEditorWidget` and `Blueprint3DPreviewWidget` with shared `VoxelPreviewRenderHelper.resolveNonFullSubBoxes` rendering exact flush `[-0.50, +0.50]` geometry for `BOTTOM` / `TOP` / `DOUBLE` slabs and `STRAIGHT` / `INNER_*` / `OUTER_*` stair corners with hidden interior seam masking (`hiddenFaceMask`), adjacent slab/opaque neighbor culling (`shouldCullSlabFace`), and tapered screen-space seam padding (`applyTaperedSeamPad`, `~0.32px` fading smoothly to `0px` at grazing angles).
+  - Enhanced visual clarity without GPU/CPU lag by caching Minecraft `BLOCK_ATLAS_TEXTURE` UVs + `BlockColors`/`BiomeColors` tints (`resolveFaceVisual`, proportionally mapped to partial sub-boxes via `mapSubBoxUvs` with a white fallback UV), precomputing 4-corner voxel Ambient Occlusion (`computeFaceCornerAo`) and emissive block lighting (`isEmissiveBlock`) at mesh-build time, drawing the sorted batch in one single textured quad draw call (`drawTexturedBlockQuadBatch`), and caching idle-frame projections and depth sorts (`cachedProjMesh` in `Blueprint3DPreviewWidget`, 2-tier camera/hover projection & shade caches in `Area3DEditorWidget`), verified in `VoxelPreviewRenderHelperTest`.
 
 - **3D 90° Forward Sector Outline Renderer, Client Mob Highlighting & Targeting Edge-Case Fixes (`SectorCallHologramRenderer`, `MinecraftClientMixin`, `WorldRendererMixin`, `ScepterChargeAttackHelper`, `ScepterTargetingAndRaycastHelper`, `ScepterWorldInteractionHelper`, `SectorCallHologramAndEdgeCaseTest`)**:
   - Added `SectorCallHologramRenderer` (registered via `WorldRenderEvents.AFTER_TRANSLUCENT` in `ExampleModClient`) projecting a smooth, frame-interpolated dual-tier 3D holographic 90° wedge outline (`3.0` → `16.0` blocks) with vertical boundary struts and semantic color switching (**Sovereign Gold** for Rally, **Crimson Red** when valid targets are enclosed, **Tactical Cyan** when sneaking in `PATHWAY` mode).
