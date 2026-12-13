@@ -35,7 +35,7 @@ import net.minecraft.util.math.BlockPos;
 import org.lwjgl.glfw.GLFW;
 
 /**
- * Unblurred modal screen opened via {@code Cmd/Ctrl + Right-Click} on any storage container in
+ * Unblurred modal screen opened via {@code Cmd/Ctrl + Left-Click} on any storage container in
  * {@code BUILD -> BARRIER} mode (or from {@link BarrierOverviewModalScreen}) allowing the player
  * to configure which specific items minions are allowed to store inside that container.
  */
@@ -730,7 +730,10 @@ public class ChestItemFilterModalScreen extends Screen {
 		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 26, 0xFF172130);
 
 		String containerName = resolveContainerHeader();
-		ProtectedStorageManager.StorageAccessMode accessMode = ClientProtectedStorageTracker.getAccessMode(this.targetPos);
+		ProtectedStorageManager.StorageAccessMode accessMode = ClientProtectedStorageTracker.getAccessMode(
+			this.client != null ? this.client.world : null,
+			this.targetPos
+		);
 		String modePill = switch (accessMode) {
 			case LOCKED -> "§c🔒 Locked";
 			case TAKE_ONLY -> "§6📥 Take-Only";
@@ -753,7 +756,9 @@ public class ChestItemFilterModalScreen extends Screen {
 		int rightW = this.textRenderer.getWidth(rightStatus);
 		context.drawTextWithShadow(this.textRenderer, rightStatus, this.winX + WINDOW_WIDTH - rightW - 10, this.winY + 6, 0xFFFFFF);
 
-		String hintLine = "§7Click items to allow storing into this chest (Access mode stays independent).";
+		String hintLine = (accessMode != ProtectedStorageManager.StorageAccessMode.OPEN && !this.selectedItems.isEmpty())
+			? "§aApplying specific items will automatically switch this chest to Open (Green)."
+			: "§7Click items to allow storing here (Applying items auto-opens Locked/Take-Only chests).";
 		context.drawTextWithShadow(this.textRenderer, hintLine, this.winX + 12, this.winY + 20, 0x99AAB8);
 
 		if (ClientChestPresetManager.getPresets().isEmpty()) {

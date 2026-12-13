@@ -216,6 +216,7 @@ public class ModNetworking {
 					return;
 				}
 				com.example.barrier.ProtectedStorageManager manager = com.example.barrier.ProtectedStorageManager.getInstance();
+				com.example.barrier.ProtectedStorageManager.StorageAccessMode beforeMode = manager.getAccessMode(world, pos);
 				if (payload.matchContents()) {
 					List<net.minecraft.util.Identifier> matched = manager.matchContainerContents(world, player, pos);
 					if (matched == null) {
@@ -224,7 +225,12 @@ public class ModNetworking {
 						player.sendMessage(Text.literal("§e⚠ Container is empty — put items inside first or select them manually."), true);
 						world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.7F);
 					} else {
-						player.sendMessage(Text.literal("§b⚙ Container Filter Matched: §f" + matched.size() + " §7item type(s) [" + pos.toShortString() + "]"), true);
+						com.example.barrier.ProtectedStorageManager.StorageAccessMode afterMode = manager.getAccessMode(world, pos);
+						String autoOpenSuffix = (beforeMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
+							&& afterMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN)
+							? " §a(Auto-Opened)"
+							: "";
+						player.sendMessage(Text.literal("§b⚙ Container Filter Matched: §f" + matched.size() + " §7item type(s)" + autoOpenSuffix + " §7[" + pos.toShortString() + "]"), true);
 						world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
 					}
 					return;
@@ -236,7 +242,12 @@ public class ModNetworking {
 					player.sendMessage(Text.literal("§a⚙ Container Filter Cleared — Allows any item [" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), SoundCategory.PLAYERS, 0.75F, 1.1F);
 				} else {
-					player.sendMessage(Text.literal("§b⚙ Container Filter Saved: §f" + applied.size() + " §7allowed item(s) [" + pos.toShortString() + "]"), true);
+					com.example.barrier.ProtectedStorageManager.StorageAccessMode afterMode = manager.getAccessMode(world, pos);
+					String autoOpenSuffix = (beforeMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
+						&& afterMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN)
+						? " §a(Auto-Opened)"
+						: "";
+					player.sendMessage(Text.literal("§b⚙ Container Filter Saved: §f" + applied.size() + " §7allowed item(s)" + autoOpenSuffix + " §7[" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
 				}
 			});

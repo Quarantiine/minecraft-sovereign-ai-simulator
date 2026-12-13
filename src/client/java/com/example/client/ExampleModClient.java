@@ -95,6 +95,7 @@ public class ExampleModClient implements ClientModInitializer {
 		BlueprintHologramRenderer.register();
 		com.example.client.renderer.PathwayHologramRenderer.register();
 		com.example.client.renderer.BarrierHologramRenderer.register();
+		com.example.client.renderer.SectorCallHologramRenderer.register();
 
 		// Register the Command Hub GUI opener callback for CommandScepterItem sneak-right-click
 		CommandScepterItem.SCREEN_OPENER = (player, hand, stack) -> {
@@ -1010,11 +1011,9 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	/**
-	 * Invoked at the head of {@link MinecraftClient#doItemUse()} to handle:
-	 * <ul>
-	 *   <li>{@code Cmd/Ctrl + Right-Click} global mode directives exclusively in {@link CommandMode#FOLLOW} and {@link CommandMode#STAY}, and</li>
-	 *   <li>{@code Cmd/Ctrl + Right-Click} on any supported storage container in {@code BUILD -> BARRIER} to open {@link com.example.client.gui.ChestItemFilterModalScreen}.</li>
-	 * </ul>
+	 * Invoked at the head of {@link MinecraftClient#doItemUse()} to handle {@code Cmd/Ctrl + Right-Click}
+	 * global mode directives exclusively in {@link CommandMode#FOLLOW} and {@link CommandMode#STAY}.
+	 * Normal Right-Click, chests/containers, minion gear, and all other modes remain untouched.
 	 *
 	 * @return {@code true} if the action consumed the click and vanilla {@code doItemUse()} should cancel.
 	 */
@@ -1035,33 +1034,6 @@ public class ExampleModClient implements ClientModInitializer {
 			return false;
 		}
 		CommandMode scepterMode = CommandScepterItem.getMode(heldScepter);
-		if (scepterMode == CommandMode.BUILD
-				&& CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
-			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
-			if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
-				if (client.crosshairTarget instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
-					hit = bhr;
-				}
-			}
-			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
-				BlockPos targetPos = hit.getBlockPos();
-				net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(targetPos);
-				boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
-					|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, targetPos, be);
-				if (isStorage) {
-					if (client.player.squaredDistanceTo(targetPos.getX() + 0.5D, targetPos.getY() + 0.5D, targetPos.getZ() + 0.5D) > 128.0D * 128.0D) {
-						client.player.sendMessage(Text.literal("§c⚠ Move within 128m of container to edit its item filter."), true);
-						client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
-						return true;
-					}
-					BlockPos canonicalPos = com.example.barrier.ProtectedStorageManager.getCanonicalContainerPos(client.world, targetPos);
-					client.setScreen(new com.example.client.gui.ChestItemFilterModalScreen(canonicalPos, null));
-					client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
-					return true;
-				}
-			}
-			return false;
-		}
 		if (!com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(scepterMode)) {
 			return false;
 		}
@@ -1506,14 +1478,41 @@ public class ExampleModClient implements ClientModInitializer {
 		if (heldMode.ordinal() == CommandMode.BUILD.ordinal()
 			&& (CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.AREA
 				|| CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER)) {
-			if (CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER
-				&& com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()) {
-				String modeName = com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
-					== com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
-					? "§6📥 Take-Only ON:"
-					: "§c🔒 Lock Chests ON:";
-				client.player.sendMessage(Text.literal(modeName + " §7Barrier controls disabled (switch to Off in Hub to edit barriers)."), true);
-				return true;
+			if (CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
+				if (!client.player.isSpectator() && !client.player.isUsingItem()) {
+					BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
+					if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+						if (client.crosshairTarget instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
+							hit = bhr;
+						}
+					}
+					if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+						BlockPos targetPos = hit.getBlockPos();
+						net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(targetPos);
+						boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+							|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, targetPos, be);
+						if (isStorage) {
+							lastBuildClickTick = currentTick;
+							lastBuildClickTime = currentTime;
+							CommandScepterItem.recordBuildClick();
+							if (client.player.squaredDistanceTo(targetPos.getX() + 0.5D, targetPos.getY() + 0.5D, targetPos.getZ() + 0.5D) > 128.0D * 128.0D) {
+								client.player.sendMessage(Text.literal("§c⚠ Move within 128m of container to edit its item filter."), true);
+								return true;
+							}
+							BlockPos canonicalPos = com.example.barrier.ProtectedStorageManager.getCanonicalContainerPos(client.world, targetPos);
+							client.setScreen(new com.example.client.gui.ChestItemFilterModalScreen(canonicalPos, null));
+							return true;
+						}
+					}
+				}
+				if (com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()) {
+					String modeName = com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
+						== com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
+						? "§6📥 Take-Only ON:"
+						: "§c🔒 Lock Chests ON:";
+					client.player.sendMessage(Text.literal(modeName + " §7Barrier reset & edits disabled (switch to Off in Hub to edit barriers)."), true);
+					return true;
+				}
 			}
 			lastBuildClickTick = currentTick;
 			lastBuildClickTime = currentTime;

@@ -14,6 +14,7 @@
 		"client.MouseMixin",
 		"client.KeyboardMixin",
 		"client.MinecraftClientMixin",
+		"client.WorldRendererMixin",
 		"client.InGameHudMixin"
 	],
 	"injectors": {

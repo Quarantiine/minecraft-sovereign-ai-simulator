@@ -127,7 +127,12 @@ public final class ClientProtectedStorageTracker {
 			}
 		} else {
 			for (BlockPos p : positions) {
-				if (p != null) itemFilters.put(p.toImmutable(), new LinkedHashSet<>(allowedItems));
+				if (p != null) {
+					BlockPos imm = p.toImmutable();
+					itemFilters.put(imm, new LinkedHashSet<>(allowedItems));
+					lockedPositions.remove(imm);
+					takeOnlyPositions.remove(imm);
+				}
 			}
 		}
 	}
@@ -137,6 +142,24 @@ public final class ClientProtectedStorageTracker {
 		if (lockedPositions.contains(pos)) return StorageAccessMode.LOCKED;
 		if (takeOnlyPositions.contains(pos)) return StorageAccessMode.TAKE_ONLY;
 		return StorageAccessMode.OPEN;
+	}
+
+	public static synchronized StorageAccessMode getAccessMode(net.minecraft.world.World world, BlockPos pos) {
+		if (pos == null) return StorageAccessMode.OPEN;
+		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
+			StorageAccessMode effective = StorageAccessMode.OPEN;
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos)) {
+				StorageAccessMode mode = getAccessMode(resolved);
+				if (mode == StorageAccessMode.LOCKED) {
+					return StorageAccessMode.LOCKED;
+				}
+				if (mode == StorageAccessMode.TAKE_ONLY) {
+					effective = StorageAccessMode.TAKE_ONLY;
+				}
+			}
+			return effective;
+		}
+		return getAccessMode(pos);
 	}
 
 	public static synchronized boolean isLocked(BlockPos pos) {

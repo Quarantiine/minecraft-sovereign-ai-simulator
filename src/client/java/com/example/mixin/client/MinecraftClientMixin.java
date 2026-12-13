@@ -1,7 +1,9 @@
 package com.example.mixin.client;
 
 import com.example.client.ExampleModClient;
+import com.example.client.renderer.SectorCallHologramRenderer;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.entity.Entity;
 import net.minecraft.util.hit.HitResult;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
@@ -13,7 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Intercepts:
  * <ul>
  *   <li>{@link MinecraftClient#doAttack()} when the player holds the Command Scepter and an active tactical/open-air/modifier action consumes the click, or passes through friendly minions;</li>
- *   <li>{@link MinecraftClient#doItemUse()} ONLY when the player presses {@code Cmd/Ctrl + Right-Click} while holding the Command Scepter in {@code FOLLOW} / {@code STAY} mode (broadcasting the directive) or on a storage container in {@code BUILD -> BARRIER} mode (opening the Chest Item Filter modal), leaving normal Right-Click, chests, minion gear, and all other modes intact.</li>
+ *   <li>{@link MinecraftClient#doItemUse()} ONLY when the player presses {@code Cmd/Ctrl + Right-Click} while holding the Command Scepter in {@code FOLLOW} or {@code STAY} mode (leaving normal Right-Click, chests, minion gear, and all other modes intact).</li>
  * </ul>
  */
 @Mixin(MinecraftClient.class)
@@ -60,6 +62,14 @@ public class MinecraftClientMixin {
 			MinecraftClient client = (MinecraftClient) (Object) this;
 			client.crosshairTarget = this.sovereignSavedCrosshairTarget;
 			this.sovereignSavedCrosshairTarget = null;
+		}
+	}
+
+	@Inject(method = "hasOutline(Lnet/minecraft/entity/Entity;)Z", at = @At("RETURN"), cancellable = true)
+	private void onHasOutline(Entity entity, CallbackInfoReturnable<Boolean> cir) {
+		if (!cir.getReturnValueZ()
+			&& SectorCallHologramRenderer.isEntityHighlightedInSector((MinecraftClient) (Object) this, entity)) {
+			cir.setReturnValue(true);
 		}
 	}
 

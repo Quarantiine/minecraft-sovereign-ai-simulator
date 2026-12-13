@@ -620,10 +620,10 @@ public class BarrierOverviewModalScreen extends Screen {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit item filter.")));
 		} else if (hasFilter) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: Cmd/Ctrl + Right-Click chest.")));
+					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: Cmd/Ctrl + Left-Click chest.")));
 		} else {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: Cmd/Ctrl + Right-Click chest.")));
+					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: Cmd/Ctrl + Left-Click chest.")));
 		}
 	}
 

@@ -367,7 +367,7 @@ public class BarrierHologramRenderer {
 			String modKey = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
 			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
 			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN || hoveredHasFilter;
-			String filterHintTag = "§b[" + modKey + "+RC → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
+			String filterHintTag = "§b[" + modKey + "+LC → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
 			if (lockChestsMode) {
 				ClientProtectedStorageTracker.ChestInteractMode brushMode = ClientProtectedStorageTracker.getChestInteractMode();
 				String actionTag;

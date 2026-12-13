@@ -112,21 +112,21 @@ public final class BuildModeControlsHudRenderer {
 						lines.add("§6📥 BARRIER: TAKE-ONLY");
 						lines.add("§eLC §7Toggle Take-Only ↔ Open");
 						lines.add("§eRC §7Open Chest Normally");
-						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
+						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
-						lines.add("§8Barrier edits paused (Switch to Off in Hub)");
+						lines.add("§8Barrier edits & reset paused (Off in Hub)");
 					} else if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.LOCKED) {
 						lines.add("§c🔒 BARRIER: LOCK CHESTS");
 						lines.add("§eLC §7Toggle Locked ↔ Open");
 						lines.add("§eRC §7Open Chest Normally");
-						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
+						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
-						lines.add("§8Barrier edits paused (Switch to Off in Hub)");
+						lines.add("§8Barrier edits & reset paused (Off in Hub)");
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
 						lines.add("§eLC §7Place / Move   §c" + modKey + "+LC §7Reset Nodes");
 						lines.add("§eRC §7Remove / Seal (≥2)   §e[ / ] §7±1 / ±5");
-						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
+						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
 					}
 				}
 			}

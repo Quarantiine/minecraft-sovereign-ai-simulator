@@ -988,7 +988,41 @@ public class RoadmapUpgradesAndFixesTest {
 		);
 		Assertions.assertEquals(Set.of(ironId, coalId), ClientProtectedStorageTracker.getAllowedItems(null, oreChestPos));
 
+		// Setting a non-empty filter on a LOCKED or TAKE_ONLY chest (or double chest) automatically switches it to OPEN
+		BlockPos partnerChestPos = oreChestPos.east();
+		ClientProtectedStorageTracker.setStorageState(
+			List.of(oreChestPos, partnerChestPos),
+			List.of(),
+			List.of()
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos)
+		);
+		ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(oreChestPos, partnerChestPos), List.of(ironId));
+		Assertions.assertTrue(ClientProtectedStorageTracker.hasItemFilter(null, oreChestPos));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos),
+			"Setting a non-empty filter on a LOCKED chest must auto-open it"
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.getAccessMode(partnerChestPos),
+			"Setting a non-empty filter on a double chest must auto-open its paired half"
+		);
+
+		// Also auto-opens TAKE_ONLY chests when a non-empty filter is applied
+		ClientProtectedStorageTracker.setStorageState(List.of(), List.of(oreChestPos), List.of());
+		ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(oreChestPos), List.of(coalId));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos),
+			"Setting a non-empty filter on a TAKE_ONLY chest must auto-open it"
+		);
+
 		// Clearing filter via optimistic update removes it without touching lock state
+		ClientProtectedStorageTracker.setStorageState(List.of(oreChestPos), List.of(), List.of());
 		ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(oreChestPos), List.of());
 		Assertions.assertFalse(ClientProtectedStorageTracker.hasItemFilter(null, oreChestPos));
 		Assertions.assertEquals(
@@ -1110,9 +1144,19 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(mgrSrc.contains("getRawVanillaContainerInventory(world, pos)"),
 			"Match Contents must inspect raw vanilla container inventory so it works even on Locked chests");
 		Assertions.assertTrue(mgrSrc.contains("MAX_FILTER_ITEMS_PER_CONTAINER"));
+		Assertions.assertTrue(mgrSrc.contains("if (!sanitized.isEmpty())") && mgrSrc.contains("modeOwnerMap.remove(p)"),
+			"ProtectedStorageManager.setContainerItemFilter must auto-open owner's LOCKED/TAKE_ONLY chest when applying non-empty filter");
+
+		String modNetSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(modNetSrc.contains("Auto-Opened"),
+			"ModNetworking SetStorageFilterPayload handler must notify player when chest is auto-opened");
 
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientSrc.contains("new com.example.client.gui.ChestItemFilterModalScreen("));
+		int leftResetIdx = clientSrc.indexOf("public static boolean handleCommandModifierLeftClickReset");
+		int modalIdx = clientSrc.indexOf("new com.example.client.gui.ChestItemFilterModalScreen(");
+		Assertions.assertTrue(leftResetIdx >= 0 && modalIdx > leftResetIdx,
+			"ChestItemFilterModalScreen must open on Cmd/Ctrl + Left-Click inside handleCommandModifierLeftClickReset");
 
 		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
 		Assertions.assertTrue(overviewSrc.contains("public void onStorageSyncUpdated()"));
@@ -1127,15 +1171,15 @@ public class RoadmapUpgradesAndFixesTest {
 			"CommandScepterScreen Barrier tab must show all 3 mode options (Off, Take-Only, Lock)");
 		Assertions.assertTrue(scepterScreenSrc.contains("countUniqueFilteredContainers("));
 
-		// 5. HUD hints show Cmd/Ctrl+RC Chest Filter Allowed Items in BUILD -> BARRIER (both lockChests ON & OFF)
+		// 5. HUD hints show Cmd/Ctrl+LC Chest Filter Allowed Items in BUILD -> BARRIER (both lockChests ON & OFF)
 		List<String> barrierHudOff = BuildModeControlsHudRenderer.buildControlLines(
 			CommandMode.BUILD, BuildingMode.BARRIER, MiningMode.DIRECT, false, false, true, false
 		);
 		List<String> barrierHudOn = BuildModeControlsHudRenderer.buildControlLines(
 			CommandMode.BUILD, BuildingMode.BARRIER, MiningMode.DIRECT, false, false, false, true
 		);
-		Assertions.assertTrue(barrierHudOff.stream().anyMatch(s -> s.contains("Cmd+RC Chest") && s.contains("Filter")));
-		Assertions.assertTrue(barrierHudOn.stream().anyMatch(s -> s.contains("Ctrl+RC Chest") && s.contains("Filter")));
+		Assertions.assertTrue(barrierHudOff.stream().anyMatch(s -> s.contains("Cmd+LC Chest") && s.contains("Filter")));
+		Assertions.assertTrue(barrierHudOn.stream().anyMatch(s -> s.contains("Ctrl+LC Chest") && s.contains("Filter")));
 	}
 
 	@Test

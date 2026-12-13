@@ -39,13 +39,112 @@ import net.minecraft.world.World;
  */
 public final class ScepterChargeAttackHelper {
 
+	public static final int SECTOR_PREVIEW_START_TICKS = 4;
+	public static final int SECTOR_RELEASE_MIN_TICKS = 8;
+	public static final float SECTOR_RAMP_TICKS = 36.0F;
+	public static final double SECTOR_MIN_RADIUS = 3.0D;
+	public static final double SECTOR_MAX_RADIUS = 16.0D;
+
 	private ScepterChargeAttackHelper() {}
+
+	/**
+	 * Returns true if the held scepter mode supports the 90° forward sector charge call.
+	 */
+	public static boolean isSectorChargeMode(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return false;
+		}
+		CommandMode mode = getMode(stack);
+		return mode == CommandMode.FOLLOW
+			|| mode == CommandMode.STAY
+			|| mode == CommandMode.RECRUIT
+			|| mode == CommandMode.PATHWAY;
+	}
+
+	/**
+	 * Computes normalized [0.0, 1.0] expansion progress for the 90° forward sector from elapsed use ticks.
+	 */
+	public static float computeSectorProgress(double useTicks) {
+		if (useTicks < SECTOR_PREVIEW_START_TICKS) {
+			return 0.0F;
+		}
+		return (float) Math.min(1.0D, Math.max(0.0D, (useTicks - SECTOR_PREVIEW_START_TICKS) / SECTOR_RAMP_TICKS));
+	}
+
+	/**
+	 * Computes the exact horizontal sector radius (3.0 to 16.0 blocks) from elapsed use ticks.
+	 * Shared across server charge evaluation, release execution, and client 3D outline rendering.
+	 */
+	public static double computeSectorRadius(double useTicks) {
+		return SECTOR_MIN_RADIUS + ((SECTOR_MAX_RADIUS - SECTOR_MIN_RADIUS) * computeSectorProgress(useTicks));
+	}
+
+	/**
+	 * Evaluates whether an owned minion inside the 90° cone will respond on release,
+	 * keeping preview outlines truthful to Mass Assault, Pathway Dispatch, and Rally rules.
+	 */
+	public static boolean isMinionEligibleForSectorPreview(
+		PlayerEntity player,
+		ItemStack stack,
+		MinionEntity minion,
+		boolean hasTargetsInSector
+	) {
+		if (player == null || stack == null || minion == null || !minion.isAlive() || !minion.isOwner(player)) {
+			return false;
+		}
+		CommandMode mode = getMode(stack);
+		if (mode == CommandMode.PATHWAY && player.isSneaking()) {
+			return true;
+		}
+		if (hasTargetsInSector) {
+			SquadGroup targetSquad = getTargetSquad(stack);
+			return targetSquad.matches(minion.getSquad())
+				&& !minion.matchesRole(MinionRole.BUILDER)
+				&& minion.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE;
+		}
+		return mode == CommandMode.PATHWAY || minion.getPatrolRouteId() < 0;
+	}
 
 	private static int getMaxUseTime(ItemStack stack, LivingEntity user) {
 		if (getMode(stack) == CommandMode.DEFAULT) {
 			return 0;
 		}
 		return 72000;
+	}
+
+	/**
+	 * Evaluates whether the given horizontal target coordinates lie within a 90-degree forward conical sector
+	 * centered at {@code (originX, originZ)} facing {@code yawDegrees}.
+	 */
+	public static boolean isWithinSector(
+		double originX,
+		double originZ,
+		float yawDegrees,
+		double targetX,
+		double targetZ,
+		double maxRadius
+	) {
+		double dx = targetX - originX;
+		double dz = targetZ - originZ;
+		double distSq = dx * dx + dz * dz;
+		if (distSq > maxRadius * maxRadius) {
+			return false;
+		}
+		double dist = Math.sqrt(distSq);
+		if (dist < 0.001D) {
+			return true;
+		}
+
+		// Horizontal look direction derived from entity yaw
+		float yawRad = yawDegrees * 0.017453292F;
+		double lookX = -Math.sin(yawRad);
+		double lookZ = Math.cos(yawRad);
+
+		// Horizontal dot product normalized
+		double dot = (dx * lookX + dz * lookZ) / dist;
+
+		// 90° forward cone (+-45°): cos(45°) = ~0.70710678D
+		return dot >= 0.70710678D;
 	}
 
 	/**
@@ -60,74 +159,30 @@ public final class ScepterChargeAttackHelper {
 	 * @return true if target is within radial distance and within +-45 degrees of center's horizontal look direction.
 	 */
 	public static boolean isWithinSector(LivingEntity center, double targetX, double targetZ, double maxRadius) {
-		double dx = targetX - center.getX();
-		double dz = targetZ - center.getZ();
-		double distSq = dx * dx + dz * dz;
-		if (distSq > maxRadius * maxRadius) {
+		if (center == null) {
 			return false;
 		}
-		double dist = Math.sqrt(distSq);
-		if (dist < 0.001D) {
-			return true;
-		}
-
-		// Horizontal look direction derived from player's yaw
-		float yawRad = center.getYaw() * 0.017453292F;
-		double lookX = -Math.sin(yawRad);
-		double lookZ = Math.cos(yawRad);
-
-		// Horizontal dot product normalized
-		double dot = (dx * lookX + dz * lookZ) / dist;
-
-		// 90° forward cone (+-45°): cos(45°) = ~0.70710678D
-		return dot >= 0.70710678D;
+		return isWithinSector(center.getX(), center.getZ(), center.getYaw(), targetX, targetZ, maxRadius);
 	}
 
 	public static void handleUsageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
+		if (!isSectorChargeMode(stack)) {
+			return;
+		}
 		int useTicks = getMaxUseTime(stack, user) - remainingUseTicks;
-		if (useTicks < 4) {
+		if (useTicks < SECTOR_PREVIEW_START_TICKS) {
 			return;
 		}
 
-		// Expanding 90° forward sector (ParticleTypes.PORTAL / FLAME)
-		// Radius expands from 3.0 up to 16.0 blocks over ~36 ticks
-		float chargeProgress = Math.min(1.0F, (float) (useTicks - 4) / 36.0F);
-		double radius = 3.0D + (13.0D * chargeProgress);
+		// Expanding 90° forward sector (3.0 -> 16.0 blocks over 36 ticks)
+		float chargeProgress = computeSectorProgress(useTicks);
+		double radius = computeSectorRadius(useTicks);
 
 		float yawRad = user.getYaw() * 0.017453292F;
 		double lookX = -Math.sin(yawRad);
 		double lookZ = Math.cos(yawRad);
 
-		if (world.isClient()) {
-			// 1. Curved outer arc (+-45 degrees around look angle)
-			int arcPoints = (int) Math.max(10, radius * 1.4D);
-			for (int i = 0; i < arcPoints; i++) {
-				double offsetAngle = (-Math.PI / 4.0D) + ((double) i / (arcPoints - 1)) * (Math.PI / 2.0D);
-				double rotX = lookX * Math.cos(offsetAngle) - lookZ * Math.sin(offsetAngle);
-				double rotZ = lookX * Math.sin(offsetAngle) + lookZ * Math.cos(offsetAngle);
-				double px = user.getX() + radius * rotX;
-				double pz = user.getZ() + radius * rotZ;
-				double py = user.getY() + 0.15D;
-				if (i % 2 == 0) {
-					world.addParticle(ParticleTypes.PORTAL, px, py, pz, 0.0D, 0.04D, 0.0D);
-				} else {
-					world.addParticle(ParticleTypes.FLAME, px, py, pz, 0.0D, 0.02D, 0.0D);
-				}
-			}
-
-			// 2. Boundary rays along the left (-45 deg) and right (+45 deg) edges
-			double[] rayAngles = { -Math.PI / 4.0D, Math.PI / 4.0D };
-			for (double rayAngle : rayAngles) {
-				double rotX = lookX * Math.cos(rayAngle) - lookZ * Math.sin(rayAngle);
-				double rotZ = lookX * Math.sin(rayAngle) + lookZ * Math.cos(rayAngle);
-				for (double r = 1.5D; r < radius; r += 1.2D) {
-					double px = user.getX() + r * rotX;
-					double pz = user.getZ() + r * rotZ;
-					double py = user.getY() + 0.15D;
-					world.addParticle(ParticleTypes.PORTAL, px, py, pz, 0.0D, 0.02D, 0.0D);
-				}
-			}
-		} else if (world instanceof ServerWorld serverWorld) {
+		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
 			if (useTicks % 4 == 0) {
 				int arcPoints = (int) Math.max(8, radius * 1.0D);
 				for (int i = 0; i < arcPoints; i++) {
@@ -156,16 +211,33 @@ public final class ScepterChargeAttackHelper {
 				}
 			}
 
-			// Real-time targeting illumination: highlight candidate minions and hostiles in sector
+			// Real-time targeting illumination: highlight candidate minions and targetable mobs in sector
 			if (user instanceof PlayerEntity player) {
-				Box queryBox = player.getBoundingBox().expand(18.0D);
+				Box queryBox = player.getBoundingBox().expand(radius + 1.0D);
+				List<LivingEntity> nearbyLiving = serverWorld.getEntitiesByClass(
+					LivingEntity.class,
+					queryBox,
+					e -> isSectorTargetableEntity(player, e)
+				);
+				List<LivingEntity> sectorTargets = new ArrayList<>();
+				for (LivingEntity target : nearbyLiving) {
+					if (isWithinSector(player, target.getX(), target.getZ(), radius)) {
+						sectorTargets.add(target);
+					}
+				}
+				boolean hasTargetsInSector = !sectorTargets.isEmpty();
+
+				Box minionClearBox = player.getBoundingBox().expand(SECTOR_MAX_RADIUS + 2.0D);
 				List<MinionEntity> nearbyMinions = serverWorld.getEntitiesByClass(
 					MinionEntity.class,
-					queryBox,
+					minionClearBox,
 					m -> m.isAlive() && m.isOwner(player)
 				);
 				for (MinionEntity minion : nearbyMinions) {
-					if (isWithinSector(player, minion.getX(), minion.getZ(), radius)) {
+					boolean insideQueryBox = queryBox.intersects(minion.getBoundingBox());
+					if (insideQueryBox
+						&& isWithinSector(player, minion.getX(), minion.getZ(), radius)
+						&& isMinionEligibleForSectorPreview(player, stack, minion, hasTargetsInSector)) {
 						minion.setPreviewGlowing(true);
 						if (useTicks % 6 == 0) {
 							serverWorld.spawnParticles(ParticleTypes.ENCHANT, minion.getX(), minion.getY() + 0.8D, minion.getZ(), 2, 0.15D, 0.2D, 0.15D, 0.05D);
@@ -175,18 +247,11 @@ public final class ScepterChargeAttackHelper {
 					}
 				}
 
-				// Highlight candidate hostiles in sector with angry particles and crits
+				// Highlight candidate targetable mobs in sector with angry particles and crits
 				if (useTicks % 6 == 0) {
-					List<LivingEntity> nearbyLiving = serverWorld.getEntitiesByClass(
-						LivingEntity.class,
-						queryBox,
-						e -> isSectorTargetableEntity(player, e)
-					);
-					for (LivingEntity hostile : nearbyLiving) {
-						if (isWithinSector(player, hostile.getX(), hostile.getZ(), radius)) {
-							serverWorld.spawnParticles(ParticleTypes.ANGRY_VILLAGER, hostile.getX(), hostile.getY() + hostile.getHeight() + 0.3D, hostile.getZ(), 1, 0.1D, 0.1D, 0.1D, 0.0D);
-							serverWorld.spawnParticles(ParticleTypes.CRIT, hostile.getX(), hostile.getY() + (hostile.getHeight() * 0.6D), hostile.getZ(), 2, 0.2D, 0.2D, 0.2D, 0.05D);
-						}
+					for (LivingEntity hostile : sectorTargets) {
+						serverWorld.spawnParticles(ParticleTypes.ANGRY_VILLAGER, hostile.getX(), hostile.getY() + hostile.getHeight() + 0.3D, hostile.getZ(), 1, 0.1D, 0.1D, 0.1D, 0.0D);
+						serverWorld.spawnParticles(ParticleTypes.CRIT, hostile.getX(), hostile.getY() + (hostile.getHeight() * 0.6D), hostile.getZ(), 2, 0.2D, 0.2D, 0.2D, 0.05D);
 					}
 				}
 			}
@@ -220,7 +285,7 @@ public final class ScepterChargeAttackHelper {
 		if (useTicks < 8) {
 			// Clear any lingering preview glow states
 			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
-				Box clearBox = player.getBoundingBox().expand(18.0D);
+				Box clearBox = player.getBoundingBox().expand(SECTOR_MAX_RADIUS + 2.0D);
 				for (MinionEntity m : serverWorld.getEntitiesByClass(MinionEntity.class, clearBox, minion -> minion.isOwner(player))) {
 					if (m.isPreviewGlowing()) {
 						m.setPreviewGlowing(false);
@@ -311,28 +376,43 @@ public final class ScepterChargeAttackHelper {
 			return;
 		}
 
+		if (!isSectorChargeMode(stack)) {
+			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
+				Box clearBox = player.getBoundingBox().expand(SECTOR_MAX_RADIUS + 2.0D);
+				for (MinionEntity m : serverWorld.getEntitiesByClass(MinionEntity.class, clearBox, minion -> minion.isOwner(player))) {
+					if (m.isPreviewGlowing()) {
+						m.setPreviewGlowing(false);
+					}
+				}
+			}
+			return;
+		}
+
 		// Channeled Banner of Courage / Mass Attack 90° Forward Sector:
 		// Releasing after charging evaluates entities in the forward sector:
 		// - If hostiles are present: Signals Mass Assault on all enclosed enemies with smart target distribution.
 		// - If minions are also present: Selects, transfigures, and marshals them to join the assault.
 		// - If only minions are present: Standard Banner of Courage rally into squad/formation.
-		float chargeProgress = Math.min(1.0F, (float) (useTicks - 8) / 36.0F);
-		double rallyRadius = 3.0D + (13.0D * chargeProgress);
+		float chargeProgress = computeSectorProgress(useTicks);
+		double rallyRadius = computeSectorRadius(useTicks);
 
 		if (!world.isClient() && world instanceof ServerWorld serverWorld) {
+			Box clearBox = player.getBoundingBox().expand(SECTOR_MAX_RADIUS + 2.0D);
 			Box rallyBox = player.getBoundingBox().expand(rallyRadius + 1.0D);
 			List<MinionEntity> candidates = serverWorld.getEntitiesByClass(
 				MinionEntity.class,
-				rallyBox,
+				clearBox,
 				m -> m.isAlive() && m.isOwner(player)
 			);
 
 			List<MinionEntity> enclosedMinions = new ArrayList<>();
 			for (MinionEntity minion : candidates) {
-				if (isWithinSector(player, minion.getX(), minion.getZ(), rallyRadius)) {
+				if (rallyBox.intersects(minion.getBoundingBox()) && isWithinSector(player, minion.getX(), minion.getZ(), rallyRadius)) {
 					enclosedMinions.add(minion);
 				}
-				minion.setPreviewGlowing(false);
+				if (minion.isPreviewGlowing()) {
+					minion.setPreviewGlowing(false);
+				}
 			}
 
 			// Gather enclosed hostiles in the sector (excluding villagers and iron golems)

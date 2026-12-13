@@ -15,11 +15,14 @@ import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.boss.WitherEntity;
 import net.minecraft.entity.boss.dragon.EnderDragonEntity;
+import net.minecraft.entity.decoration.ArmorStandEntity;
 import net.minecraft.entity.mob.ElderGuardianEntity;
 import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.WardenEntity;
+import net.minecraft.entity.passive.AbstractHorseEntity;
 import net.minecraft.entity.passive.IronGolemEntity;
 import net.minecraft.entity.passive.MerchantEntity;
+import net.minecraft.entity.passive.TameableEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ProjectileUtil;
 import net.minecraft.item.ItemStack;
@@ -225,12 +228,21 @@ public final class ScepterTargetingAndRaycastHelper {
 		if (entity instanceof MinionEntity minion && minion.isOwner(commander)) {
 			return false;
 		}
+		if (commander != null && commander.isTeammate(entity)) {
+			return false;
+		}
 		if (entity instanceof PlayerEntity || entity instanceof MinionEntity) {
 			if (commander != null && !commander.getWorld().isClient()) {
 				return com.example.targeting.MinionPvpTargetingHelper.canDamageRivalEntity(commander.getWorld(), commander.getUuid(), entity);
 			}
 			if (entity instanceof PlayerEntity rivalPlayer) {
 				return com.example.targeting.MinionPvpTargetingHelper.isAttackableRivalPlayer(rivalPlayer);
+			}
+			if (commander != null && entity instanceof MinionEntity rivalMinion && rivalMinion.isTamed() && rivalMinion.getOwnerUuid() != null) {
+				PlayerEntity rivalOwner = commander.getWorld().getPlayerByUuid(rivalMinion.getOwnerUuid());
+				if (rivalOwner != null && commander.isTeammate(rivalOwner)) {
+					return false;
+				}
 			}
 			return true;
 		}
@@ -239,12 +251,13 @@ public final class ScepterTargetingAndRaycastHelper {
 
 	/**
 	 * Evaluates whether an entity caught in the channeled 90° forward sector command area is a valid attackable target.
-	 * Excludes villagers (and wandering traders) as well as iron golems so innocent village inhabitants and defenders
-	 * caught in the cone are strictly protected from mass attacks.
+	 * Excludes villagers (and wandering traders), iron golems, armor stands, invulnerable/invisible entities,
+	 * the commander's own mount or tamed pets, and scoreboard teammates so non-combatants caught in the cone
+	 * are strictly protected from mass attacks.
 	 *
 	 * @param commander The commanding player.
 	 * @param entity    The candidate entity.
-	 * @return true if the entity is a valid hostile target within the forward command sector.
+	 * @return true if the entity is a valid target within the forward command sector.
 	 */
 	public static boolean isSectorTargetableEntity(PlayerEntity commander, Entity entity) {
 		if (!isTargetableEntity(commander, entity)) {
@@ -252,6 +265,20 @@ public final class ScepterTargetingAndRaycastHelper {
 		}
 		if (entity instanceof MerchantEntity || entity instanceof IronGolemEntity) {
 			return false;
+		}
+		if (entity instanceof ArmorStandEntity || entity.isInvulnerable()) {
+			return false;
+		}
+		if (commander != null) {
+			if (entity.isInvisibleTo(commander) || commander.getVehicle() == entity || entity.hasPassenger(commander)) {
+				return false;
+			}
+			if (entity instanceof TameableEntity tameable && tameable.isTamed() && commander.getUuid().equals(tameable.getOwnerUuid())) {
+				return false;
+			}
+			if (entity instanceof AbstractHorseEntity horse && horse.isTame() && commander.getUuid().equals(horse.getOwnerUuid())) {
+				return false;
+			}
 		}
 		return true;
 	}

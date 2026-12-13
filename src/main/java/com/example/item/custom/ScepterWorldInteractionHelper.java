@@ -675,6 +675,7 @@ public final class ScepterWorldInteractionHelper {
 			if (bpId == null || bpId.isBlank()) {
 				return TypedActionResult.pass(stack);
 			}
+			return TypedActionResult.success(stack, world.isClient());
 		}
 
 		player.setCurrentHand(hand);

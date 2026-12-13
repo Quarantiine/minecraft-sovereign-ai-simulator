@@ -301,7 +301,11 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Sets (or clears when empty) the allowed-item filter for {@code pos} and any paired double-chest partner.
-	 * Orthogonal to {@link StorageAccessMode} ({@code OPEN}, {@code TAKE_ONLY}, {@code LOCKED}).
+	 * <p>
+	 * When a non-empty allowlist is applied, the player's own {@code LOCKED} or {@code TAKE_ONLY} access mode
+	 * on that container (and paired double-chest half) is automatically switched to {@link StorageAccessMode#OPEN}
+	 * so minions can immediately store the allowed items. Clearing a filter (empty list) preserves any existing
+	 * lock/take-only state, and toggling {@code LOCKED}/{@code TAKE_ONLY} later preserves the saved filter.
 	 *
 	 * @return The sanitized set of allowed item IDs, or {@code null} if {@code pos} is not a valid container.
 	 */
@@ -355,6 +359,19 @@ public class ProtectedStorageManager {
 				}
 			}
 		}
+
+		if (!sanitized.isEmpty()) {
+			Map<UUID, Map<BlockPos, StorageAccessMode>> modeDimMap = this.modesByDim.get(dim);
+			Map<BlockPos, StorageAccessMode> modeOwnerMap = modeDimMap != null ? modeDimMap.get(owner) : null;
+			if (modeOwnerMap != null) {
+				synchronized (modeOwnerMap) {
+					for (BlockPos p : targets) {
+						modeOwnerMap.remove(p);
+					}
+				}
+			}
+		}
+
 		markDirty();
 		syncToPlayer(player);
 		return List.copyOf(sanitized);

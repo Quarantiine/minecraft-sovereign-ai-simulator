@@ -2633,7 +2633,7 @@ public class CommandScepterScreen extends Screen {
 									Text.literal(clickAction), wsX + 2, nextY + 3,
 									wsW - 4, 0xFFD700);
 							nextY = drawWrappedLines(context,
-									Text.literal("§b• Cmd/Ctrl+RC container: §7Filter allowed deposit items."), wsX + 2, nextY + 3,
+									Text.literal("§b• Cmd/Ctrl+LC container: §7Filter allowed deposit items."), wsX + 2, nextY + 3,
 									wsW - 4, 0x55FFFF);
 							drawWrappedLines(context,
 									Text.literal("§7• Right-Click opens chests normally."), wsX + 2, nextY + 3,
@@ -2648,7 +2648,7 @@ public class CommandScepterScreen extends Screen {
 									wsX + 2, nextY + 3, wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§e• Snap Point 1 or click [✦ Seal] to enclose."),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-							drawWrappedLines(context, Text.literal("§b• Cmd/Ctrl+RC container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
+							drawWrappedLines(context, Text.literal("§b• Cmd/Ctrl+LC container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
 									wsW - 4, 0x55FFFF);
 						}
 					} else {

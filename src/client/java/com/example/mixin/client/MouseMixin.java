@@ -24,7 +24,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Injects into mouse button & scroll handling so Cmd/Ctrl + Left-Click resets work anywhere
+ * Injects into mouse button & scroll handling so Cmd/Ctrl + Left-Click resets / Barrier chest-filter opens work anywhere
  * (even in open air, beyond block reach, or on macOS where Ctrl+Click is remapped to Right-Click)
  * and Cmd/Ctrl + Scroll adjusts selection height without cycling hotbar slots.
  */
