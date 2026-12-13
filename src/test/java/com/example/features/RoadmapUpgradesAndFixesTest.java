@@ -943,4 +943,147 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(followHud.stream().anyMatch(s -> s.contains("Cmd+RC")));
 		Assertions.assertTrue(stayHud.stream().anyMatch(s -> s.contains("Ctrl+RC")));
 	}
+
+	@Test
+	@DisplayName("In-World Chest Item Filtering: NBT persistence, access-mode independence, presets, 2-pass deposit routing, and Barrier UI sync")
+	void testChestItemFilteringAndDepositPriority() throws IOException {
+		// 1. ClientProtectedStorageTracker caches filters independently of OPEN / TAKE_ONLY / LOCKED cycling
+		ClientProtectedStorageTracker.clear();
+		BlockPos oreChestPos = new BlockPos(20, 64, 30);
+		net.minecraft.util.Identifier ironId = net.minecraft.util.Identifier.ofVanilla("raw_iron");
+		net.minecraft.util.Identifier coalId = net.minecraft.util.Identifier.ofVanilla("coal");
+
+		ClientProtectedStorageTracker.setStorageState(
+			List.of(),
+			List.of(),
+			List.of(new com.example.network.SyncProtectedStoragePayload.FilterEntry(oreChestPos, List.of(ironId, coalId)))
+		);
+		Assertions.assertTrue(ClientProtectedStorageTracker.hasItemFilter(null, oreChestPos));
+		Assertions.assertEquals(Set.of(ironId, coalId), ClientProtectedStorageTracker.getAllowedItems(null, oreChestPos));
+		Assertions.assertEquals(1, ClientProtectedStorageTracker.countUniqueFilteredContainers(null));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos)
+		);
+
+		// Cycling OPEN -> TAKE_ONLY -> LOCKED -> OPEN must preserve the chest's item filter
+		ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(oreChestPos));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos)
+		);
+		Assertions.assertEquals(Set.of(ironId, coalId), ClientProtectedStorageTracker.getAllowedItems(null, oreChestPos));
+
+		ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(oreChestPos));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos)
+		);
+		Assertions.assertEquals(Set.of(ironId, coalId), ClientProtectedStorageTracker.getAllowedItems(null, oreChestPos));
+
+		// Clearing filter via optimistic update removes it without touching lock state
+		ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(oreChestPos), List.of());
+		Assertions.assertFalse(ClientProtectedStorageTracker.hasItemFilter(null, oreChestPos));
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			ClientProtectedStorageTracker.getAccessMode(oreChestPos)
+		);
+		ClientProtectedStorageTracker.clear();
+
+		// 2. ProtectedStorageState NBT roundtrip persists both "Dimensions" (locks) and "Filters" (item allowlists)
+		java.util.UUID owner = java.util.UUID.randomUUID();
+		net.minecraft.nbt.NbtCompound filterEntryNbt = new net.minecraft.nbt.NbtCompound();
+		filterEntryNbt.putInt("x", 20);
+		filterEntryNbt.putInt("y", 64);
+		filterEntryNbt.putInt("z", 30);
+		net.minecraft.nbt.NbtList itemsNbt = new net.minecraft.nbt.NbtList();
+		itemsNbt.add(net.minecraft.nbt.NbtString.of("minecraft:raw_iron"));
+		itemsNbt.add(net.minecraft.nbt.NbtString.of("minecraft:coal"));
+		filterEntryNbt.put("items", itemsNbt);
+
+		net.minecraft.nbt.NbtList ownerFiltersNbt = new net.minecraft.nbt.NbtList();
+		ownerFiltersNbt.add(filterEntryNbt);
+		net.minecraft.nbt.NbtCompound playersFiltersNbt = new net.minecraft.nbt.NbtCompound();
+		playersFiltersNbt.put(owner.toString(), ownerFiltersNbt);
+		net.minecraft.nbt.NbtCompound dimsFiltersNbt = new net.minecraft.nbt.NbtCompound();
+		dimsFiltersNbt.put("minecraft:overworld", playersFiltersNbt);
+		net.minecraft.nbt.NbtCompound root = new net.minecraft.nbt.NbtCompound();
+		root.put("Filters", dimsFiltersNbt);
+
+		com.example.barrier.ProtectedStorageManager.ProtectedStorageState loaded =
+			com.example.barrier.ProtectedStorageManager.ProtectedStorageState.fromNbt(
+				root,
+				net.minecraft.registry.DynamicRegistryManager.EMPTY
+			);
+		Assertions.assertNotNull(loaded);
+		net.minecraft.nbt.NbtCompound written = loaded.writeNbt(
+			new net.minecraft.nbt.NbtCompound(),
+			net.minecraft.registry.DynamicRegistryManager.EMPTY
+		);
+		Assertions.assertTrue(written.contains("Filters"), "Written NBT must retain Filters compound");
+		String writtenStr = written.toString();
+		Assertions.assertTrue(writtenStr.contains("minecraft:raw_iron"), "Written NBT must preserve raw_iron filter");
+		Assertions.assertTrue(writtenStr.contains("minecraft:coal"), "Written NBT must preserve coal filter");
+
+		// 3. ChestItemFilterModalScreen preset matcher categorizes representative items accurately (null-safe / registry-safe)
+		var ironEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			ironId, null, null, "Raw Iron", "raw iron minecraft:raw_iron"
+		);
+		var cobbleEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			net.minecraft.util.Identifier.ofVanilla("cobblestone"), null, null, "Cobblestone", "cobblestone minecraft:cobblestone"
+		);
+		var stickEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			net.minecraft.util.Identifier.ofVanilla("stick"), null, null, "Stick", "stick minecraft:stick"
+		);
+		var pickEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			net.minecraft.util.Identifier.ofVanilla("diamond_pickaxe"), null, null, "Diamond Pickaxe", "diamond pickaxe minecraft:diamond_pickaxe"
+		);
+		var breadEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			net.minecraft.util.Identifier.ofVanilla("bread"), null, null, "Bread", "bread minecraft:bread"
+		);
+		var boneEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
+			net.minecraft.util.Identifier.ofVanilla("bone"), null, null, "Bone", "bone minecraft:bone"
+		);
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", ironEntry));
+		Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", cobbleEntry));
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Stone", cobbleEntry));
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Wood", stickEntry));
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Tools", pickEntry));
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Food", breadEntry));
+		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Drops", boneEntry));
+
+		// 4. End-to-end architecture contracts across storage routing, in-world trigger, and Barrier UI
+		String storageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		Assertions.assertTrue(storageSrc.contains("public static boolean canStoreItemInStorage("));
+		Assertions.assertTrue(storageSrc.contains("tryDepositStackIntoPrioritizedStorages("));
+		Assertions.assertTrue(storageSrc.contains("getRawVanillaContainerInventory("));
+		Assertions.assertTrue(storageSrc.contains("isRestrictedForAutoMerge("));
+
+		String mgrSrc = Files.readString(Path.of("src/main/java/com/example/barrier/ProtectedStorageManager.java"));
+		Assertions.assertTrue(mgrSrc.contains("getRawVanillaContainerInventory(world, pos)"),
+			"Match Contents must inspect raw vanilla container inventory so it works even on Locked chests");
+		Assertions.assertTrue(mgrSrc.contains("MAX_FILTER_ITEMS_PER_CONTAINER"));
+
+		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
+		Assertions.assertTrue(clientSrc.contains("new com.example.client.gui.ChestItemFilterModalScreen("));
+
+		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
+		Assertions.assertTrue(overviewSrc.contains("public void onStorageSyncUpdated()"));
+		Assertions.assertTrue(overviewSrc.contains("new ChestItemFilterModalScreen("));
+
+		String scepterScreenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
+		Assertions.assertTrue(scepterScreenSrc.contains("Text.literal(\"§b🔍 Search\")"),
+			"Search button label in CommandScepterScreen must remain unchanged");
+		Assertions.assertTrue(scepterScreenSrc.contains("countUniqueFilteredContainers("));
+
+		// 5. HUD hints show Cmd/Ctrl+RC Chest Filter Allowed Items in BUILD -> BARRIER (both lockChests ON & OFF)
+		List<String> barrierHudOff = BuildModeControlsHudRenderer.buildControlLines(
+			CommandMode.BUILD, BuildingMode.BARRIER, MiningMode.DIRECT, false, false, true, false
+		);
+		List<String> barrierHudOn = BuildModeControlsHudRenderer.buildControlLines(
+			CommandMode.BUILD, BuildingMode.BARRIER, MiningMode.DIRECT, false, false, false, true
+		);
+		Assertions.assertTrue(barrierHudOff.stream().anyMatch(s -> s.contains("Cmd+RC Chest") && s.contains("Filter")));
+		Assertions.assertTrue(barrierHudOn.stream().anyMatch(s -> s.contains("Ctrl+RC Chest") && s.contains("Filter")));
+	}
 }

@@ -88,14 +88,14 @@ public final class BuildModeControlsHudRenderer {
 						lines.add("§c🔒 BARRIER: LOCK CHESTS");
 						lines.add("§eLC §7Cycle Chest Access Mode");
 						lines.add("§eRC §7Open Chest Normally");
+						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
 						lines.add("§8Barrier edits paused (Toggle OFF in Hub)");
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
-						lines.add("§eLC §7Place / Click Box to Move");
-						lines.add("§c" + modKey + "+LC §7Reset All Nodes");
-						lines.add("§eRC §7Remove Box / Seal (≥2)");
-						lines.add("§e[ / ] §7±1  §e" + modKey + "+[ ] §7±5");
+						lines.add("§eLC §7Place / Move   §c" + modKey + "+LC §7Reset Nodes");
+						lines.add("§eRC §7Remove / Seal (≥2)   §e[ / ] §7±1 / ±5");
+						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
 					}
 				}
 			}

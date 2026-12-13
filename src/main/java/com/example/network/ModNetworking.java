@@ -66,6 +66,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(UpdateMinionCombatPolicyPayload.ID, UpdateMinionCombatPolicyPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ModifyBarrierZonePayload.ID, ModifyBarrierZonePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ToggleProtectedStoragePayload.ID, ToggleProtectedStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(SetStorageFilterPayload.ID, SetStorageFilterPayload.PACKET_CODEC);
 
 		// S2C Payloads for active blueprint wireframe and patrol route synchronization
 		PayloadTypeRegistry.playS2C().register(SyncConstructionSessionPayload.ID, SyncConstructionSessionPayload.PACKET_CODEC);
@@ -201,6 +202,42 @@ public class ModNetworking {
 				} else {
 					player.sendMessage(Text.literal("§a🔓 Container Open — Minions may take & store [" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_IRON_DOOR_OPEN, SoundCategory.PLAYERS, 0.8F, 1.3F);
+				}
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SetStorageFilterPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null || payload.pos() == null || player.isSpectator()) return;
+				ServerWorld world = player.getServerWorld();
+				BlockPos pos = payload.pos();
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
+				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				com.example.barrier.ProtectedStorageManager manager = com.example.barrier.ProtectedStorageManager.getInstance();
+				if (payload.matchContents()) {
+					List<net.minecraft.util.Identifier> matched = manager.matchContainerContents(world, player, pos);
+					if (matched == null) {
+						player.sendMessage(Text.literal("§e⚠ Target is not a valid Chest, Barrel, Shulker Box, or modded storage block."), true);
+					} else if (matched.isEmpty()) {
+						player.sendMessage(Text.literal("§e⚠ Container is empty — put items inside first or select them manually."), true);
+						world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.7F);
+					} else {
+						player.sendMessage(Text.literal("§b⚙ Container Filter Matched: §f" + matched.size() + " §7item type(s) [" + pos.toShortString() + "]"), true);
+						world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
+					}
+					return;
+				}
+				List<net.minecraft.util.Identifier> applied = manager.setContainerItemFilter(world, player, pos, payload.allowedItems());
+				if (applied == null) {
+					player.sendMessage(Text.literal("§e⚠ Target is not a valid Chest, Barrel, Shulker Box, or modded storage block."), true);
+				} else if (applied.isEmpty()) {
+					player.sendMessage(Text.literal("§a⚙ Container Filter Cleared — Allows any item [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), SoundCategory.PLAYERS, 0.75F, 1.1F);
+				} else {
+					player.sendMessage(Text.literal("§b⚙ Container Filter Saved: §f" + applied.size() + " §7allowed item(s) [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
 				}
 			});
 		});

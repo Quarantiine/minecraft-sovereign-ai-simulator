@@ -124,9 +124,19 @@ public class ModClientNetworking {
 
 		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncProtectedStoragePayload.ID,
-			(payload, context) -> context.client().execute(() ->
-				com.example.client.renderer.ClientProtectedStorageTracker.setStorageModes(payload.positions(), payload.takeOnlyPositions())
-			)
+			(payload, context) -> context.client().execute(() -> {
+				com.example.client.renderer.ClientProtectedStorageTracker.setStorageState(
+					payload.positions(),
+					payload.takeOnlyPositions(),
+					payload.itemFilters()
+				);
+				net.minecraft.client.gui.screen.Screen current = context.client().currentScreen;
+				if (current instanceof com.example.client.gui.ChestItemFilterModalScreen filterScreen) {
+					filterScreen.onStorageSyncUpdated();
+				} else if (current instanceof com.example.client.gui.BarrierOverviewModalScreen overviewScreen) {
+					overviewScreen.onStorageSyncUpdated();
+				}
+			})
 		);
 
 		net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -639,6 +649,20 @@ public class ModClientNetworking {
 	public static void sendToggleProtectedStorage(net.minecraft.util.math.BlockPos pos) {
 		if (pos != null) {
 			ClientPlayNetworking.send(new com.example.network.ToggleProtectedStoragePayload(pos));
+		}
+	}
+
+	public static void sendSetStorageFilter(
+		net.minecraft.util.math.BlockPos pos,
+		java.util.List<net.minecraft.util.Identifier> allowedItems,
+		boolean matchContents
+	) {
+		if (pos != null) {
+			ClientPlayNetworking.send(new com.example.network.SetStorageFilterPayload(
+				pos,
+				allowedItems != null ? allowedItems : java.util.List.of(),
+				matchContents
+			));
 		}
 	}
 

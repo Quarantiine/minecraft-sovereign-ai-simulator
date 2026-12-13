@@ -235,6 +235,29 @@ public class BarrierHologramRenderer {
 			WorldRenderer.drawBox(matrices, lineBuffer, takeOnlyBox, 1.0F, 0.78F, 0.12F, alpha);
 			WorldRenderer.drawBox(matrices, lineBuffer, takeOnlyBox.shrink(0.08D, 0.08D, 0.08D), 1.0F, 0.90F, 0.35F, alpha * 0.70F);
 		}
+		// Filtered containers (cyan outer accent ring; independent of Open / Take-Only / Locked)
+		java.util.Set<BlockPos> rawFilteredContainers = ClientProtectedStorageTracker.getFilteredPositions();
+		java.util.Set<BlockPos> filteredContainers = new java.util.HashSet<>();
+		java.util.Set<BlockPos> filteredOpenContainers = new java.util.HashSet<>();
+		for (BlockPos filteredPos : rawFilteredContainers) {
+			if (client.world == null || client.world.getChunkManager().getWorldChunk(filteredPos.getX() >> 4, filteredPos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, filteredPos)) {
+				filteredContainers.add(resolved);
+				if (!lockedContainers.contains(resolved) && !takeOnlyContainers.contains(resolved)) {
+					filteredOpenContainers.add(resolved);
+				}
+			}
+		}
+		for (BlockPos filteredOpenPos : filteredOpenContainers) {
+			Box openFilteredBox = new Box(filteredOpenPos).expand(0.02D);
+			WorldRenderer.drawBox(matrices, lineBuffer, openFilteredBox, 0.20F, 0.85F, 0.45F, alpha * 0.78F);
+		}
+		for (BlockPos filteredPos : filteredContainers) {
+			Box filterHalo = new Box(filteredPos).expand(0.048D);
+			WorldRenderer.drawBox(matrices, lineBuffer, filterHalo, 0.20F, 0.88F, 1.0F, alpha * 0.88F);
+		}
 		if (client.world != null) {
 			BlockPos camCenter = BlockPos.ofFloored(cameraPos);
 			int centerChunkX = camCenter.getX() >> 4;
@@ -245,7 +268,7 @@ public class BarrierHologramRenderer {
 					if (chunk == null) continue;
 					for (java.util.Map.Entry<BlockPos, net.minecraft.block.entity.BlockEntity> beEntry : chunk.getBlockEntities().entrySet()) {
 						BlockPos pos = beEntry.getKey();
-						if (lockedContainers.contains(pos) || takeOnlyContainers.contains(pos)) continue;
+						if (lockedContainers.contains(pos) || takeOnlyContainers.contains(pos) || filteredOpenContainers.contains(pos)) continue;
 						int dx = pos.getX() - camCenter.getX();
 						int dy = pos.getY() - camCenter.getY();
 						int dz = pos.getZ() - camCenter.getZ();
@@ -336,22 +359,33 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// 3. Locked / Take-Only / hovered storage container badges (only in loaded chunks, once per double chest)
-		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, lockedContainers, "§c[🔒 Locked]");
-		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, takeOnlyContainers, "§6[📥 Take Only]");
+		// 3. Locked / Take-Only / Filtered-Open / hovered storage container badges (only in loaded chunks, once per double chest)
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, lockedContainers, "§c[🔒 Locked", "§c]");
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, takeOnlyContainers, "§6[📥 Take Only", "§6]");
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, filteredOpenContainers, "§a[🔓 Open", "§a]");
 		if (hoveredStoragePos != null) {
+			String modKey = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
+			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
+			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN || hoveredHasFilter;
+			String filterHintTag = "§b[" + modKey + "+RC → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
 			if (lockChestsMode) {
 				String actionTag = switch (hoveredStorageMode) {
 					case OPEN -> "§6[Left-Click → Take Only]";
 					case TAKE_ONLY -> "§c[Left-Click → Lock]";
 					case LOCKED -> "§a[Left-Click → Open]";
 				};
-				double yOffset = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN ? 1.25D : 1.55D;
+				double actionY = hoveredHasStaticBadge ? 1.55D : 1.25D;
 				renderBillboardTag(matrices, camera, consumers, textRenderer, actionTag,
-					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + yOffset, hoveredStoragePos.getZ() + 0.5D);
-			} else if (hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN) {
-				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Open]",
-					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY, hoveredStoragePos.getZ() + 0.5D);
+				renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY + 0.30D, hoveredStoragePos.getZ() + 0.5D);
+			} else {
+				if (!hoveredHasStaticBadge) {
+					renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Open]",
+						hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
+				}
+				renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.55D, hoveredStoragePos.getZ() + 0.5D);
 			}
 		}
 
@@ -482,7 +516,8 @@ public class BarrierHologramRenderer {
 		TextRenderer textRenderer,
 		net.minecraft.world.World world,
 		java.util.Set<BlockPos> positions,
-		String label
+		String labelPrefix,
+		String labelSuffix
 	) {
 		if (world == null || positions == null || positions.isEmpty()) return;
 		java.util.Set<BlockPos> badged = new java.util.HashSet<>();
@@ -499,7 +534,11 @@ public class BarrierHologramRenderer {
 				sumZ += p.getZ() + 0.5D;
 			}
 			int n = Math.max(1, group.size());
-			renderBillboardTag(matrices, camera, consumers, textRenderer, label, sumX / n, sumY / n, sumZ / n);
+			int filterCount = ClientProtectedStorageTracker.getAllowedItems(world, pos).size();
+			String fullLabel = filterCount > 0
+				? (labelPrefix + " §b• ⚙ " + filterCount + labelSuffix)
+				: (labelPrefix + labelSuffix);
+			renderBillboardTag(matrices, camera, consumers, textRenderer, fullLabel, sumX / n, sumY / n, sumZ / n);
 		}
 	}
 }

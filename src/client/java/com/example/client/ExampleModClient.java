@@ -1000,11 +1000,13 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	/**
-	 * Invoked at the head of {@link MinecraftClient#doItemUse()} to broadcast {@code Cmd/Ctrl + Right-Click}
-	 * mode directives exclusively in {@link CommandMode#FOLLOW} and {@link CommandMode#STAY} regardless of
-	 * whether the crosshair aims at sky, cave ceiling, blocks, containers, or entities.
+	 * Invoked at the head of {@link MinecraftClient#doItemUse()} to handle:
+	 * <ul>
+	 *   <li>{@code Cmd/Ctrl + Right-Click} global mode directives exclusively in {@link CommandMode#FOLLOW} and {@link CommandMode#STAY}, and</li>
+	 *   <li>{@code Cmd/Ctrl + Right-Click} on any supported storage container in {@code BUILD -> BARRIER} to open {@link com.example.client.gui.ChestItemFilterModalScreen}.</li>
+	 * </ul>
 	 *
-	 * @return {@code true} if the directive consumed the click and vanilla {@code doItemUse()} should cancel.
+	 * @return {@code true} if the action consumed the click and vanilla {@code doItemUse()} should cancel.
 	 */
 	public static boolean handlePreDoItemUse(MinecraftClient client) {
 		if (client == null || client.player == null || client.world == null || client.currentScreen != null
@@ -1022,8 +1024,30 @@ public class ExampleModClient implements ClientModInitializer {
 		if (heldScepter.isEmpty()) {
 			return false;
 		}
-		CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
-		if (!com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(heldMode)) {
+		CommandMode scepterMode = CommandScepterItem.getMode(heldScepter);
+		if (scepterMode == CommandMode.BUILD
+				&& CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
+			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 32.0F);
+			if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+				if (client.crosshairTarget instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
+					hit = bhr;
+				}
+			}
+			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
+				BlockPos targetPos = hit.getBlockPos();
+				net.minecraft.block.entity.BlockEntity be = client.world.getBlockEntity(targetPos);
+				boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+					|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, targetPos, be);
+				if (isStorage) {
+					BlockPos canonicalPos = com.example.barrier.ProtectedStorageManager.getCanonicalContainerPos(client.world, targetPos);
+					client.setScreen(new com.example.client.gui.ChestItemFilterModalScreen(canonicalPos, null));
+					client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
+					return true;
+				}
+			}
+			return false;
+		}
+		if (!com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(scepterMode)) {
 			return false;
 		}
 		if (client.player.getItemCooldownManager().isCoolingDown(heldScepter.getItem())) {
@@ -1032,7 +1056,7 @@ public class ExampleModClient implements ClientModInitializer {
 		net.minecraft.util.Hand hand = client.player.getMainHandStack().isOf(ModItems.COMMAND_SCEPTER)
 			? net.minecraft.util.Hand.MAIN_HAND
 			: net.minecraft.util.Hand.OFF_HAND;
-		ModClientNetworking.sendExecuteDirective(heldMode, CommandScepterItem.getTargetSquad(heldScepter));
+		ModClientNetworking.sendExecuteDirective(scepterMode, CommandScepterItem.getTargetSquad(heldScepter));
 		client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
 		client.player.swingHand(hand);
 		return true;

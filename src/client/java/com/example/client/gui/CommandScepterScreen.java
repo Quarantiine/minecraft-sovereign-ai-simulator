@@ -527,7 +527,7 @@ public class CommandScepterScreen extends Screen {
 				b -> openBarrierOverviewModal())
 				.dimensions(startX + 274, workspaceFooterY, 62, 18)
 				.tooltip(Tooltip.of(Text.literal(
-						"§b🔍 Barriers & Chests Search\n§7Open searchable overview of all locked chests,\n§7nearby unlocked containers, barriers, and pending nodes.")))
+						"§b🔍 Barriers & Chests Search\n§7Open searchable overview of all locked, take-only,\n§7filtered, and open chests, plus barriers and pending nodes.")))
 				.build();
 		this.barrierSearchBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -2538,13 +2538,17 @@ public class CommandScepterScreen extends Screen {
 							this.client != null ? this.client.world : null);
 					int takeOnlyCount = com.example.client.renderer.ClientProtectedStorageTracker.countUniqueTakeOnlyContainers(
 							this.client != null ? this.client.world : null);
+					int filteredCount = com.example.client.renderer.ClientProtectedStorageTracker.countUniqueFilteredContainers(
+							this.client != null ? this.client.world : null);
 					boolean lockChestsActive = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
 					String pendingStatus = pendingCount >= 3 ? " §a(Ready)" : " §7(Need 3+)";
 					int topRowMaxW = (startX + 298) - (wsX + 2);
 
 					if (zones.isEmpty()) {
 						net.minecraft.text.OrderedText lockedHeader = net.minecraft.util.Language.getInstance().reorder(
-								this.textRenderer.trimToWidth(Text.literal("§c🔒 Locked: §f" + lockedCount + " §8| §6📥 Take-Only: §f" + takeOnlyCount), topRowMaxW));
+								this.textRenderer.trimToWidth(
+										Text.literal("§c🔒§f" + lockedCount + " §8| §6📥§f" + takeOnlyCount + " §8| §b⚙§f" + filteredCount),
+										topRowMaxW));
 						context.drawTextWithShadow(this.textRenderer, lockedHeader, wsX + 2, startY + 109, 0xFFAAAA);
 
 						if (lockChestsActive) {
@@ -2552,14 +2556,14 @@ public class CommandScepterScreen extends Screen {
 									Text.literal("§c🔒 Lock Chests ACTIVE — Barrier controls paused."), wsX + 2, startY + 125,
 									wsW - 4, 0xFF7777);
 							nextY = drawWrappedLines(context,
-									Text.literal("§a• Green: §7Open (take + store).  §6• Amber: §7Take-Only (no store)."), wsX + 2, nextY + 4,
+									Text.literal("§a• Green: §7Open.  §6• Amber: §7Take-Only.  §c• Red: §7Locked."), wsX + 2, nextY + 4,
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context,
-									Text.literal("§c• Red: §7Locked (no take/store)."), wsX + 2, nextY + 3,
-									wsW - 4, 0xAAAAAA);
-							nextY = drawWrappedLines(context,
-									Text.literal("§e• Left-Click container §7in-world to cycle mode."), wsX + 2, nextY + 3,
+									Text.literal("§e• Left-Click container: §7Cycle access mode."), wsX + 2, nextY + 3,
 									wsW - 4, 0xFFD700);
+							nextY = drawWrappedLines(context,
+									Text.literal("§b• Cmd/Ctrl+RC container: §7Filter allowed deposit items."), wsX + 2, nextY + 3,
+									wsW - 4, 0x55FFFF);
 							drawWrappedLines(context,
 									Text.literal("§7• Right-Click opens chests normally."), wsX + 2, nextY + 3,
 									wsW - 4, 0x999999);
@@ -2569,16 +2573,16 @@ public class CommandScepterScreen extends Screen {
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§6Pending Nodes: §f" + pendingCount + pendingStatus),
 									wsX + 2, nextY + 4, wsW - 4, 0xFFA500);
-							nextY = drawWrappedLines(context, Text.literal("§7• Left-click points in-world to place waypoints."),
-									wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);
+							nextY = drawWrappedLines(context, Text.literal("§7• Left-click points to place; §cRight-click §7to remove/seal."),
+									wsX + 2, nextY + 3, wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§e• Snap Point 1 or click [✦ Seal] to enclose."),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-							drawWrappedLines(context, Text.literal("§c• Right-click a waypoint in-world to remove it."), wsX + 2, nextY + 3,
-									wsW - 4, 0xFF8888);
+							drawWrappedLines(context, Text.literal("§b• Cmd/Ctrl+RC container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
+									wsW - 4, 0x55FFFF);
 						}
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
-						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §6📥§f" + takeOnlyCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
+						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §6📥§f" + takeOnlyCount + " §b⚙§f" + filteredCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
 						net.minecraft.text.OrderedText clippedSummary = net.minecraft.util.Language.getInstance().reorder(
 								this.textRenderer.trimToWidth(Text.literal(summary), topRowMaxW));
 						context.drawTextWithShadow(this.textRenderer, clippedSummary, wsX + 2, startY + 109, 0xFFA500);

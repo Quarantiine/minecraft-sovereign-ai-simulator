@@ -898,4 +898,78 @@ public class NetworkingPayloadTest {
 			buf.release();
 		}
 	}
+
+	@Test
+	@DisplayName("Validate SetStorageFilterPayload explicit allowlist, matchContents mode, and packet codec roundtrip")
+	void testSetStorageFilterPayload() {
+		net.minecraft.util.math.BlockPos pos = new net.minecraft.util.math.BlockPos(12, 65, -34);
+		List<net.minecraft.util.Identifier> items = List.of(
+			net.minecraft.util.Identifier.ofVanilla("raw_iron"),
+			net.minecraft.util.Identifier.ofVanilla("coal")
+		);
+		SetStorageFilterPayload explicit = new SetStorageFilterPayload(pos, items);
+		Assertions.assertEquals(pos, explicit.pos());
+		Assertions.assertEquals(items, explicit.allowedItems());
+		Assertions.assertFalse(explicit.matchContents());
+		Assertions.assertEquals(SetStorageFilterPayload.ID, explicit.getId());
+		Assertions.assertEquals(ExampleMod.MOD_ID, explicit.getId().id().getNamespace());
+		Assertions.assertEquals("set_storage_filter", explicit.getId().id().getPath());
+
+		SetStorageFilterPayload matchContents = new SetStorageFilterPayload(pos, List.of(), true);
+		Assertions.assertTrue(matchContents.matchContents());
+
+		for (SetStorageFilterPayload p : List.of(explicit, matchContents)) {
+			RegistryByteBuf buf = new RegistryByteBuf(Unpooled.buffer(), null);
+			try {
+				SetStorageFilterPayload.PACKET_CODEC.encode(buf, p);
+				Assertions.assertTrue(buf.readableBytes() > 0);
+				SetStorageFilterPayload decoded = SetStorageFilterPayload.PACKET_CODEC.decode(buf);
+				Assertions.assertEquals(p, decoded);
+				Assertions.assertEquals(0, buf.readableBytes());
+			} finally {
+				buf.release();
+			}
+		}
+	}
+
+	@Test
+	@DisplayName("Validate SyncProtectedStoragePayload with item filters, FilterEntry codec, and legacy constructors")
+	void testSyncProtectedStoragePayloadWithItemFilters() {
+		net.minecraft.util.math.BlockPos lockedPos = new net.minecraft.util.math.BlockPos(1, 64, 2);
+		net.minecraft.util.math.BlockPos takeOnlyPos = new net.minecraft.util.math.BlockPos(3, 64, 4);
+		net.minecraft.util.math.BlockPos filteredPos = new net.minecraft.util.math.BlockPos(5, 64, 6);
+		List<net.minecraft.util.Identifier> filterItems = List.of(
+			net.minecraft.util.Identifier.ofVanilla("oak_log"),
+			net.minecraft.util.Identifier.ofVanilla("spruce_log")
+		);
+
+		SyncProtectedStoragePayload.FilterEntry entry = new SyncProtectedStoragePayload.FilterEntry(filteredPos, filterItems);
+		SyncProtectedStoragePayload payload = new SyncProtectedStoragePayload(
+			List.of(lockedPos),
+			List.of(takeOnlyPos),
+			List.of(entry)
+		);
+		Assertions.assertEquals(List.of(lockedPos), payload.positions());
+		Assertions.assertEquals(List.of(takeOnlyPos), payload.takeOnlyPositions());
+		Assertions.assertEquals(List.of(entry), payload.itemFilters());
+
+		// Legacy 1-arg and 2-arg constructors remain compatible
+		SyncProtectedStoragePayload legacy1 = new SyncProtectedStoragePayload(List.of(lockedPos));
+		Assertions.assertTrue(legacy1.takeOnlyPositions().isEmpty());
+		Assertions.assertTrue(legacy1.itemFilters().isEmpty());
+		SyncProtectedStoragePayload legacy2 = new SyncProtectedStoragePayload(List.of(lockedPos), List.of(takeOnlyPos));
+		Assertions.assertEquals(List.of(takeOnlyPos), legacy2.takeOnlyPositions());
+		Assertions.assertTrue(legacy2.itemFilters().isEmpty());
+
+		RegistryByteBuf buf = new RegistryByteBuf(Unpooled.buffer(), null);
+		try {
+			SyncProtectedStoragePayload.PACKET_CODEC.encode(buf, payload);
+			Assertions.assertTrue(buf.readableBytes() > 0);
+			SyncProtectedStoragePayload decoded = SyncProtectedStoragePayload.PACKET_CODEC.decode(buf);
+			Assertions.assertEquals(payload, decoded);
+			Assertions.assertEquals(0, buf.readableBytes());
+		} finally {
+			buf.release();
+		}
+	}
 }

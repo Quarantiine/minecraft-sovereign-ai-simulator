@@ -17,10 +17,13 @@ import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
+import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
+import net.minecraft.registry.Registries;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.OrderedText;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.Language;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.world.chunk.WorldChunk;
@@ -91,6 +94,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		ButtonWidget selectBtn;
 		ButtonWidget editBtn;
 		ButtonWidget deleteBtn;
+		ButtonWidget filterBtn;
 		ButtonWidget lockToggleBtn;
 		ButtonWidget sealBtn;
 		ButtonWidget clearDraftBtn;
@@ -121,12 +125,23 @@ public class BarrierOverviewModalScreen extends Screen {
 	private int countLocked;
 	private int countTakeOnly;
 	private int countUnlocked;
+	private int countFiltered;
 	private int countDraft;
 
 	public BarrierOverviewModalScreen(ItemStack scepterStack, Screen parentScreen) {
 		super(Text.literal("Barrier & Storage Overview"));
 		this.scepterStack = scepterStack == null ? ItemStack.EMPTY : scepterStack;
 		this.parentScreen = parentScreen;
+	}
+
+	/**
+	 * Called by {@link com.example.client.network.ModClientNetworking} when server-synced
+	 * storage locks or item filters arrive so this screen reflects in-world or modal changes live.
+	 */
+	public void onStorageSyncUpdated() {
+		if (this.client != null) {
+			rebuildEntries();
+		}
 	}
 
 	public static String formatContainerLabel(String blockName, boolean doubleChest) {
@@ -186,7 +201,7 @@ public class BarrierOverviewModalScreen extends Screen {
 				18,
 				Text.literal("Search barriers & chests"));
 		this.searchField.setMaxLength(64);
-		this.searchField.setPlaceholder(Text.literal("§8Search barrier names, chests, barrels, or x y z..."));
+		this.searchField.setPlaceholder(Text.literal("§8Search barriers, chests, filtered items, or x y z..."));
 		this.searchField.setText(this.searchQuery);
 		this.searchField.setChangedListener(q -> {
 			this.searchQuery = q != null ? q : "";
@@ -250,6 +265,9 @@ public class BarrierOverviewModalScreen extends Screen {
 					.dimensions(listRight - 23, rowY + 3, 21, 19)
 					.tooltip(Tooltip.of(Text.literal("§c✕ Delete Barrier")))
 					.build();
+			rw.filterBtn = ButtonWidget.builder(Text.literal("§7⚙"), b -> handleEditItemFilter(slot))
+					.dimensions(listRight - 94, rowY + 3, 20, 19)
+					.build();
 			rw.lockToggleBtn = ButtonWidget.builder(Text.literal("§c🔒 Lock"), b -> handleToggleContainer(slot))
 					.dimensions(listRight - 72, rowY + 3, 70, 19)
 					.build();
@@ -264,6 +282,7 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.addDrawableChild(rw.selectBtn);
 			this.addDrawableChild(rw.editBtn);
 			this.addDrawableChild(rw.deleteBtn);
+			this.addDrawableChild(rw.filterBtn);
 			this.addDrawableChild(rw.lockToggleBtn);
 			this.addDrawableChild(rw.sealBtn);
 			this.addDrawableChild(rw.clearDraftBtn);
@@ -342,7 +361,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.countTakeOnly = takeOnlyEntries.size();
 		this.allEntries.addAll(takeOnlyEntries);
 
-		// 3. Nearby Open Storage Containers (32m horizontal / 16m vertical, deduplicated per double chest)
+		// 3. Nearby Open Storage Containers (32m horizontal / 16m vertical) + any Open Filtered Containers (deduplicated per double chest)
 		List<BlockPos> unlockedPositions = new ArrayList<>();
 		Set<BlockPos> seenUnlocked = new HashSet<>();
 		if (this.client != null && this.client.world != null && this.client.player != null) {
@@ -386,26 +405,60 @@ public class BarrierOverviewModalScreen extends Screen {
 				}
 			}
 		}
+		for (BlockPos filteredPos : ClientProtectedStorageTracker.getFilteredPositions()) {
+			if (filteredPos == null || lockedSet.contains(filteredPos) || takeOnlySet.contains(filteredPos)
+					|| seenConfigured.contains(filteredPos) || seenUnlocked.contains(filteredPos)) {
+				continue;
+			}
+			boolean loaded = isPosChunkLoaded(filteredPos);
+			if (loaded && this.client != null && this.client.world != null) {
+				List<BlockPos> group = ProtectedStorageManager.resolveContainerPositions(this.client.world, filteredPos);
+				boolean anyHalfConfigured = false;
+				for (BlockPos member : group) {
+					if (lockedSet.contains(member) || takeOnlySet.contains(member) || seenConfigured.contains(member) || seenUnlocked.contains(member)) {
+						anyHalfConfigured = true;
+						break;
+					}
+				}
+				seenUnlocked.addAll(group);
+				if (!anyHalfConfigured) {
+					BlockPos canonical = ProtectedStorageManager.getCanonicalContainerPos(this.client.world, filteredPos);
+					unlockedPositions.add(isPosChunkLoaded(canonical) ? canonical : filteredPos.toImmutable());
+				}
+			} else {
+				seenUnlocked.add(filteredPos);
+				unlockedPositions.add(filteredPos.toImmutable());
+			}
+		}
 		unlockedPositions.sort(Comparator.comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY));
 		this.countUnlocked = unlockedPositions.size();
 		for (int i = 0; i < unlockedPositions.size(); i++) {
 			BlockPos pos = unlockedPositions.get(i);
-			String blockName = resolveBlockName(pos);
-			boolean isDouble = isDoubleChestAt(pos);
+			boolean loaded = isPosChunkLoaded(pos);
+			String blockName = loaded ? resolveBlockName(pos) : "Filtered Storage (Unloaded)";
+			boolean hasLoadedContainer = loaded && !blockName.equals("Protected Storage (Unloaded)") && !blockName.equals("Filtered Storage (Unloaded)");
+			boolean isDouble = hasLoadedContainer && isDoubleChestAt(pos);
 			String label = formatContainerLabel(blockName, isDouble);
-			String title = "§a🔓 " + label;
-			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + " §8• §aOpen: take + store (32m)";
+			String filterSummary = formatFilterSummary(pos);
+			String title = "§a🔓 " + label + (filterSummary.isEmpty() ? "" : " §b⚙");
+			String statusText = hasLoadedContainer
+					? (filterSummary.isEmpty() ? " §8• §aOpen: take + store (32m)" : " §8• §aOpen" + filterSummary)
+					: (" §8• §7Chunk unloaded" + filterSummary);
+			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText;
 			StringBuilder groupCoords = new StringBuilder();
-			if (this.client != null && this.client.world != null) {
+			if (hasLoadedContainer && this.client != null && this.client.world != null) {
 				for (BlockPos gp : ProtectedStorageManager.resolveContainerPositions(this.client.world, pos)) {
 					groupCoords.append(' ').append(gp.getX()).append(' ').append(gp.getY()).append(' ').append(gp.getZ());
 				}
 			} else {
 				groupCoords.append(' ').append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ());
 			}
-			String searchBlob = "open unlocked nearby take store storage " + label + groupCoords;
-			this.allEntries.add(new OverviewEntry(EntryType.UNLOCKED_CHEST, i, null, pos, -1, title, subtitle, searchBlob, true, isDouble));
+			String searchBlob = "open unlocked nearby take store storage " + label + groupCoords + buildFilterSearchTokens(pos);
+			this.allEntries.add(new OverviewEntry(EntryType.UNLOCKED_CHEST, i, null, pos, -1, title, subtitle, searchBlob, hasLoadedContainer, isDouble));
 		}
+
+		this.countFiltered = ClientProtectedStorageTracker.countUniqueFilteredContainers(
+				this.client != null ? this.client.world : null);
 
 		// 4. Pending Draft Barrier Waypoints
 		List<BlockPos> pending = ClientBarrierTracker.getPendingNodes();
@@ -494,6 +547,7 @@ public class BarrierOverviewModalScreen extends Screen {
 					rw.deleteBtn.active = !lockChestsActive;
 				}
 				case LOCKED_CHEST -> {
+					configureFilterButton(rw, entry);
 					rw.lockToggleBtn.visible = true;
 					rw.lockToggleBtn.active = entry.chunkLoaded();
 					rw.lockToggleBtn.setMessage(Text.literal(entry.chunkLoaded() ? "§a🔓 → Open" : "§8Unloaded"));
@@ -503,6 +557,7 @@ public class BarrierOverviewModalScreen extends Screen {
 									: "§eMove closer (chunk must be loaded) to change mode.")));
 				}
 				case TAKE_ONLY_CHEST -> {
+					configureFilterButton(rw, entry);
 					rw.lockToggleBtn.visible = true;
 					rw.lockToggleBtn.active = entry.chunkLoaded();
 					rw.lockToggleBtn.setMessage(Text.literal(entry.chunkLoaded() ? "§c🔒 → Lock" : "§8Unloaded"));
@@ -512,11 +567,14 @@ public class BarrierOverviewModalScreen extends Screen {
 									: "§eMove closer (chunk must be loaded) to change mode.")));
 				}
 				case UNLOCKED_CHEST -> {
+					configureFilterButton(rw, entry);
 					rw.lockToggleBtn.visible = true;
-					rw.lockToggleBtn.active = true;
-					rw.lockToggleBtn.setMessage(Text.literal("§6📥 → Take"));
+					rw.lockToggleBtn.active = entry.chunkLoaded();
+					rw.lockToggleBtn.setMessage(Text.literal(entry.chunkLoaded() ? "§6📥 → Take" : "§8Unloaded"));
 					rw.lockToggleBtn.setTooltip(Tooltip.of(Text.literal(
-							"§6Cycle to Take-Only so minions can withdraw items, but never store.")));
+							entry.chunkLoaded()
+									? "§6Cycle to Take-Only so minions can withdraw items, but never store."
+									: "§eMove closer (chunk must be loaded) to change mode.")));
 				}
 				case PENDING_NODE -> {
 					rw.sealBtn.visible = true;
@@ -542,6 +600,25 @@ public class BarrierOverviewModalScreen extends Screen {
 		}
 	}
 
+	private void configureFilterButton(RowWidgets rw, OverviewEntry entry) {
+		rw.filterBtn.visible = true;
+		rw.filterBtn.active = entry.chunkLoaded();
+		Set<Identifier> allowed = entry.pos() != null
+				? ClientProtectedStorageTracker.getAllowedItems(this.client != null ? this.client.world : null, entry.pos())
+				: Set.of();
+		boolean hasFilter = !allowed.isEmpty();
+		rw.filterBtn.setMessage(Text.literal(hasFilter ? "§b⚙" : "§7⚙"));
+		if (!entry.chunkLoaded()) {
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit item filter.")));
+		} else if (hasFilter) {
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
+					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: Cmd/Ctrl + Right-Click chest.")));
+		} else {
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
+					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: Cmd/Ctrl + Right-Click chest.")));
+		}
+	}
+
 	private static void hideRowWidgets(RowWidgets rw) {
 		rw.selectBtn.visible = false;
 		rw.selectBtn.active = false;
@@ -549,6 +626,8 @@ public class BarrierOverviewModalScreen extends Screen {
 		rw.editBtn.active = false;
 		rw.deleteBtn.visible = false;
 		rw.deleteBtn.active = false;
+		rw.filterBtn.visible = false;
+		rw.filterBtn.active = false;
 		rw.lockToggleBtn.visible = false;
 		rw.lockToggleBtn.active = false;
 		rw.sealBtn.visible = false;
@@ -628,6 +707,58 @@ public class BarrierOverviewModalScreen extends Screen {
 		rebuildEntries();
 	}
 
+	private void handleEditItemFilter(int slot) {
+		OverviewEntry entry = getVisibleEntry(slot);
+		if (entry == null || entry.pos() == null || this.client == null || this.client.world == null) return;
+		BlockPos pos = entry.pos();
+		if (!isPosChunkLoaded(pos)) {
+			if (this.client.player != null) {
+				this.client.player.sendMessage(
+						Text.literal("§e⚠ Move closer (chunk must be loaded) to edit item filter for [" + pos.toShortString() + "]."),
+						true);
+			}
+			return;
+		}
+		BlockPos canonical = ProtectedStorageManager.getCanonicalContainerPos(this.client.world, pos);
+		this.client.setScreen(new ChestItemFilterModalScreen(canonical, this));
+	}
+
+	private String formatFilterSummary(BlockPos pos) {
+		if (pos == null) return "";
+		Set<Identifier> allowed = ClientProtectedStorageTracker.getAllowedItems(
+				this.client != null ? this.client.world : null, pos);
+		if (allowed.isEmpty()) return "";
+		List<String> names = new ArrayList<>();
+		for (Identifier id : allowed) {
+			Item item = Registries.ITEM.get(id);
+			names.add(item != null ? item.getName().getString() : id.getPath());
+		}
+		names.sort(String.CASE_INSENSITIVE_ORDER);
+		String preview;
+		if (names.size() <= 2) {
+			preview = String.join(", ", names);
+		} else {
+			preview = names.get(0) + ", " + names.get(1) + " +" + (names.size() - 2);
+		}
+		return " §8• §b⚙ " + allowed.size() + " (" + preview + ")";
+	}
+
+	private String buildFilterSearchTokens(BlockPos pos) {
+		if (pos == null) return "";
+		Set<Identifier> allowed = ClientProtectedStorageTracker.getAllowedItems(
+				this.client != null ? this.client.world : null, pos);
+		if (allowed.isEmpty()) return "";
+		StringBuilder sb = new StringBuilder(" filter filtered sorted allowlist");
+		for (Identifier id : allowed) {
+			sb.append(' ').append(id.getPath()).append(' ').append(id.toString());
+			Item item = Registries.ITEM.get(id);
+			if (item != null) {
+				sb.append(' ').append(item.getName().getString());
+			}
+		}
+		return sb.toString();
+	}
+
 	private List<OverviewEntry> buildConfiguredChestEntries(Set<BlockPos> sourceSet, EntryType entryType, Set<BlockPos> seenConfigured) {
 		List<BlockPos> sorted = new ArrayList<>(sourceSet);
 		sorted.sort(Comparator.comparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY));
@@ -655,17 +786,18 @@ public class BarrierOverviewModalScreen extends Screen {
 			boolean hasLoadedContainer = loaded && !blockName.equals("Protected Storage (Unloaded)") && !blockName.equals("Take-Only Storage (Unloaded)");
 			boolean isDouble = hasLoadedContainer && isDoubleChestAt(pos);
 			String label = formatContainerLabel(blockName, isDouble);
-			String title = (isLocked ? "§c🔒 " : "§6📥 ") + label;
+			String filterSummary = formatFilterSummary(pos);
+			String title = (isLocked ? "§c🔒 " : "§6📥 ") + label + (filterSummary.isEmpty() ? "" : " §b⚙");
 			String statusText = hasLoadedContainer
 				? (isLocked ? " §8• §cLocked (no access)" : " §8• §6Take-Only (no store)")
 				: " §8• §7Chunk unloaded";
-			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText;
+			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText + filterSummary;
 			StringBuilder groupCoords = new StringBuilder();
 			for (BlockPos gp : group) {
 				groupCoords.append(' ').append(gp.getX()).append(' ').append(gp.getY()).append(' ').append(gp.getZ());
 			}
 			String keywords = isLocked ? "locked protected lock chest storage " : "take only take-only nostore chest storage ";
-			entries.add(new OverviewEntry(entryType, entries.size(), null, pos, -1, title, subtitle, keywords + label + groupCoords, hasLoadedContainer, isDouble));
+			entries.add(new OverviewEntry(entryType, entries.size(), null, pos, -1, title, subtitle, keywords + label + groupCoords + buildFilterSearchTokens(pos), hasLoadedContainer, isDouble));
 		}
 		return entries;
 	}
@@ -750,6 +882,7 @@ public class BarrierOverviewModalScreen extends Screen {
 				+ " §c🔒§f" + this.countLocked
 				+ " §6📥§f" + this.countTakeOnly
 				+ " §a🔓§f" + this.countUnlocked
+				+ " §b⚙§f" + this.countFiltered
 				+ " §eD:§f" + this.countDraft;
 		context.drawTextWithShadow(this.textRenderer, trimStyledText(summaryRaw, WINDOW_WIDTH - 24), startX + 12, startY + 68, 0xCCCCCC);
 
@@ -794,8 +927,8 @@ public class BarrierOverviewModalScreen extends Screen {
 				context.fill(listX + 1, rowY + 1, listX + 4, rowY + ROW_HEIGHT - 1, accent);
 
 				int actionReserveW = switch (entry.type()) {
-					case BARRIER -> 98;
-					case LOCKED_CHEST, TAKE_ONLY_CHEST, UNLOCKED_CHEST, PENDING_NODE -> 76;
+					case BARRIER, LOCKED_CHEST, TAKE_ONLY_CHEST, UNLOCKED_CHEST -> 98;
+					case PENDING_NODE -> 76;
 				};
 				int maxTextW = listW - actionReserveW - 14;
 				context.drawTextWithShadow(this.textRenderer, trimStyledText(entry.title(), maxTextW), listX + 8, rowY + 3, 0xFFFFFF);

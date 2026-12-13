@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
  * Intercepts:
  * <ul>
  *   <li>{@link MinecraftClient#doAttack()} when the player holds the Command Scepter and an active tactical/open-air/modifier action consumes the click, or passes through friendly minions;</li>
- *   <li>{@link MinecraftClient#doItemUse()} ONLY when the player presses {@code Cmd/Ctrl + Right-Click} while holding the Command Scepter in {@code FOLLOW} or {@code STAY} mode (leaving normal Right-Click, chests, minion gear, and all other modes intact).</li>
+ *   <li>{@link MinecraftClient#doItemUse()} ONLY when the player presses {@code Cmd/Ctrl + Right-Click} while holding the Command Scepter in {@code FOLLOW} / {@code STAY} mode (broadcasting the directive) or on a storage container in {@code BUILD -> BARRIER} mode (opening the Chest Item Filter modal), leaving normal Right-Click, chests, minion gear, and all other modes intact.</li>
  * </ul>
  */
 @Mixin(MinecraftClient.class)

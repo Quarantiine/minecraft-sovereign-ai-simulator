@@ -384,8 +384,8 @@ public class ModpackCompatibilityTest {
 			"ModStorageCompat must expose aborted-transaction canAcceptStack for locked/filtered drawers");
 		Assertions.assertTrue(compatSrc.contains("clampExtractionAmount(maxAmount, targetItem.getMaxCount())"),
 			"extractItemFromStorage must clamp extraction amount to targetItem.getMaxCount()");
-		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.canAcceptAnyStack(world, pos, sampleStacks)"),
-			"findNearbyChestWithSpace must simulate stack acceptance on modded storages");
+		Assertions.assertTrue(storageHelperSrc.contains("ModStorageCompat.canAcceptAnyStack(world, pos, allowedSamples)"),
+			"findNearbyChestWithSpace must simulate filter-allowed stack acceptance on modded storages");
 	}
 
 	@Test

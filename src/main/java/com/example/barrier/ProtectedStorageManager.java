@@ -1,12 +1,15 @@
 package com.example.barrier;
 
 import com.example.entity.ai.logistics.MinionInventoryStorageHelper;
+import com.example.entity.ai.logistics.ModStorageCompat;
 import com.example.network.SyncProtectedStoragePayload;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -14,12 +17,19 @@ import net.minecraft.block.BlockState;
 import net.minecraft.block.ChestBlock;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.enums.ChestType;
+import net.minecraft.inventory.Inventory;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
 import net.minecraft.nbt.NbtElement;
 import net.minecraft.nbt.NbtList;
+import net.minecraft.nbt.NbtString;
+import net.minecraft.registry.Registries;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import net.minecraft.world.PersistentState;
@@ -70,9 +80,12 @@ public class ProtectedStorageManager {
 	}
 
 	private static final ProtectedStorageManager INSTANCE = new ProtectedStorageManager();
+	public static final int MAX_FILTER_ITEMS_PER_CONTAINER = 256;
 
 	/** Map of dimensionId -> (ownerUuid -> Map<BlockPos, StorageAccessMode>) */
 	private final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> modesByDim = new ConcurrentHashMap<>();
+	/** Map of dimensionId -> (ownerUuid -> Map<BlockPos, Set<Identifier>>) */
+	private final Map<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> filtersByDim = new ConcurrentHashMap<>();
 	private ProtectedStorageState persistentState = null;
 
 	private ProtectedStorageManager() {}
@@ -92,6 +105,7 @@ public class ProtectedStorageManager {
 
 	private void loadFromState(ProtectedStorageState state) {
 		this.modesByDim.clear();
+		this.filtersByDim.clear();
 		if (state == null) return;
 		for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : state.data.entrySet()) {
 			Map<UUID, Map<BlockPos, StorageAccessMode>> owners = new ConcurrentHashMap<>();
@@ -99,6 +113,23 @@ public class ProtectedStorageManager {
 				owners.put(ownerEntry.getKey(), Collections.synchronizedMap(new LinkedHashMap<>(ownerEntry.getValue())));
 			}
 			this.modesByDim.put(dimEntry.getKey(), owners);
+		}
+		for (Map.Entry<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> dimEntry : state.filterData.entrySet()) {
+			Map<UUID, Map<BlockPos, Set<Identifier>>> owners = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> ownerEntry : dimEntry.getValue().entrySet()) {
+				Map<BlockPos, Set<Identifier>> posFilters = Collections.synchronizedMap(new LinkedHashMap<>());
+				for (Map.Entry<BlockPos, Set<Identifier>> posEntry : ownerEntry.getValue().entrySet()) {
+					if (posEntry.getValue() != null && !posEntry.getValue().isEmpty()) {
+						posFilters.put(posEntry.getKey().toImmutable(), new LinkedHashSet<>(posEntry.getValue()));
+					}
+				}
+				if (!posFilters.isEmpty()) {
+					owners.put(ownerEntry.getKey(), posFilters);
+				}
+			}
+			if (!owners.isEmpty()) {
+				this.filtersByDim.put(dimEntry.getKey(), owners);
+			}
 		}
 	}
 
@@ -113,6 +144,26 @@ public class ProtectedStorageManager {
 				}
 			}
 			this.persistentState.data.put(dimEntry.getKey(), ownersCopy);
+		}
+		this.persistentState.filterData.clear();
+		for (Map.Entry<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> dimEntry : this.filtersByDim.entrySet()) {
+			Map<UUID, Map<BlockPos, Set<Identifier>>> ownersCopy = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> ownerEntry : dimEntry.getValue().entrySet()) {
+				synchronized (ownerEntry.getValue()) {
+					Map<BlockPos, Set<Identifier>> posCopy = new LinkedHashMap<>();
+					for (Map.Entry<BlockPos, Set<Identifier>> posEntry : ownerEntry.getValue().entrySet()) {
+						if (posEntry.getValue() != null && !posEntry.getValue().isEmpty()) {
+							posCopy.put(posEntry.getKey().toImmutable(), new LinkedHashSet<>(posEntry.getValue()));
+						}
+					}
+					if (!posCopy.isEmpty()) {
+						ownersCopy.put(ownerEntry.getKey(), posCopy);
+					}
+				}
+			}
+			if (!ownersCopy.isEmpty()) {
+				this.persistentState.filterData.put(dimEntry.getKey(), ownersCopy);
+			}
 		}
 		this.persistentState.markDirty();
 	}
@@ -229,29 +280,153 @@ public class ProtectedStorageManager {
 	}
 
 	/**
+	 * Sets (or clears when empty) the allowed-item filter for {@code pos} and any paired double-chest partner.
+	 * Orthogonal to {@link StorageAccessMode} ({@code OPEN}, {@code TAKE_ONLY}, {@code LOCKED}).
+	 *
+	 * @return The sanitized set of allowed item IDs, or {@code null} if {@code pos} is not a valid container.
+	 */
+	public synchronized List<Identifier> setContainerItemFilter(
+		ServerWorld world,
+		ServerPlayerEntity player,
+		BlockPos pos,
+		List<Identifier> rawAllowedItems
+	) {
+		if (world == null || player == null || pos == null) return null;
+		String dim = dimKey(world);
+		UUID owner = player.getUuid();
+		BlockEntity be = world.getBlockEntity(pos);
+		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
+			Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.get(dim);
+			Map<BlockPos, Set<Identifier>> existingMap = dimMap != null ? dimMap.get(owner) : null;
+			if (existingMap != null && existingMap.remove(pos.toImmutable()) != null) {
+				markDirty();
+				syncToPlayer(player);
+			}
+			return null;
+		}
+
+		Set<Identifier> sanitized = new LinkedHashSet<>();
+		if (rawAllowedItems != null) {
+			for (Identifier id : rawAllowedItems) {
+				if (id == null) continue;
+				if ("minecraft".equals(id.getNamespace()) && "air".equals(id.getPath())) continue;
+				if (Registries.ITEM.containsId(id)) {
+					Item item = Registries.ITEM.get(id);
+					if (item == Items.AIR) continue;
+				}
+				sanitized.add(id);
+				if (sanitized.size() >= MAX_FILTER_ITEMS_PER_CONTAINER) {
+					break;
+				}
+			}
+		}
+
+		List<BlockPos> targets = resolveContainerPositions(world, pos);
+		Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+		Map<BlockPos, Set<Identifier>> ownerMap = dimMap.computeIfAbsent(owner, k -> Collections.synchronizedMap(new LinkedHashMap<>()));
+		synchronized (ownerMap) {
+			if (sanitized.isEmpty()) {
+				for (BlockPos p : targets) {
+					ownerMap.remove(p);
+				}
+			} else {
+				for (BlockPos p : targets) {
+					ownerMap.put(p, new LinkedHashSet<>(sanitized));
+				}
+			}
+		}
+		markDirty();
+		syncToPlayer(player);
+		return List.copyOf(sanitized);
+	}
+
+	/**
+	 * Reads the authoritative server-side contents of the container at {@code pos} (supporting both halves of
+	 * Double Chests and Fabric Transfer API modded storage) and saves those unique items as the container's allowlist.
+	 * If the container is currently empty, returns an empty list without overwriting any existing filter.
+	 *
+	 * @return Matched item IDs, empty list if container is empty, or {@code null} if not a valid container.
+	 */
+	public synchronized List<Identifier> matchContainerContents(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
+		if (world == null || player == null || pos == null) return null;
+		BlockEntity be = world.getBlockEntity(pos);
+		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
+			return null;
+		}
+		Set<Identifier> found = new LinkedHashSet<>();
+		Inventory vanillaInv = MinionInventoryStorageHelper.getRawVanillaContainerInventory(world, pos);
+		if (vanillaInv != null) {
+			for (int i = 0; i < vanillaInv.size(); i++) {
+				ItemStack stack = vanillaInv.getStack(i);
+				if (stack != null && !stack.isEmpty() && stack.getItem() != Items.AIR) {
+					found.add(Registries.ITEM.getId(stack.getItem()));
+					if (found.size() >= MAX_FILTER_ITEMS_PER_CONTAINER) {
+						break;
+					}
+				}
+			}
+		} else if (ModStorageCompat.isModdedStorage(world, pos, be)) {
+			Map<Item, Integer> moddedCounts = new LinkedHashMap<>();
+			ModStorageCompat.countItemsInStorage(world, pos, moddedCounts);
+			for (Map.Entry<Item, Integer> e : moddedCounts.entrySet()) {
+				if (e.getKey() != null && e.getKey() != Items.AIR && e.getValue() != null && e.getValue() > 0) {
+					found.add(Registries.ITEM.getId(e.getKey()));
+					if (found.size() >= MAX_FILTER_ITEMS_PER_CONTAINER) {
+						break;
+					}
+				}
+			}
+		}
+		if (found.isEmpty()) {
+			return List.of();
+		}
+		return setContainerItemFilter(world, player, pos, new ArrayList<>(found));
+	}
+
+	/**
 	 * Removes stale entries whenever a block is broken or destroyed.
 	 */
 	public synchronized void onBlockBroken(ServerWorld world, BlockPos pos) {
 		if (world == null || pos == null) return;
 		String dim = dimKey(world);
-		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
-		if (dimMap == null || dimMap.isEmpty()) return;
-
 		boolean changed = false;
+		Set<UUID> notifyOwners = new LinkedHashSet<>();
 		BlockPos imm = pos.toImmutable();
-		for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> entry : dimMap.entrySet()) {
-			synchronized (entry.getValue()) {
-				if (entry.getValue().remove(imm) != null) {
-					changed = true;
-					ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(entry.getKey());
+
+		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
+		if (dimMap != null && !dimMap.isEmpty()) {
+			for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> entry : dimMap.entrySet()) {
+				synchronized (entry.getValue()) {
+					if (entry.getValue().remove(imm) != null) {
+						changed = true;
+						notifyOwners.add(entry.getKey());
+					}
+				}
+			}
+		}
+
+		Map<UUID, Map<BlockPos, Set<Identifier>>> filterDimMap = this.filtersByDim.get(dim);
+		if (filterDimMap != null && !filterDimMap.isEmpty()) {
+			for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> entry : filterDimMap.entrySet()) {
+				synchronized (entry.getValue()) {
+					if (entry.getValue().remove(imm) != null) {
+						changed = true;
+						notifyOwners.add(entry.getKey());
+					}
+				}
+			}
+		}
+
+		if (changed) {
+			markDirty();
+			if (world.getServer() != null) {
+				for (UUID ownerId : notifyOwners) {
+					ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(ownerId);
 					if (owner != null) {
 						syncToPlayer(owner);
 					}
 				}
 			}
-		}
-		if (changed) {
-			markDirty();
 		}
 	}
 
@@ -293,6 +468,106 @@ public class ProtectedStorageManager {
 
 	public boolean canStore(World world, BlockPos pos) {
 		return getAccessMode(world, pos).allowsStore();
+	}
+
+	/**
+	 * Returns all allowed item IDs configured for {@code pos} (unioned across paired double-chest halves).
+	 * An empty set means no item filter is configured ("Allow Any").
+	 */
+	public synchronized Set<Identifier> getAllowedItems(World world, BlockPos pos) {
+		if (world == null || pos == null) return Set.of();
+		String dim = dimKey(world);
+		Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.get(dim);
+		if (dimMap == null || dimMap.isEmpty()) return Set.of();
+
+		List<BlockPos> candidates = resolveContainerPositions(world, pos);
+		Set<Identifier> merged = new LinkedHashSet<>();
+		for (Map<BlockPos, Set<Identifier>> ownerMap : dimMap.values()) {
+			synchronized (ownerMap) {
+				for (BlockPos candidate : candidates) {
+					Set<Identifier> configured = ownerMap.get(candidate);
+					if (configured != null && !configured.isEmpty()) {
+						merged.addAll(configured);
+					}
+				}
+			}
+		}
+		return merged.isEmpty() ? Set.of() : Collections.unmodifiableSet(merged);
+	}
+
+	public boolean hasItemFilter(World world, BlockPos pos) {
+		return !getAllowedItems(world, pos).isEmpty();
+	}
+
+	/**
+	 * Returns true if minions are allowed to store {@code item} inside the container at {@code pos}:
+	 * requires {@link StorageAccessMode#OPEN} and either no item filter or {@code item}'s registry ID in the allowlist.
+	 */
+	public boolean canStoreItem(World world, BlockPos pos, Item item) {
+		if (!canStore(world, pos)) {
+			return false;
+		}
+		Set<Identifier> allowed = getAllowedItems(world, pos);
+		if (allowed.isEmpty()) {
+			return true;
+		}
+		if (item == null || item == Items.AIR) {
+			return false;
+		}
+		return allowed.contains(Registries.ITEM.getId(item));
+	}
+
+	/**
+	 * Returns true if {@code pos} is either non-storable ({@code LOCKED} or {@code TAKE_ONLY}) OR has an active
+	 * item filter, so autonomous minion chest deployment must never fuse onto it into a double chest.
+	 */
+	public boolean isRestrictedForAutoMerge(World world, BlockPos pos) {
+		return !canStore(world, pos) || hasItemFilter(world, pos);
+	}
+
+	public synchronized List<SyncProtectedStoragePayload.FilterEntry> getItemFiltersForPlayer(World world, UUID ownerUuid) {
+		if (world == null || ownerUuid == null) return List.of();
+		String dim = dimKey(world);
+		Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.get(dim);
+		if (dimMap == null) return List.of();
+		Map<BlockPos, Set<Identifier>> ownerMap = dimMap.get(ownerUuid);
+		if (ownerMap == null || ownerMap.isEmpty()) return List.of();
+
+		if (world instanceof ServerWorld serverWorld) {
+			boolean pruned = false;
+			synchronized (ownerMap) {
+				var it = ownerMap.entrySet().iterator();
+				while (it.hasNext()) {
+					Map.Entry<BlockPos, Set<Identifier>> entry = it.next();
+					BlockPos p = entry.getKey();
+					if (entry.getValue() == null || entry.getValue().isEmpty()) {
+						it.remove();
+						pruned = true;
+						continue;
+					}
+					if (serverWorld.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+						BlockEntity be = serverWorld.getBlockEntity(p);
+						if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(serverWorld, p, be)) {
+							it.remove();
+							pruned = true;
+						}
+					}
+				}
+			}
+			if (pruned) {
+				markDirty();
+			}
+		}
+
+		List<SyncProtectedStoragePayload.FilterEntry> result = new ArrayList<>();
+		synchronized (ownerMap) {
+			for (Map.Entry<BlockPos, Set<Identifier>> entry : ownerMap.entrySet()) {
+				if (entry.getValue() != null && !entry.getValue().isEmpty()) {
+					result.add(new SyncProtectedStoragePayload.FilterEntry(entry.getKey(), List.copyOf(entry.getValue())));
+				}
+			}
+		}
+		return result;
 	}
 
 	public synchronized List<BlockPos> getLockedPositionsForPlayer(World world, UUID ownerUuid) {
@@ -346,12 +621,14 @@ public class ProtectedStorageManager {
 		if (player == null) return;
 		List<BlockPos> lockedPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.LOCKED);
 		List<BlockPos> takeOnlyPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.TAKE_ONLY);
-		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(lockedPositions, takeOnlyPositions));
+		List<SyncProtectedStoragePayload.FilterEntry> itemFilters = getItemFiltersForPlayer(player.getWorld(), player.getUuid());
+		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(lockedPositions, takeOnlyPositions, itemFilters));
 	}
 
 	public static class ProtectedStorageState extends PersistentState {
 		public static final String KEY = "sovereign_protected_storage";
 		final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> data = new ConcurrentHashMap<>();
+		final Map<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> filterData = new ConcurrentHashMap<>();
 
 		public static final Type<ProtectedStorageState> TYPE = new Type<>(
 			ProtectedStorageState::new,
@@ -386,6 +663,43 @@ public class ProtectedStorageManager {
 				}
 				state.data.put(dim, ownerMap);
 			}
+
+			NbtCompound filterDims = nbt.getCompound("Filters");
+			for (String dim : filterDims.getKeys()) {
+				NbtCompound players = filterDims.getCompound(dim);
+				Map<UUID, Map<BlockPos, Set<Identifier>>> ownerMap = new ConcurrentHashMap<>();
+				for (String uuidStr : players.getKeys()) {
+					try {
+						UUID uuid = UUID.fromString(uuidStr);
+						NbtList list = players.getList(uuidStr, NbtElement.COMPOUND_TYPE);
+						Map<BlockPos, Set<Identifier>> posFilters = Collections.synchronizedMap(new LinkedHashMap<>());
+						for (int i = 0; i < list.size(); i++) {
+							NbtCompound c = list.getCompound(i);
+							BlockPos pos = new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z"));
+							NbtList itemList = c.getList("items", NbtElement.STRING_TYPE);
+							Set<Identifier> items = new LinkedHashSet<>();
+							for (int j = 0; j < itemList.size(); j++) {
+								Identifier id = Identifier.tryParse(itemList.getString(j));
+								if (id != null && !("minecraft".equals(id.getNamespace()) && "air".equals(id.getPath()))) {
+									items.add(id);
+									if (items.size() >= MAX_FILTER_ITEMS_PER_CONTAINER) {
+										break;
+									}
+								}
+							}
+							if (!items.isEmpty()) {
+								posFilters.put(pos, items);
+							}
+						}
+						if (!posFilters.isEmpty()) {
+							ownerMap.put(uuid, posFilters);
+						}
+					} catch (Exception ignored) {}
+				}
+				if (!ownerMap.isEmpty()) {
+					state.filterData.put(dim, ownerMap);
+				}
+			}
 			return state;
 		}
 
@@ -412,6 +726,38 @@ public class ProtectedStorageManager {
 				dims.put(dimEntry.getKey(), players);
 			}
 			nbt.put("Dimensions", dims);
+
+			NbtCompound filterDims = new NbtCompound();
+			for (Map.Entry<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> dimEntry : this.filterData.entrySet()) {
+				NbtCompound players = new NbtCompound();
+				for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> ownerEntry : dimEntry.getValue().entrySet()) {
+					NbtList list = new NbtList();
+					synchronized (ownerEntry.getValue()) {
+						for (Map.Entry<BlockPos, Set<Identifier>> p : ownerEntry.getValue().entrySet()) {
+							if (p.getValue() == null || p.getValue().isEmpty()) continue;
+							NbtCompound c = new NbtCompound();
+							c.putInt("x", p.getKey().getX());
+							c.putInt("y", p.getKey().getY());
+							c.putInt("z", p.getKey().getZ());
+							NbtList itemList = new NbtList();
+							for (Identifier id : p.getValue()) {
+								if (id != null) {
+									itemList.add(NbtString.of(id.toString()));
+								}
+							}
+							c.put("items", itemList);
+							list.add(c);
+						}
+					}
+					if (!list.isEmpty()) {
+						players.put(ownerEntry.getKey().toString(), list);
+					}
+				}
+				if (!players.isEmpty()) {
+					filterDims.put(dimEntry.getKey(), players);
+				}
+			}
+			nbt.put("Filters", filterDims);
 			return nbt;
 		}
 	}

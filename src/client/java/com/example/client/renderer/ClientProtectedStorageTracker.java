@@ -1,20 +1,25 @@
 package com.example.client.renderer;
 
 import com.example.barrier.ProtectedStorageManager.StorageAccessMode;
+import com.example.network.SyncProtectedStoragePayload;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 
 /**
- * Client-side tracker for player-configured storage containers ({@code OPEN}, {@code TAKE_ONLY}, {@code LOCKED})
- * and the {@code BUILD -> BARRIER} "Lock Chests" sub-mode toggle.
+ * Client-side tracker for player-configured storage containers ({@code OPEN}, {@code TAKE_ONLY}, {@code LOCKED}),
+ * per-container allowed-item filters, and the {@code BUILD -> BARRIER} "Lock Chests" sub-mode toggle.
  */
 public final class ClientProtectedStorageTracker {
 
 	private static final Set<BlockPos> lockedPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static final Set<BlockPos> takeOnlyPositions = Collections.synchronizedSet(new LinkedHashSet<>());
+	private static final Map<BlockPos, Set<Identifier>> itemFilters = Collections.synchronizedMap(new LinkedHashMap<>());
 	private static volatile boolean lockChestsMode = false;
 
 	private ClientProtectedStorageTracker() {}
@@ -33,10 +38,18 @@ public final class ClientProtectedStorageTracker {
 	}
 
 	public static synchronized void setLockedPositions(List<BlockPos> positions) {
-		setStorageModes(positions, List.of());
+		setStorageState(positions, List.of(), List.of());
 	}
 
 	public static synchronized void setStorageModes(List<BlockPos> locked, List<BlockPos> takeOnly) {
+		setStorageState(locked, takeOnly, null);
+	}
+
+	public static synchronized void setStorageState(
+		List<BlockPos> locked,
+		List<BlockPos> takeOnly,
+		List<SyncProtectedStoragePayload.FilterEntry> filters
+	) {
 		lockedPositions.clear();
 		if (locked != null) {
 			for (BlockPos p : locked) {
@@ -51,6 +64,13 @@ public final class ClientProtectedStorageTracker {
 				}
 			}
 		}
+		if (filters != null) {
+			itemFilters.clear();
+			for (SyncProtectedStoragePayload.FilterEntry entry : filters) {
+				if (entry == null || entry.pos() == null || entry.allowedItems().isEmpty()) continue;
+				itemFilters.put(entry.pos().toImmutable(), new LinkedHashSet<>(entry.allowedItems()));
+			}
+		}
 	}
 
 	public static synchronized Set<BlockPos> getLockedPositions() {
@@ -59,6 +79,42 @@ public final class ClientProtectedStorageTracker {
 
 	public static synchronized Set<BlockPos> getTakeOnlyPositions() {
 		return new LinkedHashSet<>(takeOnlyPositions);
+	}
+
+	public static synchronized Set<BlockPos> getFilteredPositions() {
+		return new LinkedHashSet<>(itemFilters.keySet());
+	}
+
+	public static synchronized Set<Identifier> getAllowedItems(net.minecraft.world.World world, BlockPos pos) {
+		if (pos == null) return Set.of();
+		Set<Identifier> merged = new LinkedHashSet<>();
+		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos)) {
+				Set<Identifier> set = itemFilters.get(resolved);
+				if (set != null) merged.addAll(set);
+			}
+		} else {
+			Set<Identifier> set = itemFilters.get(pos);
+			if (set != null) merged.addAll(set);
+		}
+		return merged.isEmpty() ? Set.of() : Collections.unmodifiableSet(merged);
+	}
+
+	public static synchronized boolean hasItemFilter(net.minecraft.world.World world, BlockPos pos) {
+		return !getAllowedItems(world, pos).isEmpty();
+	}
+
+	public static synchronized void setOptimisticItemFilter(List<BlockPos> positions, List<Identifier> allowedItems) {
+		if (positions == null || positions.isEmpty()) return;
+		if (allowedItems == null || allowedItems.isEmpty()) {
+			for (BlockPos p : positions) {
+				if (p != null) itemFilters.remove(p);
+			}
+		} else {
+			for (BlockPos p : positions) {
+				if (p != null) itemFilters.put(p.toImmutable(), new LinkedHashSet<>(allowedItems));
+			}
+		}
 	}
 
 	public static synchronized StorageAccessMode getAccessMode(BlockPos pos) {
@@ -84,6 +140,11 @@ public final class ClientProtectedStorageTracker {
 	/** Counts unique take-only containers, collapsing loaded double-chest halves into 1. */
 	public static synchronized int countUniqueTakeOnlyContainers(net.minecraft.world.World world) {
 		return countUniqueBySet(world, takeOnlyPositions);
+	}
+
+	/** Counts unique filtered containers, collapsing loaded double-chest halves into 1. */
+	public static synchronized int countUniqueFilteredContainers(net.minecraft.world.World world) {
+		return countUniqueBySet(world, itemFilters.keySet());
 	}
 
 	private static int countUniqueBySet(net.minecraft.world.World world, Set<BlockPos> sourceSet) {
@@ -147,6 +208,7 @@ public final class ClientProtectedStorageTracker {
 	public static synchronized void clear() {
 		lockedPositions.clear();
 		takeOnlyPositions.clear();
+		itemFilters.clear();
 		lockChestsMode = false;
 	}
 }
