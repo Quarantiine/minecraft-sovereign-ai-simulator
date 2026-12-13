@@ -47,6 +47,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(DismissMinionPayload.ID, DismissMinionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(TeleportMinionPayload.ID, TeleportMinionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(DeselectMinionsPayload.ID, DeselectMinionsPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(ExecuteDirectivePayload.ID, ExecuteDirectivePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(MassRolePayload.ID, MassRolePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(RetreatPayload.ID, RetreatPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(AnchorConstructionPayload.ID, AnchorConstructionPayload.PACKET_CODEC);
@@ -68,6 +69,7 @@ public class ModNetworking {
 
 		// S2C Payloads for active blueprint wireframe and patrol route synchronization
 		PayloadTypeRegistry.playS2C().register(SyncConstructionSessionPayload.ID, SyncConstructionSessionPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncConstructionMissingPayload.ID, SyncConstructionMissingPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(EndConstructionSessionPayload.ID, EndConstructionSessionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncPatrolRoutesPayload.ID, SyncPatrolRoutesPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncCustomBlueprintsPayload.ID, SyncCustomBlueprintsPayload.PACKET_CODEC);
@@ -111,6 +113,10 @@ public class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(DeselectMinionsPayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> handleDeselectMinions(player, payload));
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ExecuteDirectivePayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> handleExecuteDirective(player, payload));
 		});
 		ServerPlayNetworking.registerGlobalReceiver(MassRolePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
@@ -182,14 +188,18 @@ public class ModNetworking {
 				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
 					return;
 				}
-				Boolean locked = com.example.barrier.ProtectedStorageManager.getInstance().toggleContainer(world, player, pos);
-				if (locked == null) {
-					player.sendMessage(Text.literal("§e⚠ Aim at a Chest, Barrel, Shulker Box, or modded storage block to lock/unlock it."), true);
-				} else if (locked) {
-					player.sendMessage(Text.literal("§c🔒 Container Protected — Minions will NOT touch [" + pos.toShortString() + "]"), true);
+				com.example.barrier.ProtectedStorageManager.StorageAccessMode mode =
+					com.example.barrier.ProtectedStorageManager.getInstance().cycleContainerMode(world, player, pos);
+				if (mode == null) {
+					player.sendMessage(Text.literal("§e⚠ Aim at a Chest, Barrel, Shulker Box, or modded storage block to change access mode."), true);
+				} else if (mode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY) {
+					player.sendMessage(Text.literal("§6📥 Container Take-Only — Minions may take, NEVER store [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_IRON_TRAPDOOR_CLOSE, SoundCategory.PLAYERS, 0.8F, 1.25F);
+				} else if (mode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED) {
+					player.sendMessage(Text.literal("§c🔒 Container Locked — Minions will NOT touch [" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_IRON_DOOR_CLOSE, SoundCategory.PLAYERS, 0.8F, 1.4F);
 				} else {
-					player.sendMessage(Text.literal("§a🔓 Container Unlocked — Minions may use [" + pos.toShortString() + "]"), true);
+					player.sendMessage(Text.literal("§a🔓 Container Open — Minions may take & store [" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_IRON_DOOR_OPEN, SoundCategory.PLAYERS, 0.8F, 1.3F);
 				}
 			});
@@ -644,6 +654,26 @@ public class ModNetworking {
 				CommandScepterItem.toggleMinionSelection(player, minion);
 			}
 		}
+	}
+
+	/**
+	 * Executes a {@code Cmd/Ctrl + Right-Click} directive broadcast from client for held
+	 * {@link CommandMode#FOLLOW} or {@link CommandMode#STAY} scepter modes regardless of target/sky visibility.
+	 */
+	private static void handleExecuteDirective(ServerPlayerEntity player, ExecuteDirectivePayload payload) {
+		if (player == null || payload == null || player.isSpectator()) {
+			return;
+		}
+		ItemStack scepterStack = CommandScepterItem.getHeldScepter(player);
+		if (scepterStack.isEmpty()) {
+			return;
+		}
+		CommandMode authoritativeMode = CommandScepterItem.getMode(scepterStack);
+		if (!com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(authoritativeMode)) {
+			return;
+		}
+		SquadGroup authoritativeSquad = CommandScepterItem.getTargetSquad(scepterStack);
+		CommandScepterItem.executeDirective(player, player.getServerWorld(), authoritativeMode, authoritativeSquad);
 	}
 
 	/**

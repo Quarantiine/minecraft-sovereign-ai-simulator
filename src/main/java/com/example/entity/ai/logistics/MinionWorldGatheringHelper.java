@@ -37,6 +37,7 @@ import java.util.UUID;
 public final class MinionWorldGatheringHelper {
 
 	static final int HARVEST_SEARCH_RADIUS = 16;
+	static final int TREE_HARVEST_SEARCH_RADIUS = 32;
 	static final int BASE_BUFFER_RADIUS = 12;
 	public static final int DEFAULT_SAPLING_SPACING = 3;
 	public static final int ORCHARD_SAPLING_SPACING = 4;
@@ -48,12 +49,25 @@ public final class MinionWorldGatheringHelper {
 		ServerWorld world,
 		ConstructionSession session
 	) {
-		BlockPos minionPos = minion.getBlockPos();
+		return harvestWoodOrAgroForestry(minion, world, session, null);
+	}
 
-		// 1. Scan for existing natural logs within 16 blocks (strictly natural trees with leaves and earth roots; never building logs!)
-		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, HARVEST_SEARCH_RADIUS, 8, HARVEST_SEARCH_RADIUS)) {
+	static boolean harvestWoodOrAgroForestry(
+		MinionEntity minion,
+		ServerWorld world,
+		ConstructionSession session,
+		Item targetLogItem
+	) {
+		BlockPos minionPos = minion.getBlockPos();
+		Block targetLogBlock = (targetLogItem instanceof net.minecraft.item.BlockItem bi) ? bi.getBlock() : null;
+
+		// 1. Scan for existing natural logs within 32 blocks (strictly natural trees with leaves and earth roots; never building logs!)
+		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, TREE_HARVEST_SEARCH_RADIUS, 10, TREE_HARVEST_SEARCH_RADIUS)) {
 			BlockState state = world.getBlockState(pos);
-			if (state.isIn(BlockTags.LOGS) && isNaturalTreeLog(world, pos) && !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
+			if (state.isIn(BlockTags.LOGS)
+				&& (targetLogBlock == null || state.isOf(targetLogBlock))
+				&& isNaturalTreeLog(world, pos)
+				&& !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
 				if (!hasAdjacentLava(world, pos)) {
 					fellLog(minion, world, pos.toImmutable(), state);
 					return true;
@@ -61,48 +75,35 @@ public final class MinionWorldGatheringHelper {
 			}
 		}
 
-		// 2. Agro-Forestry: plant sapling and accelerate growth using bone meal
-		Item saplingItem = findSaplingInInventory(minion.getInventory());
+		// 2. Agro-Forestry: plant matching sapling outside protected perimeters and accelerate growth using bone meal
+		Item saplingItem = (targetLogBlock != null)
+			? getSaplingFromLog(targetLogBlock.getDefaultState())
+			: findSaplingInInventory(minion.getInventory());
 		if (saplingItem != null) {
 			BlockPos plantPos = findPlantingPosition(world, minionPos, session, minion.getOwnerUuid());
-			if (plantPos != null) {
-				Block saplingBlock = Block.getBlockFromItem(saplingItem);
-				if (saplingBlock != null && saplingBlock != Blocks.AIR) {
-					world.setBlockState(plantPos, saplingBlock.getDefaultState(), Block.NOTIFY_ALL);
-					MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), saplingItem, 1);
-
-					// Apply bone meal up to 3 times or until tree spawns
-					for (int attempt = 0; attempt < 3; attempt++) {
-						BlockState currentSaplingState = world.getBlockState(plantPos);
-						if (currentSaplingState.isIn(BlockTags.LOGS)) {
-							break;
-						}
-						if (currentSaplingState.getBlock() instanceof Fertilizable fertilizable) {
-							fertilizable.grow(world, world.random, plantPos, currentSaplingState);
-							if (MinionInventoryStorageHelper.hasItemInInventory(minion, Items.BONE_MEAL)) {
-								MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BONE_MEAL, 1);
-							}
-							world.playSound(null, plantPos, SoundEvents.ITEM_BONE_MEAL_USE, SoundCategory.BLOCKS, 1.0F, 1.0F);
-							world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, plantPos.getX() + 0.5D, plantPos.getY() + 0.5D, plantPos.getZ() + 0.5D, 6, 0.3D, 0.3D, 0.3D, 0.05D);
-						} else {
-							break;
-						}
+			Block saplingBlock = (plantPos != null) ? Block.getBlockFromItem(saplingItem) : null;
+			if (plantPos != null && saplingBlock != null && saplingBlock != Blocks.AIR) {
+				world.setBlockState(plantPos, saplingBlock.getDefaultState(), Block.NOTIFY_ALL);
+				MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), saplingItem, 1);
+				for (int attempt = 0; attempt < 3; attempt++) {
+					BlockState cur = world.getBlockState(plantPos);
+					if (cur.isIn(BlockTags.LOGS) || !(cur.getBlock() instanceof Fertilizable fertilizable)) break;
+					fertilizable.grow(world, world.random, plantPos, cur);
+					if (MinionInventoryStorageHelper.hasItemInInventory(minion, Items.BONE_MEAL)) {
+						MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BONE_MEAL, 1);
 					}
-
-					// Check if tree grew at or above plantPos
-					BlockState resultState = world.getBlockState(plantPos);
-					if (resultState.isIn(BlockTags.LOGS)) {
-						fellLog(minion, world, plantPos, resultState);
-						// Replenish a sapling for sustainable forestry
-						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(saplingItem, 1));
-						return true;
-					} else {
-						// Even if not fully grown yet, minion gathers initial timber corresponding to the sapling species
-						Item logItem = getLogFromSapling(saplingItem);
-						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(logItem, 2));
-						return true;
-					}
+					world.playSound(null, plantPos, SoundEvents.ITEM_BONE_MEAL_USE, SoundCategory.BLOCKS, 1.0F, 1.0F);
+					world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, plantPos.getX() + 0.5D, plantPos.getY() + 0.5D, plantPos.getZ() + 0.5D, 6, 0.3D, 0.3D, 0.3D, 0.05D);
 				}
+				BlockState resultState = world.getBlockState(plantPos);
+				if (resultState.isIn(BlockTags.LOGS)) {
+					fellLog(minion, world, plantPos, resultState);
+					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(saplingItem, 1));
+				} else {
+					Item logItem = (targetLogItem != null) ? targetLogItem : getLogFromSapling(saplingItem);
+					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(logItem, 4));
+				}
+				return true;
 			}
 		}
 
@@ -388,14 +389,7 @@ public final class MinionWorldGatheringHelper {
 
 				BlockState state = world.getBlockState(pos);
 				if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill()) {
-					MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BUCKET, 1);
-					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.WATER_BUCKET, 1));
-					if (!isInfiniteWaterSource(world, pos)) {
-						world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL);
-					}
-					world.playSound(null, pos, SoundEvents.ITEM_BUCKET_FILL, SoundCategory.BLOCKS, 1.0F, 1.0F);
-					world.spawnParticles(ParticleTypes.SPLASH, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.1D);
-					return true;
+					return scoopStillWaterBlock(minion, world, pos);
 				}
 			}
 
@@ -408,14 +402,7 @@ public final class MinionWorldGatheringHelper {
 
 				BlockState state = world.getBlockState(pos);
 				if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill()) {
-					MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BUCKET, 1);
-					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.WATER_BUCKET, 1));
-					if (!isInfiniteWaterSource(world, pos)) {
-						world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL);
-					}
-					world.playSound(null, pos, SoundEvents.ITEM_BUCKET_FILL, SoundCategory.BLOCKS, 1.0F, 1.0F);
-					world.spawnParticles(ParticleTypes.SPLASH, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.1D);
-					return true;
+					return scoopStillWaterBlock(minion, world, pos);
 				}
 
 				if (state.isOf(Blocks.WATER_CAULDRON)) {
@@ -432,6 +419,17 @@ public final class MinionWorldGatheringHelper {
 			}
 		}
 		return false;
+	}
+
+	private static boolean scoopStillWaterBlock(MinionEntity minion, ServerWorld world, BlockPos pos) {
+		MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BUCKET, 1);
+		MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.WATER_BUCKET, 1));
+		if (!isInfiniteWaterSource(world, pos)) {
+			world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_ALL);
+		}
+		world.playSound(null, pos, SoundEvents.ITEM_BUCKET_FILL, SoundCategory.BLOCKS, 1.0F, 1.0F);
+		world.spawnParticles(ParticleTypes.SPLASH, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.1D);
+		return true;
 	}
 
 	public static boolean gatherWaterBucket(MinionEntity minion, ServerWorld world) {
@@ -728,16 +726,18 @@ public final class MinionWorldGatheringHelper {
 			}
 		}
 
-		// Natural Terrain Solidity: Structural walls have open air on multiple sides above ground level.
-		// Natural quarrying only mines solid natural stone/earth.
-		int airSides = 0;
-		for (Direction dir : Direction.Type.HORIZONTAL) {
-			if (world.getBlockState(pos.offset(dir)).isAir()) {
-				airSides++;
+		// Natural Terrain Solidity: Exposed structural stone/earth walls have open air on >= 2 sides,
+		// whereas standing trees, air sapling planting spots, and wild flora naturally sit in open air.
+		if (!state.isAir() && !state.isIn(BlockTags.LOGS) && isNaturalStoneOrEarth(state)) {
+			int airSides = 0;
+			for (Direction dir : Direction.Type.HORIZONTAL) {
+				if (world.getBlockState(pos.offset(dir)).isAir()) {
+					airSides++;
+				}
 			}
-		}
-		if (airSides >= 2) {
-			return true; // Exposed wall or pillar
+			if (airSides >= 2) {
+				return true;
+			}
 		}
 
 		return false;
@@ -879,22 +879,12 @@ public final class MinionWorldGatheringHelper {
 	}
 
 	public static BlockPos findPlantingPosition(ServerWorld world, BlockPos center, ConstructionSession session, UUID ownerUuid) {
-		// Pass 1: Try generous orchard spacing (radius 4)
 		BlockPos pos = findPlantingPositionWithSpacing(world, center, session, ownerUuid, ORCHARD_SAPLING_SPACING);
-		if (pos != null) return pos;
-
-		// Pass 2: Fall back to standard tree spacing (radius 3)
-		return findPlantingPositionWithSpacing(world, center, session, ownerUuid, DEFAULT_SAPLING_SPACING);
+		return pos != null ? pos : findPlantingPositionWithSpacing(world, center, session, ownerUuid, DEFAULT_SAPLING_SPACING);
 	}
 
-	private static BlockPos findPlantingPositionWithSpacing(
-		ServerWorld world,
-		BlockPos center,
-		ConstructionSession session,
-		UUID ownerUuid,
-		int spacingRadius
-	) {
-		for (BlockPos pos : BlockPos.iterateOutwards(center, HARVEST_SEARCH_RADIUS, 4, HARVEST_SEARCH_RADIUS)) {
+	private static BlockPos findPlantingPositionWithSpacing(ServerWorld world, BlockPos center, ConstructionSession session, UUID ownerUuid, int spacingRadius) {
+		for (BlockPos pos : BlockPos.iterateOutwards(center, TREE_HARVEST_SEARCH_RADIUS, 6, TREE_HARVEST_SEARCH_RADIUS)) {
 			BlockState below = world.getBlockState(pos.down());
 			if ((below.isIn(BlockTags.DIRT) || below.isOf(Blocks.MOSS_BLOCK) || below.isOf(Blocks.FARMLAND) || below.isOf(Blocks.MUD))
 				&& world.getBlockState(pos).isAir()

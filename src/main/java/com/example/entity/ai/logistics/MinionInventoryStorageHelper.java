@@ -33,6 +33,7 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -69,13 +70,25 @@ public final class MinionInventoryStorageHelper {
 	}
 
 	/**
-	 * Returns true if {@code pos} is a valid allowed storage container and NOT locked via {@link com.example.barrier.ProtectedStorageManager}.
+	 * Returns true if {@code pos} is a valid allowed storage container that allows withdrawals
+	 * (i.e. {@code OPEN} or {@code TAKE_ONLY}, blocking {@code LOCKED}).
 	 */
 	public static boolean isAccessibleStorage(ServerWorld world, BlockPos pos, BlockEntity be) {
 		if (!isAllowedStorageBlockEntity(world, pos, be)) {
 			return false;
 		}
-		return world == null || pos == null || !com.example.barrier.ProtectedStorageManager.getInstance().isPositionProtected(world, pos);
+		return world == null || pos == null || com.example.barrier.ProtectedStorageManager.getInstance().canWithdraw(world, pos);
+	}
+
+	/**
+	 * Returns true if {@code pos} allows minions (Builders &amp; Miners) to store/deposit items
+	 * (strictly {@code OPEN} only — excludes both {@code LOCKED} and {@code TAKE_ONLY} containers).
+	 */
+	public static boolean canStoreInStorage(ServerWorld world, BlockPos pos, BlockEntity be) {
+		if (!isAccessibleStorage(world, pos, be)) {
+			return false;
+		}
+		return world == null || pos == null || com.example.barrier.ProtectedStorageManager.getInstance().canStore(world, pos);
 	}
 
 	/**
@@ -140,19 +153,11 @@ public final class MinionInventoryStorageHelper {
 		return counts;
 	}
 
-	public static Map<Item, Integer> countItemsInNearbyContainers(
-		ServerWorld world,
-		BlockPos center,
-		int horizontalRadius,
-		int verticalRadius
-	) {
+	public static Map<Item, Integer> countItemsInNearbyContainers(ServerWorld world, BlockPos center, int horizontalRadius, int verticalRadius) {
 		return countItemsInNearbyContainers(world, center, horizontalRadius, verticalRadius, null);
 	}
 
-	public static Map<Item, Integer> countItemsInNearbyContainers(
-		ServerWorld world,
-		BlockPos center
-	) {
+	public static Map<Item, Integer> countItemsInNearbyContainers(ServerWorld world, BlockPos center) {
 		return countItemsInNearbyContainers(world, center, MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS, null);
 	}
 
@@ -169,38 +174,12 @@ public final class MinionInventoryStorageHelper {
 		return true;
 	}
 
-	/**
-	 * Checks minion inventory capacity and deposits surplus non-blueprint materials into nearby chests.
-	 * If no chest exists or nearby containers are full, crafts and places an autonomous Chest / Double Chest.
-	 *
-	 * @param minion  The builder minion.
-	 * @param world   The server world.
-	 * @param session The active construction session.
-	 */
-	public static void checkAndDepositExcessMaterials(
-		MinionEntity minion,
-		ServerWorld world,
-		ConstructionSession session
-	) {
+	public static void checkAndDepositExcessMaterials(MinionEntity minion, ServerWorld world, ConstructionSession session) {
 		checkAndDepositExcessMaterials(minion, world, session, false);
 	}
 
-	/**
-	 * Checks minion inventory capacity and deposits surplus materials into nearby chests.
-	 * In Creative mode, unneeded blocks are discarded directly from inventory to keep slots clean.
-	 * In Survival mode, if forceAllExcess is true, all surplus non-blueprint items are deposited into chests.
-	 *
-	 * @param minion         The builder minion.
-	 * @param world          The server world.
-	 * @param session        The active construction session.
-	 * @param forceAllExcess True to deposit all surplus regardless of occupied slot count (e.g. upon session finish).
-	 */
-	public static void checkAndDepositExcessMaterials(
-		MinionEntity minion,
-		ServerWorld world,
-		ConstructionSession session,
-		boolean forceAllExcess
-	) {
+	/** Checks minion capacity and discards (Creative) or deposits surplus items (Survival) into OPEN storages. */
+	public static void checkAndDepositExcessMaterials(MinionEntity minion, ServerWorld world, ConstructionSession session, boolean forceAllExcess) {
 		if (minion == null || world == null) {
 			return;
 		}
@@ -253,11 +232,17 @@ public final class MinionInventoryStorageHelper {
 		}
 
 		// Identify excess stacks
+		Set<Item> protectedCraftingInputs = (!forceAllExcess && session != null && !session.isDismantle())
+			? MinionBlockTransformHelper.collectSessionCraftingInputs(world, session)
+			: Collections.emptySet();
+		boolean protectFuels = protectedCraftingInputs.contains(Items.COAL);
 		List<Integer> excessSlots = new ArrayList<>();
 		for (int i = 0; i < inv.size(); i++) {
 			ItemStack stack = inv.getStack(i);
 			if (stack.isEmpty()) continue;
-			if (isExcessItem(stack.getItem(), session, forceAllExcess)) {
+			if (!protectedCraftingInputs.contains(stack.getItem())
+					&& !(protectFuels && ModRecipeCraftHelper.getFuelBurnTicks(stack) > 0)
+					&& isExcessItem(stack.getItem(), session, forceAllExcess)) {
 				excessSlots.add(i);
 			}
 		}
@@ -282,54 +267,40 @@ public final class MinionInventoryStorageHelper {
 			targetChestPos = deployAutonomousChest(minion, world, session);
 		}
 
-		// 3. Deposit excess items into the container (vanilla Inventory or modded Fabric Transfer API storage)
+		// 3. Deposit excess items into an OPEN container (supports full double chests and modded storage)
 		if (targetChestPos != null) {
 			BlockEntity be = world.getBlockEntity(targetChestPos);
-			if (isAccessibleStorage(world, targetChestPos, be) && isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
-				for (int slotIndex : excessSlots) {
-					ItemStack stack = inv.getStack(slotIndex);
-					if (stack.isEmpty()) continue;
-
-					for (int cSlot = 0; cSlot < containerInv.size(); cSlot++) {
-						ItemStack destStack = containerInv.getStack(cSlot);
-						if (destStack.isEmpty()) {
-							containerInv.setStack(cSlot, stack.copy());
-							inv.setStack(slotIndex, ItemStack.EMPTY);
-							break;
-						} else if (ItemStack.areItemsAndComponentsEqual(destStack, stack)) {
-							int transferable = Math.min(stack.getCount(), destStack.getMaxCount() - destStack.getCount());
-							if (transferable > 0) {
-								destStack.increment(transferable);
-								stack.decrement(transferable);
-								if (stack.isEmpty()) {
-									inv.setStack(slotIndex, ItemStack.EMPTY);
-									break;
-								}
-							}
+			if (canStoreInStorage(world, targetChestPos, be)) {
+				Inventory containerInv = getContainerInventory(world, targetChestPos);
+				if (containerInv != null) {
+					boolean deposited = false;
+					for (int slotIndex : excessSlots) {
+						ItemStack stack = inv.getStack(slotIndex);
+						if (!stack.isEmpty() && depositStackIntoInventory(stack, containerInv)) {
+							deposited = true;
+							if (stack.isEmpty()) inv.setStack(slotIndex, ItemStack.EMPTY);
 						}
 					}
-				}
-				containerInv.markDirty();
-				inv.markDirty();
-
-				world.playSound(null, targetChestPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.8F, 1.0F);
-				world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, targetChestPos.getX() + 0.5D, targetChestPos.getY() + 0.8D, targetChestPos.getZ() + 0.5D, 6, 0.3D, 0.2D, 0.3D, 0.02D);
-			} else if (isAccessibleStorage(world, targetChestPos, be) && ModStorageCompat.isModdedStorage(world, targetChestPos, be)) {
-				boolean anyInserted = false;
-				for (int slotIndex : excessSlots) {
-					ItemStack stack = inv.getStack(slotIndex);
-					if (stack.isEmpty()) continue;
-					if (ModStorageCompat.depositStackIntoStorage(world, targetChestPos, stack)) {
-						anyInserted = true;
-						if (stack.isEmpty()) {
-							inv.setStack(slotIndex, ItemStack.EMPTY);
+					if (deposited) {
+						containerInv.markDirty();
+						inv.markDirty();
+						world.playSound(null, targetChestPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.8F, 1.0F);
+						world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, targetChestPos.getX() + 0.5D, targetChestPos.getY() + 0.8D, targetChestPos.getZ() + 0.5D, 6, 0.3D, 0.2D, 0.3D, 0.02D);
+					}
+				} else if (ModStorageCompat.isModdedStorage(world, targetChestPos, be)) {
+					boolean anyInserted = false;
+					for (int slotIndex : excessSlots) {
+						ItemStack stack = inv.getStack(slotIndex);
+						if (!stack.isEmpty() && ModStorageCompat.depositStackIntoStorage(world, targetChestPos, stack)) {
+							anyInserted = true;
+							if (stack.isEmpty()) inv.setStack(slotIndex, ItemStack.EMPTY);
 						}
 					}
-				}
-				if (anyInserted) {
-					inv.markDirty();
-					world.playSound(null, targetChestPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.8F, 1.0F);
-					world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, targetChestPos.getX() + 0.5D, targetChestPos.getY() + 0.8D, targetChestPos.getZ() + 0.5D, 6, 0.3D, 0.2D, 0.3D, 0.02D);
+					if (anyInserted) {
+						inv.markDirty();
+						world.playSound(null, targetChestPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.8F, 1.0F);
+						world.spawnParticles(ParticleTypes.HAPPY_VILLAGER, targetChestPos.getX() + 0.5D, targetChestPos.getY() + 0.8D, targetChestPos.getZ() + 0.5D, 6, 0.3D, 0.2D, 0.3D, 0.02D);
+					}
 				}
 			}
 		}
@@ -397,11 +368,11 @@ public final class MinionInventoryStorageHelper {
 		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, 5, 2, 5)) {
 			if (world.getBlockState(pos).isAir()
 				&& world.getBlockState(pos.down()).isSolidBlock(world, pos.down())
-				&& !world.getBlockState(pos.up()).isSolidBlock(world, pos.up())) {
-				if (!MinionWorldGatheringHelper.isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
-					candidate = pos.toImmutable();
-					break;
-				}
+				&& !world.getBlockState(pos.up()).isSolidBlock(world, pos.up())
+				&& !MinionWorldGatheringHelper.isProtectedBlock(world, pos, session, minion.getOwnerUuid())
+				&& !isAdjacentToRestrictedStorage(world, pos)) {
+				candidate = pos.toImmutable();
+				break;
 			}
 		}
 
@@ -461,7 +432,9 @@ public final class MinionInventoryStorageHelper {
 			for (Direction dir : Direction.Type.HORIZONTAL) {
 				BlockPos neighborPos = candidate.offset(dir);
 				BlockState neighborState = world.getBlockState(neighborPos);
-				if (neighborState.isOf(chestBlockToMatch) && neighborState.get(ChestBlock.CHEST_TYPE) == ChestType.SINGLE) {
+				if (neighborState.isOf(chestBlockToMatch)
+					&& neighborState.get(ChestBlock.CHEST_TYPE) == ChestType.SINGLE
+					&& canStoreInStorage(world, neighborPos, world.getBlockEntity(neighborPos))) {
 					Direction facing = neighborState.get(ChestBlock.FACING);
 					if (dir == facing.rotateYClockwise()) {
 						// Neighbor is right side, candidate is left
@@ -508,6 +481,15 @@ public final class MinionInventoryStorageHelper {
 		return candidate;
 	}
 
+	private static boolean isAdjacentToRestrictedStorage(ServerWorld world, BlockPos pos) {
+		for (Direction dir : Direction.Type.HORIZONTAL) {
+			if (!com.example.barrier.ProtectedStorageManager.getInstance().canStore(world, pos.offset(dir))) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	public static BlockPos findNearbyChestWithSpace(ServerWorld world, BlockPos center, int radius) {
 		return findNearbyChestWithSpace(world, center, radius, MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS, null);
 	}
@@ -545,10 +527,11 @@ public final class MinionInventoryStorageHelper {
 						|| Math.abs(pos.getZ() - center.getZ()) > horizontalRadius) {
 						continue;
 					}
-					if (!isAccessibleStorage(world, pos, be)) {
+					if (!canStoreInStorage(world, pos, be)) {
 						continue;
 					}
-					if (isAllowedVanillaStorage(be) && be instanceof Inventory inv) {
+					Inventory inv = getContainerInventory(world, pos);
+					if (inv != null) {
 						boolean accepts = false;
 						for (int i = 0; i < inv.size(); i++) {
 							ItemStack s = inv.getStack(i);
@@ -618,15 +601,29 @@ public final class MinionInventoryStorageHelper {
 			return false;
 		}
 
-		// If session requires this item or it is a raw ingredient for synthesis, it is not excess
+		// If session requires this item, its synthesis source, or its crafting/smelting ingredients, it is not excess
 		if (session != null) {
+			Set<Item> checkedRequirements = new HashSet<>();
+			boolean hasSmeltableRequirement = false;
 			for (var task : session.getTasks()) {
 				if (!task.isCompleted()) {
 					Item req = task.getBlueprintBlock().getRequiredItem();
 					if (req == item || MinionMobProcurementHelper.isSynthesisSource(item, req)) {
 						return false;
 					}
+					if (checkedRequirements.add(req)) {
+						if (MinionBlockTransformHelper.isSmeltableBuildingResource(req)) {
+							hasSmeltableRequirement = true;
+						}
+						List<Item> directIngredients = MinionBlockTransformHelper.getCraftingIngredients(req);
+						if (directIngredients.contains(item)) {
+							return false;
+						}
+					}
 				}
+			}
+			if (hasSmeltableRequirement && ModRecipeCraftHelper.getFuelBurnTicks(item.getDefaultStack()) > 0) {
+				return false;
 			}
 		}
 		return true;
@@ -670,17 +667,16 @@ public final class MinionInventoryStorageHelper {
 	 */
 	public static Inventory getContainerInventory(ServerWorld world, BlockPos pos) {
 		if (world == null || pos == null) return null;
+		BlockEntity be = world.getBlockEntity(pos);
+		if (!isAccessibleStorage(world, pos, be)) {
+			return null;
+		}
 		BlockState state = world.getBlockState(pos);
-		Block block = state.getBlock();
-		if (block instanceof ChestBlock chestBlock) {
+		if (state.getBlock() instanceof ChestBlock chestBlock) {
 			Inventory inv = ChestBlock.getInventory(chestBlock, state, world, pos, true);
 			if (inv != null) {
 				return inv;
 			}
-		}
-		BlockEntity be = world.getBlockEntity(pos);
-		if (!isAccessibleStorage(world, pos, be)) {
-			return null;
 		}
 		if (isAllowedVanillaStorage(be) && be instanceof Inventory inv) {
 			return inv;
@@ -717,18 +713,7 @@ public final class MinionInventoryStorageHelper {
 								if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtected(world, pos, ownerUuid)) {
 									continue;
 								}
-								// If double chest, mark the other half visited to prevent redundant processing
-								BlockState state = world.getBlockState(pos);
-								if (state.getBlock() instanceof ChestBlock && state.contains(ChestBlock.CHEST_TYPE)) {
-									ChestType chestType = state.get(ChestBlock.CHEST_TYPE);
-									if (chestType != ChestType.SINGLE && state.contains(ChestBlock.FACING)) {
-										Direction facing = state.get(ChestBlock.FACING);
-										BlockPos otherHalf = (chestType == ChestType.LEFT)
-											? pos.offset(facing.rotateYClockwise())
-											: pos.offset(facing.rotateYCounterclockwise());
-										visited.add(otherHalf);
-									}
-								}
+								visited.addAll(com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos));
 								containers.add(pos.toImmutable());
 							}
 						}
@@ -797,6 +782,9 @@ public final class MinionInventoryStorageHelper {
 
 		List<BlockPos> storagePositions = findNearbyStorageBlocks(world, searchCenter, MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, ownerUuid);
 		for (BlockPos containerPos : storagePositions) {
+			if (!canStoreInStorage(world, containerPos, world.getBlockEntity(containerPos))) {
+				continue;
+			}
 			Inventory containerInv = getContainerInventory(world, containerPos);
 			if (containerInv != null) {
 				if (depositStackIntoInventory(stack, containerInv)) {
@@ -817,8 +805,8 @@ public final class MinionInventoryStorageHelper {
 	}
 
 	/**
-	 * Offloads mined materials from a mining minion's inventory into nearby storage blocks (chests, barrels, etc.).
-	 * If no storage blocks exist or all nearby storage blocks are full, returns false so minion can drop items on the ground.
+	 * Offloads mined materials from a mining minion's inventory into OPEN storage blocks (excluding LOCKED and TAKE_ONLY).
+	 * If no storage blocks exist or all nearby OPEN storage blocks are full, returns false so minion can drop items on the ground.
 	 *
 	 * @return True if at least one item was successfully stored into nearby storage blocks.
 	 */
@@ -839,6 +827,9 @@ public final class MinionInventoryStorageHelper {
 		BlockPos lastContainerPos = null;
 
 		for (BlockPos containerPos : storagePositions) {
+			if (!canStoreInStorage(world, containerPos, world.getBlockEntity(containerPos))) {
+				continue;
+			}
 			Inventory containerInv = getContainerInventory(world, containerPos);
 			if (containerInv != null) {
 				boolean containerModified = false;
@@ -1008,90 +999,64 @@ public final class MinionInventoryStorageHelper {
 			return;
 		}
 
-		// Find nearby storage container (vanilla chest/barrel or modded Fabric Transfer API storage)
-		BlockPos containerPos = MinionBlockTransformHelper.findNearbyToolBlock(world, minion.getBlockPos(), 32, Blocks.CHEST);
-		if (containerPos == null) {
-			containerPos = MinionBlockTransformHelper.findNearbyToolBlock(world, minion.getBlockPos(), 32, Blocks.BARREL);
+		// Find nearby accessible storage containers (respecting locked chests and barriers)
+		UUID ownerUuid = minion.getOwnerUuid();
+		if (ownerUuid == null && session != null) {
+			ownerUuid = session.getOwnerUuid();
 		}
-		if (containerPos == null) {
-			List<BlockPos> moddedStorages = findNearbyStorageBlocks(world, minion.getBlockPos(), 32, minion.getOwnerUuid());
-			if (!moddedStorages.isEmpty()) {
-				containerPos = moddedStorages.get(0);
-			}
-		}
-		if (containerPos == null) {
+		List<BlockPos> accessibleStorages = findNearbyStorageBlocks(world, minion.getBlockPos(), 32, ownerUuid);
+		if (accessibleStorages.isEmpty()) {
 			return;
 		}
 
-		net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(containerPos);
-		if (be instanceof net.minecraft.inventory.Inventory targetInv) {
-			for (int i = 0; i < inv.size(); i++) {
-				ItemStack stack = inv.getStack(i);
-				if (stack.isEmpty()) continue;
-				Item item = stack.getItem();
+		Set<Item> protectedCraftingInputs = (session != null && !session.isDismantle())
+			? MinionBlockTransformHelper.collectSessionCraftingInputs(world, session)
+			: Collections.emptySet();
 
-				// Never deposit equipped tools, weapons, or armor (vanilla or modded)
-				if (item instanceof ToolItem || item instanceof ArmorItem || com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)) {
-					continue;
-				}
-
-				// Check if item is non-essential byproduct (excess seeds, saplings, cobblestone, dirt, rotten flesh)
-				boolean isByproduct = item == Items.WHEAT_SEEDS || item == Items.BEETROOT_SEEDS
-					|| item == Items.PUMPKIN_SEEDS || item == Items.MELON_SEEDS
-					|| item == Items.ROTTEN_FLESH || item == Items.STRING
-					|| item.getDefaultStack().isIn(ItemTags.SAPLINGS);
-
-				// Excess building materials beyond 64
-				if (isByproduct || countItemInInventory(inv, item) > 64) {
-					ItemStack toTransfer = stack.copy();
-					for (int t = 0; t < targetInv.size() && !toTransfer.isEmpty(); t++) {
-						ItemStack targetStack = targetInv.getStack(t);
-						if (targetStack.isEmpty()) {
-							targetInv.setStack(t, toTransfer);
-							toTransfer = ItemStack.EMPTY;
-						} else if (ItemStack.areItemsAndComponentsEqual(targetStack, toTransfer)) {
-							int space = targetStack.getMaxCount() - targetStack.getCount();
-							int transferAmt = Math.min(space, toTransfer.getCount());
-							if (transferAmt > 0) {
-								targetStack.increment(transferAmt);
-								toTransfer.decrement(transferAmt);
-							}
-						}
-					}
-					inv.setStack(i, toTransfer);
-				}
+		for (BlockPos containerPos : accessibleStorages) {
+			net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(containerPos);
+			if (!canStoreInStorage(world, containerPos, be)) {
+				continue;
 			}
-			targetInv.markDirty();
-			world.playSound(null, containerPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.5F, 1.0F);
-		} else if (ModStorageCompat.isModdedStorage(world, containerPos, be)) {
+			Inventory vanillaInv = getContainerInventory(world, containerPos);
+			boolean isVanilla = vanillaInv != null;
+			boolean isModded = !isVanilla && ModStorageCompat.isModdedStorage(world, containerPos, be);
+			if (!isVanilla && !isModded) {
+				continue;
+			}
 			boolean transferredAny = false;
 			for (int i = 0; i < inv.size(); i++) {
 				ItemStack stack = inv.getStack(i);
-				if (stack.isEmpty()) continue;
-				Item item = stack.getItem();
-
-				if (item instanceof ToolItem || item instanceof ArmorItem || com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)) {
-					continue;
-				}
-
-				boolean isByproduct = item == Items.WHEAT_SEEDS || item == Items.BEETROOT_SEEDS
-					|| item == Items.PUMPKIN_SEEDS || item == Items.MELON_SEEDS
-					|| item == Items.ROTTEN_FLESH || item == Items.STRING
-					|| item.getDefaultStack().isIn(ItemTags.SAPLINGS);
-
-				if (isByproduct || countItemInInventory(inv, item) > 64) {
-					if (ModStorageCompat.depositStackIntoStorage(world, containerPos, stack)) {
-						transferredAny = true;
-						if (stack.isEmpty()) {
-							inv.setStack(i, ItemStack.EMPTY);
-						}
-					}
+				if (!shouldOffloadForHygiene(inv, stack, protectedCraftingInputs)) continue;
+				boolean moved = isVanilla
+					? depositStackIntoInventory(stack, vanillaInv)
+					: ModStorageCompat.depositStackIntoStorage(world, containerPos, stack);
+				if (moved) {
+					transferredAny = true;
+					if (stack.isEmpty()) inv.setStack(i, ItemStack.EMPTY);
 				}
 			}
 			if (transferredAny) {
+				if (isVanilla) vanillaInv.markDirty();
 				inv.markDirty();
 				world.playSound(null, containerPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.5F, 1.0F);
+				return;
 			}
 		}
+	}
+
+	private static boolean shouldOffloadForHygiene(SimpleInventory inv, ItemStack stack, Set<Item> protectedInputs) {
+		if (stack.isEmpty()) return false;
+		Item item = stack.getItem();
+		if (item instanceof ToolItem || item instanceof ArmorItem
+				|| com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)
+				|| protectedInputs.contains(item)) {
+			return false;
+		}
+		boolean isByproduct = item == Items.WHEAT_SEEDS || item == Items.BEETROOT_SEEDS
+			|| item == Items.PUMPKIN_SEEDS || item == Items.MELON_SEEDS
+			|| item == Items.ROTTEN_FLESH || item == Items.STRING
+			|| stack.isIn(ItemTags.SAPLINGS);
+		return isByproduct || countItemInInventory(inv, item) > 64;
 	}
 }

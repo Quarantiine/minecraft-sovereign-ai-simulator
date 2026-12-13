@@ -167,20 +167,6 @@ public final class ScepterWorldInteractionHelper {
 		BlockPos stagedAnchor = CLIENT_STAGED_ANCHOR_RESOLVER != null ? CLIENT_STAGED_ANCHOR_RESOLVER.apply(player) : null;
 		final BlockPos anchorPos;
 		final boolean isStaged;
-		if (stagedAnchor != null) {
-			anchorPos = stagedAnchor;
-			isStaged = true;
-		} else {
-			BlockHitResult hitResult = raycastBlockTarget(player, MINION_COMMAND_RADIUS);
-			if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) {
-				return;
-			}
-			BlockPos clickedPos = hitResult.getBlockPos();
-			Direction side = hitResult.getSide();
-			anchorPos = world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
-			isStaged = false;
-		}
-
 		String bpId = getBlueprintId(stack);
 		if (bpId == null || bpId.isBlank()) {
 			return;
@@ -192,6 +178,20 @@ public final class ScepterWorldInteractionHelper {
 
 		BlockRotation rotation = getRotation(stack);
 		StructureBlueprint rotatedBlueprint = blueprint.rotate(rotation);
+
+		if (stagedAnchor != null) {
+			anchorPos = stagedAnchor;
+			isStaged = true;
+		} else {
+			BlockHitResult hitResult = raycastBlockTarget(player, MINION_COMMAND_RADIUS);
+			if (hitResult == null || hitResult.getType() != HitResult.Type.BLOCK) {
+				return;
+			}
+			BlockPos clickedPos = hitResult.getBlockPos();
+			Direction side = hitResult.getSide();
+			anchorPos = com.example.blueprint.BlockJoiningHelper.resolveBlueprintAnchorClickPos(world, clickedPos, side, rotatedBlueprint);
+			isStaged = false;
+		}
 
 		// Render perimeter ground bounding particles
 		renderPerimeterParticles(world, anchorPos, rotatedBlueprint);

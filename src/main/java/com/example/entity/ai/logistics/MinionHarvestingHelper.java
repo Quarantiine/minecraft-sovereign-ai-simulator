@@ -67,12 +67,12 @@ public final class MinionHarvestingHelper {
 			return false;
 		}
 
-		// 1. Tool check & self-crafting: ensure appropriate tool is equipped
-		MinionToolCraftingHelper.ensureAppropriateTool(minion, world, requiredItem);
+		// 1. Tool check & chest procurement/crafting: ensure appropriate tool is equipped
+		MinionToolCraftingHelper.ensureAppropriateTool(minion, world, requiredItem, session);
 
 		// 2. Natural Tree Timber Harvesting (Logs only; strictly natural wild trees)
 		if (requiredItem.getDefaultStack().isIn(ItemTags.LOGS)) {
-			if (MinionWorldGatheringHelper.harvestWoodOrAgroForestry(minion, world, session)) {
+			if (MinionWorldGatheringHelper.harvestWoodOrAgroForestry(minion, world, session, requiredItem)) {
 				return hasItemInInventory(minion, requiredItem);
 			}
 		}
@@ -255,6 +255,10 @@ public final class MinionHarvestingHelper {
 
 	public static boolean ensureTool(MinionEntity minion, ServerWorld world, Class<?> toolClass) {
 		return MinionToolCraftingHelper.ensureTool(minion, world, toolClass);
+	}
+
+	public static boolean ensureTool(MinionEntity minion, ServerWorld world, Class<?> toolClass, ConstructionSession session) {
+		return MinionToolCraftingHelper.ensureTool(minion, world, toolClass, session);
 	}
 
 	public static boolean isShovelResource(Item item) {

@@ -156,7 +156,8 @@ public class MinionFollowLeaderGoal extends Goal {
 			this.cachedRank
 		);
 		double walkableY = MinionFormationFollowGoal.resolveWalkableY(this.minion.getWorld(), station.x, resolvedLeader.getY(), station.z);
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), resolvedLeader, station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 		double distToLeaderSq = this.minion.squaredDistanceTo(resolvedLeader);
 
 		return distToStationSq > START_FOLLOW_DISTANCE_SQ || distToLeaderSq > SPRINT_DISTANCE_THRESHOLD_SQ;
@@ -204,7 +205,8 @@ public class MinionFollowLeaderGoal extends Goal {
 			this.cachedRank
 		);
 		double walkableY = MinionFormationFollowGoal.resolveWalkableY(this.minion.getWorld(), station.x, resolvedLeader.getY(), station.z);
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), resolvedLeader, station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 		double distToLeaderSq = this.minion.squaredDistanceTo(resolvedLeader);
 
 		return distToStationSq > STOPPING_DISTANCE_SQ || distToLeaderSq > SPRINT_DISTANCE_THRESHOLD_SQ;
@@ -227,9 +229,9 @@ public class MinionFollowLeaderGoal extends Goal {
 				this.cachedRank
 			);
 			double walkableY = MinionFormationFollowGoal.resolveWalkableY(this.minion.getWorld(), station.x, resolvedLeader.getY(), station.z);
-			Vec3d targetStation = new Vec3d(station.x, walkableY, station.z);
+			Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), resolvedLeader, station.x, walkableY, station.z);
 			this.minion.setActiveTraversalDestination(targetStation);
-			this.minion.getNavigation().startMovingTo(station.x, walkableY, station.z, MARCH_SPEED);
+			this.minion.getNavigation().startMovingTo(targetStation.x, targetStation.y, targetStation.z, MARCH_SPEED);
 		}
 	}
 
@@ -255,28 +257,38 @@ public class MinionFollowLeaderGoal extends Goal {
 		}
 
 		double distToLeaderSq = this.minion.squaredDistanceTo(resolvedLeader);
+		double verticalGap = Math.abs(this.minion.getY() - resolvedLeader.getY());
+		boolean undergroundLayerMismatch = (resolvedLeader.isUnderground() != this.minion.isUnderground()) && verticalGap >= 5.0D;
 
 		// Follower Catch-Up & Emergency Teleport to Leader:
 		// 1. Estranged distance check (> 24 blocks / 576.0 sq)
-		// 2. Stuck / pit trap check (> 10 blocks away / 100.0 sq AND navigation idle or stuck against wall for 40+ ticks)
-		boolean separatedFromLeader = distToLeaderSq > 100.0D;
-		boolean navigationStuck = this.minion.getNavigation().isIdle() || (this.minion.horizontalCollision && distToLeaderSq > 100.0D);
+		// 2. Stuck / pit trap / underground-vs-surface layer separation check
+		boolean separatedFromLeader = distToLeaderSq > 100.0D || undergroundLayerMismatch;
+		boolean pathIncompleteAcrossLayer = undergroundLayerMismatch
+			&& this.minion.getNavigation().getCurrentPath() != null
+			&& !this.minion.getNavigation().getCurrentPath().reachesTarget();
+		boolean navigationStuck = this.minion.getNavigation().isIdle()
+			|| pathIncompleteAcrossLayer
+			|| (this.minion.horizontalCollision && (distToLeaderSq > 100.0D || undergroundLayerMismatch));
 		if (separatedFromLeader && navigationStuck) {
 			this.stuckTicks++;
 		} else {
 			this.stuckTicks = Math.max(0, this.stuckTicks - 1);
 		}
 
-		boolean shouldTeleportToLeader = distToLeaderSq > 576.0D || (this.stuckTicks >= 40 && distToLeaderSq > 100.0D);
+		boolean shouldTeleportToLeader = distToLeaderSq > 576.0D || (this.stuckTicks >= 40 && (distToLeaderSq > 100.0D || undergroundLayerMismatch));
 		if (shouldTeleportToLeader) {
-			this.stuckTicks = 0;
-			this.minion.refreshPositionAndAngles(resolvedLeader.getX(), resolvedLeader.getY(), resolvedLeader.getZ(), resolvedLeader.getYaw(), 0.0F);
-			this.minion.getNavigation().stop();
 			if (this.minion.getWorld() instanceof ServerWorld sw) {
-				sw.spawnParticles(ParticleTypes.PORTAL, this.minion.getX(), this.minion.getY() + 0.5D, this.minion.getZ(), 16, 0.3D, 0.5D, 0.3D, 0.1D);
-				sw.playSound(null, this.minion.getX(), this.minion.getY(), this.minion.getZ(), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 1.0F, 1.2F);
+				Vec3d safeDest = MinionEntity.findSafeTeleportDestination(sw, resolvedLeader);
+				if (safeDest != null) {
+					this.stuckTicks = 0;
+					this.minion.refreshPositionAndAngles(safeDest.x, safeDest.y, safeDest.z, resolvedLeader.getYaw(), 0.0F);
+					this.minion.getNavigation().stop();
+					sw.spawnParticles(ParticleTypes.PORTAL, this.minion.getX(), this.minion.getY() + 0.5D, this.minion.getZ(), 16, 0.3D, 0.5D, 0.3D, 0.1D);
+					sw.playSound(null, this.minion.getX(), this.minion.getY(), this.minion.getZ(), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 1.0F, 1.2F);
+					return;
+				}
 			}
-			return;
 		}
 
 		Vec3d station = MinionFormationFollowGoal.calculateFormationStation(
@@ -289,10 +301,10 @@ public class MinionFollowLeaderGoal extends Goal {
 			this.cachedRank
 		);
 		double walkableY = MinionFormationFollowGoal.resolveWalkableY(this.minion.getWorld(), station.x, resolvedLeader.getY(), station.z);
-		Vec3d targetStation = new Vec3d(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), resolvedLeader, station.x, walkableY, station.z);
 		this.minion.setActiveTraversalDestination(targetStation);
 
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 
 		// Arrival station check: stop within tolerance
 		if (distToStationSq <= STOPPING_DISTANCE_SQ) {
@@ -315,7 +327,7 @@ public class MinionFollowLeaderGoal extends Goal {
 
 		if (--this.repathCooldown <= 0) {
 			this.repathCooldown = NAVIGATION_REPATH_INTERVAL;
-			this.minion.getNavigation().startMovingTo(station.x, walkableY, station.z, speed);
+			this.minion.getNavigation().startMovingTo(targetStation.x, targetStation.y, targetStation.z, speed);
 		}
 	}
 

@@ -149,7 +149,11 @@ public final class MinionLogisticsHelper {
 				for (int slot = 0; slot < allyInv.size(); slot++) {
 					ItemStack stack = allyInv.getStack(slot);
 					if (!stack.isEmpty() && stack.isOf(ing) && stack.getCount() > 0) {
-						int transferCount = Math.min(stack.getCount(), 4);
+						int room = getAvailableInventoryRoom(requester.getInventory(), ing);
+						int transferCount = Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()));
+						if (transferCount <= 0) {
+							continue;
+						}
 						ItemStack transferred = stack.split(transferCount);
 						allyInv.markDirty();
 
@@ -179,6 +183,21 @@ public final class MinionLogisticsHelper {
 		}
 
 		return false;
+	}
+
+	private static int getAvailableInventoryRoom(SimpleInventory inv, Item item) {
+		if (inv == null || item == null) return 0;
+		int room = 0;
+		int maxCount = new ItemStack(item).getMaxCount();
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack s = inv.getStack(i);
+			if (s.isEmpty()) {
+				room += maxCount;
+			} else if (s.isOf(item) && s.getCount() < s.getMaxCount()) {
+				room += (s.getMaxCount() - s.getCount());
+			}
+		}
+		return room;
 	}
 
 	/**

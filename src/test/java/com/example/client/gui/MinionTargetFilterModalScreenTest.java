@@ -298,4 +298,45 @@ public class MinionTargetFilterModalScreenTest {
 		Assertions.assertTrue(capturedDisabledMobs.isEmpty());
 		Assertions.assertEquals(List.of(aliceUuid), capturedPlayers);
 	}
+
+	@Test
+	@DisplayName("Target Filter sorts Mobs into Overworld, Nether, End, and Modded/Other world sections")
+	void testWorldSectionOrderingAndToggle() {
+		Identifier blaze = Identifier.ofVanilla("blaze");
+		Identifier enderman = Identifier.ofVanilla("enderman");
+		Identifier moddedMob = Identifier.of("custommod", "frost_golem");
+		List<Identifier> mixed = List.of(enderman, moddedMob, blaze, ZOMBIE, CREEPER, Identifier.ofVanilla("shulker"));
+
+		Assertions.assertEquals(MinionTargetFilterModalScreen.WorldSection.OVERWORLD, MinionTargetFilterModalScreen.classifyWorldSection(ZOMBIE));
+		Assertions.assertEquals(MinionTargetFilterModalScreen.WorldSection.NETHER, MinionTargetFilterModalScreen.classifyWorldSection(blaze));
+		Assertions.assertEquals(MinionTargetFilterModalScreen.WorldSection.END, MinionTargetFilterModalScreen.classifyWorldSection(enderman));
+		Assertions.assertEquals(MinionTargetFilterModalScreen.WorldSection.OTHER, MinionTargetFilterModalScreen.classifyWorldSection(moddedMob));
+
+		MinionTargetFilterModalScreen modal = new MinionTargetFilterModalScreen(null, mixed, Set.of());
+		List<MinionTargetFilterModalScreen.Entry> ordered = modal.getFilteredEntries();
+		Assertions.assertEquals(6, ordered.size());
+
+		// Overworld (Creeper, Zombie) -> Nether (Blaze) -> End (Enderman, Shulker) -> Modded/Other
+		Assertions.assertEquals(CREEPER, ordered.get(0).id());
+		Assertions.assertEquals(ZOMBIE, ordered.get(1).id());
+		Assertions.assertEquals(blaze, ordered.get(2).id());
+		Assertions.assertEquals(enderman, ordered.get(3).id());
+		Assertions.assertEquals(Identifier.ofVanilla("shulker"), ordered.get(4).id());
+		Assertions.assertEquals(moddedMob, ordered.get(5).id());
+
+		// Toggle entire End section off, then back on
+		modal.toggleWorldSection(MinionTargetFilterModalScreen.WorldSection.END);
+		Assertions.assertFalse(modal.isAllowed(enderman));
+		Assertions.assertFalse(modal.isAllowed(Identifier.ofVanilla("shulker")));
+		Assertions.assertTrue(modal.isAllowed(blaze));
+
+		modal.toggleWorldSection(MinionTargetFilterModalScreen.WorldSection.END);
+		Assertions.assertTrue(modal.isAllowed(enderman));
+		Assertions.assertTrue(modal.isAllowed(Identifier.ofVanilla("shulker")));
+
+		// Filtering by world name ("nether") shows Nether mobs
+		modal.setSearchQuery("nether");
+		Assertions.assertEquals(1, modal.getFilteredEntriesCount());
+		Assertions.assertEquals(blaze, modal.getFilteredEntries().get(0).id());
+	}
 }

@@ -969,6 +969,17 @@ public final class ScepterAreaSelectionHelper {
 		notifySelectionReset(player, world, "§6✦ Cleared BUILD corner selections (Pos1 & Pos2) - Ready for Pos1!§r");
 	}
 
+	/**
+	 * Resolves the effective {@link BlockPos} for a {@code BUILD -> AREA} corner click,
+	 * snapping onto compatible existing half-slabs, stackable blocks, or multiface growths.
+	 */
+	public static BlockPos resolveBuildAreaClickPos(World world, BlockPos clicked, net.minecraft.util.math.Direction side) {
+		net.minecraft.block.Block fillBlock = CLIENT_BUILD_FILL_BLOCK_SUPPLIER != null
+			? CLIENT_BUILD_FILL_BLOCK_SUPPLIER.get()
+			: null;
+		return com.example.blueprint.BlockJoiningHelper.resolveBuildAreaClickPos(world, clicked, side, fillBlock);
+	}
+
 	private static void notifySelectionReset(PlayerEntity player, World world, String message) {
 		if (world != null && player != null) {
 			world.playSound(null, player.getX(), player.getY(), player.getZ(),

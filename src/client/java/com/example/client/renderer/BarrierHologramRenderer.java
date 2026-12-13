@@ -204,7 +204,7 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// Locked (red) & Unlocked (green) Storage Containers ("Do Not Touch" chests/barrels/shulkers)
+		// Locked (red), Take-Only (amber), & Open (green) Storage Containers
 		java.util.Set<BlockPos> rawLockedContainers = ClientProtectedStorageTracker.getLockedPositions();
 		java.util.Set<BlockPos> lockedContainers = new java.util.HashSet<>();
 		for (BlockPos lockedPos : rawLockedContainers) {
@@ -218,6 +218,23 @@ public class BarrierHologramRenderer {
 			WorldRenderer.drawBox(matrices, lineBuffer, lockBox, 1.0F, 0.22F, 0.22F, alpha);
 			WorldRenderer.drawBox(matrices, lineBuffer, lockBox.shrink(0.08D, 0.08D, 0.08D), 1.0F, 0.55F, 0.20F, alpha * 0.75F);
 		}
+		java.util.Set<BlockPos> rawTakeOnlyContainers = ClientProtectedStorageTracker.getTakeOnlyPositions();
+		java.util.Set<BlockPos> takeOnlyContainers = new java.util.HashSet<>();
+		for (BlockPos takeOnlyPos : rawTakeOnlyContainers) {
+			if (client.world == null || client.world.getChunkManager().getWorldChunk(takeOnlyPos.getX() >> 4, takeOnlyPos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, takeOnlyPos)) {
+				if (!lockedContainers.contains(resolved)) {
+					takeOnlyContainers.add(resolved);
+				}
+			}
+		}
+		for (BlockPos takeOnlyPos : takeOnlyContainers) {
+			Box takeOnlyBox = new Box(takeOnlyPos).expand(0.03D);
+			WorldRenderer.drawBox(matrices, lineBuffer, takeOnlyBox, 1.0F, 0.78F, 0.12F, alpha);
+			WorldRenderer.drawBox(matrices, lineBuffer, takeOnlyBox.shrink(0.08D, 0.08D, 0.08D), 1.0F, 0.90F, 0.35F, alpha * 0.70F);
+		}
 		if (client.world != null) {
 			BlockPos camCenter = BlockPos.ofFloored(cameraPos);
 			int centerChunkX = camCenter.getX() >> 4;
@@ -228,7 +245,7 @@ public class BarrierHologramRenderer {
 					if (chunk == null) continue;
 					for (java.util.Map.Entry<BlockPos, net.minecraft.block.entity.BlockEntity> beEntry : chunk.getBlockEntities().entrySet()) {
 						BlockPos pos = beEntry.getKey();
-						if (lockedContainers.contains(pos)) continue;
+						if (lockedContainers.contains(pos) || takeOnlyContainers.contains(pos)) continue;
 						int dx = pos.getX() - camCenter.getX();
 						int dy = pos.getY() - camCenter.getY();
 						int dz = pos.getZ() - camCenter.getZ();
@@ -246,7 +263,7 @@ public class BarrierHologramRenderer {
 		}
 
 		BlockPos hoveredStoragePos = null;
-		boolean hoveredStorageLocked = false;
+		com.example.barrier.ProtectedStorageManager.StorageAccessMode hoveredStorageMode = com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN;
 		if (client.world != null) {
 			HitResult lockHit = com.example.client.camera.TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (!(lockHit instanceof BlockHitResult bhr) || bhr.getType() != HitResult.Type.BLOCK) {
@@ -259,15 +276,24 @@ public class BarrierHologramRenderer {
 					|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, candidate, be);
 				if (isStorage) {
 					hoveredStoragePos = candidate;
-					hoveredStorageLocked = lockedContainers.contains(candidate);
+					hoveredStorageMode = lockedContainers.contains(candidate)
+						? com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED
+						: (takeOnlyContainers.contains(candidate)
+							? com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY
+							: com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN);
 					if (lockChestsMode) {
-						WorldRenderer.drawBox(
-							matrices, lineBuffer, new Box(candidate).expand(0.06D),
-							hoveredStorageLocked ? 1.0F : 0.25F,
-							hoveredStorageLocked ? 0.55F : 0.95F,
-							hoveredStorageLocked ? 0.20F : 0.45F,
-							0.95F
-						);
+						float hr = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN ? 0.25F : 1.0F;
+						float hg = switch (hoveredStorageMode) {
+							case LOCKED -> 0.35F;
+							case TAKE_ONLY -> 0.85F;
+							case OPEN -> 0.95F;
+						};
+						float hb = switch (hoveredStorageMode) {
+							case LOCKED -> 0.20F;
+							case TAKE_ONLY -> 0.15F;
+							case OPEN -> 0.45F;
+						};
+						WorldRenderer.drawBox(matrices, lineBuffer, new Box(candidate).expand(0.06D), hr, hg, hb, 0.95F);
 					}
 				}
 			}
@@ -310,31 +336,21 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// 3. Locked / hovered storage container badges (only in loaded chunks, once per double chest)
-		java.util.Set<BlockPos> badgedLocked = new java.util.HashSet<>();
-		for (BlockPos lockedPos : lockedContainers) {
-			if (badgedLocked.contains(lockedPos) || client.world == null
-					|| client.world.getChunkManager().getWorldChunk(lockedPos.getX() >> 4, lockedPos.getZ() >> 4, false) == null) {
-				continue;
-			}
-			java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, lockedPos);
-			badgedLocked.addAll(group);
-			double sumX = 0.0D, sumY = 0.0D, sumZ = 0.0D;
-			for (BlockPos p : group) {
-				sumX += p.getX() + 0.5D;
-				sumY += p.getY() + 1.25D;
-				sumZ += p.getZ() + 0.5D;
-			}
-			int n = Math.max(1, group.size());
-			renderBillboardTag(matrices, camera, consumers, textRenderer, "§c[🔒 Protected]", sumX / n, sumY / n, sumZ / n);
-		}
+		// 3. Locked / Take-Only / hovered storage container badges (only in loaded chunks, once per double chest)
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, lockedContainers, "§c[🔒 Locked]");
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, takeOnlyContainers, "§6[📥 Take Only]");
 		if (hoveredStoragePos != null) {
 			if (lockChestsMode) {
-				String actionTag = hoveredStorageLocked ? "§e[Left-Click: Unlock Chest]" : "§a[Left-Click: Lock Chest]";
+				String actionTag = switch (hoveredStorageMode) {
+					case OPEN -> "§6[Left-Click → Take Only]";
+					case TAKE_ONLY -> "§c[Left-Click → Lock]";
+					case LOCKED -> "§a[Left-Click → Open]";
+				};
+				double yOffset = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN ? 1.25D : 1.55D;
 				renderBillboardTag(matrices, camera, consumers, textRenderer, actionTag,
-					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + (hoveredStorageLocked ? 1.55D : 1.25D), hoveredStoragePos.getZ() + 0.5D);
-			} else if (!hoveredStorageLocked) {
-				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Unlocked]",
+					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + yOffset, hoveredStoragePos.getZ() + 0.5D);
+			} else if (hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN) {
+				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Open]",
 					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
 			}
 		}
@@ -457,5 +473,33 @@ public class BarrierHologramRenderer {
 		);
 
 		matrices.pop();
+	}
+
+	private static void renderContainerStatusBadges(
+		MatrixStack matrices,
+		Camera camera,
+		VertexConsumerProvider consumers,
+		TextRenderer textRenderer,
+		net.minecraft.world.World world,
+		java.util.Set<BlockPos> positions,
+		String label
+	) {
+		if (world == null || positions == null || positions.isEmpty()) return;
+		java.util.Set<BlockPos> badged = new java.util.HashSet<>();
+		for (BlockPos pos : positions) {
+			if (badged.contains(pos) || world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos);
+			badged.addAll(group);
+			double sumX = 0.0D, sumY = 0.0D, sumZ = 0.0D;
+			for (BlockPos p : group) {
+				sumX += p.getX() + 0.5D;
+				sumY += p.getY() + 1.25D;
+				sumZ += p.getZ() + 0.5D;
+			}
+			int n = Math.max(1, group.size());
+			renderBillboardTag(matrices, camera, consumers, textRenderer, label, sumX / n, sumY / n, sumZ / n);
+		}
 	}
 }

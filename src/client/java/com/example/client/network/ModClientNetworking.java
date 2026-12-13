@@ -55,6 +55,10 @@ public class ModClientNetworking {
 			(payload, context) -> context.client().execute(() -> com.example.client.renderer.ClientConstructionTracker.addSession(payload))
 		);
 		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncConstructionMissingPayload.ID,
+			(payload, context) -> context.client().execute(() -> com.example.client.renderer.ClientConstructionTracker.updateMissingResources(payload))
+		);
+		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.EndConstructionSessionPayload.ID,
 			(payload, context) -> context.client().execute(() -> com.example.client.renderer.ClientConstructionTracker.removeSession(payload.sessionId()))
 		);
@@ -121,7 +125,7 @@ public class ModClientNetworking {
 		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncProtectedStoragePayload.ID,
 			(payload, context) -> context.client().execute(() ->
-				com.example.client.renderer.ClientProtectedStorageTracker.setLockedPositions(payload.positions())
+				com.example.client.renderer.ClientProtectedStorageTracker.setStorageModes(payload.positions(), payload.takeOnlyPositions())
 			)
 		);
 
@@ -133,6 +137,8 @@ public class ModClientNetworking {
 			com.example.client.targeting.ClientTargetFilterTracker.clear();
 			com.example.client.config.ClientServerConfigTracker.clear();
 			com.example.client.renderer.ClientBarrierTracker.clear();
+			com.example.client.renderer.ClientProtectedStorageTracker.clear();
+			com.example.client.renderer.ClientConstructionTracker.clear();
 			com.example.client.renderer.ClientStagedBlueprintTracker.clear();
 		});
 	}
@@ -309,6 +315,18 @@ public class ModClientNetworking {
 	 */
 	public static void sendDeselectAllMinions() {
 		DeselectMinionsPayload payload = new DeselectMinionsPayload(-1, true);
+		ClientPlayNetworking.send(payload);
+	}
+
+	/**
+	 * Dispatches an {@link com.example.network.ExecuteDirectivePayload} when the player triggers
+	 * {@code Cmd/Ctrl + Right-Click} in {@link CommandMode#FOLLOW} or {@link CommandMode#STAY}.
+	 */
+	public static void sendExecuteDirective(CommandMode mode, SquadGroup targetSquad) {
+		com.example.network.ExecuteDirectivePayload payload = new com.example.network.ExecuteDirectivePayload(
+			mode != null ? mode : CommandMode.FOLLOW,
+			targetSquad != null ? targetSquad : SquadGroup.ALL
+		);
 		ClientPlayNetworking.send(payload);
 	}
 

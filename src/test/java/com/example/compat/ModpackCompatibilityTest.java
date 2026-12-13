@@ -424,6 +424,54 @@ public class ModpackCompatibilityTest {
 			"Modded fluid blocks must resolve required item via Fluid.getBucketItem()");
 	}
 
+	@Test
+	@DisplayName("Universal workstation crafting (no Campfire), fuel charges, 64-cap transfers, and locked-chest hygiene")
+	void testUniversalCraftingFuelChargesAndLockedChestHygiene() throws IOException {
+		String recipeSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModRecipeCraftHelper.java"));
+		String transformSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		String logisticsSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionLogisticsHelper.java"));
+		String storageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		String entitySrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+
+		// Expanded workstation recipe types (Blasting, Smoking, Smithing) while excluding Campfire cooking
+		Assertions.assertTrue(recipeSrc.contains("RecipeType.BLASTING"), "Must support RecipeType.BLASTING");
+		Assertions.assertTrue(recipeSrc.contains("RecipeType.SMOKING"), "Must support RecipeType.SMOKING");
+		Assertions.assertTrue(recipeSrc.contains("RecipeType.SMITHING"), "Must support RecipeType.SMITHING");
+		Assertions.assertFalse(recipeSrc.contains("RecipeType.CAMPFIRE_COOKING"), "Must exclude RecipeType.CAMPFIRE_COOKING");
+		Assertions.assertTrue(recipeSrc.contains("SmithingTransformRecipeAccessor"), "Must resolve SmithingTransformRecipe slots");
+		Assertions.assertTrue(recipeSrc.contains("canFitOutputsAfterConsumption"),
+			"ModRecipeCraftHelper must verify post-consumption backpack room before consuming inputs/fuel");
+
+		// Real fuel registry & per-minion smelt charges persisted via NBT
+		Assertions.assertTrue(recipeSrc.contains("AbstractFurnaceBlockEntity.createFuelTimeMap()"),
+			"Must query Minecraft's fuel burn-time map");
+		Assertions.assertTrue(recipeSrc.contains("consumeFuelForSmelt"),
+			"Must conserve smelt charges across operations");
+		Assertions.assertTrue(transformSrc.contains("ModRecipeCraftHelper.consumeFuelForSmelt"),
+			"MinionBlockTransformHelper must share smelt-charge fuel conservation");
+		Assertions.assertTrue(entitySrc.contains("\"FurnaceFuelTicks\""),
+			"MinionEntity must persist FurnaceFuelTicks in NBT");
+
+		// 64-cap (stack.getMaxCount()) ingredient transfers in chests and allies
+		Assertions.assertTrue(goalSrc.contains("Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()))"),
+			"MinionBuildGoal must use stack.getMaxCount() (64) when pulling crafting ingredients from chests");
+		Assertions.assertFalse(goalSrc.contains("Math.min(6, stack.getCount())"),
+			"MinionBuildGoal must not hard-cap chest ingredient pulls at 6");
+		Assertions.assertTrue(logisticsSrc.contains("Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()))"),
+			"MinionLogisticsHelper must use stack.getMaxCount() (64) when transferring ingredients between allies");
+		Assertions.assertFalse(logisticsSrc.contains("Math.min(stack.getCount(), 4)"),
+			"MinionLogisticsHelper must not hard-cap ally ingredient transfers at 4");
+
+		// Crafting ingredient protection in isExcessItem and locked-chest enforcement in maintainInventoryHygiene
+		Assertions.assertTrue(storageSrc.contains("collectSessionCraftingInputs"),
+			"MinionInventoryStorageHelper must protect active crafting/smelting inputs from mid-build offload");
+		Assertions.assertTrue(storageSrc.contains("List<BlockPos> accessibleStorages = findNearbyStorageBlocks(world, minion.getBlockPos(), 32, ownerUuid)"),
+			"maintainInventoryHygiene must use findNearbyStorageBlocks to respect locked chests and barriers");
+		Assertions.assertFalse(storageSrc.contains("MinionBlockTransformHelper.findNearbyToolBlock(world, minion.getBlockPos(), 32, Blocks.CHEST)"),
+			"maintainInventoryHygiene must not bypass ProtectedStorageManager via findNearbyToolBlock");
+	}
+
 	// =========================================================================
 	// Lightweight Fabric Transfer API test stubs (avoids Blocks/Items <clinit>)
 	// =========================================================================

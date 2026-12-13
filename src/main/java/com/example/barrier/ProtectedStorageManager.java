@@ -4,10 +4,9 @@ import com.example.entity.ai.logistics.MinionInventoryStorageHelper;
 import com.example.network.SyncProtectedStoragePayload;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -27,16 +26,53 @@ import net.minecraft.world.PersistentState;
 import net.minecraft.world.World;
 
 /**
- * World-saved persistent registry of player-locked storage containers ("Do Not Touch" chests/barrels/shulkers).
- * Prevents minions from withdrawing from or depositing into locked containers, auto-pairs double chests,
- * and prunes stale entries when containers are broken or replaced.
+ * World-saved persistent registry of player-configured storage container access modes:
+ * <ul>
+ *   <li>{@link StorageAccessMode#OPEN}: Minions (Builders &amp; Miners) may take from and store into container (default).</li>
+ *   <li>{@link StorageAccessMode#TAKE_ONLY}: Minions may take/withdraw from container, but never store/deposit into it.</li>
+ *   <li>{@link StorageAccessMode#LOCKED}: Minions may neither take from nor store into container.</li>
+ * </ul>
+ * Auto-pairs double chest halves and prunes stale entries when containers are broken or replaced.
  */
 public class ProtectedStorageManager {
 
+	public enum StorageAccessMode {
+		OPEN,
+		TAKE_ONLY,
+		LOCKED;
+
+		public StorageAccessMode next() {
+			return switch (this) {
+				case OPEN -> TAKE_ONLY;
+				case TAKE_ONLY -> LOCKED;
+				case LOCKED -> OPEN;
+			};
+		}
+
+		public boolean allowsWithdraw() {
+			return this != LOCKED;
+		}
+
+		public boolean allowsStore() {
+			return this == OPEN;
+		}
+
+		public static StorageAccessMode fromName(String name) {
+			if (name != null) {
+				for (StorageAccessMode mode : values()) {
+					if (mode.name().equalsIgnoreCase(name.trim())) {
+						return mode;
+					}
+				}
+			}
+			return LOCKED;
+		}
+	}
+
 	private static final ProtectedStorageManager INSTANCE = new ProtectedStorageManager();
 
-	/** Map of dimensionId -> (ownerUuid -> Set<BlockPos>) */
-	private final Map<String, Map<UUID, Set<BlockPos>>> lockedByDim = new ConcurrentHashMap<>();
+	/** Map of dimensionId -> (ownerUuid -> Map<BlockPos, StorageAccessMode>) */
+	private final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> modesByDim = new ConcurrentHashMap<>();
 	private ProtectedStorageState persistentState = null;
 
 	private ProtectedStorageManager() {}
@@ -55,25 +91,25 @@ public class ProtectedStorageManager {
 	}
 
 	private void loadFromState(ProtectedStorageState state) {
-		this.lockedByDim.clear();
+		this.modesByDim.clear();
 		if (state == null) return;
-		for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : state.data.entrySet()) {
-			Map<UUID, Set<BlockPos>> owners = new ConcurrentHashMap<>();
-			for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
-				owners.put(ownerEntry.getKey(), Collections.synchronizedSet(new LinkedHashSet<>(ownerEntry.getValue())));
+		for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : state.data.entrySet()) {
+			Map<UUID, Map<BlockPos, StorageAccessMode>> owners = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> ownerEntry : dimEntry.getValue().entrySet()) {
+				owners.put(ownerEntry.getKey(), Collections.synchronizedMap(new LinkedHashMap<>(ownerEntry.getValue())));
 			}
-			this.lockedByDim.put(dimEntry.getKey(), owners);
+			this.modesByDim.put(dimEntry.getKey(), owners);
 		}
 	}
 
 	public synchronized void markDirty() {
 		if (this.persistentState == null) return;
 		this.persistentState.data.clear();
-		for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : this.lockedByDim.entrySet()) {
-			Map<UUID, Set<BlockPos>> ownersCopy = new ConcurrentHashMap<>();
-			for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
+		for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : this.modesByDim.entrySet()) {
+			Map<UUID, Map<BlockPos, StorageAccessMode>> ownersCopy = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> ownerEntry : dimEntry.getValue().entrySet()) {
 				synchronized (ownerEntry.getValue()) {
-					ownersCopy.put(ownerEntry.getKey(), new LinkedHashSet<>(ownerEntry.getValue()));
+					ownersCopy.put(ownerEntry.getKey(), new LinkedHashMap<>(ownerEntry.getValue()));
 				}
 			}
 			this.persistentState.data.put(dimEntry.getKey(), ownersCopy);
@@ -132,62 +168,80 @@ public class ProtectedStorageManager {
 	}
 
 	/**
-	 * Toggles protected lock state for the storage container at {@code pos} (including double-chest partner).
+	 * Cycles the storage access mode for the container at {@code pos} (and any paired double-chest partner):
+	 * {@code OPEN -> TAKE_ONLY -> LOCKED -> OPEN}.
 	 *
-	 * @return {@code true} if locked, {@code false} if unlocked, or {@code null} if not a valid storage container.
+	 * @return New {@link StorageAccessMode}, or {@code null} if not a valid storage container.
 	 */
-	public synchronized Boolean toggleContainer(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
+	public synchronized StorageAccessMode cycleContainerMode(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
 		if (world == null || player == null || pos == null) return null;
 		String dim = dimKey(world);
 		UUID owner = player.getUuid();
 		BlockEntity be = world.getBlockEntity(pos);
 		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
-			Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
-			Set<BlockPos> existingSet = dimMap != null ? dimMap.get(owner) : null;
-			if (existingSet != null && existingSet.remove(pos.toImmutable())) {
+			Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
+			Map<BlockPos, StorageAccessMode> existingMap = dimMap != null ? dimMap.get(owner) : null;
+			if (existingMap != null && existingMap.remove(pos.toImmutable()) != null) {
 				markDirty();
 				syncToPlayer(player);
-				return false;
+				return StorageAccessMode.OPEN;
 			}
 			return null;
 		}
-		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
-		Set<BlockPos> set = dimMap.computeIfAbsent(owner, k -> Collections.synchronizedSet(new LinkedHashSet<>()));
+		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+		Map<BlockPos, StorageAccessMode> ownerMap = dimMap.computeIfAbsent(owner, k -> Collections.synchronizedMap(new LinkedHashMap<>()));
 
 		List<BlockPos> targets = resolveContainerPositions(world, pos);
-		boolean currentlyLocked = false;
-		for (BlockPos p : targets) {
-			if (set.contains(p)) {
-				currentlyLocked = true;
-				break;
-			}
-		}
-		if (currentlyLocked) {
+		StorageAccessMode current = StorageAccessMode.OPEN;
+		synchronized (ownerMap) {
 			for (BlockPos p : targets) {
-				set.remove(p);
+				StorageAccessMode mode = ownerMap.get(p);
+				if (mode == StorageAccessMode.LOCKED) {
+					current = StorageAccessMode.LOCKED;
+					break;
+				}
+				if (mode == StorageAccessMode.TAKE_ONLY) {
+					current = StorageAccessMode.TAKE_ONLY;
+				}
 			}
-		} else {
-			set.addAll(targets);
+			StorageAccessMode next = current.next();
+			if (next == StorageAccessMode.OPEN) {
+				for (BlockPos p : targets) {
+					ownerMap.remove(p);
+				}
+			} else {
+				for (BlockPos p : targets) {
+					ownerMap.put(p, next);
+				}
+			}
+			markDirty();
+			syncToPlayer(player);
+			return next;
 		}
-		markDirty();
-		syncToPlayer(player);
-		return !currentlyLocked;
 	}
 
 	/**
-	 * Removes stale lock entries whenever a block is broken or destroyed.
+	 * Cycles protected state for {@code pos}; returns {@code true} if fully locked or {@code false} otherwise.
+	 */
+	public synchronized Boolean toggleContainer(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
+		StorageAccessMode next = cycleContainerMode(world, player, pos);
+		return next == null ? null : (next == StorageAccessMode.LOCKED);
+	}
+
+	/**
+	 * Removes stale entries whenever a block is broken or destroyed.
 	 */
 	public synchronized void onBlockBroken(ServerWorld world, BlockPos pos) {
 		if (world == null || pos == null) return;
 		String dim = dimKey(world);
-		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
+		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
 		if (dimMap == null || dimMap.isEmpty()) return;
 
 		boolean changed = false;
 		BlockPos imm = pos.toImmutable();
-		for (Map.Entry<UUID, Set<BlockPos>> entry : dimMap.entrySet()) {
+		for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> entry : dimMap.entrySet()) {
 			synchronized (entry.getValue()) {
-				if (entry.getValue().remove(imm)) {
+				if (entry.getValue().remove(imm) != null) {
 					changed = true;
 					ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(entry.getKey());
 					if (owner != null) {
@@ -201,37 +255,69 @@ public class ProtectedStorageManager {
 		}
 	}
 
-	public synchronized boolean isPositionProtected(World world, BlockPos pos) {
-		if (world == null || pos == null) return false;
+	/**
+	 * Resolves the effective {@link StorageAccessMode} at {@code pos} across any paired double-chest partner
+	 * and across all registered owners (strictest wins: {@code LOCKED > TAKE_ONLY > OPEN}).
+	 */
+	public synchronized StorageAccessMode getAccessMode(World world, BlockPos pos) {
+		if (world == null || pos == null) return StorageAccessMode.OPEN;
 		String dim = dimKey(world);
-		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
-		if (dimMap == null || dimMap.isEmpty()) return false;
+		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
+		if (dimMap == null || dimMap.isEmpty()) return StorageAccessMode.OPEN;
+
 		List<BlockPos> candidates = resolveContainerPositions(world, pos);
-		for (Set<BlockPos> set : dimMap.values()) {
-			for (BlockPos candidate : candidates) {
-				if (set.contains(candidate)) {
-					return true;
+		StorageAccessMode effective = StorageAccessMode.OPEN;
+		for (Map<BlockPos, StorageAccessMode> ownerMap : dimMap.values()) {
+			synchronized (ownerMap) {
+				for (BlockPos candidate : candidates) {
+					StorageAccessMode mode = ownerMap.get(candidate);
+					if (mode == StorageAccessMode.LOCKED) {
+						return StorageAccessMode.LOCKED;
+					}
+					if (mode == StorageAccessMode.TAKE_ONLY) {
+						effective = StorageAccessMode.TAKE_ONLY;
+					}
 				}
 			}
 		}
-		return false;
+		return effective;
+	}
+
+	public boolean isPositionProtected(World world, BlockPos pos) {
+		return getAccessMode(world, pos) == StorageAccessMode.LOCKED;
+	}
+
+	public boolean canWithdraw(World world, BlockPos pos) {
+		return getAccessMode(world, pos).allowsWithdraw();
+	}
+
+	public boolean canStore(World world, BlockPos pos) {
+		return getAccessMode(world, pos).allowsStore();
 	}
 
 	public synchronized List<BlockPos> getLockedPositionsForPlayer(World world, UUID ownerUuid) {
+		return getPositionsForPlayerByMode(world, ownerUuid, StorageAccessMode.LOCKED);
+	}
+
+	public synchronized List<BlockPos> getTakeOnlyPositionsForPlayer(World world, UUID ownerUuid) {
+		return getPositionsForPlayerByMode(world, ownerUuid, StorageAccessMode.TAKE_ONLY);
+	}
+
+	private synchronized List<BlockPos> getPositionsForPlayerByMode(World world, UUID ownerUuid, StorageAccessMode targetMode) {
 		if (world == null || ownerUuid == null) return List.of();
 		String dim = dimKey(world);
-		Map<UUID, Set<BlockPos>> dimMap = this.lockedByDim.get(dim);
+		Map<UUID, Map<BlockPos, StorageAccessMode>> dimMap = this.modesByDim.get(dim);
 		if (dimMap == null) return List.of();
-		Set<BlockPos> set = dimMap.get(ownerUuid);
-		if (set == null || set.isEmpty()) return List.of();
+		Map<BlockPos, StorageAccessMode> ownerMap = dimMap.get(ownerUuid);
+		if (ownerMap == null || ownerMap.isEmpty()) return List.of();
 
 		// Prune stale positions whose block entities were destroyed while unloaded or via non-player events
 		if (world instanceof ServerWorld serverWorld) {
 			boolean pruned = false;
-			synchronized (set) {
-				var it = set.iterator();
+			synchronized (ownerMap) {
+				var it = ownerMap.entrySet().iterator();
 				while (it.hasNext()) {
-					BlockPos p = it.next();
+					BlockPos p = it.next().getKey();
 					if (serverWorld.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
 						BlockEntity be = serverWorld.getBlockEntity(p);
 						if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(serverWorld, p, be)) {
@@ -245,20 +331,27 @@ public class ProtectedStorageManager {
 				markDirty();
 			}
 		}
-		synchronized (set) {
-			return new ArrayList<>(set);
+		List<BlockPos> result = new ArrayList<>();
+		synchronized (ownerMap) {
+			for (Map.Entry<BlockPos, StorageAccessMode> e : ownerMap.entrySet()) {
+				if (e.getValue() == targetMode) {
+					result.add(e.getKey());
+				}
+			}
 		}
+		return result;
 	}
 
 	public void syncToPlayer(ServerPlayerEntity player) {
 		if (player == null) return;
-		List<BlockPos> positions = getLockedPositionsForPlayer(player.getWorld(), player.getUuid());
-		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(positions));
+		List<BlockPos> lockedPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.LOCKED);
+		List<BlockPos> takeOnlyPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.TAKE_ONLY);
+		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(lockedPositions, takeOnlyPositions));
 	}
 
 	public static class ProtectedStorageState extends PersistentState {
 		public static final String KEY = "sovereign_protected_storage";
-		final Map<String, Map<UUID, Set<BlockPos>>> data = new ConcurrentHashMap<>();
+		final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> data = new ConcurrentHashMap<>();
 
 		public static final Type<ProtectedStorageState> TYPE = new Type<>(
 			ProtectedStorageState::new,
@@ -272,17 +365,23 @@ public class ProtectedStorageManager {
 			NbtCompound dims = nbt.getCompound("Dimensions");
 			for (String dim : dims.getKeys()) {
 				NbtCompound players = dims.getCompound(dim);
-				Map<UUID, Set<BlockPos>> ownerMap = new ConcurrentHashMap<>();
+				Map<UUID, Map<BlockPos, StorageAccessMode>> ownerMap = new ConcurrentHashMap<>();
 				for (String uuidStr : players.getKeys()) {
 					try {
 						UUID uuid = UUID.fromString(uuidStr);
 						NbtList list = players.getList(uuidStr, NbtElement.COMPOUND_TYPE);
-						Set<BlockPos> set = Collections.synchronizedSet(new LinkedHashSet<>());
+						Map<BlockPos, StorageAccessMode> posMap = Collections.synchronizedMap(new LinkedHashMap<>());
 						for (int i = 0; i < list.size(); i++) {
 							NbtCompound c = list.getCompound(i);
-							set.add(new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z")));
+							BlockPos pos = new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z"));
+							StorageAccessMode mode = c.contains("mode")
+								? StorageAccessMode.fromName(c.getString("mode"))
+								: StorageAccessMode.LOCKED;
+							if (mode != StorageAccessMode.OPEN) {
+								posMap.put(pos, mode);
+							}
 						}
-						ownerMap.put(uuid, set);
+						ownerMap.put(uuid, posMap);
 					} catch (Exception ignored) {}
 				}
 				state.data.put(dim, ownerMap);
@@ -293,16 +392,18 @@ public class ProtectedStorageManager {
 		@Override
 		public NbtCompound writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registries) {
 			NbtCompound dims = new NbtCompound();
-			for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : this.data.entrySet()) {
+			for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : this.data.entrySet()) {
 				NbtCompound players = new NbtCompound();
-				for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
+				for (Map.Entry<UUID, Map<BlockPos, StorageAccessMode>> ownerEntry : dimEntry.getValue().entrySet()) {
 					NbtList list = new NbtList();
 					synchronized (ownerEntry.getValue()) {
-						for (BlockPos p : ownerEntry.getValue()) {
+						for (Map.Entry<BlockPos, StorageAccessMode> p : ownerEntry.getValue().entrySet()) {
+							if (p.getValue() == null || p.getValue() == StorageAccessMode.OPEN) continue;
 							NbtCompound c = new NbtCompound();
-							c.putInt("x", p.getX());
-							c.putInt("y", p.getY());
-							c.putInt("z", p.getZ());
+							c.putInt("x", p.getKey().getX());
+							c.putInt("y", p.getKey().getY());
+							c.putInt("z", p.getKey().getZ());
+							c.putString("mode", p.getValue().name());
 							list.add(c);
 						}
 					}

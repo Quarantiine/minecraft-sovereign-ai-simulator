@@ -160,6 +160,11 @@ public class ExampleModClient implements ClientModInitializer {
 		// Hook client-side build corner stepper and resetter into CommandScepterItem for BUILD AREA mode
 		CommandScepterItem.BUILD_CORNER_STEPPER = com.example.client.renderer.ClientBuildCaptureTracker::stepCorner;
 		CommandScepterItem.BUILD_CORNER_RESETTER = com.example.client.renderer.ClientBuildCaptureTracker::clear;
+		CommandScepterItem.BUILD_CORNER_ORIGIN_RECORDER = com.example.client.renderer.ClientBuildCaptureTracker::recordCornerClickOrigin;
+		CommandScepterItem.CLIENT_BUILD_FILL_BLOCK_SUPPLIER = () -> {
+			net.minecraft.util.Identifier selId = com.example.client.renderer.ClientBuildCaptureTracker.getLastSelectedBlockId();
+			return selId != null ? net.minecraft.registry.Registries.BLOCK.getOrEmpty(selId).orElse(null) : null;
+		};
 
 		// Hook client-side barrier node appender, sealer, resetter, and remover into CommandScepterItem for BUILD BARRIER mode
 		CommandScepterItem.BARRIER_NODE_APPENDER = com.example.client.renderer.ClientBarrierTracker::addNode;
@@ -279,19 +284,27 @@ public class ExampleModClient implements ClientModInitializer {
 				|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, clickedPos, be);
 			if (!isStorage) return false;
 			java.util.List<BlockPos> targets = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, clickedPos);
-			boolean nowLocked = com.example.client.renderer.ClientProtectedStorageTracker.toggleOptimisticPositions(targets);
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode nextMode =
+				com.example.client.renderer.ClientProtectedStorageTracker.cycleOptimisticPositions(targets);
 			ModClientNetworking.sendToggleProtectedStorage(clickedPos);
 			if (client.player != null) {
-				client.player.sendMessage(Text.literal(
-					nowLocked
-						? "§c🔒 Container Protected — Minions will NOT touch [" + clickedPos.toShortString() + "]"
-						: "§a🔓 Container Unlocked — Minions may use [" + clickedPos.toShortString() + "]"
-				), true);
-				client.player.playSound(
-					nowLocked ? SoundEvents.BLOCK_IRON_DOOR_CLOSE : SoundEvents.BLOCK_IRON_DOOR_OPEN,
-					0.85F,
-					nowLocked ? 1.4F : 1.3F
-				);
+				String feedback = switch (nextMode) {
+					case TAKE_ONLY -> "§6📥 Container Take-Only — Minions may take, NEVER store [" + clickedPos.toShortString() + "]";
+					case LOCKED -> "§c🔒 Container Locked — Minions will NOT touch [" + clickedPos.toShortString() + "]";
+					case OPEN -> "§a🔓 Container Open — Minions may take & store [" + clickedPos.toShortString() + "]";
+				};
+				client.player.sendMessage(Text.literal(feedback), true);
+				net.minecraft.sound.SoundEvent sound = switch (nextMode) {
+					case TAKE_ONLY -> SoundEvents.BLOCK_IRON_TRAPDOOR_CLOSE;
+					case LOCKED -> SoundEvents.BLOCK_IRON_DOOR_CLOSE;
+					case OPEN -> SoundEvents.BLOCK_IRON_DOOR_OPEN;
+				};
+				float pitch = switch (nextMode) {
+					case TAKE_ONLY -> 1.25F;
+					case LOCKED -> 1.4F;
+					case OPEN -> 1.3F;
+				};
+				client.player.playSound(sound, 0.85F, pitch);
 			}
 			return true;
 		};
@@ -533,6 +546,7 @@ public class ExampleModClient implements ClientModInitializer {
 				: null;
 
 		StagedBlueprintHudRenderer.register();
+		com.example.client.renderer.MissingResourceHudRenderer.register();
 		com.example.client.renderer.BuildModeControlsHudRenderer.register();
 		com.example.client.renderer.SquadCommandHudRenderer.register();
 
@@ -986,6 +1000,45 @@ public class ExampleModClient implements ClientModInitializer {
 	}
 
 	/**
+	 * Invoked at the head of {@link MinecraftClient#doItemUse()} to broadcast {@code Cmd/Ctrl + Right-Click}
+	 * mode directives exclusively in {@link CommandMode#FOLLOW} and {@link CommandMode#STAY} regardless of
+	 * whether the crosshair aims at sky, cave ceiling, blocks, containers, or entities.
+	 *
+	 * @return {@code true} if the directive consumed the click and vanilla {@code doItemUse()} should cancel.
+	 */
+	public static boolean handlePreDoItemUse(MinecraftClient client) {
+		if (client == null || client.player == null || client.world == null || client.currentScreen != null
+				|| client.player.isSpectator() || client.player.isUsingItem()) {
+			return false;
+		}
+		if (!isCommandOrControlModifierDown(client)) {
+			return false;
+		}
+		boolean isSneakDown = client.player.isSneaking() || client.options.sneakKey.isPressed();
+		if (isSneakDown) {
+			return false;
+		}
+		ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
+		if (heldScepter.isEmpty()) {
+			return false;
+		}
+		CommandMode heldMode = CommandScepterItem.getMode(heldScepter);
+		if (!com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(heldMode)) {
+			return false;
+		}
+		if (client.player.getItemCooldownManager().isCoolingDown(heldScepter.getItem())) {
+			return true;
+		}
+		net.minecraft.util.Hand hand = client.player.getMainHandStack().isOf(ModItems.COMMAND_SCEPTER)
+			? net.minecraft.util.Hand.MAIN_HAND
+			: net.minecraft.util.Hand.OFF_HAND;
+		ModClientNetworking.sendExecuteDirective(heldMode, CommandScepterItem.getTargetSquad(heldScepter));
+		client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
+		client.player.swingHand(hand);
+		return true;
+	}
+
+	/**
 	 * Invoked at the head of {@link MinecraftClient#doAttack()} to handle Command Scepter tactical camera clicks,
 	 * open-air 3D Barrier/Pathway raycasts, and {@code Cmd/Ctrl + Left-Click} resets without stealing
 	 * vanilla attack presses when holding anything else or attacking normal mobs/entities.
@@ -1028,9 +1081,7 @@ public class ExampleModClient implements ClientModInitializer {
 			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 				BlockPos clicked = hit.getBlockPos();
-				BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
-					? clicked
-					: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+				BlockPos effectiveClicked = com.example.blueprint.BlockJoiningHelper.resolveCaptureClickPos(client.world, clicked, hit.getSide());
 				lastDesignClickTick = currentTick;
 				lastDesignClickTime = currentTime;
 				CommandScepterItem.handleDesignClick(client.player, client.world, heldScepter, effectiveClicked, false);
@@ -1049,9 +1100,7 @@ public class ExampleModClient implements ClientModInitializer {
 			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 				BlockPos clicked = hit.getBlockPos();
-				BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
-					? clicked
-					: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+				BlockPos effectiveClicked = com.example.blueprint.BlockJoiningHelper.resolveCaptureClickPos(client.world, clicked, hit.getSide());
 				lastMineClickTick = currentTick;
 				lastMineClickTime = currentTime;
 				CommandScepterItem.handleMineClick(client.player, client.world, heldScepter, effectiveClicked, false);
@@ -1161,12 +1210,13 @@ public class ExampleModClient implements ClientModInitializer {
 			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 				BlockPos clicked = hit.getBlockPos();
-				BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
-					? clicked
-					: (hit.getSide() != null ? clicked.offset(hit.getSide()) : clicked.up());
+				BlockPos effectiveClicked = com.example.item.custom.ScepterAreaSelectionHelper.resolveBuildAreaClickPos(client.world, clicked, hit.getSide());
 				lastBuildClickTick = currentTick;
 				lastBuildClickTime = currentTime;
-				CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, false);
+				int buildStep = CommandScepterItem.handleBuildClick(client.player, client.world, heldScepter, effectiveClicked, false);
+				if (buildStep > 0) {
+					com.example.client.renderer.ClientBuildCaptureTracker.recordCornerClickOrigin(buildStep, clicked, hit.getSide());
+				}
 				CommandScepterItem.recordBuildClick();
 			}
 			return true;
@@ -1302,7 +1352,8 @@ public class ExampleModClient implements ClientModInitializer {
 		if (hit != null && hit.getType() == HitResult.Type.BLOCK && client.world != null) {
 			BlockPos clickedPos = hit.getBlockPos();
 			Direction side = hit.getSide();
-			BlockPos baseAnchor = client.world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
+			StructureBlueprint rotatedBp = bp.rotate(CommandScepterItem.getRotation(stack));
+			BlockPos baseAnchor = com.example.blueprint.BlockJoiningHelper.resolveBlueprintAnchorClickPos(client.world, clickedPos, side, rotatedBp);
 			double distSq = player.squaredDistanceTo(
 				baseAnchor.getX() + 0.5D,
 				baseAnchor.getY() + 0.5D,

@@ -60,7 +60,60 @@ public class MinionTargetFilterModalScreen extends Screen {
 		PLAYERS
 	}
 
+	public enum WorldSection {
+		OVERWORLD("Overworld", "§a🌍 Overworld", 0xFF2E8B57),
+		NETHER("The Nether", "§c🔥 The Nether", 0xFFB83A28),
+		END("The End", "§d✦ The End", 0xFF8B47B5),
+		OTHER("Modded / Other", "§b◈ Modded / Other", 0xFF3A6FA8);
+
+		private final String label;
+		private final String styledHeader;
+		private final int accentColor;
+
+		WorldSection(String label, String styledHeader, int accentColor) {
+			this.label = label;
+			this.styledHeader = styledHeader;
+			this.accentColor = accentColor;
+		}
+
+		public String label() {
+			return this.label;
+		}
+
+		public String styledHeader() {
+			return this.styledHeader;
+		}
+
+		public int accentColor() {
+			return this.accentColor;
+		}
+	}
+
+	private static final Set<String> NETHER_MOB_PATHS = Set.of(
+		"blaze", "ghast", "magma_cube", "hoglin", "piglin", "piglin_brute",
+		"wither_skeleton", "zoglin", "zombified_piglin", "wither"
+	);
+
+	private static final Set<String> END_MOB_PATHS = Set.of(
+		"enderman", "endermite", "shulker", "ender_dragon"
+	);
+
+	public static WorldSection classifyWorldSection(Identifier id) {
+		if (id == null || !"minecraft".equals(id.getNamespace())) {
+			return WorldSection.OTHER;
+		}
+		String path = id.getPath();
+		if (NETHER_MOB_PATHS.contains(path)) {
+			return WorldSection.NETHER;
+		}
+		if (END_MOB_PATHS.contains(path)) {
+			return WorldSection.END;
+		}
+		return WorldSection.OVERWORLD;
+	}
+
 	public record Entry(Identifier id, Text name, ItemStack icon) {}
+	private record DisplayRow(WorldSection sectionHeader, List<Integer> filteredIndices) {}
 	public record PlayerEntry(UUID uuid, String name, boolean online, ItemStack headIcon) {
 		public PlayerEntry(UUID uuid, String name, boolean online) {
 			this(uuid, name, online, null);
@@ -76,6 +129,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 	private final List<Entry> allEntries = new ArrayList<>();
 	private final List<Entry> filteredEntries = new ArrayList<>();
+	private final List<DisplayRow> displayRows = new ArrayList<>();
 	private final List<PlayerEntry> allPlayerEntries = new ArrayList<>();
 	private final List<PlayerEntry> filteredPlayerEntries = new ArrayList<>();
 	private final Set<UUID> selectablePlayerUuids = new LinkedHashSet<>();
@@ -220,7 +274,10 @@ public class MinionTargetFilterModalScreen extends Screen {
 			}
 			this.allEntries.add(new Entry(id, name, icon));
 		}
-		this.allEntries.sort(Comparator.comparing(e -> e.name().getString().toLowerCase(Locale.ROOT)));
+		this.allEntries.sort(
+			Comparator.comparingInt((Entry e) -> classifyWorldSection(e.id()).ordinal())
+				.thenComparing(e -> e.name().getString().toLowerCase(Locale.ROOT))
+		);
 		filterEntries();
 	}
 
@@ -419,11 +476,13 @@ public class MinionTargetFilterModalScreen extends Screen {
 			for (Entry entry : this.allEntries) {
 				String nameStr = entry.name().getString().toLowerCase(Locale.ROOT);
 				String pathStr = entry.id().getPath().toLowerCase(Locale.ROOT);
-				if (nameStr.contains(q) || pathStr.contains(q)) {
+				String worldStr = classifyWorldSection(entry.id()).label().toLowerCase(Locale.ROOT);
+				if (nameStr.contains(q) || pathStr.contains(q) || worldStr.contains(q)) {
 					this.filteredEntries.add(entry);
 				}
 			}
 		}
+		rebuildDisplayRows();
 
 		this.filteredPlayerEntries.clear();
 		if (this.searchQuery.isEmpty()) {
@@ -445,6 +504,56 @@ public class MinionTargetFilterModalScreen extends Screen {
 
 		this.scrollOffset = 0.0D;
 		clampScroll();
+	}
+
+	private void rebuildDisplayRows() {
+		this.displayRows.clear();
+		if (this.filteredEntries.isEmpty()) {
+			return;
+		}
+		WorldSection currentSection = null;
+		List<Integer> currentRowIndices = new ArrayList<>(COLUMNS);
+		for (int i = 0; i < this.filteredEntries.size(); i++) {
+			WorldSection sec = classifyWorldSection(this.filteredEntries.get(i).id());
+			if (sec != currentSection) {
+				if (!currentRowIndices.isEmpty()) {
+					this.displayRows.add(new DisplayRow(null, currentRowIndices));
+					currentRowIndices = new ArrayList<>(COLUMNS);
+				}
+				this.displayRows.add(new DisplayRow(sec, List.of()));
+				currentSection = sec;
+			}
+			currentRowIndices.add(i);
+			if (currentRowIndices.size() == COLUMNS) {
+				this.displayRows.add(new DisplayRow(null, currentRowIndices));
+				currentRowIndices = new ArrayList<>(COLUMNS);
+			}
+		}
+		if (!currentRowIndices.isEmpty()) {
+			this.displayRows.add(new DisplayRow(null, currentRowIndices));
+		}
+	}
+
+	public void toggleWorldSection(WorldSection section) {
+		if (section == null) return;
+		ensureEntriesInitialized();
+		List<Identifier> sectionIds = new ArrayList<>();
+		boolean allAllowed = true;
+		for (Entry e : this.filteredEntries) {
+			if (classifyWorldSection(e.id()) == section) {
+				sectionIds.add(e.id());
+				if (!isAllowed(e.id())) {
+					allAllowed = false;
+				}
+			}
+		}
+		if (sectionIds.isEmpty()) return;
+		if (allAllowed) {
+			this.allowedIds.removeAll(sectionIds);
+		} else {
+			this.allowedIds.addAll(sectionIds);
+		}
+		updateTabWidgetState();
 	}
 
 	// ---- Preset operations (MOBS tab only, pure, unit-testable) ----
@@ -807,7 +916,7 @@ public class MinionTargetFilterModalScreen extends Screen {
 		if (this.activeTab == Tab.PLAYERS) {
 			return this.filteredPlayerEntries.size();
 		}
-		return (this.filteredEntries.size() + COLUMNS - 1) / COLUMNS;
+		return this.displayRows.size();
 	}
 
 	private int contentHeight() {
@@ -838,12 +947,29 @@ public class MinionTargetFilterModalScreen extends Screen {
 		if (this.activeTab == Tab.PLAYERS) {
 			return row < this.filteredPlayerEntries.size() ? row : -1;
 		}
-		int col = (int) ((mouseX - this.listX) / this.cellW);
-		if (col < 0 || col >= COLUMNS) {
+		if (row >= this.displayRows.size()) {
 			return -1;
 		}
-		int index = row * COLUMNS + col;
-		return index < this.filteredEntries.size() ? index : -1;
+		DisplayRow rowObj = this.displayRows.get(row);
+		if (rowObj.sectionHeader() != null) {
+			return -1;
+		}
+		int col = (int) ((mouseX - this.listX) / this.cellW);
+		if (col < 0 || col >= rowObj.filteredIndices().size()) {
+			return -1;
+		}
+		return rowObj.filteredIndices().get(col);
+	}
+
+	private WorldSection sectionHeaderAt(double mouseX, double mouseY) {
+		if (this.activeTab != Tab.MOBS || !isInsideList(mouseX, mouseY)) {
+			return null;
+		}
+		int row = (int) ((mouseY - this.listY + this.scrollOffset) / CELL_HEIGHT);
+		if (row < 0 || row >= this.displayRows.size()) {
+			return null;
+		}
+		return this.displayRows.get(row).sectionHeader();
 	}
 
 	private boolean isOverScrollbar(double mouseX, double mouseY) {
@@ -866,6 +992,14 @@ public class MinionTargetFilterModalScreen extends Screen {
 			if (isOverScrollbar(mouseX, mouseY)) {
 				this.draggingScrollbar = true;
 				scrollToMouse(mouseY);
+				return true;
+			}
+			WorldSection clickedSection = sectionHeaderAt(mouseX, mouseY);
+			if (clickedSection != null) {
+				toggleWorldSection(clickedSection);
+				if (this.client != null) {
+					this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 1.0F));
+				}
 				return true;
 			}
 			int index = entryIndexAt(mouseX, mouseY);
@@ -979,15 +1113,31 @@ public class MinionTargetFilterModalScreen extends Screen {
 					);
 				}
 			}
+		} else if (this.filteredEntries.isEmpty()) {
+			String emptyMsg = this.allEntries.isEmpty()
+				? "No hostile mob types found."
+				: "No matching mobs found.";
+			context.drawCenteredTextWithShadow(
+				this.textRenderer,
+				Text.literal("§7" + emptyMsg),
+				this.listX + this.listW / 2,
+				this.listY + this.listH / 2 - 4,
+				0x99AABB
+			);
 		} else {
-			for (int row = firstRow; row <= lastRow; row++) {
-				for (int col = 0; col < COLUMNS; col++) {
-					int index = row * COLUMNS + col;
-					if (index >= this.filteredEntries.size()) {
-						break;
+			WorldSection hoveredSection = sectionHeaderAt(mouseX, mouseY);
+			for (int row = firstRow; row <= lastRow && row < this.displayRows.size(); row++) {
+				DisplayRow rowObj = this.displayRows.get(row);
+				int rowY = this.listY + row * CELL_HEIGHT - (int) this.scrollOffset;
+				if (rowObj.sectionHeader() != null) {
+					renderSectionHeader(context, rowObj.sectionHeader(), rowObj.sectionHeader() == hoveredSection, this.listX, rowY);
+				} else {
+					List<Integer> indices = rowObj.filteredIndices();
+					for (int col = 0; col < indices.size(); col++) {
+						int index = indices.get(col);
+						renderEntry(context, this.filteredEntries.get(index), index == hoveredIndex,
+							this.listX + col * this.cellW, rowY);
 					}
-					renderEntry(context, this.filteredEntries.get(index), index == hoveredIndex,
-						this.listX + col * this.cellW, this.listY + row * CELL_HEIGHT - (int) this.scrollOffset);
 				}
 			}
 		}
@@ -1023,11 +1173,47 @@ public class MinionTargetFilterModalScreen extends Screen {
 				Entry hovered = this.filteredEntries.get(hoveredIndex);
 				List<Text> tooltip = new ArrayList<>();
 				tooltip.add(hovered.name());
-				tooltip.add(Text.literal("§8" + hovered.id()));
+				tooltip.add(Text.literal("§8" + hovered.id() + " §7(" + classifyWorldSection(hovered.id()).label() + ")"));
 				tooltip.add(Text.literal(isAllowed(hovered.id()) ? "§a✔ Attacked on sight" : "§c✖ Left alone"));
 				tooltip.add(Text.literal("§eClick to toggle"));
 				context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
+			} else if (this.activeTab == Tab.MOBS) {
+				WorldSection hoveredSec = sectionHeaderAt(mouseX, mouseY);
+				if (hoveredSec != null) {
+					List<Text> tooltip = new ArrayList<>();
+					tooltip.add(Text.literal(hoveredSec.styledHeader()));
+					tooltip.add(Text.literal("§eClick to toggle all mobs in " + hoveredSec.label()));
+					context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
+				}
 			}
+		}
+	}
+
+	private void renderSectionHeader(DrawContext context, WorldSection section, boolean hovered, int x, int y) {
+		int w = this.listW - 2;
+		int h = CELL_HEIGHT - 4;
+		int bg = hovered ? 0xCC26384E : 0xCC162230;
+		context.fill(x + 1, y + 2, x + 1 + w, y + 2 + h, bg);
+		context.fill(x + 1, y + 2, x + 4, y + 2 + h, section.accentColor());
+		context.drawBorder(x + 1, y + 2, w, h, hovered ? 0xFFE2B007 : 0xFF33475E);
+
+		int secTotal = 0;
+		int secAllowed = 0;
+		for (Entry e : this.filteredEntries) {
+			if (classifyWorldSection(e.id()) == section) {
+				secTotal++;
+				if (isAllowed(e.id())) {
+					secAllowed++;
+				}
+			}
+		}
+
+		if (this.textRenderer != null) {
+			context.drawTextWithShadow(this.textRenderer, Text.literal(section.styledHeader()), x + 8, y + 7, 0xFFFFFF);
+			String countLabel = (secAllowed == secTotal && secTotal > 0 ? "§a" : (secAllowed == 0 ? "§c" : "§e"))
+				+ secAllowed + "§7/§f" + secTotal + " §8[Toggle]";
+			int cw = this.textRenderer.getWidth(countLabel);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(countLabel), x + w - cw - 6, y + 7, 0xFFFFFF);
 		}
 	}
 

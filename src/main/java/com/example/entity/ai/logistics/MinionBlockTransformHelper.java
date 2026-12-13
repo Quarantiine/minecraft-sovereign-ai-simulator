@@ -41,20 +41,13 @@ public final class MinionBlockTransformHelper {
 	}
 
 	private static boolean hasSmeltingFuel(SimpleInventory inv) {
-		for (int i = 0; i < inv.size(); i++) {
-			ItemStack s = inv.getStack(i);
-			if (!s.isEmpty()) {
-				Item item = s.getItem();
-				if (item == Items.COAL || item == Items.CHARCOAL || item == Items.LAVA_BUCKET || item == Items.STICK
-					|| s.isIn(ItemTags.LOGS) || s.isIn(ItemTags.PLANKS)) {
-					return true;
-				}
-			}
-		}
-		return false;
+		return ModRecipeCraftHelper.findFuelSlot(inv, null) != -1;
 	}
 
 	private static boolean ensureSmeltingFuel(MinionEntity minion, ServerWorld world, ConstructionSession session) {
+		if (minion != null && minion.getFurnaceFuelTicks() >= ModRecipeCraftHelper.DEFAULT_SMELT_COST_TICKS) {
+			return true;
+		}
 		SimpleInventory inv = minion.getInventory();
 		if (hasSmeltingFuel(inv)) {
 			return true;
@@ -81,33 +74,6 @@ public final class MinionBlockTransformHelper {
 		return false;
 	}
 
-	private static void consumeSmeltingFuel(SimpleInventory inv) {
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.STICK) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STICK, 1);
-			return;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, ItemTags.PLANKS) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, ItemTags.PLANKS, 1);
-			return;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, ItemTags.LOGS) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, ItemTags.LOGS, 1);
-			return;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.CHARCOAL) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.CHARCOAL, 1);
-			return;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COAL) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COAL, 1);
-			return;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.LAVA_BUCKET) >= 1) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.LAVA_BUCKET, 1);
-			inv.addStack(new ItemStack(Items.BUCKET, 1));
-		}
-	}
-
 	static boolean executeSmelt(
 		MinionEntity minion,
 		ServerWorld world,
@@ -124,7 +90,11 @@ public final class MinionBlockTransformHelper {
 		if (!ensureSmeltingFuel(minion, world, session)) {
 			return false;
 		}
-		consumeSmeltingFuel(inv);
+		int[] fuelBudget = new int[] { minion.getFurnaceFuelTicks() };
+		if (!ModRecipeCraftHelper.consumeFuelForSmelt(inv, fuelBudget, ModRecipeCraftHelper.DEFAULT_SMELT_COST_TICKS)) {
+			return false;
+		}
+		minion.setFurnaceFuelTicks(fuelBudget[0]);
 
 		BlockPos furnacePos = findNearbyToolBlock(world, minion.getBlockPos(), 16, Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER);
 		if (furnacePos == null) {
@@ -132,7 +102,7 @@ public final class MinionBlockTransformHelper {
 		}
 
 		MinionInventoryStorageHelper.consumeItemFromInventory(inv, inputItem, inputCount);
-		inv.addStack(new ItemStack(outputItem, outputCount));
+		MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(outputItem, outputCount));
 		MinionToolCraftingHelper.playSmeltingFeedback(minion, world, furnacePos);
 		return true;
 	}
@@ -202,7 +172,8 @@ public final class MinionBlockTransformHelper {
 			|| item == Items.TORCH
 			|| item == Items.SOUL_TORCH
 			|| item == Items.WHITE_CARPET
-			|| item.getDefaultStack().isIn(ItemTags.WOOL_CARPETS);
+			|| item.getDefaultStack().isIn(ItemTags.WOOL_CARPETS)
+			|| MinionToolTransformHelper.isToolTransformableItem(item);
 	}
 
 	public static boolean isSmeltableBuildingResource(Item item) {
@@ -658,6 +629,11 @@ public final class MinionBlockTransformHelper {
 		SimpleInventory inv = minion.getInventory();
 		if (MinionInventoryStorageHelper.countItemInInventory(inv, targetItem) > 0) return true;
 
+		// 0.5 In-world tool transformations (Axe stripping logs/wood/bamboo, copper scrape/de-wax, Shears pumpkin carving, Hoe de-coarsing)
+		if (MinionToolTransformHelper.tryTransformBlockWithTool(minion, world, targetItem, session)) {
+			if (MinionInventoryStorageHelper.countItemInInventory(inv, targetItem) > 0) return true;
+		}
+
 		// 1. Planks from logs in inventory
 		if (MinionWorldGatheringHelper.isPlanksItem(targetItem)) {
 			MinionWorldGatheringHelper.convertLogsToPlanks(minion, targetItem);
@@ -701,24 +677,27 @@ public final class MinionBlockTransformHelper {
 	 */
 	public static List<Item> getCraftingIngredients(ServerWorld world, Item targetItem) {
 		List<Item> base = getCraftingIngredients(targetItem);
-		if (world == null || targetItem == null) {
+		List<Item> toolSources = MinionToolTransformHelper.getToolTransformSourceItems(targetItem);
+		List<Item> dynamic = (world != null && targetItem != null)
+			? ModRecipeCraftHelper.getRecipeManagerIngredients(world, targetItem)
+			: Collections.emptyList();
+		if (toolSources.isEmpty() && dynamic.isEmpty()) {
 			return base;
-		}
-		List<Item> dynamic = ModRecipeCraftHelper.getRecipeManagerIngredients(world, targetItem);
-		if (dynamic.isEmpty()) {
-			return base;
-		}
-		if (base.isEmpty()) {
-			return dynamic;
 		}
 		java.util.LinkedHashSet<Item> merged = new java.util.LinkedHashSet<>(base);
+		merged.addAll(toolSources);
+		if (world != null) {
+			for (Item toolSource : toolSources) {
+				merged.addAll(ModRecipeCraftHelper.getRecipeManagerIngredients(world, toolSource));
+			}
+		}
 		merged.addAll(dynamic);
 		return new ArrayList<>(merged);
 	}
 
 	public static List<Item> getCraftingIngredients(Item targetItem) {
 		if (targetItem == null) return Collections.emptyList();
-		List<Item> ingredients = new ArrayList<>();
+		List<Item> ingredients = new ArrayList<>(MinionToolTransformHelper.getToolTransformSourceItems(targetItem));
 
 		if (isWoodenDerivative(targetItem)) {
 			Item planks = MinionWoodMetalCraftHelper.resolvePlanksForWoodenItem(targetItem);
@@ -927,5 +906,25 @@ public final class MinionBlockTransformHelper {
 		}
 
 		return ingredients;
+	}
+
+	/**
+	 * Collects all required block items and crafting/smelting ingredients for uncompleted tasks in {@code session}.
+	 */
+	public static java.util.Set<Item> collectSessionCraftingInputs(ServerWorld world, ConstructionSession session) {
+		if (world == null || session == null) {
+			return Collections.emptySet();
+		}
+		java.util.Set<Item> seenReq = new java.util.HashSet<>();
+		java.util.Set<Item> protectedInputs = new java.util.HashSet<>();
+		for (var task : session.getTasks()) {
+			if (task.isCompleted()) continue;
+			Item req = task.getBlueprintBlock().getRequiredItem();
+			if (req != null && req != Items.AIR && seenReq.add(req)) {
+				protectedInputs.add(req);
+				protectedInputs.addAll(getCraftingIngredients(world, req));
+			}
+		}
+		return protectedInputs;
 	}
 }

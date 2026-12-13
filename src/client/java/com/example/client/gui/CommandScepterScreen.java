@@ -557,14 +557,14 @@ public class CommandScepterScreen extends Screen {
 					if (this.client != null && this.client.player != null) {
 						this.client.player.sendMessage(Text.literal(
 								nowLocked
-										? "§c🔒 Lock Chests ON: §7Left-click chests, barrels, or shulkers to toggle red locks. §8(Barrier controls paused; Right-click opens chests.)"
+										? "§c🔒 Lock Chests ON: §7Left-click chests, barrels, or shulkers to cycle Open → Take-Only → Locked. §8(Barrier controls paused; Right-click opens chests.)"
 										: "§7🔓 Lock Chests OFF: §7Barrier placement and editing controls re-enabled."),
 								true);
 					}
 				})
 				.dimensions(startX + 302, startY + 106, 116, 15)
 				.tooltip(Tooltip.of(Text.literal(
-						"§c🔒 Protected Storage Toggle\n§7When ON, Left-clicking Chests, Barrels, or Shulkers\n§7in Barrier mode toggles red lock boxes (Right-click opens chests).\n§8Barrier editing controls pause while Lock Chests is ON.")))
+						"§c🔒 Storage Access Mode Toggle\n§7When ON, Left-clicking Chests, Barrels, or Shulkers\n§7in Barrier mode cycles: §aGreen Open §7(take+store) → §6Amber Take-Only §7(no store) → §cRed Locked§7.\n§8Right-click opens chests; Barrier edits pause while ON.")))
 				.build();
 		this.lockChestsBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -2536,13 +2536,15 @@ public class CommandScepterScreen extends Screen {
 					int pendingCount = com.example.client.renderer.ClientBarrierTracker.getPendingNodeCount();
 					int lockedCount = com.example.client.renderer.ClientProtectedStorageTracker.countUniqueLockedContainers(
 							this.client != null ? this.client.world : null);
+					int takeOnlyCount = com.example.client.renderer.ClientProtectedStorageTracker.countUniqueTakeOnlyContainers(
+							this.client != null ? this.client.world : null);
 					boolean lockChestsActive = com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode();
 					String pendingStatus = pendingCount >= 3 ? " §a(Ready)" : " §7(Need 3+)";
 					int topRowMaxW = (startX + 298) - (wsX + 2);
 
 					if (zones.isEmpty()) {
 						net.minecraft.text.OrderedText lockedHeader = net.minecraft.util.Language.getInstance().reorder(
-								this.textRenderer.trimToWidth(Text.literal("§c🔒 Locked: §f" + lockedCount), topRowMaxW));
+								this.textRenderer.trimToWidth(Text.literal("§c🔒 Locked: §f" + lockedCount + " §8| §6📥 Take-Only: §f" + takeOnlyCount), topRowMaxW));
 						context.drawTextWithShadow(this.textRenderer, lockedHeader, wsX + 2, startY + 109, 0xFFAAAA);
 
 						if (lockChestsActive) {
@@ -2550,13 +2552,13 @@ public class CommandScepterScreen extends Screen {
 									Text.literal("§c🔒 Lock Chests ACTIVE — Barrier controls paused."), wsX + 2, startY + 125,
 									wsW - 4, 0xFF7777);
 							nextY = drawWrappedLines(context,
-									Text.literal("§a• Green Box: §7Unlocked chest/barrel/shulker."), wsX + 2, nextY + 4,
+									Text.literal("§a• Green: §7Open (take + store).  §6• Amber: §7Take-Only (no store)."), wsX + 2, nextY + 4,
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context,
-									Text.literal("§c• Red Box: §7Protected (minions never touch)."), wsX + 2, nextY + 3,
+									Text.literal("§c• Red: §7Locked (no take/store)."), wsX + 2, nextY + 3,
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context,
-									Text.literal("§e• Left-Click container §7in-world to toggle lock."), wsX + 2, nextY + 3,
+									Text.literal("§e• Left-Click container §7in-world to cycle mode."), wsX + 2, nextY + 3,
 									wsW - 4, 0xFFD700);
 							drawWrappedLines(context,
 									Text.literal("§7• Right-Click opens chests normally."), wsX + 2, nextY + 3,
@@ -2576,7 +2578,7 @@ public class CommandScepterScreen extends Screen {
 						}
 					} else {
 						int totalPages = Math.max(1, (zones.size() + BARRIER_PAGE_SIZE - 1) / BARRIER_PAGE_SIZE);
-						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
+						String summary = "§6Z:§f" + zones.size() + " §8| §eN:§f" + pendingCount + " §8| §c🔒§f" + lockedCount + " §6📥§f" + takeOnlyCount + " §7(" + (this.barrierPage + 1) + "/" + totalPages + ")";
 						net.minecraft.text.OrderedText clippedSummary = net.minecraft.util.Language.getInstance().reorder(
 								this.textRenderer.trimToWidth(Text.literal(summary), topRowMaxW));
 						context.drawTextWithShadow(this.textRenderer, clippedSummary, wsX + 2, startY + 109, 0xFFA500);

@@ -709,6 +709,22 @@ public class StructureBlueprint {
 		String name,
 		String description
 	) {
+		return createAreaFillBlueprint(null, pos1, pos2, fillBlockState, id, name, description);
+	}
+
+	/**
+	 * Dynamically constructs a bottom-up, layer-by-layer cuboid {@link StructureBlueprint}
+	 * between {@code pos1} and {@code pos2}, resolving multi-layer block joining and existing-world merges.
+	 */
+	public static StructureBlueprint createAreaFillBlueprint(
+		net.minecraft.world.World world,
+		BlockPos pos1,
+		BlockPos pos2,
+		BlockState fillBlockState,
+		String id,
+		String name,
+		String description
+	) {
 		Objects.requireNonNull(pos1, "pos1 cannot be null");
 		Objects.requireNonNull(pos2, "pos2 cannot be null");
 		Objects.requireNonNull(fillBlockState, "fillBlockState cannot be null");
@@ -751,18 +767,70 @@ public class StructureBlueprint {
 			} catch (Throwable ignored) {}
 		}
 
+		Map<Item, Integer> req = new LinkedHashMap<>();
 		// Layer by layer (bottom to top) for natural construction order
 		for (int y = 0; y < sizeY; y++) {
+			boolean isBottomLayer = (y == 0);
+			boolean isTopLayer = (y == sizeY - 1);
 			for (int x = 0; x < sizeX; x++) {
 				for (int z = 0; z < sizeZ; z++) {
-					blocks.add(new BlueprintBlock(new BlockPos(x, y, z), fillBlockState));
+					BlockPos worldCellPos = new BlockPos(minX + x, minY + y, minZ + z);
+					BlockState cellState = BlockJoiningHelper.resolveAreaFillStateAt(
+						world,
+						worldCellPos,
+						fillBlockState,
+						isBottomLayer,
+						isTopLayer,
+						sizeY
+					);
+					if (cellState == null) {
+						cellState = fillBlockState;
+					}
+					if (!BlockJoiningHelper.shouldIncludeAreaFillCell(
+						world,
+						worldCellPos,
+						cellState,
+						fillBlockState,
+						isBottomLayer,
+						isTopLayer,
+						sizeX,
+						sizeY,
+						sizeZ,
+						x,
+						y,
+						z
+					)) {
+						continue;
+					}
+					blocks.add(new BlueprintBlock(new BlockPos(x, y, z), cellState));
+					int cellDelta;
+					if (world != null) {
+						BlockState existingWorld = world.getBlockState(worldCellPos);
+						if (cellState.isOf(net.minecraft.block.Blocks.WATER)
+							&& existingWorld.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+							&& !existingWorld.get(net.minecraft.state.property.Properties.WATERLOGGED)) {
+							cellDelta = 1;
+						} else {
+							cellDelta = BlockJoiningHelper.getAdditionalItemCount(existingWorld, cellState);
+						}
+					} else {
+						cellDelta = Math.max(1, BlockJoiningHelper.getRequiredItemCountForState(cellState));
+					}
+					Item cellItem = requiredItem;
+					try {
+						if (cellState.getBlock() != fillBlockState.getBlock()) {
+							BlueprintBlock cellBp = new BlueprintBlock(BlockPos.ORIGIN, cellState);
+							Item resolvedCellItem = cellBp.getRequiredItem();
+							if (resolvedCellItem != null && resolvedCellItem != net.minecraft.item.Items.AIR) {
+								cellItem = resolvedCellItem;
+							}
+						}
+					} catch (Throwable ignored) {}
+					if (cellItem != null && cellDelta > 0) {
+						req.merge(cellItem, cellDelta, Integer::sum);
+					}
 				}
 			}
-		}
-
-		Map<Item, Integer> req = new LinkedHashMap<>();
-		if (requiredItem != null) {
-			req.put(requiredItem, blocks.size());
 		}
 
 		BlockBox box = new BlockBox(0, 0, 0, sizeX - 1, sizeY - 1, sizeZ - 1);
@@ -1090,7 +1158,8 @@ public class StructureBlueprint {
 					}
 				} catch (Throwable ignored) {}
 				if (item != null && item != net.minecraft.item.Items.AIR) {
-					itemCounts.merge(item, 1, Integer::sum);
+					int count = Math.max(1, BlockJoiningHelper.getRequiredItemCountForState(state));
+					itemCounts.merge(item, count, Integer::sum);
 				}
 
 				if (first) {

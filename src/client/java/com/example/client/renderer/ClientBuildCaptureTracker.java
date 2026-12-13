@@ -21,6 +21,10 @@ public class ClientBuildCaptureTracker {
 
 	private static BlockPos pos1 = null;
 	private static BlockPos pos2 = null;
+	private static BlockPos pos1Origin = null;
+	private static Direction pos1Side = null;
+	private static BlockPos pos2Origin = null;
+	private static Direction pos2Side = null;
 	private static Integer initialBaseY = null;
 	private static net.minecraft.util.math.Direction facing = net.minecraft.util.math.Direction.NORTH;
 	private static boolean customFacingSelected = false;
@@ -125,6 +129,10 @@ public class ClientBuildCaptureTracker {
 	public static synchronized void clear() {
 		pos1 = null;
 		pos2 = null;
+		pos1Origin = null;
+		pos1Side = null;
+		pos2Origin = null;
+		pos2Side = null;
 		initialBaseY = null;
 		customFacingSelected = false;
 		try {
@@ -150,6 +158,70 @@ public class ClientBuildCaptureTracker {
 
 	public static synchronized boolean hasCompleteSelection() {
 		return pos1 != null && pos2 != null;
+	}
+
+	public static synchronized void recordCornerClickOrigin(int step, BlockPos clickedBlock, Direction clickedSide) {
+		if (step == 1) {
+			pos1Origin = clickedBlock != null ? clickedBlock.toImmutable() : null;
+			pos1Side = clickedSide;
+			pos2Origin = null;
+			pos2Side = null;
+		} else if (step == 2) {
+			pos2Origin = clickedBlock != null ? clickedBlock.toImmutable() : null;
+			pos2Side = clickedSide;
+		}
+	}
+
+	/**
+	 * Re-evaluates active {@code Pos1}/{@code Pos2} corners after picking a different fill block in
+	 * {@link com.example.client.gui.BuildAreaConfirmModalScreen} so half-slabs, stackable blocks,
+	 * and floating selections over existing open {@code BOTTOM} slabs snap seamlessly into place.
+	 */
+	public static synchronized boolean reEvaluateCornersForSelectedBlock(net.minecraft.world.World world, net.minecraft.block.Block fillBlock) {
+		return reEvaluateCornersForSelectedBlock(world, fillBlock, isInvertedHalf());
+	}
+
+	/**
+	 * Re-evaluates active {@code Pos1}/{@code Pos2} corners after picking a different fill block in
+	 * {@link com.example.client.gui.BuildAreaConfirmModalScreen} so half-slabs, stackable blocks,
+	 * and floating selections over existing open {@code BOTTOM} slabs snap seamlessly into place
+	 * without overriding explicit height adjustments or nudges.
+	 */
+	public static synchronized boolean reEvaluateCornersForSelectedBlock(net.minecraft.world.World world, net.minecraft.block.Block fillBlock, boolean isTopHalfTarget) {
+		if (world == null || fillBlock == null) {
+			return false;
+		}
+		boolean changed = false;
+		BlockPos newP1 = pos1;
+		BlockPos newP2 = pos2;
+		if (pos1Origin != null) {
+			BlockPos resolved1 = com.example.blueprint.BlockJoiningHelper.resolveBuildAreaClickPos(world, pos1Origin, pos1Side, fillBlock);
+			if (resolved1 != null && !resolved1.equals(newP1)) {
+				newP1 = resolved1.toImmutable();
+				changed = true;
+			}
+		}
+		if (pos2Origin != null) {
+			BlockPos resolved2 = com.example.blueprint.BlockJoiningHelper.resolveBuildAreaClickPos(world, pos2Origin, pos2Side, fillBlock);
+			if (resolved2 != null && !resolved2.equals(newP2)) {
+				newP2 = resolved2.toImmutable();
+				changed = true;
+			}
+		}
+		if (newP1 != null && newP2 != null
+			&& com.example.blueprint.BlockJoiningHelper.canSnapFloatingAreaBoxOntoBottomSlabs(world, newP1, newP2, fillBlock, isTopHalfTarget)) {
+			newP1 = newP1.down();
+			newP2 = newP2.down();
+			pos1Origin = null;
+			pos1Side = null;
+			pos2Origin = null;
+			pos2Side = null;
+			changed = true;
+		}
+		if (changed) {
+			setCorners(newP1, newP2);
+		}
+		return changed;
 	}
 
 	/**
@@ -328,6 +400,10 @@ public class ClientBuildCaptureTracker {
 		);
 		pos1 = adjusted.pos1();
 		pos2 = adjusted.pos2();
+		pos1Origin = null;
+		pos1Side = null;
+		pos2Origin = null;
+		pos2Side = null;
 
 		syncWithHeldScepter();
 		return getSizeY();
@@ -353,6 +429,10 @@ public class ClientBuildCaptureTracker {
 		);
 		pos1 = adjusted.pos1();
 		pos2 = adjusted.pos2();
+		pos1Origin = null;
+		pos1Side = null;
+		pos2Origin = null;
+		pos2Side = null;
 
 		syncWithHeldScepter();
 		return getSizeY();
@@ -389,6 +469,10 @@ public class ClientBuildCaptureTracker {
 		int dy = shifted.pos1().getY() - oldY;
 		pos1 = shifted.pos1();
 		pos2 = shifted.pos2();
+		pos1Origin = null;
+		pos1Side = null;
+		pos2Origin = null;
+		pos2Side = null;
 		if (initialBaseY != null && dy != 0) {
 			initialBaseY += dy;
 		}

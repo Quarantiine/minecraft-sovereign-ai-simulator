@@ -108,6 +108,9 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.text.Text;
 import net.minecraft.util.ActionResult;
 import net.minecraft.util.Hand;
+import net.minecraft.util.hit.HitResult;
+import net.minecraft.world.Heightmap;
+import net.minecraft.world.RaycastContext;
 import net.minecraft.world.TeleportTarget;
 import net.minecraft.world.World;
 
@@ -172,6 +175,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private BlockPos postWorkAnchorPos = null;
 	private int shieldDisableCooldownTicks = 0;
 	private int shieldAttackDropTicks = 0;
+	private int furnaceFuelTicks = 0;
 
 	public MinionEntity(EntityType<? extends TameableEntity> entityType, World world) {
 		super(entityType, world);
@@ -1082,6 +1086,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		int minZ = box.getMinZ();
 		int maxZ = box.getMaxZ();
 		int groundY = minY;
+		BlockPos midRoofCheck = new BlockPos((minX + maxX) / 2, Math.min(world.getTopY() - 1, box.getMaxY() + 1), (minZ + maxZ) / 2);
+		boolean undergroundSite = isPositionUnderground(world, midRoofCheck)
+			|| (anchorPos != null && isPositionUnderground(world, anchorPos));
 
 		List<BlockPos> candidates = new ArrayList<>();
 		// Front face (South / maxZ)
@@ -1107,7 +1114,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 
 		for (BlockPos cand : candidates) {
-			int scanMaxY = Math.max(box.getMaxY() + 4, cand.getY() + 6);
+			int scanMaxY = undergroundSite
+				? Math.min(box.getMaxY() + 2, Math.min(world.getTopY() - 2, cand.getY() + 6))
+				: Math.max(box.getMaxY() + 4, cand.getY() + 6);
 			int scanMinY = Math.max(world.getBottomY() + 1, minY - 6);
 			for (int y = scanMaxY; y >= scanMinY; y--) {
 				BlockPos checkPos = new BlockPos(cand.getX(), y, cand.getZ());
@@ -1122,12 +1131,31 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			int dx = Integer.compare(cand.getX() - (minX + maxX) / 2, 0) * 2;
 			int dz = Integer.compare(cand.getZ() - (minZ + maxZ) / 2, 0) * 2;
 			BlockPos wider = cand.add(dx, 0, dz);
-			int scanMaxY = Math.max(box.getMaxY() + 4, wider.getY() + 6);
+			int scanMaxY = undergroundSite
+				? Math.min(box.getMaxY() + 2, Math.min(world.getTopY() - 2, wider.getY() + 6))
+				: Math.max(box.getMaxY() + 4, wider.getY() + 6);
 			int scanMinY = Math.max(world.getBottomY() + 1, minY - 6);
 			for (int y = scanMaxY; y >= scanMinY; y--) {
 				BlockPos checkPos = new BlockPos(wider.getX(), y, wider.getZ());
 				if (isSafeStandingPosition(world, checkPos)) {
 					return Vec3d.ofBottomCenter(checkPos);
+				}
+			}
+		}
+
+		// For underground rooms carved flush into solid stone, settle onto open floor inside the excavated volume
+		// rather than letting higher upward-surface searches warp minions through the mountain roof.
+		if (undergroundSite) {
+			int stepX = Math.max(1, (maxX - minX) / 3);
+			int stepZ = Math.max(1, (maxZ - minZ) / 3);
+			for (int y = minY; y <= Math.min(box.getMaxY(), minY + 2); y++) {
+				for (int x = minX; x <= maxX; x += stepX) {
+					for (int z = minZ; z <= maxZ; z += stepZ) {
+						BlockPos interiorCand = new BlockPos(x, y, z);
+						if (isSafeStandingPosition(world, interiorCand)) {
+							return Vec3d.ofBottomCenter(interiorCand);
+						}
+					}
 				}
 			}
 		}
@@ -1187,13 +1215,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 
 		// Hazardous ground check
-		if (groundState.isOf(Blocks.LAVA)
-				|| groundState.isOf(Blocks.MAGMA_BLOCK)
-				|| groundState.isOf(Blocks.CACTUS)
-				|| groundState.isOf(Blocks.SWEET_BERRY_BUSH)
-				|| groundState.isIn(BlockTags.FIRE)
-				|| groundState.isIn(BlockTags.CAMPFIRES)
-				|| !groundState.getFluidState().isEmpty()) {
+		if (isHazardousFloor(groundState)) {
 			return false;
 		}
 
@@ -1764,9 +1786,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		});
 		this.goalSelector.add(1, new SitGoal(this));
 		this.goalSelector.add(2, new LongDoorInteractGoal(this, true));
-		this.goalSelector.add(3, new SentinelGuardGoal(this));
 		this.sentinelHealGoal = new SentinelHealAllyGoal(this);
 		this.goalSelector.add(3, this.sentinelHealGoal);
+		this.goalSelector.add(3, new SentinelGuardGoal(this));
 		this.goalSelector.add(3, new MinionBuildGoal(this));
 		this.goalSelector.add(3, new WaypointHoldGoal(this));
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionPatrolGoal(this));
@@ -3528,6 +3550,190 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
+	 * Determines whether a world position sits underground or beneath a substantial solid overhead cover
+	 * (such as a cave, mine tunnel, basement, or buried ruin), rather than out in the open air or merely
+	 * beneath a tree canopy of leaves.
+	 *
+	 * @param world The world to inspect.
+	 * @param pos   The foot position to classify.
+	 * @return true if the position is underground or substantially enclosed from above.
+	 */
+	public static boolean isPositionUnderground(World world, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
+		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+			return false;
+		}
+		int maxY = world.getTopY() - 1;
+		int minY = world.getBottomY() + 1;
+		if (minY > maxY) {
+			return false;
+		}
+		int eyeCheckY = MathHelper.clamp(pos.getY() + 1, minY, maxY);
+		BlockPos skyCheckPos = new BlockPos(pos.getX(), eyeCheckY, pos.getZ());
+
+		if (!world.getDimension().hasCeiling()) {
+			if (world.isSkyVisible(skyCheckPos)) {
+				return false;
+			}
+			int surfaceY = world.getTopY(Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
+			if (surfaceY <= pos.getY() + 2) {
+				return false;
+			}
+			if (surfaceY - pos.getY() >= 6) {
+				return true;
+			}
+			int scanLimit = Math.min(maxY, surfaceY);
+			return countSolidCoverBlocksAbove(world, pos.getX(), pos.getY() + 2, scanLimit, pos.getZ()) >= 2;
+		}
+
+		// Ceiling dimensions (e.g. Nether): distinguish tunnels/cavern interiors from open bridges
+		int scanLimit = Math.min(maxY, pos.getY() + 8);
+		return countSolidCoverBlocksAbove(world, pos.getX(), pos.getY() + 2, scanLimit, pos.getZ()) >= 2;
+	}
+
+	private static int countSolidCoverBlocksAbove(World world, int x, int startY, int endY, int z) {
+		int solidCount = 0;
+		BlockPos.Mutable mutable = new BlockPos.Mutable(x, startY, z);
+		for (int y = startY; y <= endY; y++) {
+			mutable.setY(y);
+			BlockState state = world.getBlockState(mutable);
+			if (!state.isAir() && (state.isSolidBlock(world, mutable) || state.isFullCube(world, mutable) || !state.getCollisionShape(world, mutable).isEmpty())) {
+				solidCount++;
+				if (solidCount >= 2) {
+					return solidCount;
+				}
+			}
+		}
+		return solidCount;
+	}
+
+	/**
+	 * @return true if this minion is currently underground or beneath substantial solid cover.
+	 */
+	public boolean isUnderground() {
+		return isPositionUnderground(this.getWorld(), this.getBlockPos());
+	}
+
+	private static boolean isHazardousFloor(BlockState groundState) {
+		return groundState.isOf(Blocks.LAVA)
+			|| groundState.isOf(Blocks.MAGMA_BLOCK)
+			|| groundState.isOf(Blocks.CACTUS)
+			|| groundState.isOf(Blocks.SWEET_BERRY_BUSH)
+			|| groundState.isIn(BlockTags.FIRE)
+			|| groundState.isIn(BlockTags.CAMPFIRES)
+			|| !groundState.getFluidState().isEmpty();
+	}
+
+	/**
+	 * Checks whether safe non-hazardous solid ground exists within {@code maxDepth} blocks directly beneath {@code pos}.
+	 */
+	public static boolean hasSolidGroundWithinDepth(World world, BlockPos pos, int maxDepth) {
+		if (world == null || pos == null || maxDepth <= 0) {
+			return false;
+		}
+		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+			return false;
+		}
+		BlockPos.Mutable mutable = new BlockPos.Mutable(pos.getX(), pos.getY(), pos.getZ());
+		for (int dy = 1; dy <= maxDepth; dy++) {
+			int y = pos.getY() - dy;
+			if (y < world.getBottomY()) {
+				break;
+			}
+			mutable.setY(y);
+			BlockState state = world.getBlockState(mutable);
+			if (!state.isAir() && !isHazardousFloor(state)
+					&& (state.isSolidBlock(world, mutable) || !state.getCollisionShape(world, mutable).isEmpty())) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Checks whether an unobstructed line-of-sight exists in the same enclosed space from {@code viewer} to {@code targetFeet}.
+	 */
+	public static boolean isInSameEnclosingSpace(World world, Entity viewer, BlockPos targetFeet) {
+		if (world == null || viewer == null || targetFeet == null) {
+			return false;
+		}
+		if (!world.isChunkLoaded(targetFeet.getX() >> 4, targetFeet.getZ() >> 4)) {
+			return false;
+		}
+		Vec3d from = viewer.getEyePos();
+		Vec3d to = Vec3d.ofCenter(targetFeet.up());
+		HitResult hit = world.raycast(new RaycastContext(
+			from,
+			to,
+			RaycastContext.ShapeType.COLLIDER,
+			RaycastContext.FluidHandling.NONE,
+			viewer
+		));
+		if (hit.getType() == HitResult.Type.MISS) {
+			return true;
+		}
+		// Allow immediate 1-step corner connectivity in narrow L-bends of 1x2 tunnels
+		BlockPos origin = viewer.getBlockPos();
+		if (targetFeet.getManhattanDistance(origin) <= 2 && Math.abs(targetFeet.getY() - origin.getY()) <= 1) {
+			BlockPos mid1 = new BlockPos(targetFeet.getX(), targetFeet.getY(), origin.getZ());
+			BlockPos mid2 = new BlockPos(origin.getX(), targetFeet.getY(), targetFeet.getZ());
+			return hasTwoBlockHeadroom(world, mid1) || hasTwoBlockHeadroom(world, mid2);
+		}
+		return false;
+	}
+
+	private static boolean hasTwoBlockHeadroom(World world, BlockPos feet) {
+		if (!world.isChunkLoaded(feet.getX() >> 4, feet.getZ() >> 4)) {
+			return false;
+		}
+		BlockState feetState = world.getBlockState(feet);
+		BlockState headState = world.getBlockState(feet.up());
+		return feetState.getCollisionShape(world, feet).isEmpty() && feetState.getFluidState().isEmpty()
+			&& headState.getCollisionShape(world, feet.up()).isEmpty() && headState.getFluidState().isEmpty();
+	}
+
+	/**
+	 * Adjusts a theoretical open-field formation station when operating underground or inside a narrow tunnel,
+	 * sliding wing offsets inward toward the leader so followers file along open tunnel floors instead of pushing
+	 * into solid stone walls.
+	 */
+	public static Vec3d adjustFormationTargetForEnvironment(World world, LivingEntity leader, double targetX, double walkableY, double targetZ) {
+		if (world == null || leader == null) {
+			return new Vec3d(targetX, walkableY, targetZ);
+		}
+		BlockPos resolvedPos = BlockPos.ofFloored(targetX, walkableY, targetZ);
+		if (!world.isChunkLoaded(resolvedPos.getX() >> 4, resolvedPos.getZ() >> 4)) {
+			return new Vec3d(targetX, walkableY, targetZ);
+		}
+		boolean leaderUnderground = isPositionUnderground(world, leader.getBlockPos());
+		boolean spotUnsafe = !isSafeStandingPosition(world, resolvedPos);
+		boolean blockedByWall = leaderUnderground && !isInSameEnclosingSpace(world, leader, resolvedPos);
+
+		if (!spotUnsafe && !blockedByWall) {
+			return new Vec3d(targetX, walkableY, targetZ);
+		}
+
+		double[] fractions = { 0.7D, 0.45D, 0.2D, 0.0D };
+		for (double t : fractions) {
+			double sx = leader.getX() + (targetX - leader.getX()) * t;
+			double sz = leader.getZ() + (targetZ - leader.getZ()) * t;
+			double sy = MinionFormationFollowGoal.resolveWalkableY(world, sx, leader.getY(), sz);
+			BlockPos cand = BlockPos.ofFloored(sx, sy, sz);
+			if (isSafeStandingPosition(world, cand) && (!leaderUnderground || isInSameEnclosingSpace(world, leader, cand))) {
+				return new Vec3d(sx, sy, sz);
+			}
+		}
+
+		BlockPos leaderFloor = findNearestSafeStandingPosition(world, leader.getBlockPos(), 2);
+		if (leaderFloor != null && (!leaderUnderground || isInSameEnclosingSpace(world, leader, leaderFloor))) {
+			return Vec3d.ofBottomCenter(leaderFloor);
+		}
+		return new Vec3d(targetX, walkableY, targetZ);
+	}
+
+	/**
 	 * Checks whether any part of the minion's bounding box footprint (all 4 corners and center)
 	 * rests directly over or on top of solid ground, slabs, stairs, fences, or collidable blocks.
 	 *
@@ -3900,6 +4106,21 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.postWorkAnchorPos != null) {
 			nbt.putLong("PostWorkAnchorPos", this.postWorkAnchorPos.asLong());
 		}
+		if (this.furnaceFuelTicks > 0) {
+			nbt.putInt("FurnaceFuelTicks", this.furnaceFuelTicks);
+		}
+	}
+
+	public int getFurnaceFuelTicks() {
+		return this.furnaceFuelTicks;
+	}
+
+	public void setFurnaceFuelTicks(int ticks) {
+		this.furnaceFuelTicks = Math.max(0, ticks);
+	}
+
+	public void addFurnaceFuelTicks(int delta) {
+		this.furnaceFuelTicks = Math.max(0, this.furnaceFuelTicks + delta);
 	}
 
 	private Hand findUsableShieldHand() {
@@ -4112,6 +4333,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 		if (nbt.contains("PostWorkAnchorPos", NbtElement.LONG_TYPE)) {
 			this.postWorkAnchorPos = BlockPos.fromLong(nbt.getLong("PostWorkAnchorPos"));
+		}
+		if (nbt.contains("FurnaceFuelTicks", NbtElement.INT_TYPE)) {
+			this.furnaceFuelTicks = Math.max(0, nbt.getInt("FurnaceFuelTicks"));
 		}
 		if (nbt.contains("MinionRoleId", NbtElement.INT_TYPE)) {
 			this.setRole(MinionRole.fromId(nbt.getInt("MinionRoleId")));
@@ -4562,25 +4786,40 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @return Safe landing Vec3d, or null if no safe destination exists.
 	 */
 	public static Vec3d findSafeTeleportDestination(ServerWorld world, ServerPlayerEntity player) {
+		return findSafeTeleportDestination(world, (LivingEntity) player);
+	}
+
+	/**
+	 * Safely locates a non-hazardous teleport destination near any commanding entity (player or leader).
+	 * Preserves tight tunnel / cave coherence when the target is underground so followers do not warp
+	 * through solid walls into separate caves, while keeping airborne over-lava refusal intact.
+	 */
+	public static Vec3d findSafeTeleportDestination(ServerWorld world, LivingEntity player) {
 		if (player == null || world == null) {
 			return null;
 		}
 
 		BlockPos playerPos = player.getBlockPos();
+		boolean underground = isPositionUnderground(world, playerPos);
 		int[] offsets = { 0, 1, -1, 2, -2 };
 
-		// 1. Check for a safe elevated 2x2 platform near the player (within 3 blocks of player Y so no fall damage)
+		// 1. Check for a safe elevated 2x2 platform near the target (within 3 blocks of target Y so no fall damage)
 		BlockPos elevatedFallback = null;
+		BlockPos wallSeparatedElevated = null;
 		for (int dx : offsets) {
 			for (int dz : offsets) {
 				for (int dy = 1; dy >= -3; dy--) {
 					BlockPos candidate = playerPos.add(dx, dy, dz);
 					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-						if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+						boolean sameChamber = !underground || isInSameEnclosingSpace(world, player, candidate);
+						boolean clean = !isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate);
+						if (sameChamber && clean) {
 							return toBlockCenterVec(candidate);
 						}
-						if (elevatedFallback == null) {
+						if (sameChamber && elevatedFallback == null) {
 							elevatedFallback = candidate;
+						} else if (!sameChamber && clean && wallSeparatedElevated == null) {
+							wallSeparatedElevated = candidate;
 						}
 					}
 				}
@@ -4590,13 +4829,13 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return toBlockCenterVec(elevatedFallback);
 		}
 
-		// 2. Player is airborne or no safe 2x2 platform exists at player altitude
+		// 2. Target is airborne, in a narrow 1x2 tunnel, or no safe 2x2 platform exists at target altitude
 		int bottomY = world.getBottomY();
 		int topStandingY = Math.min(world.getTopY() - 2, playerPos.getY() + 5);
 		int startY = playerPos.getY();
 
 		// Priority 2A: Solid ground directly under player X and Z
-		// Allow a 1-wide bridge/portal ledge fallback ONLY when the player is grounded on safe solid ground.
+		// Allow a 1-wide bridge/tunnel ledge fallback ONLY when grounded on safe solid ground.
 		// When airborne (e.g. flying over a lava lake), never land on narrow 1-block wall ledges.
 		boolean playerGroundedSafely = player.isOnGround() && !player.isInLava() && isSafeStandingPosition(world, playerPos);
 		if (playerGroundedSafely) {
@@ -4607,10 +4846,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					for (int dy = 1; dy >= -2; dy--) {
 						BlockPos candidate = playerPos.add(dx, dy, dz);
 						if (isSafeStandingPosition(world, candidate)) {
-							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+							boolean sameChamber = !underground || isInSameEnclosingSpace(world, player, candidate);
+							boolean clean = !isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate);
+							if (sameChamber && clean) {
 								return toBlockCenterVec(candidate);
 							}
-							if (bridgeFallback == null) {
+							if (sameChamber && bridgeFallback == null) {
 								bridgeFallback = candidate;
 							}
 						}
@@ -4622,13 +4863,44 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 		}
 
+		// Priority 2A-bis: Narrow underground tunnel floor when target just jumped or stands on non-solid carpet/torch/stairs
+		if (underground && !player.isInLava() && hasSolidGroundWithinDepth(world, playerPos, 4)) {
+			BlockPos tunnelFallback = null;
+			for (int dx : offsets) {
+				for (int dz : offsets) {
+					for (int dy = 1; dy >= -4; dy--) {
+						BlockPos candidate = playerPos.add(dx, dy, dz);
+						if (isSafeStandingPosition(world, candidate) && isInSameEnclosingSpace(world, player, candidate)) {
+							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+								return toBlockCenterVec(candidate);
+							}
+							if (tunnelFallback == null) {
+								tunnelFallback = candidate;
+							}
+						}
+					}
+				}
+			}
+			if (tunnelFallback != null) {
+				return toBlockCenterVec(tunnelFallback);
+			}
+		}
+
+		if (wallSeparatedElevated != null) {
+			return toBlockCenterVec(wallSeparatedElevated);
+		}
+
+		// Priority 2 (Downward column scan for 2x2 platforms)
+		// When underground, first constrain downward scan to local cavern altitude before deep shaft scan.
+		int localFloorLimit = underground ? Math.max(bottomY, startY - 10) : bottomY;
 		BlockPos columnFallback = null;
 		for (int dx : offsets) {
 			for (int dz : offsets) {
-				for (int y = startY; y > bottomY; y--) {
+				for (int y = startY; y > localFloorLimit; y--) {
 					BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
 					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-						if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+						boolean sameChamber = !underground || isInSameEnclosingSpace(world, player, candidate);
+						if (sameChamber && !isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
 							return toBlockCenterVec(candidate);
 						}
 						if (columnFallback == null) {
@@ -4640,6 +4912,26 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 		if (columnFallback != null) {
 			return toBlockCenterVec(columnFallback);
+		}
+		if (underground && localFloorLimit > bottomY) {
+			for (int dx : offsets) {
+				for (int dz : offsets) {
+					for (int y = localFloorLimit; y > bottomY; y--) {
+						BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
+						if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
+							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+								return toBlockCenterVec(candidate);
+							}
+							if (columnFallback == null) {
+								columnFallback = candidate;
+							}
+						}
+					}
+				}
+			}
+			if (columnFallback != null) {
+				return toBlockCenterVec(columnFallback);
+			}
 		}
 
 		// Priority 2B: Water below player (safe water landing, only if no solid platform/land)
@@ -4656,7 +4948,13 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 		// Priority 2C: Expanded shore search around hazards/lava (up to 16 blocks horizontally)
 		// Always require a genuine 2x2 platform so minions never teleport onto 1-block wall ledges above lava.
-		// Prefer shore platforms at or below player altitude before slightly elevated banks.
+		// When underground, prefer cave-level connected shores before deep/above unrelated pockets.
+		if (underground) {
+			BlockPos sameCaveShore = find2x2PlatformInRingRange(world, playerPos, Math.max(bottomY + 1, startY - 6), topStandingY, 3, 16, player);
+			if (sameCaveShore != null) {
+				return toBlockCenterVec(sameCaveShore);
+			}
+		}
 		BlockPos lowerShore = find2x2PlatformInRingRange(world, playerPos, bottomY + 1, startY, 3, 16);
 		if (lowerShore != null) {
 			return toBlockCenterVec(lowerShore);
@@ -4676,10 +4974,15 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	private static BlockPos find2x2PlatformInRingRange(ServerWorld world, BlockPos center, int minY, int maxY, int minRadius, int maxRadius) {
+		return find2x2PlatformInRingRange(world, center, minY, maxY, minRadius, maxRadius, null);
+	}
+
+	private static BlockPos find2x2PlatformInRingRange(ServerWorld world, BlockPos center, int minY, int maxY, int minRadius, int maxRadius, LivingEntity sightViewer) {
 		if (minY > maxY) {
 			return null;
 		}
 		BlockPos edgeOrPortalFallback = null;
+		BlockPos occludedFallback = null;
 		for (int r = minRadius; r <= maxRadius; r++) {
 			for (int dx = -r; dx <= r; dx++) {
 				for (int dz = -r; dz <= r; dz++) {
@@ -4689,18 +4992,22 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					for (int y = maxY; y >= minY; y--) {
 						BlockPos candidate = new BlockPos(center.getX() + dx, y, center.getZ() + dz);
 						if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-							if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+							boolean sameSpace = sightViewer == null || isInSameEnclosingSpace(world, sightViewer, candidate);
+							boolean clean = !isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate);
+							if (sameSpace && clean) {
 								return candidate;
 							}
-							if (edgeOrPortalFallback == null) {
+							if (sameSpace && edgeOrPortalFallback == null) {
 								edgeOrPortalFallback = candidate;
+							} else if (!sameSpace && clean && occludedFallback == null) {
+								occludedFallback = candidate;
 							}
 						}
 					}
 				}
 			}
 		}
-		return edgeOrPortalFallback;
+		return edgeOrPortalFallback != null ? edgeOrPortalFallback : occludedFallback;
 	}
 
 	/**

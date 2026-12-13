@@ -1,5 +1,6 @@
 package com.example.entity.ai.logistics;
 
+import com.example.construction.ConstructionSession;
 import com.example.entity.custom.MinionEntity;
 import net.minecraft.entity.EquipmentSlot;
 import net.minecraft.inventory.SimpleInventory;
@@ -28,10 +29,14 @@ public final class MinionToolCraftingHelper {
 	private MinionToolCraftingHelper() {}
 
 	public static boolean ensureTool(MinionEntity minion, ServerWorld world, Class<?> toolClass) {
+		return ensureTool(minion, world, toolClass, null);
+	}
+
+	public static boolean ensureTool(MinionEntity minion, ServerWorld world, Class<?> toolClass, ConstructionSession session) {
 		if (minion == null) return false;
 		ItemStack mainhand = minion.getMainHandStack();
 		if (com.example.entity.custom.ModEquipmentCompat.matchesToolClass(mainhand, toolClass)
-			&& (!mainhand.isDamageable() || mainhand.getDamage() < mainhand.getMaxDamage() - 1)) {
+			&& (!mainhand.isDamageable() || mainhand.getDamage() < mainhand.getMaxDamage())) {
 			return true;
 		}
 
@@ -45,18 +50,23 @@ public final class MinionToolCraftingHelper {
 			return true;
 		}
 
+		// Search nearby unlocked storage containers (single chests, BOTH halves of double chests, barrels, shulkers, modded storage)
+		if (world != null && pullToolFromNearbyContainers(minion, world, toolClass, session)) {
+			return true;
+		}
+
 		// Try crafting tool if missing
 		if (toolClass == HoeItem.class) {
 			return craftHoe(minion, world);
 		} else if (toolClass == ShovelItem.class) {
 			craftShovel(minion, world);
-			return toolClass.isInstance(minion.getMainHandStack().getItem());
+			return com.example.entity.custom.ModEquipmentCompat.matchesToolClass(minion.getMainHandStack(), toolClass);
 		} else if (toolClass == AxeItem.class) {
 			craftAxe(minion, world);
-			return toolClass.isInstance(minion.getMainHandStack().getItem());
+			return com.example.entity.custom.ModEquipmentCompat.matchesToolClass(minion.getMainHandStack(), toolClass);
 		} else if (toolClass == PickaxeItem.class) {
 			craftPickaxe(minion, world);
-			return toolClass.isInstance(minion.getMainHandStack().getItem());
+			return com.example.entity.custom.ModEquipmentCompat.matchesToolClass(minion.getMainHandStack(), toolClass);
 		} else if (toolClass == ShearsItem.class) {
 			return craftShears(minion, world);
 		} else if (toolClass == FlintAndSteelItem.class) {
@@ -65,17 +75,111 @@ public final class MinionToolCraftingHelper {
 		return false;
 	}
 
+	private static boolean pullToolFromNearbyContainers(
+		MinionEntity minion,
+		ServerWorld world,
+		Class<?> toolClass,
+		ConstructionSession session
+	) {
+		java.util.LinkedHashSet<BlockPos> storages = new java.util.LinkedHashSet<>(
+			MinionInventoryStorageHelper.findNearbyStorageBlocks(
+				world,
+				minion.getBlockPos(),
+				MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+				minion.getOwnerUuid()
+			)
+		);
+		if (session != null && session.getAnchorPos() != null) {
+			storages.addAll(
+				MinionInventoryStorageHelper.findNearbyStorageBlocks(
+					world,
+					session.getAnchorPos(),
+					MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+					minion.getOwnerUuid()
+				)
+			);
+		}
+		for (BlockPos pos : storages) {
+			// getContainerInventory returns full 54-slot DoubleInventory for double chests and respects locked storage
+			net.minecraft.inventory.Inventory containerInv = MinionInventoryStorageHelper.getContainerInventory(world, pos);
+			if (containerInv != null) {
+				for (int i = 0; i < containerInv.size(); i++) {
+					ItemStack stack = containerInv.getStack(i);
+					if (!stack.isEmpty()
+						&& com.example.entity.custom.ModEquipmentCompat.matchesToolClass(stack, toolClass)
+						&& (!stack.isDamageable() || stack.getDamage() < stack.getMaxDamage())) {
+						ItemStack taken = containerInv.removeStack(i, 1);
+						containerInv.markDirty();
+						if (!minion.getMainHandStack().isEmpty()
+							&& MinionInventoryStorageHelper.isInventoryFull(minion.getInventory())) {
+							MinionInventoryStorageHelper.checkAndDepositExcessMaterials(minion, world, session, false);
+						}
+						giveOrEquipTool(minion, taken);
+						world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
+						return true;
+					}
+				}
+			} else {
+				net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(pos);
+				if (MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)
+					&& ModStorageCompat.isModdedStorage(world, pos, be)) {
+					Item[] candidateTools = getVanillaToolsForClass(toolClass);
+					for (Item toolItem : candidateTools) {
+						ItemStack extracted = ModStorageCompat.extractItemFromStorage(world, pos, toolItem, 1);
+						if (!extracted.isEmpty()
+							&& (!extracted.isDamageable() || extracted.getDamage() < extracted.getMaxDamage())) {
+							if (!minion.getMainHandStack().isEmpty()
+								&& MinionInventoryStorageHelper.isInventoryFull(minion.getInventory())) {
+								MinionInventoryStorageHelper.checkAndDepositExcessMaterials(minion, world, session, false);
+							}
+							giveOrEquipTool(minion, extracted);
+							world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static Item[] getVanillaToolsForClass(Class<?> toolClass) {
+		if (toolClass == AxeItem.class) {
+			return new Item[] { Items.NETHERITE_AXE, Items.DIAMOND_AXE, Items.IRON_AXE, Items.GOLDEN_AXE, Items.STONE_AXE, Items.WOODEN_AXE };
+		}
+		if (toolClass == PickaxeItem.class) {
+			return new Item[] { Items.NETHERITE_PICKAXE, Items.DIAMOND_PICKAXE, Items.IRON_PICKAXE, Items.GOLDEN_PICKAXE, Items.STONE_PICKAXE, Items.WOODEN_PICKAXE };
+		}
+		if (toolClass == ShovelItem.class) {
+			return new Item[] { Items.NETHERITE_SHOVEL, Items.DIAMOND_SHOVEL, Items.IRON_SHOVEL, Items.GOLDEN_SHOVEL, Items.STONE_SHOVEL, Items.WOODEN_SHOVEL };
+		}
+		if (toolClass == HoeItem.class) {
+			return new Item[] { Items.NETHERITE_HOE, Items.DIAMOND_HOE, Items.IRON_HOE, Items.GOLDEN_HOE, Items.STONE_HOE, Items.WOODEN_HOE };
+		}
+		if (toolClass == ShearsItem.class) {
+			return new Item[] { Items.SHEARS };
+		}
+		if (toolClass == FlintAndSteelItem.class) {
+			return new Item[] { Items.FLINT_AND_STEEL };
+		}
+		return new Item[0];
+	}
+
 	static void ensureAppropriateTool(MinionEntity minion, ServerWorld world, Item requiredItem) {
+		ensureAppropriateTool(minion, world, requiredItem, null);
+	}
+
+	static void ensureAppropriateTool(MinionEntity minion, ServerWorld world, Item requiredItem, ConstructionSession session) {
 		boolean needsPickaxe = isPickaxeResource(requiredItem);
 		boolean needsShovel = isShovelResource(requiredItem);
 		boolean needsAxe = MinionWorldGatheringHelper.isWoodResource(requiredItem);
 
 		if (needsPickaxe) {
-			ensureTool(minion, world, PickaxeItem.class);
+			ensureTool(minion, world, PickaxeItem.class, session);
 		} else if (needsShovel) {
-			ensureTool(minion, world, ShovelItem.class);
+			ensureTool(minion, world, ShovelItem.class, session);
 		} else if (needsAxe) {
-			ensureTool(minion, world, AxeItem.class);
+			ensureTool(minion, world, AxeItem.class, session);
 		}
 	}
 
@@ -316,7 +420,7 @@ public final class MinionToolCraftingHelper {
 		for (int i = 0; i < inv.size(); i++) {
 			ItemStack stack = inv.getStack(i);
 			if (!stack.isEmpty() && com.example.entity.custom.ModEquipmentCompat.matchesToolClass(stack, toolClass)) {
-				if (!stack.isDamageable() || stack.getDamage() < stack.getMaxDamage() - 1) {
+				if (!stack.isDamageable() || stack.getDamage() < stack.getMaxDamage()) {
 					return i;
 				}
 			}

@@ -1,5 +1,6 @@
 package com.example.client.renderer;
 
+import com.example.blueprint.BlockJoiningHelper;
 import com.example.blueprint.BlockOrientationHelper;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.BlueprintRegistry;
@@ -77,6 +78,7 @@ import net.minecraft.world.EmptyBlockView;
 public class BlueprintHologramRenderer {
 
 	private static final double MAX_PREVIEW_REACH = 24.0D;
+	private static final double MAX_MISSING_INSPECT_DISTANCE = 96.0D;
 	private static final long BUILD_AREA_OUTER_CAGE_MAX_VOLUME = 8192L;
 	private static final long BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME = 16384L;
 	private static final int MAX_COVERING_CACHE_ENTRIES = 8192;
@@ -144,18 +146,17 @@ public class BlueprintHologramRenderer {
 			if (hitResult != null && hitResult.getType() == HitResult.Type.BLOCK) {
 				BlockPos clickedPos = hitResult.getBlockPos();
 				Direction side = hitResult.getSide();
-				if (isMineDirectMode) {
-					previewAnchorPos = clickedPos;
-				} else {
-					previewAnchorPos = client.world.getBlockState(clickedPos).isReplaceable() ? clickedPos : clickedPos.offset(side);
-				}
-
 				String blueprintId = CommandScepterItem.getBlueprintId(scepterStack);
 				StructureBlueprint bp = BlueprintRegistry.get(blueprintId).orElse(null);
 
 				if (bp != null && bp.getBlockCount() > 0) {
 					previewBlueprint = bp.rotate(CommandScepterItem.getRotation(scepterStack));
 					showPreview = true;
+				}
+				if (isMineDirectMode) {
+					previewAnchorPos = clickedPos;
+				} else {
+					previewAnchorPos = BlockJoiningHelper.resolveBlueprintAnchorClickPos(client.world, clickedPos, side, previewBlueprint);
 				}
 			}
 		}
@@ -212,8 +213,12 @@ public class BlueprintHologramRenderer {
 		}
 
 		if (activeSessions.isEmpty() && !showPreview && !hasDesignHologram && !hasMiningHologram && !hasBuildHologram) {
+			ClientConstructionTracker.setTargetedMissingBlock(null);
 			return;
 		}
+
+		ClientConstructionTracker.TargetedMissingBlock targetedMissing = resolveTargetedMissingBlock(client, camera, activeSessions);
+		ClientConstructionTracker.setTargetedMissingBlock(targetedMissing);
 
 		Vec3d cameraPos = camera.getPos();
 		VertexConsumerProvider consumers = context.consumers();
@@ -229,13 +234,21 @@ public class BlueprintHologramRenderer {
 		ClientBlueprintGridConfig.ensureLoaded(client.runDirectory != null ? client.runDirectory.toPath() : null);
 		boolean showActiveBlueprintGrid = ClientBlueprintGridConfig.isShowActiveBuildGrid();
 		for (ClientConstructionTracker.ActiveSessionClientData sessionData : activeSessions) {
+			ClientConstructionTracker.MissingSessionData missingData = ClientConstructionTracker.getMissingData(sessionData.sessionId());
+			boolean hasMissing = !sessionData.isDismantle() && missingData != null && missingData.hasAnyMissing();
+			BlockPos targetedPosForSession = (targetedMissing != null && sessionData.sessionId().equals(targetedMissing.sessionId()))
+				? targetedMissing.pos()
+				: null;
+
 			StructureBlueprint bp = BlueprintRegistry.get(sessionData.blueprintId()).orElse(null);
 			if (bp != null && bp.getBlockCount() > 0) {
 				StructureBlueprint rotatedBp = bp.rotate(sessionData.rotation());
 				if (sessionData.isDismantle()) {
-					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 1.0F, 0.35F, 0.10F, 0.85F, true, client.world, true);
+					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 1.0F, 0.35F, 0.10F, 0.85F, true, client.world, true, true, null, null);
 				} else if (showActiveBlueprintGrid) {
-					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false);
+					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, true, missingData, targetedPosForSession);
+				} else if (hasMissing) {
+					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, false, missingData, targetedPosForSession);
 				}
 			} else if (sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0
 					&& (sessionData.blueprintId() == null || !sessionData.blueprintId().startsWith("blueprint_interior_clear_"))) {
@@ -259,7 +272,7 @@ public class BlueprintHologramRenderer {
 				int maxZ = minZ + sessionData.sizeZ() - 1;
 				Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
 				renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
-				renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F);
+				renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, null, true, missingData, targetedPosForSession);
 			}
 		}
 
@@ -297,6 +310,9 @@ public class BlueprintHologramRenderer {
 					BlockPos targetPos = (client.world != null && client.world.getBlockState(hitPos).isReplaceable())
 						? hitPos
 						: (designTargetHit.getSide() != null ? hitPos.offset(designTargetHit.getSide()) : hitPos);
+					if (client.world != null && BlockJoiningHelper.shouldSnapCaptureClickOntoBlock(client.world.getBlockState(hitPos), designTargetHit.getSide())) {
+						targetPos = hitPos;
+					}
 					int minX = Math.min(p1.getX(), targetPos.getX());
 					int minY = Math.min(p1.getY(), targetPos.getY());
 					int minZ = Math.min(p1.getZ(), targetPos.getZ());
@@ -333,9 +349,7 @@ public class BlueprintHologramRenderer {
 			} else if (mineP1 != null) {
 				if (miningTargetHit != null) {
 					BlockPos hitPos = miningTargetHit.getBlockPos();
-					BlockPos targetPos = (client.world != null && client.world.getBlockState(hitPos).isReplaceable())
-						? hitPos
-						: (miningTargetHit.getSide() != null ? hitPos.offset(miningTargetHit.getSide()) : hitPos);
+					BlockPos targetPos = BlockJoiningHelper.resolveCaptureClickPos(client.world, hitPos, miningTargetHit.getSide());
 					int minX = Math.min(mineP1.getX(), targetPos.getX());
 					int minY = Math.min(mineP1.getY(), targetPos.getY());
 					int minZ = Math.min(mineP1.getZ(), targetPos.getZ());
@@ -373,9 +387,11 @@ public class BlueprintHologramRenderer {
 			} else if (buildP1 != null) {
 				if (buildTargetHit != null) {
 					BlockPos hitPos = buildTargetHit.getBlockPos();
-					BlockPos targetPos = (client.world != null && client.world.getBlockState(hitPos).isReplaceable())
-						? hitPos
-						: (buildTargetHit.getSide() != null ? hitPos.offset(buildTargetHit.getSide()) : hitPos);
+					BlockPos targetPos = com.example.item.custom.ScepterAreaSelectionHelper.resolveBuildAreaClickPos(
+						client.world,
+						hitPos,
+						buildTargetHit.getSide()
+					);
 					int minX = Math.min(buildP1.getX(), targetPos.getX());
 					int minY = Math.min(buildP1.getY(), targetPos.getY());
 					int minZ = Math.min(buildP1.getZ(), targetPos.getZ());
@@ -581,6 +597,14 @@ public class BlueprintHologramRenderer {
 
 	private static List<Box> computeCoveringBoxes(BlockState state, boolean includePillarCore) {
 		Block blk = state.getBlock();
+		if (blk instanceof net.minecraft.block.SlabBlock
+			&& state.contains(Properties.SLAB_TYPE)
+			&& state.get(Properties.SLAB_TYPE) == net.minecraft.block.enums.SlabType.DOUBLE) {
+			return List.of(
+				new Box(0.0D, 0.0D, 0.0D, 1.0D, 0.5D, 1.0D),
+				new Box(0.0D, 0.5D, 0.0D, 1.0D, 1.0D, 1.0D)
+			);
+		}
 		if (blk instanceof StairsBlock) {
 			StairShape stairShape = state.contains(Properties.STAIR_SHAPE)
 				? state.get(Properties.STAIR_SHAPE)
@@ -780,7 +804,32 @@ public class BlueprintHologramRenderer {
 		float alphaMultiplier,
 		BlockState previewState
 	) {
+		renderBuildGhostGrid(matrices, buffer, world, minX, minY, minZ, maxX, maxY, maxZ, alphaMultiplier, previewState, true, null, null);
+	}
+
+	private static void renderBuildGhostGrid(
+		MatrixStack matrices,
+		VertexConsumer buffer,
+		net.minecraft.world.World world,
+		int minX,
+		int minY,
+		int minZ,
+		int maxX,
+		int maxY,
+		int maxZ,
+		float alphaMultiplier,
+		BlockState previewState,
+		boolean renderNormalCells,
+		ClientConstructionTracker.MissingSessionData missingData,
+		BlockPos targetedMissingPos
+	) {
 		if (world == null) return;
+		boolean highlightMissing = missingData != null && missingData.getSingleEntryIfOnlyOne() != null;
+		float pulse = highlightMissing ? MissingResourceHudRenderer.computeMissingPulse() : 0.0F;
+		float missR = 1.0F;
+		float missG = 0.14F + 0.28F * pulse;
+		float missB = 0.08F;
+		float missA = (0.65F + 0.30F * pulse) * alphaMultiplier;
 		int sizeX = maxX - minX + 1;
 		int sizeY = maxY - minY + 1;
 		int sizeZ = maxZ - minZ + 1;
@@ -807,16 +856,67 @@ public class BlueprintHologramRenderer {
 
 		BlockPos.Mutable mutPos = new BlockPos.Mutable();
 		for (int y = minY; y <= maxY; y++) {
+			boolean isBottomLayer = (y == minY);
+			boolean isTopLayer = (y == maxY);
 			for (int x = minX; x <= maxX; x++) {
 				for (int z = minZ; z <= maxZ; z++) {
 					mutPos.set(x, y, z);
 					BlockState state = world.getBlockState(mutPos);
-					if (state.isAir() || state.isReplaceable()) {
-						if (hasShapeCovering) {
+					BlockState resolvedPreview = previewState != null
+						? BlockJoiningHelper.resolveAreaFillStateAt(world, mutPos, previewState, isBottomLayer, isTopLayer, sizeY)
+						: null;
+					if (previewState != null && resolvedPreview != null
+						&& !BlockJoiningHelper.shouldIncludeAreaFillCell(
+							world,
+							mutPos,
+							resolvedPreview,
+							previewState,
+							isBottomLayer,
+							isTopLayer,
+							sizeX,
+							sizeY,
+							sizeZ,
+							x - minX,
+							y - minY,
+							z - minZ
+						)) {
+						continue;
+					}
+					boolean canWaterlogDry = previewState != null
+						&& previewState.isOf(Blocks.WATER)
+						&& state.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+						&& !state.get(net.minecraft.state.property.Properties.WATERLOGGED);
+					boolean canJoinExisting = resolvedPreview != null
+						&& previewState != null
+						&& ((state.getBlock() == previewState.getBlock() && !resolvedPreview.equals(state))
+							|| (state.getBlock() instanceof net.minecraft.block.SlabBlock
+								&& previewState.getBlock() instanceof net.minecraft.block.SlabBlock
+								&& !resolvedPreview.equals(state)));
+					if (state.isAir() || state.isReplaceable() || canWaterlogDry || canJoinExisting) {
+						if (highlightMissing) {
+							BlockPos cellPos = new BlockPos(x, y, z);
+							WorldRenderer.drawBox(matrices, buffer, new Box(cellPos), missR, missG, missB, missA);
+							if (cellPos.equals(targetedMissingPos)) {
+								WorldRenderer.drawBox(matrices, buffer, new Box(cellPos).expand(0.008D), 1.0F, 0.78F, 0.18F, 0.98F);
+							}
+							continue;
+						}
+						if (!renderNormalCells) {
+							continue;
+						}
+						List<Box> cellBoxes = coveringBoxes;
+						boolean cellHasShape = hasShapeCovering;
+						if (volume <= BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME
+							&& resolvedPreview != null
+							&& !resolvedPreview.equals(previewState)) {
+							cellBoxes = resolveCoveringBoxes(resolvedPreview, true);
+							cellHasShape = !cellBoxes.isEmpty();
+						}
+						if (cellHasShape) {
 							if (renderOuterCage) {
 								WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.72F, 1.0F, 0.20F * alphaMultiplier);
 							}
-							for (Box sub : coveringBoxes) {
+							for (Box sub : cellBoxes) {
 								WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, x, y, z), 1.0F, 0.86F, 0.12F, 0.80F * alphaMultiplier);
 							}
 							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
@@ -828,7 +928,7 @@ public class BlueprintHologramRenderer {
 								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
 							}
 						}
-					} else {
+					} else if (renderNormalCells && !highlightMissing) {
 						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.2F, 0.6F, 0.8F, 0.15F * alphaMultiplier);
 					}
 				}
@@ -1075,6 +1175,25 @@ public class BlueprintHologramRenderer {
 		net.minecraft.world.World world,
 		boolean isDismantle
 	) {
+		renderStructureHologram(matrices, buffer, anchorPos, blueprint, r, g, b, a, renderGhostBlocks, world, isDismantle, true, null, null);
+	}
+
+	private static void renderStructureHologram(
+		MatrixStack matrices,
+		VertexConsumer buffer,
+		BlockPos anchorPos,
+		StructureBlueprint blueprint,
+		float r,
+		float g,
+		float b,
+		float a,
+		boolean renderGhostBlocks,
+		net.minecraft.world.World world,
+		boolean isDismantle,
+		boolean renderNormalCells,
+		ClientConstructionTracker.MissingSessionData missingData,
+		BlockPos targetedMissingPos
+	) {
 		BlockBox localBox = blueprint.getBoundingBox();
 		double minX = anchorPos.getX() + localBox.getMinX();
 		double minY = anchorPos.getY() + localBox.getMinY();
@@ -1086,7 +1205,14 @@ public class BlueprintHologramRenderer {
 		Box renderBox = new Box(minX, minY, minZ, maxX, maxY, maxZ);
 		Box anchorBox = new Box(anchorPos);
 
-		// Semantic Color-Coded Ghost Block Outlines
+		boolean hasMissing = !isDismantle && missingData != null && missingData.hasAnyMissing();
+		float pulse = hasMissing ? MissingResourceHudRenderer.computeMissingPulse() : 0.0F;
+		float missR = 1.0F;
+		float missG = 0.14F + 0.28F * pulse;
+		float missB = 0.08F;
+		float missA = 0.65F + 0.30F * pulse;
+
+		// Semantic Color-Coded Ghost Block Outlines (or Pulsing Red/Amber for missing Survival resources)
 		if (renderGhostBlocks) {
 			for (BlueprintBlock block : blueprint.getBlocks()) {
 				if (block == null || block.state() == null || block.state().isAir()) {
@@ -1104,7 +1230,11 @@ public class BlueprintHologramRenderer {
 						}
 					} else {
 						if (worldState.isOf(block.state().getBlock())) {
-							continue; // Already placed in world!
+							if (com.example.construction.ConstructionSession.isSatisfiedBlockState(worldState, block.state())) {
+								continue; // Already placed and matching in world!
+							}
+						} else if (com.example.construction.ConstructionSession.isSatisfiedBlockState(worldState, block.state())) {
+							continue; // Already satisfied by precursor/stem/waterlogged state!
 						}
 					}
 				}
@@ -1115,7 +1245,40 @@ public class BlueprintHologramRenderer {
 					continue;
 				}
 
+				net.minecraft.item.Item reqItem = hasMissing ? block.getRequiredItem() : net.minecraft.item.Items.AIR;
+				boolean isMissingCell = hasMissing && missingData.getEntry(reqItem) != null;
+
 				Block blk = block.state().getBlock();
+
+				if (isMissingCell) {
+					if (blk instanceof DoorBlock) {
+						if (block.state().get(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
+							Box doorPortalBox = new Box(bPos.getX(), bPos.getY(), bPos.getZ(), bPos.getX() + 1.0D, bPos.getY() + 2.0D, bPos.getZ() + 1.0D);
+							WorldRenderer.drawBox(matrices, buffer, doorPortalBox, missR, missG, missB, missA);
+							if (bPos.equals(targetedMissingPos)) {
+								WorldRenderer.drawBox(matrices, buffer, doorPortalBox.expand(0.008D), 1.0F, 0.78F, 0.18F, 0.98F);
+							}
+						}
+						continue;
+					}
+					List<Box> coveringBoxes = resolveCoveringBoxes(block.state(), false);
+					if (coveringBoxes.isEmpty()) {
+						WorldRenderer.drawBox(matrices, buffer, new Box(bPos), missR, missG, missB, missA);
+					} else {
+						WorldRenderer.drawBox(matrices, buffer, new Box(bPos), missR, missG, missB, missA * 0.45F);
+						for (Box sub : coveringBoxes) {
+							WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, bPos.getX(), bPos.getY(), bPos.getZ()), missR, Math.min(1.0F, missG + 0.10F), missB, missA);
+						}
+					}
+					if (bPos.equals(targetedMissingPos)) {
+						WorldRenderer.drawBox(matrices, buffer, new Box(bPos).expand(0.008D), 1.0F, 0.78F, 0.18F, 0.98F);
+					}
+					continue;
+				}
+
+				if (!renderNormalCells) {
+					continue;
+				}
 
 				// Modded blocks stay default 1x1x1 blue box only
 				if (!isVanillaBlock(blk)) {
@@ -1182,10 +1345,217 @@ public class BlueprintHologramRenderer {
 			}
 		}
 
-		// Gold origin anchor box
-		WorldRenderer.drawBox(matrices, buffer, anchorBox, 1.0F, 0.84F, 0.0F, 0.95F);
+		if (renderNormalCells) {
+			// Gold origin anchor box
+			WorldRenderer.drawBox(matrices, buffer, anchorBox, 1.0F, 0.84F, 0.0F, 0.95F);
 
-		// Main bounding box outline
-		WorldRenderer.drawBox(matrices, buffer, renderBox, r, g, b, a);
+			// Main bounding box outline
+			WorldRenderer.drawBox(matrices, buffer, renderBox, r, g, b, a);
+		}
+	}
+
+	/**
+	 * Raycasts from the active camera through the crosshair (up to {@link #MAX_MISSING_INSPECT_DISTANCE} blocks,
+	 * respecting solid world occlusion) against red missing-resource wireframe cells in active placed blueprints.
+	 */
+	private static ClientConstructionTracker.TargetedMissingBlock resolveTargetedMissingBlock(
+		MinecraftClient client,
+		Camera camera,
+		Collection<ClientConstructionTracker.ActiveSessionClientData> activeSessions
+	) {
+		if (client == null || client.world == null || client.player == null || camera == null
+			|| !ClientConstructionTracker.hasAnyMissingSession()) {
+			return null;
+		}
+		Vec3d start = camera.getPos();
+		float pitch = camera.getPitch();
+		float yaw = camera.getYaw();
+		double f = pitch * 0.017453292D;
+		double g = -yaw * 0.017453292D;
+		double cosYaw = Math.cos(g);
+		double sinYaw = Math.sin(g);
+		double cosPitch = Math.cos(f);
+		double sinPitch = Math.sin(f);
+		double dx = sinYaw * cosPitch;
+		double dy = -sinPitch;
+		double dz = cosYaw * cosPitch;
+
+		Vec3d end = start.add(dx * MAX_MISSING_INSPECT_DISTANCE, dy * MAX_MISSING_INSPECT_DISTANCE, dz * MAX_MISSING_INSPECT_DISTANCE);
+		net.minecraft.block.ShapeContext shapeContext = net.minecraft.block.ShapeContext.of(client.player);
+		BlockHitResult worldHit = client.world.raycast(new net.minecraft.world.RaycastContext(
+			start,
+			end,
+			net.minecraft.world.RaycastContext.ShapeType.OUTLINE,
+			net.minecraft.world.RaycastContext.FluidHandling.NONE,
+			shapeContext
+		));
+		double worldHitDist = (worldHit != null && worldHit.getType() == HitResult.Type.BLOCK)
+			? Math.sqrt(worldHit.getPos().squaredDistanceTo(start))
+			: MAX_MISSING_INSPECT_DISTANCE;
+		BlockPos worldHitBlockPos = (worldHit != null && worldHit.getType() == HitResult.Type.BLOCK)
+			? worldHit.getBlockPos()
+			: null;
+
+		ClientConstructionTracker.TargetedMissingBlock bestHit = null;
+		double bestDist = MAX_MISSING_INSPECT_DISTANCE + 1.0D;
+
+		for (ClientConstructionTracker.ActiveSessionClientData sessionData : activeSessions) {
+			if (sessionData == null || sessionData.isDismantle()) {
+				continue;
+			}
+			ClientConstructionTracker.MissingSessionData missingData = ClientConstructionTracker.getMissingData(sessionData.sessionId());
+			if (missingData == null || !missingData.hasAnyMissing()) {
+				continue;
+			}
+
+			StructureBlueprint bp = BlueprintRegistry.get(sessionData.blueprintId()).orElse(null);
+			if (bp != null && bp.getBlockCount() > 0) {
+				StructureBlueprint rotatedBp = bp.rotate(sessionData.rotation());
+				BlockBox localBox = rotatedBp.getBoundingBox();
+				BlockPos anchor = sessionData.anchorPos();
+				double sMinX = anchor.getX() + localBox.getMinX();
+				double sMinY = anchor.getY() + localBox.getMinY();
+				double sMinZ = anchor.getZ() + localBox.getMinZ();
+				double sMaxX = anchor.getX() + localBox.getMaxX() + 1.0D;
+				double sMaxY = anchor.getY() + localBox.getMaxY() + 1.0D;
+				double sMaxZ = anchor.getZ() + localBox.getMaxZ() + 1.0D;
+				double boxT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, sMinX, sMinY, sMinZ, sMaxX, sMaxY, sMaxZ, bestDist);
+				if (boxT < 0.0D || boxT > worldHitDist + 1.05D) {
+					continue;
+				}
+
+				for (BlueprintBlock block : rotatedBp.getBlocks()) {
+					if (block == null || block.state() == null || block.state().isAir()) {
+						continue;
+					}
+					net.minecraft.item.Item reqItem = block.getRequiredItem();
+					ClientConstructionTracker.MissingEntryClientData entry = missingData.getEntry(reqItem);
+					if (entry == null) {
+						continue;
+					}
+					BlockPos bPos = anchor.add(block.offset());
+					if (block.state().getBlock() instanceof DoorBlock && block.state().get(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+						continue;
+					}
+					BlockState worldState = client.world.getBlockState(bPos);
+					if (com.example.construction.ConstructionSession.isSatisfiedBlockState(worldState, block.state())) {
+						continue;
+					}
+					boolean isLowerDoor = (block.state().getBlock() instanceof DoorBlock && block.state().get(DoorBlock.HALF) == DoubleBlockHalf.LOWER);
+					double cMaxY = isLowerDoor ? bPos.getY() + 2.0D : bPos.getY() + 1.0D;
+					double hitT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, bPos.getX(), bPos.getY(), bPos.getZ(), bPos.getX() + 1.0D, cMaxY, bPos.getZ() + 1.0D, bestDist);
+					if (hitT >= 0.0D && hitT < bestDist) {
+						boolean visible = hitT <= worldHitDist + 0.05D
+							|| bPos.equals(worldHitBlockPos)
+							|| (isLowerDoor && bPos.up().equals(worldHitBlockPos));
+						if (visible) {
+							bestDist = hitT;
+							bestHit = new ClientConstructionTracker.TargetedMissingBlock(
+								sessionData.sessionId(),
+								bPos.toImmutable(),
+								entry.itemId(),
+								entry.missingCount(),
+								missingData.blueprintName()
+							);
+						}
+					}
+				}
+			} else if (sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0) {
+				ClientConstructionTracker.MissingEntryClientData singleMissing = missingData.getSingleEntryIfOnlyOne();
+				if (singleMissing == null) {
+					continue;
+				}
+				int minX = sessionData.anchorPos().getX();
+				int minY = sessionData.anchorPos().getY();
+				int minZ = sessionData.anchorPos().getZ();
+				int maxX = minX + sessionData.sizeX() - 1;
+				int maxY = minY + sessionData.sizeY() - 1;
+				int maxZ = minZ + sessionData.sizeZ() - 1;
+				long volume = (long) sessionData.sizeX() * sessionData.sizeY() * sessionData.sizeZ();
+				if (volume > ClientBuildCaptureTracker.MAX_VOLUME) {
+					continue;
+				}
+				double boxT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D, bestDist);
+				if (boxT < 0.0D || boxT > worldHitDist + 1.05D) {
+					continue;
+				}
+				BlockPos.Mutable mut = new BlockPos.Mutable();
+				for (int y = minY; y <= maxY; y++) {
+					for (int x = minX; x <= maxX; x++) {
+						for (int z = minZ; z <= maxZ; z++) {
+							mut.set(x, y, z);
+							BlockState worldState = client.world.getBlockState(mut);
+							if (!worldState.isAir() && !worldState.isReplaceable()) {
+								continue;
+							}
+							double hitT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, bestDist);
+							if (hitT >= 0.0D && hitT < bestDist && hitT <= worldHitDist + 0.05D) {
+								bestDist = hitT;
+								bestHit = new ClientConstructionTracker.TargetedMissingBlock(
+									sessionData.sessionId(),
+									mut.toImmutable(),
+									singleMissing.itemId(),
+									singleMissing.missingCount(),
+									missingData.blueprintName()
+								);
+							}
+						}
+					}
+				}
+			}
+		}
+
+		return bestHit;
+	}
+
+	/**
+	 * Pure slab ray-AABB intersection helper returning non-negative entry distance along normalized ray {@code (dx, dy, dz)},
+	 * or {@code -1.0D} if there is no intersection within {@code [0, maxDist]}.
+	 */
+	public static double intersectRayAabb(
+		double ox,
+		double oy,
+		double oz,
+		double dx,
+		double dy,
+		double dz,
+		double minX,
+		double minY,
+		double minZ,
+		double maxX,
+		double maxY,
+		double maxZ,
+		double maxDist
+	) {
+		double tMin = 0.0D;
+		double tMax = maxDist;
+
+		double[] o = { ox, oy, oz };
+		double[] d = { dx, dy, dz };
+		double[] bMin = { minX, minY, minZ };
+		double[] bMax = { maxX, maxY, maxZ };
+
+		for (int axis = 0; axis < 3; axis++) {
+			if (Math.abs(d[axis]) < 1.0E-9D) {
+				if (o[axis] < bMin[axis] || o[axis] > bMax[axis]) {
+					return -1.0D;
+				}
+			} else {
+				double invD = 1.0D / d[axis];
+				double t1 = (bMin[axis] - o[axis]) * invD;
+				double t2 = (bMax[axis] - o[axis]) * invD;
+				if (t1 > t2) {
+					double tmp = t1;
+					t1 = t2;
+					t2 = tmp;
+				}
+				tMin = Math.max(tMin, t1);
+				tMax = Math.min(tMax, t2);
+				if (tMin > tMax) {
+					return -1.0D;
+				}
+			}
+		}
+		return tMin <= maxDist ? tMin : -1.0D;
 	}
 }

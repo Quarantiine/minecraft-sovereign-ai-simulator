@@ -64,6 +64,19 @@ public class SentinelGuardGoal extends Goal {
 			return false;
 		}
 
+		// Yield to SentinelHealAllyGoal when actively healing or immediate triage/self-heal is ready
+		if (this.minion.isActivelyHealing()) {
+			return false;
+		}
+		if (this.minion.isMedicHealReadyOrActive()) {
+			float selfThresh = this.minion.getRole() == MinionRole.AUTO
+				? SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD
+				: SentinelHealAllyGoal.SELF_HEALTH_THRESHOLD;
+			if (this.minion.getHealth() < this.minion.getMaxHealth() * selfThresh || this.minion.hasNearbyAlliesNeedingHealing()) {
+				return false;
+			}
+		}
+
 		BlockPos anchor = this.getAnchorPos();
 		if (anchor == null) {
 			return false;

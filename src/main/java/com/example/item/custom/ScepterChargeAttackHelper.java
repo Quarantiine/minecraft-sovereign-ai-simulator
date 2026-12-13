@@ -307,8 +307,7 @@ public final class ScepterChargeAttackHelper {
 				return;
 			}
 
-			// 3. Sky / Miss: Fall back to global scepter directives
-			executeDirective(player, world, mode, targetSquad);
+			// Sky / Miss no longer triggers mode directives; FOLLOW / STAY mode directives are bound to Cmd/Ctrl + Right-Click.
 			return;
 		}
 

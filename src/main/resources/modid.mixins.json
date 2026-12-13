@@ -5,14 +5,16 @@
 	"mixins": [
 		"TridentEntityMixin",
 		"ProjectileEntityAccessor",
-		"ProjectileEntityMixin"
+		"ProjectileEntityMixin",
+		"SmithingTransformRecipeAccessor"
 	],
 	"client": [
 		"client.CameraMixin",
 		"client.CameraAccessor",
 		"client.MouseMixin",
 		"client.KeyboardMixin",
-		"client.MinecraftClientMixin"
+		"client.MinecraftClientMixin",
+		"client.InGameHudMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

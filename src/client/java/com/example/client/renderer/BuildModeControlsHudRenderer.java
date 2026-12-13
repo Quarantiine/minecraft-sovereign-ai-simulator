@@ -86,9 +86,9 @@ public final class BuildModeControlsHudRenderer {
 				case BARRIER -> {
 					if (lockChestsMode) {
 						lines.add("§c🔒 BARRIER: LOCK CHESTS");
-						lines.add("§eLC §7Lock / Unlock Storage Container");
+						lines.add("§eLC §7Cycle Chest Access Mode");
 						lines.add("§eRC §7Open Chest Normally");
-						lines.add("§aGreen §7Unlocked  §cRed §7Protected");
+						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
 						lines.add("§8Barrier edits paused (Toggle OFF in Hub)");
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
@@ -116,6 +116,16 @@ public final class BuildModeControlsHudRenderer {
 			lines.add("§eLC §7Place / Click Box to Move");
 			lines.add("§c" + modKey + "+LC §7Reset   §eRC §7Remove / Seal (≥2)");
 			lines.add("§eMinion RC §7Assign Route   §eIdle RC Air §7Cycle");
+		} else if (mode == CommandMode.FOLLOW) {
+			lines.add("§a✦ FOLLOW MODE");
+			lines.add("§a" + modKey + "+RC §7Follow Squad   §c" + modKey + "+LC §7Deselect");
+			lines.add("§eRC Block §7Waypoint Ping   §eHold RC §7Rally / Attack");
+			lines.add("§eShift+RC / V §7Command Hub");
+		} else if (mode == CommandMode.STAY) {
+			lines.add("§e✦ STAY MODE");
+			lines.add("§e" + modKey + "+RC §7Hold Squad     §c" + modKey + "+LC §7Deselect");
+			lines.add("§eRC Block §7Waypoint Ping   §eHold RC §7Rally / Attack");
+			lines.add("§eShift+RC / V §7Command Hub");
 		}
 
 		if (!lines.isEmpty()) {
@@ -127,6 +137,8 @@ public final class BuildModeControlsHudRenderer {
 	}
 
 	public static int resolveBorderColor(CommandMode mode, BuildingMode buildingMode, boolean isStaged) {
+		if (mode == CommandMode.FOLLOW) return 0xFF22C55E;
+		if (mode == CommandMode.STAY) return 0xFFEAB308;
 		if (mode == CommandMode.DESIGN) return 0xFFD946EF;
 		if (mode == CommandMode.MINE) return 0xFFFF9800;
 		if (mode == CommandMode.PATHWAY) return 0xFF00E5FF;

@@ -123,7 +123,8 @@ public class MinionFormationFollowGoal extends Goal {
 		this.cachedRank = this.resolveRank(owner);
 		Vec3d station = calculateFormationStation(owner, this.minion.getEffectiveRole(), this.cachedRank);
 		double walkableY = resolveWalkableY(this.minion.getWorld(), station.x, owner.getY(), station.z);
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), owner, station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 		double distToOwnerSq = this.minion.squaredDistanceTo(owner);
 
 		return distToStationSq > START_FOLLOW_DISTANCE_SQ || distToOwnerSq > SPRINT_DISTANCE_THRESHOLD_SQ;
@@ -170,7 +171,8 @@ public class MinionFormationFollowGoal extends Goal {
 
 		Vec3d station = calculateFormationStation(owner, this.minion.getEffectiveRole(), this.cachedRank);
 		double walkableY = resolveWalkableY(this.minion.getWorld(), station.x, owner.getY(), station.z);
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), owner, station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 		double distToOwnerSq = this.minion.squaredDistanceTo(owner);
 
 		return distToStationSq > STOPPING_DISTANCE_SQ || distToOwnerSq > SPRINT_DISTANCE_THRESHOLD_SQ;
@@ -185,7 +187,7 @@ public class MinionFormationFollowGoal extends Goal {
 		if (owner != null) {
 			Vec3d station = calculateFormationStation(owner, this.minion.getEffectiveRole(), this.cachedRank);
 			double walkableY = resolveWalkableY(this.minion.getWorld(), station.x, owner.getY(), station.z);
-			Vec3d targetStation = new Vec3d(station.x, walkableY, station.z);
+			Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), owner, station.x, walkableY, station.z);
 			this.minion.setActiveTraversalDestination(targetStation);
 		}
 	}
@@ -221,13 +223,21 @@ public class MinionFormationFollowGoal extends Goal {
 		boolean ownerAirborneHigh = owner instanceof net.minecraft.entity.player.PlayerEntity p
 			&& (p.getAbilities().flying || !p.isOnGround())
 			&& verticalGap > 8.0D;
+		boolean ownerUnderground = MinionEntity.isPositionUnderground(this.minion.getWorld(), owner.getBlockPos());
+		boolean minionUnderground = this.minion.isUnderground();
+		boolean undergroundLayerMismatch = (ownerUnderground != minionUnderground) && verticalGap >= 5.0D;
 
 		// Follower Catch-Up & Emergency Teleport:
 		// 1. Estranged distance check (> 24 blocks; use horizontal distance when commander is flying overhead)
-		// 2. Stuck / pit trap check (> 10 blocks away AND navigation idle or stuck against wall for 40+ ticks)
+		// 2. Stuck / pit trap / underground-vs-surface layer separation check
 		double sepCheckSq = ownerAirborneHigh ? horizDistSq : distToOwnerSq;
-		boolean separated = sepCheckSq > 100.0D;
-		boolean navigationStuck = this.minion.getNavigation().isIdle() || (this.minion.horizontalCollision && sepCheckSq > 100.0D);
+		boolean separated = sepCheckSq > 100.0D || undergroundLayerMismatch;
+		boolean pathIncompleteAcrossLayer = undergroundLayerMismatch
+			&& this.minion.getNavigation().getCurrentPath() != null
+			&& !this.minion.getNavigation().getCurrentPath().reachesTarget();
+		boolean navigationStuck = this.minion.getNavigation().isIdle()
+			|| pathIncompleteAcrossLayer
+			|| (this.minion.horizontalCollision && (sepCheckSq > 100.0D || undergroundLayerMismatch));
 		if (separated && navigationStuck) {
 			this.stuckTicks++;
 		} else {
@@ -235,7 +245,7 @@ public class MinionFormationFollowGoal extends Goal {
 		}
 
 		boolean shouldCatchUpTeleport = (ownerAirborneHigh ? horizDistSq > 1024.0D : distToOwnerSq > 576.0D)
-			|| (this.stuckTicks >= 40 && sepCheckSq > 100.0D);
+			|| (this.stuckTicks >= 40 && (sepCheckSq > 100.0D || undergroundLayerMismatch));
 		if (shouldCatchUpTeleport) {
 			if (!this.minion.isActivelyBuilding() && !com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 				if (owner instanceof ServerPlayerEntity serverPlayer) {
@@ -248,10 +258,10 @@ public class MinionFormationFollowGoal extends Goal {
 
 		Vec3d station = calculateFormationStation(owner, this.minion.getEffectiveRole(), this.cachedRank);
 		double walkableY = resolveWalkableY(this.minion.getWorld(), station.x, owner.getY(), station.z);
-		Vec3d targetStation = new Vec3d(station.x, walkableY, station.z);
+		Vec3d targetStation = MinionEntity.adjustFormationTargetForEnvironment(this.minion.getWorld(), owner, station.x, walkableY, station.z);
 		this.minion.setActiveTraversalDestination(targetStation);
 
-		double distToStationSq = this.minion.squaredDistanceTo(station.x, walkableY, station.z);
+		double distToStationSq = this.minion.squaredDistanceTo(targetStation);
 
 		// Arrival station check: stop within 2 blocks
 		if (distToStationSq <= STOPPING_DISTANCE_SQ) {
@@ -274,7 +284,7 @@ public class MinionFormationFollowGoal extends Goal {
 
 		if (--this.navigationTimer <= 0) {
 			this.navigationTimer = NAVIGATION_REPATH_INTERVAL;
-			this.minion.getNavigation().startMovingTo(station.x, walkableY, station.z, speed);
+			this.minion.getNavigation().startMovingTo(targetStation.x, targetStation.y, targetStation.z, speed);
 		}
 	}
 
@@ -565,17 +575,23 @@ public class MinionFormationFollowGoal extends Goal {
 			return baseY;
 		}
 		int startY = MathHelper.floor(baseY);
+		int feetOnlyFallbackY = Integer.MIN_VALUE;
 		BlockPos.Mutable mutable = new BlockPos.Mutable(blockX, startY + 4, blockZ);
 
 		for (int dy = 4; dy >= -8; dy--) {
 			mutable.setY(startY + dy);
-			BlockState state = world.getBlockState(mutable);
-			BlockState stateBelow = world.getBlockState(mutable.down());
-			if (stateBelow.isSolidBlock(world, mutable.down()) && (state.isAir() || state.canPathfindThrough(NavigationType.LAND))) {
+			if (MinionEntity.isSafeStandingPosition(world, mutable)) {
 				return mutable.getY();
 			}
+			if (feetOnlyFallbackY == Integer.MIN_VALUE) {
+				BlockState state = world.getBlockState(mutable);
+				BlockState stateBelow = world.getBlockState(mutable.down());
+				if (stateBelow.isSolidBlock(world, mutable.down()) && (state.isAir() || state.canPathfindThrough(NavigationType.LAND))) {
+					feetOnlyFallbackY = mutable.getY();
+				}
+			}
 		}
-		return baseY;
+		return feetOnlyFallbackY != Integer.MIN_VALUE ? feetOnlyFallbackY : baseY;
 	}
 
 	public int getCachedRank() {

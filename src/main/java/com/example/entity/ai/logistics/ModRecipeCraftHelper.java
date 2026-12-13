@@ -3,6 +3,7 @@ package com.example.entity.ai.logistics;
 import com.example.construction.ConstructionSession;
 import com.example.entity.custom.MinionEntity;
 import com.example.item.ModItems;
+import com.example.mixin.SmithingTransformRecipeAccessor;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -12,10 +13,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.inventory.SimpleInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.recipe.AbstractCookingRecipe;
+import net.minecraft.recipe.BlastingRecipe;
 import net.minecraft.recipe.CraftingRecipe;
 import net.minecraft.recipe.Ingredient;
 import net.minecraft.recipe.Recipe;
@@ -23,12 +28,16 @@ import net.minecraft.recipe.RecipeEntry;
 import net.minecraft.recipe.RecipeManager;
 import net.minecraft.recipe.RecipeType;
 import net.minecraft.recipe.SmeltingRecipe;
+import net.minecraft.recipe.SmithingRecipe;
+import net.minecraft.recipe.SmithingTrimRecipe;
+import net.minecraft.recipe.SmokingRecipe;
 import net.minecraft.recipe.StonecuttingRecipe;
 import net.minecraft.registry.RegistryWrapper;
 import net.minecraft.registry.tag.ItemTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
+import net.minecraft.util.math.BlockPos;
 
 /**
  * Dynamic modded auto-crafting fallback backed by Minecraft's live {@link RecipeManager}.
@@ -46,31 +55,49 @@ public final class ModRecipeCraftHelper {
 	/** Maximum number of distinct candidate ingredients returned for container scavenging. */
 	public static final int MAX_SCAVENGE_INGREDIENTS = 32;
 
+	/** Standard furnace fuel ticks consumed per smelt operation (1 Coal = 1600 ticks = 8 smelts). */
+	public static final int DEFAULT_SMELT_COST_TICKS = 200;
+
 	private static final Map<RecipeManager, RecipeIndex> RECIPE_INDEX_CACHE =
 		Collections.synchronizedMap(new WeakHashMap<>());
+
+	private static volatile Map<Item, Integer> cachedFuelBurnTimes;
 
 	public enum RecipeKind {
 		CRAFTING,
 		STONECUTTING,
-		SMELTING
+		SMELTING,
+		BLASTING,
+		SMOKING,
+		SMITHING
 	}
 
 	/**
-	 * Output-indexed snapshot of a {@link RecipeManager}'s crafting, stonecutting, and smelting recipes.
+	 * Output-indexed snapshot of a {@link RecipeManager}'s crafting, stonecutting, smelting,
+	 * blasting, smoking, and smithing recipes (intentionally excluding campfire cooking).
 	 */
 	public static final class RecipeIndex {
 		private final Map<Item, List<CraftingRecipe>> craftingByOutput;
 		private final Map<Item, List<StonecuttingRecipe>> stonecuttingByOutput;
 		private final Map<Item, List<SmeltingRecipe>> smeltingByOutput;
+		private final Map<Item, List<BlastingRecipe>> blastingByOutput;
+		private final Map<Item, List<SmokingRecipe>> smokingByOutput;
+		private final Map<Item, List<SmithingRecipe>> smithingByOutput;
 
 		private RecipeIndex(
 			Map<Item, List<CraftingRecipe>> craftingByOutput,
 			Map<Item, List<StonecuttingRecipe>> stonecuttingByOutput,
-			Map<Item, List<SmeltingRecipe>> smeltingByOutput
+			Map<Item, List<SmeltingRecipe>> smeltingByOutput,
+			Map<Item, List<BlastingRecipe>> blastingByOutput,
+			Map<Item, List<SmokingRecipe>> smokingByOutput,
+			Map<Item, List<SmithingRecipe>> smithingByOutput
 		) {
 			this.craftingByOutput = craftingByOutput;
 			this.stonecuttingByOutput = stonecuttingByOutput;
 			this.smeltingByOutput = smeltingByOutput;
+			this.blastingByOutput = blastingByOutput;
+			this.smokingByOutput = smokingByOutput;
+			this.smithingByOutput = smithingByOutput;
 		}
 
 		public List<CraftingRecipe> getCrafting(Item target) {
@@ -85,16 +112,51 @@ public final class ModRecipeCraftHelper {
 			return this.smeltingByOutput.getOrDefault(target, Collections.emptyList());
 		}
 
+		public List<BlastingRecipe> getBlasting(Item target) {
+			return this.blastingByOutput.getOrDefault(target, Collections.emptyList());
+		}
+
+		public List<SmokingRecipe> getSmoking(Item target) {
+			return this.smokingByOutput.getOrDefault(target, Collections.emptyList());
+		}
+
+		public List<SmithingRecipe> getSmithing(Item target) {
+			return this.smithingByOutput.getOrDefault(target, Collections.emptyList());
+		}
+
 		public static RecipeIndex build(
 			List<CraftingRecipe> crafting,
 			List<StonecuttingRecipe> stonecutting,
 			List<SmeltingRecipe> smelting,
 			RegistryWrapper.WrapperLookup registryLookup
 		) {
+			return build(
+				crafting,
+				stonecutting,
+				smelting,
+				Collections.emptyList(),
+				Collections.emptyList(),
+				Collections.emptyList(),
+				registryLookup
+			);
+		}
+
+		public static RecipeIndex build(
+			List<CraftingRecipe> crafting,
+			List<StonecuttingRecipe> stonecutting,
+			List<SmeltingRecipe> smelting,
+			List<BlastingRecipe> blasting,
+			List<SmokingRecipe> smoking,
+			List<SmithingRecipe> smithing,
+			RegistryWrapper.WrapperLookup registryLookup
+		) {
 			return new RecipeIndex(
 				indexByOutput(crafting, registryLookup),
 				indexByOutput(stonecutting, registryLookup),
-				indexByOutput(smelting, registryLookup)
+				indexByOutput(smelting, registryLookup),
+				indexByOutput(blasting, registryLookup),
+				indexByOutput(smoking, registryLookup),
+				indexByOutput(smithing, registryLookup)
 			);
 		}
 
@@ -107,7 +169,7 @@ public final class ModRecipeCraftHelper {
 			}
 			Map<Item, List<T>> byOutput = new HashMap<>();
 			for (T recipe : recipes) {
-				if (recipe == null || recipe.isIgnoredInRecipeBook()) {
+				if (recipe == null || recipe.isIgnoredInRecipeBook() || recipe instanceof SmithingTrimRecipe) {
 					continue;
 				}
 				try {
@@ -150,6 +212,9 @@ public final class ModRecipeCraftHelper {
 			unwrapRecipes(recipeManager.listAllOfType(RecipeType.CRAFTING)),
 			unwrapRecipes(recipeManager.listAllOfType(RecipeType.STONECUTTING)),
 			unwrapRecipes(recipeManager.listAllOfType(RecipeType.SMELTING)),
+			unwrapRecipes(recipeManager.listAllOfType(RecipeType.BLASTING)),
+			unwrapRecipes(recipeManager.listAllOfType(RecipeType.SMOKING)),
+			unwrapRecipes(recipeManager.listAllOfType(RecipeType.SMITHING)),
 			registryLookup
 		);
 		RECIPE_INDEX_CACHE.put(recipeManager, built);
@@ -174,6 +239,7 @@ public final class ModRecipeCraftHelper {
 		}
 		RegistryWrapper.WrapperLookup registryLookup = world.getRegistryManager();
 		RecipeIndex index = getOrBuildIndex(recipeManager, registryLookup);
+		int[] fuelBudget = new int[] { minion.getFurnaceFuelTicks() };
 
 		RecipeKind craftedKind = tryCraftRecursive(
 			minion.getInventory(),
@@ -181,9 +247,53 @@ public final class ModRecipeCraftHelper {
 			registryLookup,
 			targetItem,
 			0,
-			new HashSet<>()
+			new HashSet<>(),
+			fuelBudget
 		);
+		if (craftedKind == null) {
+			// Prepare any tool-transformed intermediate ingredients (e.g., Stripped Logs for Hanging Signs, Carved Pumpkin for Jack o' Lantern)
+			List<Item> directCandidates = collectCandidateIngredients(index, targetItem);
+			boolean transformedAny = false;
+			for (Item candidate : directCandidates) {
+				if (MinionToolTransformHelper.isToolTransformableItem(candidate)) {
+					for (int attempt = 0; attempt < 6; attempt++) {
+						int beforeCount = MinionInventoryStorageHelper.countItemInInventory(minion.getInventory(), candidate);
+						if (!MinionToolTransformHelper.tryTransformBlockWithTool(minion, world, candidate, session, beforeCount + 1)) {
+							break;
+						}
+						transformedAny = true;
+						craftedKind = tryCraftRecursive(
+							minion.getInventory(),
+							index,
+							registryLookup,
+							targetItem,
+							0,
+							new HashSet<>(),
+							fuelBudget
+						);
+						if (craftedKind != null) {
+							break;
+						}
+					}
+					if (craftedKind != null) {
+						break;
+					}
+				}
+			}
+			if (craftedKind == null && transformedAny) {
+				craftedKind = tryCraftRecursive(
+					minion.getInventory(),
+					index,
+					registryLookup,
+					targetItem,
+					0,
+					new HashSet<>(),
+					fuelBudget
+				);
+			}
+		}
 		if (craftedKind != null) {
+			minion.setFurnaceFuelTicks(fuelBudget[0]);
 			playFeedback(minion, world, craftedKind);
 			return true;
 		}
@@ -202,16 +312,50 @@ public final class ModRecipeCraftHelper {
 		RegistryWrapper.WrapperLookup registryLookup,
 		Item targetItem
 	) {
+		return tryCraftFromRecipes(
+			inv,
+			craftingRecipes,
+			stonecuttingRecipes,
+			smeltingRecipes,
+			Collections.emptyList(),
+			Collections.emptyList(),
+			Collections.emptyList(),
+			registryLookup,
+			targetItem,
+			new int[] { 0 }
+		);
+	}
+
+	/**
+	 * Full headless/testable entry point across Crafting, Stonecutting, Smelting, Blasting, Smoking,
+	 * and Smithing recipes with smelt-charge fuel budget tracking.
+	 */
+	public static boolean tryCraftFromRecipes(
+		SimpleInventory inv,
+		List<CraftingRecipe> craftingRecipes,
+		List<StonecuttingRecipe> stonecuttingRecipes,
+		List<SmeltingRecipe> smeltingRecipes,
+		List<BlastingRecipe> blastingRecipes,
+		List<SmokingRecipe> smokingRecipes,
+		List<SmithingRecipe> smithingRecipes,
+		RegistryWrapper.WrapperLookup registryLookup,
+		Item targetItem,
+		int[] fuelBudget
+	) {
 		if (inv == null || targetItem == null || targetItem == Items.AIR) {
 			return false;
 		}
+		int[] safeBudget = (fuelBudget != null && fuelBudget.length > 0) ? fuelBudget : new int[] { 0 };
 		RecipeIndex index = RecipeIndex.build(
 			craftingRecipes != null ? craftingRecipes : Collections.emptyList(),
 			stonecuttingRecipes != null ? stonecuttingRecipes : Collections.emptyList(),
 			smeltingRecipes != null ? smeltingRecipes : Collections.emptyList(),
+			blastingRecipes != null ? blastingRecipes : Collections.emptyList(),
+			smokingRecipes != null ? smokingRecipes : Collections.emptyList(),
+			smithingRecipes != null ? smithingRecipes : Collections.emptyList(),
 			registryLookup
 		);
-		return tryCraftRecursive(inv, index, registryLookup, targetItem, 0, new HashSet<>()) != null;
+		return tryCraftRecursive(inv, index, registryLookup, targetItem, 0, new HashSet<>(), safeBudget) != null;
 	}
 
 	/**
@@ -241,10 +385,43 @@ public final class ModRecipeCraftHelper {
 		RegistryWrapper.WrapperLookup registryLookup,
 		Item targetItem
 	) {
+		return collectCandidateIngredients(
+			craftingRecipes,
+			stonecuttingRecipes,
+			smeltingRecipes,
+			Collections.emptyList(),
+			Collections.emptyList(),
+			Collections.emptyList(),
+			registryLookup,
+			targetItem
+		);
+	}
+
+	/**
+	 * Headless/testable ingredient collector across Crafting, Stonecutting, Smelting, Blasting, Smoking, and Smithing recipes.
+	 */
+	public static List<Item> collectCandidateIngredients(
+		List<CraftingRecipe> craftingRecipes,
+		List<StonecuttingRecipe> stonecuttingRecipes,
+		List<SmeltingRecipe> smeltingRecipes,
+		List<BlastingRecipe> blastingRecipes,
+		List<SmokingRecipe> smokingRecipes,
+		List<SmithingRecipe> smithingRecipes,
+		RegistryWrapper.WrapperLookup registryLookup,
+		Item targetItem
+	) {
 		if (targetItem == null || targetItem == Items.AIR) {
 			return Collections.emptyList();
 		}
-		RecipeIndex index = RecipeIndex.build(craftingRecipes, stonecuttingRecipes, smeltingRecipes, registryLookup);
+		RecipeIndex index = RecipeIndex.build(
+			craftingRecipes,
+			stonecuttingRecipes,
+			smeltingRecipes,
+			blastingRecipes,
+			smokingRecipes,
+			smithingRecipes,
+			registryLookup
+		);
 		return collectCandidateIngredients(index, targetItem);
 	}
 
@@ -257,7 +434,7 @@ public final class ModRecipeCraftHelper {
 		java.util.Map<Item, Integer> depthMap = new HashMap<>();
 		queue.add(targetItem);
 		depthMap.put(targetItem, 0);
-		boolean sawSmelting = false;
+		boolean sawThermal = false;
 
 		while (!queue.isEmpty() && candidates.size() < MAX_SCAVENGE_INGREDIENTS) {
 			Item current = queue.poll();
@@ -269,10 +446,18 @@ public final class ModRecipeCraftHelper {
 			collectFromRecipeList(index.getCrafting(current), current, hop);
 			collectFromRecipeList(index.getStonecutting(current), current, hop);
 			List<SmeltingRecipe> smeltList = index.getSmelting(current);
-			if (smeltList != null && !smeltList.isEmpty()) {
-				sawSmelting = true;
+			List<BlastingRecipe> blastList = index.getBlasting(current);
+			List<SmokingRecipe> smokeList = index.getSmoking(current);
+			if ((smeltList != null && !smeltList.isEmpty())
+				|| (blastList != null && !blastList.isEmpty())
+				|| (smokeList != null && !smokeList.isEmpty())) {
+				sawThermal = true;
 			}
 			collectFromRecipeList(smeltList, current, hop);
+			collectFromRecipeList(blastList, current, hop);
+			collectFromRecipeList(smokeList, current, hop);
+			collectFromRecipeList(index.getSmithing(current), current, hop);
+			hop.addAll(MinionToolTransformHelper.getToolTransformSourceItems(current));
 
 			for (Item ing : hop) {
 				if (ing == null || ing == Items.AIR || ing == targetItem) continue;
@@ -286,8 +471,11 @@ public final class ModRecipeCraftHelper {
 			}
 		}
 
-		if (sawSmelting && candidates.size() < MAX_SCAVENGE_INGREDIENTS) {
-			Item[] fuels = { Items.COAL, Items.CHARCOAL, Items.STICK, Items.OAK_PLANKS, Items.OAK_LOG };
+		if (sawThermal && candidates.size() < MAX_SCAVENGE_INGREDIENTS) {
+			Item[] fuels = {
+				Items.COAL, Items.CHARCOAL, Items.COAL_BLOCK, Items.BLAZE_ROD,
+				Items.DRIED_KELP_BLOCK, Items.STICK, Items.OAK_PLANKS, Items.OAK_LOG, Items.LAVA_BUCKET
+			};
 			for (Item fuel : fuels) {
 				if (candidates.size() >= MAX_SCAVENGE_INGREDIENTS) break;
 				if (fuel != targetItem) {
@@ -296,6 +484,24 @@ public final class ModRecipeCraftHelper {
 			}
 		}
 		return new ArrayList<>(candidates);
+	}
+
+	private static List<Ingredient> extractRecipeIngredients(Recipe<?> recipe) {
+		if (recipe == null) {
+			return Collections.emptyList();
+		}
+		if (recipe instanceof SmithingTransformRecipeAccessor accessor) {
+			List<Ingredient> list = new ArrayList<>(3);
+			Ingredient template = accessor.getSovereignTemplate();
+			Ingredient base = accessor.getSovereignBase();
+			Ingredient addition = accessor.getSovereignAddition();
+			if (template != null && !template.isEmpty()) list.add(template);
+			if (base != null && !base.isEmpty()) list.add(base);
+			if (addition != null && !addition.isEmpty()) list.add(addition);
+			return list;
+		}
+		List<Ingredient> raw = recipe.getIngredients();
+		return raw != null ? raw : Collections.emptyList();
 	}
 
 	private static <T extends Recipe<?>> void collectFromRecipeList(
@@ -310,7 +516,7 @@ public final class ModRecipeCraftHelper {
 			if (outCandidates.size() >= MAX_SCAVENGE_INGREDIENTS) {
 				return;
 			}
-			for (Ingredient ing : recipe.getIngredients()) {
+			for (Ingredient ing : extractRecipeIngredients(recipe)) {
 				if (ing == null || ing.isEmpty()) {
 					continue;
 				}
@@ -354,14 +560,15 @@ public final class ModRecipeCraftHelper {
 		RegistryWrapper.WrapperLookup registryLookup,
 		Item targetItem,
 		int depth,
-		Set<Item> visited
+		Set<Item> visited,
+		int[] fuelBudget
 	) {
 		if (depth >= MAX_CRAFT_DEPTH || !visited.add(targetItem)) {
 			return null;
 		}
 		try {
-			// Pass 1: Direct single-step craft (Stonecutting -> Crafting -> Smelting)
-			RecipeKind direct = tryDirectCraft(inv, index, registryLookup, targetItem);
+			// Pass 1: Direct single-step craft (Stonecutting -> Crafting -> Blasting -> Smelting -> Smoking -> Smithing)
+			RecipeKind direct = tryDirectCraft(inv, index, registryLookup, targetItem, fuelBudget);
 			if (direct != null) {
 				return direct;
 			}
@@ -369,18 +576,33 @@ public final class ModRecipeCraftHelper {
 			// Pass 2: Multi-step & quantity-aware transactional crafting across recipe types
 			if (depth + 1 < MAX_CRAFT_DEPTH) {
 				for (StonecuttingRecipe r : index.getStonecutting(targetItem)) {
-					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited, fuelBudget)) {
 						return RecipeKind.STONECUTTING;
 					}
 				}
 				for (CraftingRecipe r : index.getCrafting(targetItem)) {
-					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited, fuelBudget)) {
 						return RecipeKind.CRAFTING;
 					}
 				}
+				for (BlastingRecipe r : index.getBlasting(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, true, depth, visited, fuelBudget)) {
+						return RecipeKind.BLASTING;
+					}
+				}
 				for (SmeltingRecipe r : index.getSmelting(targetItem)) {
-					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, true, depth, visited)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, true, depth, visited, fuelBudget)) {
 						return RecipeKind.SMELTING;
+					}
+				}
+				for (SmokingRecipe r : index.getSmoking(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, true, depth, visited, fuelBudget)) {
+						return RecipeKind.SMOKING;
+					}
+				}
+				for (SmithingRecipe r : index.getSmithing(targetItem)) {
+					if (tryCraftRecipeWithSubSteps(inv, index, registryLookup, r, false, depth, visited, fuelBudget)) {
+						return RecipeKind.SMITHING;
 					}
 				}
 			}
@@ -397,10 +619,11 @@ public final class ModRecipeCraftHelper {
 		Recipe<?> recipe,
 		boolean requiresFuel,
 		int depth,
-		Set<Item> visited
+		Set<Item> visited,
+		int[] fuelBudget
 	) {
-		List<Ingredient> rawIngredients = recipe.getIngredients();
-		if (rawIngredients == null || rawIngredients.isEmpty()) return false;
+		List<Ingredient> rawIngredients = extractRecipeIngredients(recipe);
+		if (rawIngredients.isEmpty()) return false;
 		List<Ingredient> required = new ArrayList<>();
 		for (Ingredient ing : rawIngredients) {
 			if (ing != null && !ing.isEmpty()) {
@@ -410,6 +633,7 @@ public final class ModRecipeCraftHelper {
 		if (required.isEmpty()) return false;
 
 		List<ItemStack> snapshot = snapshotInventory(inv);
+		int savedBudget = fuelBudget[0];
 		// Reserve already-present inventory counts per slot so we know exactly which Ingredient occurrences need crafting
 		int[] simulatedCounts = new int[inv.size()];
 		for (int i = 0; i < inv.size(); i++) {
@@ -443,16 +667,16 @@ public final class ModRecipeCraftHelper {
 					if (matchItem == Items.AIR || visited.contains(matchItem) || !triedItems.add(matchItem)) continue;
 
 					int beforeTotal = countSafeMatchingSlots(inv, simulatedCounts, matchItem);
-					if (tryCraftRecursive(inv, index, registryLookup, matchItem, depth + 1, visited) != null) {
+					if (tryCraftRecursive(inv, index, registryLookup, matchItem, depth + 1, visited, fuelBudget) != null) {
 						// Sync new items added to inv into simulatedCounts
 						int newTotal = countItemExact(inv, matchItem);
-						int oldTotal = countItemExact(snapshot, matchItem);
 						if (newTotal > beforeTotal || newTotal > 0) {
 							resyncSimulatedCounts(inv, snapshot, simulatedCounts);
 							int afterSlot = findSimulatedSlot(inv, simulatedCounts, ing);
 							if (afterSlot != -1) {
 								simulatedCounts[afterSlot]--;
 								snapshot = snapshotInventory(inv);
+								savedBudget = fuelBudget[0];
 								craftedOne = true;
 								break;
 							}
@@ -462,18 +686,20 @@ public final class ModRecipeCraftHelper {
 			}
 			if (!craftedOne) {
 				restoreInventory(inv, snapshot);
+				fuelBudget[0] = savedBudget;
 				return false;
 			}
 		}
 
-		if (requiresFuel && findFuelSlot(inv, simulatedCounts) == -1) {
+		int smeltCost = getThermalCostTicks(recipe);
+		if (requiresFuel && fuelBudget[0] < smeltCost && findFuelSlot(inv, simulatedCounts) == -1) {
 			Item[] craftableFuels = { Items.CHARCOAL, Items.STICK, Items.OAK_PLANKS };
 			boolean craftedFuel = false;
 			for (Item fuelItem : craftableFuels) {
 				if (visited.contains(fuelItem)) continue;
-				if (tryCraftRecursive(inv, index, registryLookup, fuelItem, depth + 1, visited) != null) {
+				if (tryCraftRecursive(inv, index, registryLookup, fuelItem, depth + 1, visited, fuelBudget) != null) {
 					resyncSimulatedCounts(inv, snapshot, simulatedCounts);
-					if (findFuelSlot(inv, simulatedCounts) != -1) {
+					if (fuelBudget[0] >= smeltCost || findFuelSlot(inv, simulatedCounts) != -1) {
 						craftedFuel = true;
 						break;
 					}
@@ -481,14 +707,16 @@ public final class ModRecipeCraftHelper {
 			}
 			if (!craftedFuel) {
 				restoreInventory(inv, snapshot);
+				fuelBudget[0] = savedBudget;
 				return false;
 			}
 		}
 
-		if (executeRecipe(inv, recipe, registryLookup, requiresFuel)) {
+		if (executeRecipe(inv, recipe, registryLookup, requiresFuel, fuelBudget)) {
 			return true;
 		}
 		restoreInventory(inv, snapshot);
+		fuelBudget[0] = savedBudget;
 		return false;
 	}
 
@@ -496,14 +724,6 @@ public final class ModRecipeCraftHelper {
 		int sum = 0;
 		for (int i = 0; i < inv.size(); i++) {
 			ItemStack s = inv.getStack(i);
-			if (!s.isEmpty() && s.isOf(item)) sum += s.getCount();
-		}
-		return sum;
-	}
-
-	private static int countItemExact(List<ItemStack> snapshot, Item item) {
-		int sum = 0;
-		for (ItemStack s : snapshot) {
 			if (!s.isEmpty() && s.isOf(item)) sum += s.getCount();
 		}
 		return sum;
@@ -546,40 +766,73 @@ public final class ModRecipeCraftHelper {
 		SimpleInventory inv,
 		RecipeIndex index,
 		RegistryWrapper.WrapperLookup registryLookup,
-		Item targetItem
+		Item targetItem,
+		int[] fuelBudget
 	) {
 		// 1. Stonecutting (typically cheapest 1:1 / 1:2 material ratio for modded stone/brick derivatives)
 		for (StonecuttingRecipe recipe : index.getStonecutting(targetItem)) {
-			if (executeRecipe(inv, recipe, registryLookup, false)) {
+			if (executeRecipe(inv, recipe, registryLookup, false, fuelBudget)) {
 				return RecipeKind.STONECUTTING;
 			}
 		}
 
 		// 2. Crafting Table (shaped & shapeless)
 		for (CraftingRecipe recipe : index.getCrafting(targetItem)) {
-			if (executeRecipe(inv, recipe, registryLookup, false)) {
+			if (executeRecipe(inv, recipe, registryLookup, false, fuelBudget)) {
 				return RecipeKind.CRAFTING;
 			}
 		}
 
-		// 3. Furnace Smelting (requires 1 fuel item)
+		// 3. Blast Furnace Blasting
+		for (BlastingRecipe recipe : index.getBlasting(targetItem)) {
+			if (executeRecipe(inv, recipe, registryLookup, true, fuelBudget)) {
+				return RecipeKind.BLASTING;
+			}
+		}
+
+		// 4. Furnace Smelting
 		for (SmeltingRecipe recipe : index.getSmelting(targetItem)) {
-			if (executeRecipe(inv, recipe, registryLookup, true)) {
+			if (executeRecipe(inv, recipe, registryLookup, true, fuelBudget)) {
 				return RecipeKind.SMELTING;
+			}
+		}
+
+		// 5. Smoker Smoking
+		for (SmokingRecipe recipe : index.getSmoking(targetItem)) {
+			if (executeRecipe(inv, recipe, registryLookup, true, fuelBudget)) {
+				return RecipeKind.SMOKING;
+			}
+		}
+
+		// 6. Smithing Table Transform
+		for (SmithingRecipe recipe : index.getSmithing(targetItem)) {
+			if (executeRecipe(inv, recipe, registryLookup, false, fuelBudget)) {
+				return RecipeKind.SMITHING;
 			}
 		}
 
 		return null;
 	}
 
+	private static int getThermalCostTicks(Recipe<?> recipe) {
+		if (recipe instanceof AbstractCookingRecipe cooking) {
+			return Math.max(1, cooking.getCookingTime());
+		}
+		return DEFAULT_SMELT_COST_TICKS;
+	}
+
 	private static boolean executeRecipe(
 		SimpleInventory inv,
 		Recipe<?> recipe,
 		RegistryWrapper.WrapperLookup registryLookup,
-		boolean requiresFuel
+		boolean requiresFuel,
+		int[] fuelBudget
 	) {
-		List<Ingredient> rawIngredients = recipe.getIngredients();
-		if (rawIngredients == null || rawIngredients.isEmpty()) {
+		List<Ingredient> rawIngredients = extractRecipeIngredients(recipe);
+		if (rawIngredients.isEmpty()) {
+			if (recipe instanceof SmithingRecipe smithingRecipe) {
+				return executeSmithingByPredicate(inv, smithingRecipe, registryLookup);
+			}
 			return false;
 		}
 
@@ -623,8 +876,10 @@ public final class ModRecipeCraftHelper {
 			matchedSlots.add(chosenSlot);
 		}
 
+		int smeltCost = getThermalCostTicks(recipe);
 		int fuelSlot = -1;
-		if (requiresFuel) {
+		boolean needsFreshFuelItem = requiresFuel && fuelBudget[0] < smeltCost;
+		if (needsFreshFuelItem) {
 			fuelSlot = findFuelSlot(inv, simulatedCounts);
 			if (fuelSlot == -1) {
 				return false;
@@ -642,6 +897,24 @@ public final class ModRecipeCraftHelper {
 			return false;
 		}
 
+		// Collect potential remainders and verify the inventory can fit both output and remainders before mutating
+		List<ItemStack> plannedRemainders = new ArrayList<>();
+		for (int slot : matchedSlots) {
+			Item remainder = inv.getStack(slot).getItem().getRecipeRemainder();
+			if (remainder != null && remainder != Items.AIR) {
+				plannedRemainders.add(new ItemStack(remainder, 1));
+			}
+		}
+		if (requiresFuel && fuelSlot != -1) {
+			Item fuelRemainder = inv.getStack(fuelSlot).getItem().getRecipeRemainder();
+			if (fuelRemainder != null && fuelRemainder != Items.AIR) {
+				plannedRemainders.add(new ItemStack(fuelRemainder, 1));
+			}
+		}
+		if (!canFitOutputsAfterConsumption(inv, matchedSlots, fuelSlot, output, plannedRemainders)) {
+			return false;
+		}
+
 		// Commit consumption and collect recipe remainders (e.g. empty buckets)
 		List<ItemStack> remainders = new ArrayList<>();
 		for (int slot : matchedSlots) {
@@ -656,11 +929,119 @@ public final class ModRecipeCraftHelper {
 			}
 		}
 
+		if (requiresFuel) {
+			if (fuelSlot != -1) {
+				ItemStack fuel = inv.getStack(fuelSlot);
+				int burnTicks = getFuelBurnTicks(fuel);
+				Item fuelRemainder = fuel.getItem().getRecipeRemainder();
+				if (fuelRemainder != null && fuelRemainder != Items.AIR) {
+					remainders.add(new ItemStack(fuelRemainder, 1));
+				}
+				fuel.decrement(1);
+				if (fuel.isEmpty()) {
+					inv.setStack(fuelSlot, ItemStack.EMPTY);
+				}
+				fuelBudget[0] += burnTicks;
+			}
+			fuelBudget[0] = Math.max(0, fuelBudget[0] - smeltCost);
+		}
+
+		inv.addStack(output.copy());
+		for (ItemStack rem : remainders) {
+			inv.addStack(rem);
+		}
+		inv.markDirty();
+		return true;
+	}
+
+	private static boolean canFitOutputsAfterConsumption(
+		SimpleInventory inv,
+		List<Integer> matchedSlots,
+		int fuelSlot,
+		ItemStack output,
+		List<ItemStack> remainders
+	) {
+		SimpleInventory sim = new SimpleInventory(inv.size());
+		for (int i = 0; i < inv.size(); i++) {
+			sim.setStack(i, inv.getStack(i).copy());
+		}
+		for (int slot : matchedSlots) {
+			ItemStack s = sim.getStack(slot);
+			s.decrement(1);
+			if (s.isEmpty()) sim.setStack(slot, ItemStack.EMPTY);
+		}
 		if (fuelSlot != -1) {
-			ItemStack fuel = inv.getStack(fuelSlot);
-			fuel.decrement(1);
-			if (fuel.isEmpty()) {
-				inv.setStack(fuelSlot, ItemStack.EMPTY);
+			ItemStack f = sim.getStack(fuelSlot);
+			f.decrement(1);
+			if (f.isEmpty()) sim.setStack(fuelSlot, ItemStack.EMPTY);
+		}
+		if (!sim.addStack(output.copy()).isEmpty()) {
+			return false;
+		}
+		for (ItemStack rem : remainders) {
+			if (!sim.addStack(rem.copy()).isEmpty()) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean executeSmithingByPredicate(
+		SimpleInventory inv,
+		SmithingRecipe recipe,
+		RegistryWrapper.WrapperLookup registryLookup
+	) {
+		int[] simulatedCounts = new int[inv.size()];
+		for (int i = 0; i < inv.size(); i++) {
+			ItemStack s = inv.getStack(i);
+			simulatedCounts[i] = s.isEmpty() ? 0 : s.getCount();
+		}
+
+		int templateSlot = findSmithingSlot(inv, simulatedCounts, recipe, 0);
+		if (templateSlot == -1) return false;
+		simulatedCounts[templateSlot]--;
+
+		int baseSlot = findSmithingSlot(inv, simulatedCounts, recipe, 1);
+		if (baseSlot == -1) return false;
+		simulatedCounts[baseSlot]--;
+
+		int additionSlot = findSmithingSlot(inv, simulatedCounts, recipe, 2);
+		if (additionSlot == -1) return false;
+		simulatedCounts[additionSlot]--;
+
+		ItemStack output;
+		try {
+			output = recipe.getResult(registryLookup);
+		} catch (Throwable ignored) {
+			return false;
+		}
+		if (output == null || output.isEmpty()) {
+			return false;
+		}
+
+		int[] slots = { templateSlot, baseSlot, additionSlot };
+		List<Integer> consumedList = List.of(templateSlot, baseSlot, additionSlot);
+		List<ItemStack> plannedRemainders = new ArrayList<>();
+		for (int slot : slots) {
+			Item remainder = inv.getStack(slot).getItem().getRecipeRemainder();
+			if (remainder != null && remainder != Items.AIR) {
+				plannedRemainders.add(new ItemStack(remainder, 1));
+			}
+		}
+		if (!canFitOutputsAfterConsumption(inv, consumedList, -1, output, plannedRemainders)) {
+			return false;
+		}
+
+		List<ItemStack> remainders = new ArrayList<>();
+		for (int slot : slots) {
+			ItemStack stack = inv.getStack(slot);
+			Item remainder = stack.getItem().getRecipeRemainder();
+			if (remainder != null && remainder != Items.AIR) {
+				remainders.add(new ItemStack(remainder, 1));
+			}
+			stack.decrement(1);
+			if (stack.isEmpty()) {
+				inv.setStack(slot, ItemStack.EMPTY);
 			}
 		}
 
@@ -670,6 +1051,23 @@ public final class ModRecipeCraftHelper {
 		}
 		inv.markDirty();
 		return true;
+	}
+
+	private static int findSmithingSlot(SimpleInventory inv, int[] simulatedCounts, SmithingRecipe recipe, int kind) {
+		for (int i = 0; i < inv.size(); i++) {
+			if (simulatedCounts[i] <= 0) continue;
+			ItemStack candidate = inv.getStack(i);
+			if (!isSafeCraftingIngredient(candidate)) continue;
+			boolean match = switch (kind) {
+				case 0 -> recipe.testTemplate(candidate);
+				case 1 -> recipe.testBase(candidate);
+				default -> recipe.testAddition(candidate);
+			};
+			if (match) {
+				return i;
+			}
+		}
+		return -1;
 	}
 
 	/**
@@ -688,25 +1086,118 @@ public final class ModRecipeCraftHelper {
 		return true;
 	}
 
-	private static int findFuelSlot(SimpleInventory inv, int[] simulatedCounts) {
-		// Prefer coal/charcoal first, then planks/logs
-		for (int i = 0; i < inv.size(); i++) {
-			if (simulatedCounts[i] <= 0) continue;
-			ItemStack s = inv.getStack(i);
-			if (s.isOf(Items.COAL) || s.isOf(Items.CHARCOAL)) {
-				return i;
-			}
+	private static Map<Item, Integer> getFuelTimeMap() {
+		Map<Item, Integer> existing = cachedFuelBurnTimes;
+		if (existing != null) {
+			return existing;
 		}
+		try {
+			Map<Item, Integer> built = AbstractFurnaceBlockEntity.createFuelTimeMap();
+			if (built != null && !built.isEmpty()) {
+				cachedFuelBurnTimes = built;
+				return built;
+			}
+		} catch (Throwable ignored) {
+			// Headless / unbootstrapped test fallback
+		}
+		return Collections.emptyMap();
+	}
+
+	/**
+	 * Resolves Minecraft's fuel burn time (in furnace ticks) for {@code stack}, returning {@code 0}
+	 * for non-fuels or unsafe items (damaged tools, enchanted gear, scepters).
+	 */
+	public static int getFuelBurnTicks(ItemStack stack) {
+		if (!isSafeCraftingIngredient(stack)) {
+			return 0;
+		}
+		Item item = stack.getItem();
+		if (item == null || item == Items.AIR) {
+			return 0;
+		}
+		Map<Item, Integer> map = getFuelTimeMap();
+		Integer mapped = map.get(item);
+		if (mapped != null && mapped > 0) {
+			return mapped;
+		}
+		return getFallbackFuelBurnTicks(stack);
+	}
+
+	private static int getFallbackFuelBurnTicks(ItemStack stack) {
+		Item item = stack.getItem();
+		if (item == Items.LAVA_BUCKET) return 20000;
+		if (item == Items.COAL_BLOCK) return 16000;
+		if (item == Items.DRIED_KELP_BLOCK) return 4000;
+		if (item == Items.BLAZE_ROD) return 2400;
+		if (item == Items.COAL || item == Items.CHARCOAL) return 1600;
+		if (item == Items.STICK || item == Items.BOWL) return 100;
+		if (item == Items.BAMBOO || item == Items.SCAFFOLDING) return 50;
+		try {
+			if (stack.isIn(ItemTags.WOODEN_SLABS)) return 150;
+			if (stack.isIn(ItemTags.PLANKS) || stack.isIn(ItemTags.LOGS)
+				|| stack.isIn(ItemTags.WOODEN_STAIRS) || stack.isIn(ItemTags.WOODEN_FENCES)
+				|| stack.isIn(ItemTags.FENCE_GATES) || stack.isIn(ItemTags.WOODEN_DOORS)
+				|| stack.isIn(ItemTags.WOODEN_TRAPDOORS) || stack.isIn(ItemTags.WOODEN_PRESSURE_PLATES)
+				|| stack.isIn(ItemTags.WOODEN_BUTTONS) || stack.isIn(ItemTags.SAPLINGS)) {
+				return 300;
+			}
+		} catch (Throwable ignored) {}
+		return 0;
+	}
+
+	/**
+	 * Finds a safe, valid fuel slot in {@code inv}, preferring standard fuels before {@link Items#LAVA_BUCKET}.
+	 */
+	public static int findFuelSlot(SimpleInventory inv, int[] simulatedCounts) {
+		if (inv == null) return -1;
+		int bucketSlot = -1;
 		for (int i = 0; i < inv.size(); i++) {
-			if (simulatedCounts[i] <= 0) continue;
+			if (simulatedCounts != null && simulatedCounts[i] <= 0) continue;
 			ItemStack s = inv.getStack(i);
-			try {
-				if (s.isIn(ItemTags.PLANKS) || s.isIn(ItemTags.LOGS)) {
+			if (getFuelBurnTicks(s) > 0) {
+				if (s.isOf(Items.LAVA_BUCKET)) {
+					if (bucketSlot == -1) bucketSlot = i;
+				} else {
 					return i;
 				}
-			} catch (Throwable ignored) {}
+			}
 		}
-		return -1;
+		return bucketSlot;
+	}
+
+	/**
+	 * Consumes {@code costTicks} of furnace fuel from {@code fuelBudget[0]}, burning 1 fuel item from {@code inv}
+	 * (and returning any {@link Item#getRecipeRemainder()}, such as {@link Items#BUCKET}) only when needed.
+	 */
+	public static boolean consumeFuelForSmelt(SimpleInventory inv, int[] fuelBudget, int costTicks) {
+		if (inv == null || fuelBudget == null || fuelBudget.length == 0) {
+			return false;
+		}
+		int cost = Math.max(1, costTicks);
+		if (fuelBudget[0] >= cost) {
+			fuelBudget[0] -= cost;
+			return true;
+		}
+		int fuelSlot = findFuelSlot(inv, null);
+		if (fuelSlot == -1) {
+			return false;
+		}
+		ItemStack fuel = inv.getStack(fuelSlot);
+		int burnTicks = getFuelBurnTicks(fuel);
+		if (burnTicks <= 0) {
+			return false;
+		}
+		Item remainder = fuel.getItem().getRecipeRemainder();
+		fuel.decrement(1);
+		if (fuel.isEmpty()) {
+			inv.setStack(fuelSlot, ItemStack.EMPTY);
+		}
+		if (remainder != null && remainder != Items.AIR) {
+			inv.addStack(new ItemStack(remainder, 1));
+		}
+		inv.markDirty();
+		fuelBudget[0] = Math.max(0, fuelBudget[0] + burnTicks - cost);
+		return true;
 	}
 
 	private static <T extends Recipe<?>> List<T> unwrapRecipes(List<RecipeEntry<T>> entries) {
@@ -724,10 +1215,33 @@ public final class ModRecipeCraftHelper {
 
 	private static void playFeedback(MinionEntity minion, ServerWorld world, RecipeKind kind) {
 		try {
+			BlockPos pos = minion.getBlockPos();
 			switch (kind) {
-				case STONECUTTING -> world.playSound(null, minion.getBlockPos(), SoundEvents.UI_STONECUTTER_TAKE_RESULT, SoundCategory.BLOCKS, 0.8F, 1.0F);
-				case SMELTING -> world.playSound(null, minion.getBlockPos(), SoundEvents.BLOCK_FURNACE_FIRE_CRACKLE, SoundCategory.BLOCKS, 0.8F, 1.0F);
-				case CRAFTING -> world.playSound(null, minion.getBlockPos(), SoundEvents.BLOCK_WOOD_PLACE, SoundCategory.BLOCKS, 0.7F, 1.2F);
+				case STONECUTTING -> {
+					BlockPos cutter = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.STONECUTTER);
+					MinionToolCraftingHelper.playStonecutterFeedback(minion, world, cutter);
+				}
+				case SMELTING -> {
+					BlockPos furnace = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER);
+					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, furnace);
+				}
+				case BLASTING -> {
+					BlockPos blast = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.BLAST_FURNACE, Blocks.FURNACE);
+					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, blast);
+				}
+				case SMOKING -> {
+					BlockPos smoker = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.SMOKER, Blocks.FURNACE);
+					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, smoker);
+				}
+				case SMITHING -> {
+					BlockPos smith = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.SMITHING_TABLE);
+					BlockPos soundPos = smith != null ? smith : pos;
+					world.playSound(null, soundPos, SoundEvents.BLOCK_SMITHING_TABLE_USE, SoundCategory.BLOCKS, 0.85F, 1.0F);
+				}
+				case CRAFTING -> {
+					BlockPos table = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.CRAFTING_TABLE);
+					MinionToolCraftingHelper.playCraftingFeedback(minion, world, table);
+				}
 			}
 		} catch (Throwable ignored) {}
 	}

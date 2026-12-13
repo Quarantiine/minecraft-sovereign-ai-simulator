@@ -173,6 +173,9 @@ public class ExampleMod implements ModInitializer {
 						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
 							? pos
 							: ((direction != null) ? pos.offset(direction) : pos.up());
+						if (com.example.blueprint.BlockJoiningHelper.shouldSnapCaptureClickOntoBlock(world.getBlockState(pos), direction)) {
+							effectivePos = pos;
+						}
 						CommandScepterItem.handleDesignClick(player, world, stack, effectivePos, resetModifier);
 						if (CommandScepterItem.DESIGN_CLICK_CONSUMER != null) {
 							CommandScepterItem.DESIGN_CLICK_CONSUMER.run();
@@ -186,6 +189,9 @@ public class ExampleMod implements ModInitializer {
 						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
 							? pos
 							: ((direction != null) ? pos.offset(direction) : pos.up());
+						if (com.example.blueprint.BlockJoiningHelper.shouldSnapCaptureClickOntoBlock(world.getBlockState(pos), direction)) {
+							effectivePos = pos;
+						}
 						CommandScepterItem.handleMineClick(player, world, stack, effectivePos, resetModifier);
 						if (CommandScepterItem.MINE_CLICK_CONSUMER != null) {
 							CommandScepterItem.MINE_CLICK_CONSUMER.run();
@@ -211,10 +217,11 @@ public class ExampleMod implements ModInitializer {
 					if (world.isClient()) {
 						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
 							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
-						BlockPos effectivePos = world.getBlockState(pos).isReplaceable()
-							? pos
-							: ((direction != null) ? pos.offset(direction) : pos.up());
-						CommandScepterItem.handleBuildClick(player, world, stack, effectivePos, pos, resetModifier);
+						BlockPos effectivePos = com.example.item.custom.ScepterAreaSelectionHelper.resolveBuildAreaClickPos(world, pos, direction);
+						int buildStep = CommandScepterItem.handleBuildClick(player, world, stack, effectivePos, pos, resetModifier);
+						if (!isBarrier && !resetModifier && buildStep > 0 && CommandScepterItem.BUILD_CORNER_ORIGIN_RECORDER != null) {
+							CommandScepterItem.BUILD_CORNER_ORIGIN_RECORDER.recordOrigin(buildStep, pos, direction);
+						}
 						if (CommandScepterItem.BUILD_CLICK_CONSUMER != null) {
 							CommandScepterItem.BUILD_CLICK_CONSUMER.run();
 						}

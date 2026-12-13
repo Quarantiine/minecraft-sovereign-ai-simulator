@@ -10,12 +10,11 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * Intercepts {@link MinecraftClient#doAttack()} ONLY when:
+ * Intercepts:
  * <ul>
- *   <li>the player holds the Command Scepter and an active tactical/open-air/modifier action consumes the click, or</li>
- *   <li>the player Left-Click punches through one of their own minions onto an enemy/rival/block behind them.</li>
+ *   <li>{@link MinecraftClient#doAttack()} when the player holds the Command Scepter and an active tactical/open-air/modifier action consumes the click, or passes through friendly minions;</li>
+ *   <li>{@link MinecraftClient#doItemUse()} ONLY when the player presses {@code Cmd/Ctrl + Right-Click} while holding the Command Scepter in {@code FOLLOW} or {@code STAY} mode (leaving normal Right-Click, chests, minion gear, and all other modes intact).</li>
  * </ul>
- * Never affects Right-Click ({@code doItemUse}) so giving gear or interacting with minions remains intact.
  */
 @Mixin(MinecraftClient.class)
 public class MinecraftClientMixin {
@@ -25,6 +24,17 @@ public class MinecraftClientMixin {
 
 	@Unique
 	private HitResult sovereignSavedBreakingCrosshairTarget = null;
+
+	@Inject(method = "doItemUse", at = @At("HEAD"), cancellable = true)
+	private void onPreDoItemUse(org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+		MinecraftClient client = (MinecraftClient) (Object) this;
+		if (ExampleModClient.handlePreDoItemUse(client)) {
+			try {
+				client.options.useKey.setPressed(false);
+			} catch (Throwable ignored) {}
+			ci.cancel();
+		}
+	}
 
 	@Inject(method = "doAttack", at = @At("HEAD"), cancellable = true)
 	private void onPreDoAttack(CallbackInfoReturnable<Boolean> cir) {

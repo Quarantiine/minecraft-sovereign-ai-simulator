@@ -15,6 +15,7 @@ import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.AbstractCauldronBlock;
+import net.minecraft.block.AbstractRailBlock;
 import net.minecraft.block.ChestBlock;
 import net.minecraft.block.ConnectingBlock;
 import net.minecraft.block.BedBlock;
@@ -23,6 +24,8 @@ import net.minecraft.block.FenceGateBlock;
 import net.minecraft.block.FlowerPotBlock;
 import net.minecraft.block.HorizontalConnectingBlock;
 import net.minecraft.block.LeavesBlock;
+import net.minecraft.block.MultifaceGrowthBlock;
+import net.minecraft.block.PointedDripstoneBlock;
 import net.minecraft.block.RedstoneWireBlock;
 import net.minecraft.block.StairsBlock;
 import net.minecraft.block.TripwireBlock;
@@ -85,6 +88,13 @@ public class ConstructionSession {
 	private final long createdTick;
 	private long lastActivityTick;
 	private final Set<UUID> participatingMinions = ConcurrentHashMap.newKeySet();
+	private final Map<net.minecraft.item.Item, Long> missingResourceExpiryTicks = new ConcurrentHashMap<>();
+	private volatile boolean missingResourcesSyncDirty = false;
+	private volatile boolean lastBroadcastHadMissingResources = false;
+	/** How long a recorded item deficiency remains active before auto-expiring if no worker hits it again. */
+	public static final long MISSING_RESOURCE_EXPIRY_TICKS = 400L;
+
+	public record MissingResourceSummary(net.minecraft.item.Item item, int remainingCount) {}
 
 
 	/**
@@ -550,6 +560,27 @@ public class ConstructionSession {
 			}
 		}
 
+		net.minecraft.entity.Entity requester = (world instanceof ServerWorld sw) ? sw.getEntity(minionUuid) : null;
+		// Proximity gate: distant minions commute to the job site without locking a block lease while far away.
+		if (requester != null && !isMinionWithinOnSiteRadius(requester)) {
+			return null;
+		}
+
+		// Collect currently active peer task positions for spatial workspace spreading
+		List<BlockPos> peerClaimedPositions = null;
+		if (requester != null) {
+			peerClaimedPositions = new ArrayList<>();
+			for (ConstructionTask activeTask : this.tasks) {
+				if (activeTask.isClaimed() && !activeTask.isClaimedBy(minionUuid)) {
+					peerClaimedPositions.add(activeTask.getWorldPos());
+				}
+			}
+		}
+
+		ConstructionTask bestCandidate = null;
+		int bestLayer = (this.mode == SessionMode.DISMANTLE) ? Integer.MIN_VALUE : Integer.MAX_VALUE;
+		double bestScore = Double.MAX_VALUE;
+
 		// Find the next ready pending task in topological sequence
 		for (ConstructionTask task : this.tasks) {
 			if (task.isPending()) {
@@ -620,30 +651,69 @@ public class ConstructionSession {
 					if (task.hasDeficiencyCooldown(minionUuid, currentTick)) {
 						continue;
 					}
-					if (task.claim(minionUuid, currentTick)) {
-						this.lastActivityTick = currentTick;
-						this.participatingMinions.add(minionUuid);
-						return task;
+					if (requester == null) {
+						if (task.claim(minionUuid, currentTick)) {
+							this.lastActivityTick = currentTick;
+							this.participatingMinions.add(minionUuid);
+							return task;
+						}
+					} else {
+						int taskLayer = (this.mode == SessionMode.DISMANTLE)
+							? task.getWorldPos().getY()
+							: task.getBlueprintBlock().getEffectiveY();
+						boolean strictlyBetterLayer = (this.mode == SessionMode.DISMANTLE)
+							? (taskLayer > bestLayer)
+							: (taskLayer < bestLayer);
+						boolean worseLayer = (this.mode == SessionMode.DISMANTLE)
+							? (taskLayer < bestLayer)
+							: (taskLayer > bestLayer);
+						if (worseLayer) {
+							continue;
+						}
+						double score = scoreCandidateTaskForMinion(
+							requester.getX(),
+							requester.getY(),
+							requester.getZ(),
+							task.getWorldPos(),
+							peerClaimedPositions
+						);
+						if (strictlyBetterLayer || score < bestScore) {
+							bestLayer = taskLayer;
+							bestScore = score;
+							bestCandidate = task;
+						}
 					}
 				}
 			}
 		}
 
+		if (bestCandidate != null && bestCandidate.claim(minionUuid, currentTick)) {
+			this.lastActivityTick = currentTick;
+			this.participatingMinions.add(minionUuid);
+			return bestCandidate;
+		}
+
 		// No free task: take over a ready task whose claimant is absent, stalled, or far away.
 		// The original claimant forgets the task on its next tick as if it had completed it.
-		if (world instanceof ServerWorld serverWorld) {
-			net.minecraft.entity.Entity requester = serverWorld.getEntity(minionUuid);
-			if (requester != null) {
-				for (ConstructionTask task : this.tasks) {
-					if (task.isClaimed() && !task.isClaimedBy(minionUuid)
-							&& isClaimantAbsent(serverWorld, task, requester, currentTick)
-							&& isTaskReady(task, world)
-							&& task.reassign(minionUuid, currentTick)) {
-						this.lastActivityTick = currentTick;
-						this.participatingMinions.add(minionUuid);
-						return task;
+		if (world instanceof ServerWorld serverWorld && requester != null) {
+			ConstructionTask bestTakeover = null;
+			double bestTakeoverDistSq = Double.MAX_VALUE;
+			for (ConstructionTask task : this.tasks) {
+				if (task.isClaimed() && !task.isClaimedBy(minionUuid)
+						&& !task.hasDeficiencyCooldown(minionUuid, currentTick)
+						&& isClaimantAbsent(serverWorld, task, requester, currentTick)
+						&& isTaskReady(task, world)) {
+					double dSq = requester.squaredDistanceTo(task.getWorldPos().toCenterPos());
+					if (dSq < bestTakeoverDistSq) {
+						bestTakeoverDistSq = dSq;
+						bestTakeover = task;
 					}
 				}
+			}
+			if (bestTakeover != null && bestTakeover.reassign(minionUuid, currentTick)) {
+				this.lastActivityTick = currentTick;
+				this.participatingMinions.add(minionUuid);
+				return bestTakeover;
 			}
 		}
 
@@ -656,6 +726,130 @@ public class ConstructionSession {
 	public static final long STALLED_LEASE_TICKS = 200L;
 	/** Claimants farther than this from their task are considered away from the job site. */
 	public static final double ABSENT_DISTANCE = 24.0D;
+	/** Distance from the session bounding box within which a minion is considered on-site and may lock block leases. */
+	public static final double ON_SITE_CLAIM_RADIUS = 14.0D;
+	/** Short grace period for fast proximity takeover when requester is right next to the block and claimant is far away. */
+	public static final long FAST_TAKEOVER_GRACE_TICKS = 15L;
+	/** Max requester distance from task for fast proximity takeover. */
+	public static final double FAST_TAKEOVER_REQUESTER_RADIUS = 6.0D;
+	/** Min claimant distance from task for fast proximity takeover. */
+	public static final double FAST_TAKEOVER_CLAIMANT_MIN_DISTANCE = 12.0D;
+	/** Crowd-avoidance distance squared between peer claimed tasks to spread builders across the workspace. */
+	public static final double PEER_SPREAD_RADIUS_SQ = 6.25D;
+	/** Crowd-avoidance score penalty per nearby peer task. */
+	public static final double PEER_SPREAD_PENALTY = 36.0D;
+
+	/**
+	 * Computes exact squared Euclidean distance from {@code (x, y, z)} to the nearest point on {@code box}.
+	 */
+	public static double squaredDistanceToBoundingBox(double x, double y, double z, BlockBox box) {
+		if (box == null) {
+			return 0.0D;
+		}
+		double cx = Math.max(box.getMinX(), Math.min(x, box.getMaxX() + 1.0D));
+		double cy = Math.max(box.getMinY(), Math.min(y, box.getMaxY() + 1.0D));
+		double cz = Math.max(box.getMinZ(), Math.min(z, box.getMaxZ() + 1.0D));
+		double dx = x - cx;
+		double dy = y - cy;
+		double dz = z - cz;
+		return dx * dx + dy * dy + dz * dz;
+	}
+
+	/**
+	 * Returns true if {@code (x, y, z)} is within {@link #ON_SITE_CLAIM_RADIUS} blocks of {@code box}.
+	 */
+	public static boolean isWithinOnSiteClaimRadius(double x, double y, double z, BlockBox box) {
+		return squaredDistanceToBoundingBox(x, y, z, box) <= ON_SITE_CLAIM_RADIUS * ON_SITE_CLAIM_RADIUS;
+	}
+
+	/**
+	 * Returns true if {@code entity} is close enough to this session's bounding box to claim block leases.
+	 */
+	public boolean isMinionWithinOnSiteRadius(net.minecraft.entity.Entity entity) {
+		if (entity == null) {
+			return true;
+		}
+		if (this.worldBoundingBox != null) {
+			return isWithinOnSiteClaimRadius(entity.getX(), entity.getY(), entity.getZ(), this.worldBoundingBox);
+		}
+		return entity.squaredDistanceTo(this.anchorPos.toCenterPos()) <= ON_SITE_CLAIM_RADIUS * ON_SITE_CLAIM_RADIUS;
+	}
+
+	/**
+	 * Returns true if this session is still active and has at least one uncompleted task remaining.
+	 */
+	public synchronized boolean hasUnfinishedTasks() {
+		return this.status == SessionStatus.ACTIVE && this.completedCount < this.tasks.size();
+	}
+
+	/**
+	 * Scores a candidate ready task for spatial spreading: prefers blocks closest to the requester while
+	 * penalizing cells right next to blocks other builders are already working on.
+	 */
+	public static double scoreCandidateTaskForMinion(
+		double minionX,
+		double minionY,
+		double minionZ,
+		BlockPos candidatePos,
+		List<BlockPos> peerClaimedPositions
+	) {
+		double dx = (candidatePos.getX() + 0.5D) - minionX;
+		double dy = (candidatePos.getY() + 0.5D) - minionY;
+		double dz = (candidatePos.getZ() + 0.5D) - minionZ;
+		double score = dx * dx + dy * dy + dz * dz;
+		if (peerClaimedPositions != null) {
+			for (BlockPos peerPos : peerClaimedPositions) {
+				double pdx = candidatePos.getX() - peerPos.getX();
+				double pdy = candidatePos.getY() - peerPos.getY();
+				double pdz = candidatePos.getZ() - peerPos.getZ();
+				if (pdx * pdx + pdy * pdy + pdz * pdz <= PEER_SPREAD_RADIUS_SQ) {
+					score += PEER_SPREAD_PENALTY;
+				}
+			}
+		}
+		return score;
+	}
+
+	/**
+	 * Computes an approach coordinate toward the nearest unfinished task so commuting minions head straight
+	 * to active work without locking a block lease while far away.
+	 */
+	public synchronized net.minecraft.util.math.Vec3d findApproachPointForMinion(net.minecraft.entity.Entity entity) {
+		if (entity == null) {
+			return this.anchorPos.toCenterPos().add(0.0D, 1.5D, 0.0D);
+		}
+		BlockPos nearest = null;
+		double bestDistSq = Double.MAX_VALUE;
+		for (ConstructionTask task : this.tasks) {
+			if (!task.isCompleted()) {
+				double dSq = entity.squaredDistanceTo(task.getWorldPos().toCenterPos());
+				if (dSq < bestDistSq) {
+					bestDistSq = dSq;
+					nearest = task.getWorldPos();
+				}
+			}
+		}
+		BlockPos target = nearest != null ? nearest : this.anchorPos;
+		return new net.minecraft.util.math.Vec3d(target.getX() + 0.5D, target.getY() + 1.5D, target.getZ() + 0.5D);
+	}
+
+	/**
+	 * Pure threshold evaluator for fast proximity takeover vs standard absent-claimant takeover.
+	 */
+	public static boolean shouldAllowProximityTakeover(long age, double requesterDistSq, double claimantDistSq) {
+		if (age > STALLED_LEASE_TICKS) {
+			return true;
+		}
+		if (requesterDistSq >= claimantDistSq) {
+			return false;
+		}
+		if (age >= FAST_TAKEOVER_GRACE_TICKS
+			&& requesterDistSq <= FAST_TAKEOVER_REQUESTER_RADIUS * FAST_TAKEOVER_REQUESTER_RADIUS
+			&& claimantDistSq >= FAST_TAKEOVER_CLAIMANT_MIN_DISTANCE * FAST_TAKEOVER_CLAIMANT_MIN_DISTANCE) {
+			return true;
+		}
+		return age >= STEAL_GRACE_TICKS && claimantDistSq > ABSENT_DISTANCE * ABSENT_DISTANCE;
+	}
 
 	/**
 	 * Decides whether a task's current claimant is effectively absent so an on-site peer may finish it.
@@ -664,7 +858,7 @@ public class ConstructionSession {
 	 */
 	public static boolean isClaimantAbsent(ServerWorld world, ConstructionTask task, net.minecraft.entity.Entity requester, long currentTick) {
 		long age = currentTick - task.getClaimTick();
-		if (age < STEAL_GRACE_TICKS) {
+		if (age < FAST_TAKEOVER_GRACE_TICKS) {
 			return false;
 		}
 		UUID claimantId = task.getClaimedBy();
@@ -688,7 +882,11 @@ public class ConstructionSession {
 		if (requesterDistSq >= claimantDistSq) {
 			return false;
 		}
-		return claimantDistSq > ABSENT_DISTANCE * ABSENT_DISTANCE;
+		if (requesterDistSq <= FAST_TAKEOVER_REQUESTER_RADIUS * FAST_TAKEOVER_REQUESTER_RADIUS
+			&& claimantDistSq >= FAST_TAKEOVER_CLAIMANT_MIN_DISTANCE * FAST_TAKEOVER_CLAIMANT_MIN_DISTANCE) {
+			return true;
+		}
+		return age >= STEAL_GRACE_TICKS && claimantDistSq > ABSENT_DISTANCE * ABSENT_DISTANCE;
 	}
 
 	/**
@@ -1050,6 +1248,10 @@ public class ConstructionSession {
 	 */
 	public synchronized void completeTask(ConstructionTask task, ServerWorld world) {
 		if (task != null && this.tasks.contains(task) && !task.isCompleted()) {
+			net.minecraft.item.Item completedReqItem = task.getBlueprintBlock().getRequiredItem();
+			if (completedReqItem != null && completedReqItem != net.minecraft.item.Items.AIR) {
+				clearMissingResource(completedReqItem);
+			}
 			if (task.getClaimedBy() != null) {
 				this.participatingMinions.add(task.getClaimedBy());
 			}
@@ -1126,11 +1328,148 @@ public class ConstructionSession {
 	 */
 	public synchronized void cancel() {
 		this.status = SessionStatus.CANCELLED;
+		this.missingResourceExpiryTicks.clear();
+		this.missingResourcesSyncDirty = false;
 		for (ConstructionTask task : this.tasks) {
 			if (task.isClaimed()) {
 				task.release();
 			}
 		}
+	}
+
+	/**
+	 * Records that workers encountered a resource shortage for {@code item} during this active Survival BUILD session.
+	 */
+	public void recordMissingResource(net.minecraft.item.Item item, long currentTick) {
+		if (this.creative || this.mode != SessionMode.BUILD || this.status != SessionStatus.ACTIVE
+			|| item == null || item == net.minecraft.item.Items.AIR) {
+			return;
+		}
+		Long prev = this.missingResourceExpiryTicks.put(item, currentTick + MISSING_RESOURCE_EXPIRY_TICKS);
+		if (prev == null) {
+			this.missingResourcesSyncDirty = true;
+		}
+	}
+
+	/**
+	 * Clears a previously recorded missing-resource flag (e.g., once a worker acquires and places that block).
+	 */
+	public void clearMissingResource(net.minecraft.item.Item item) {
+		if (item != null && this.missingResourceExpiryTicks.remove(item) != null) {
+			this.missingResourcesSyncDirty = true;
+		}
+	}
+
+	public boolean hasTrackedMissingResources() {
+		return !this.missingResourceExpiryTicks.isEmpty();
+	}
+
+	public boolean consumeMissingResourcesSyncDirty() {
+		boolean dirty = this.missingResourcesSyncDirty;
+		this.missingResourcesSyncDirty = false;
+		return dirty;
+	}
+
+	public boolean wasLastBroadcastNonEmpty() {
+		return this.lastBroadcastHadMissingResources;
+	}
+
+	public void markMissingBroadcastState(boolean hadAny) {
+		this.lastBroadcastHadMissingResources = hadAny;
+	}
+
+	/**
+	 * Computes an accurate per-item shortage summary across unfinished tasks for this session,
+	 * pruning expired entries and already-satisfied blocks.
+	 */
+	public synchronized List<MissingResourceSummary> computeMissingResourcesSnapshot(World world, long currentTick) {
+		if (this.creative || this.mode != SessionMode.BUILD || this.status != SessionStatus.ACTIVE) {
+			if (!this.missingResourceExpiryTicks.isEmpty()) {
+				this.missingResourceExpiryTicks.clear();
+			}
+			return Collections.emptyList();
+		}
+		java.util.Iterator<Map.Entry<net.minecraft.item.Item, Long>> expiryIt = this.missingResourceExpiryTicks.entrySet().iterator();
+		while (expiryIt.hasNext()) {
+			if (currentTick > expiryIt.next().getValue()) {
+				expiryIt.remove();
+			}
+		}
+		if (this.missingResourceExpiryTicks.isEmpty()) {
+			return Collections.emptyList();
+		}
+
+		Map<net.minecraft.item.Item, Integer> remainingByItem = new java.util.LinkedHashMap<>();
+		for (ConstructionTask task : this.tasks) {
+			if (task.isCompleted()) {
+				continue;
+			}
+			BlueprintBlock bpBlock = task.getBlueprintBlock();
+			net.minecraft.item.Item req = bpBlock.getRequiredItem();
+			if (req == null || req == net.minecraft.item.Items.AIR || !this.missingResourceExpiryTicks.containsKey(req)) {
+				continue;
+			}
+			BlockPos pos = task.getWorldPos();
+			BlockState targetState = bpBlock.state();
+			BlockState worldState = null;
+			if (world != null && world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+				worldState = world.getBlockState(pos);
+				if (targetState != null && isSatisfiedBlockState(worldState, targetState)) {
+					continue;
+				}
+				if (targetState != null && ((targetState.isOf(Blocks.WATER) && worldState.isOf(Blocks.WATER) && world.getFluidState(pos).isStill())
+					|| (targetState.isOf(Blocks.LAVA) && worldState.isOf(Blocks.LAVA) && world.getFluidState(pos).isStill()))) {
+					continue;
+				}
+			}
+			int units = computeRemainingItemUnitsForTask(worldState, targetState);
+			if (units > 0) {
+				remainingByItem.merge(req, units, Integer::sum);
+			}
+		}
+
+		// Drop tracked items that now have 0 unplaced tasks left
+		this.missingResourceExpiryTicks.keySet().removeIf(item -> remainingByItem.getOrDefault(item, 0) <= 0);
+		if (remainingByItem.isEmpty()) {
+			return Collections.emptyList();
+		}
+
+		List<MissingResourceSummary> summaries = new ArrayList<>(remainingByItem.size());
+		for (Map.Entry<net.minecraft.item.Item, Integer> e : remainingByItem.entrySet()) {
+			if (e.getValue() > 0) {
+				summaries.add(new MissingResourceSummary(e.getKey(), e.getValue()));
+			}
+		}
+		summaries.sort((a, b) -> {
+			int cmp = Integer.compare(b.remainingCount(), a.remainingCount());
+			if (cmp != 0) return cmp;
+			return a.item().getName().getString().compareToIgnoreCase(b.item().getName().getString());
+		});
+		return summaries;
+	}
+
+	private static int computeRemainingItemUnitsForTask(BlockState worldState, BlockState targetState) {
+		if (targetState == null) {
+			return 1;
+		}
+		if (targetState.getBlock() instanceof net.minecraft.block.SlabBlock
+			&& targetState.contains(Properties.SLAB_TYPE)
+			&& targetState.get(Properties.SLAB_TYPE) == net.minecraft.block.enums.SlabType.DOUBLE) {
+			if (worldState != null
+				&& com.example.blueprint.BlockJoiningHelper.canMergeHalfSlabs(worldState, targetState)) {
+				return 1;
+			}
+			return 2;
+		}
+		net.minecraft.state.property.IntProperty stackProp = com.example.blueprint.BlockJoiningHelper.getStackCountProperty(targetState.getBlock());
+		if (stackProp != null) {
+			int targetCount = targetState.get(stackProp);
+			int existingCount = (worldState != null && worldState.getBlock() == targetState.getBlock() && worldState.contains(stackProp))
+				? worldState.get(stackProp)
+				: 0;
+			return Math.max(1, targetCount - existingCount);
+		}
+		return 1;
 	}
 
 	/**
@@ -1229,7 +1568,10 @@ public class ConstructionSession {
 			|| block instanceof StairsBlock
 			|| block instanceof ConnectingBlock
 			|| block instanceof RedstoneWireBlock
-			|| block instanceof TripwireBlock;
+			|| block instanceof TripwireBlock
+			|| block instanceof AbstractRailBlock
+			|| block instanceof PointedDripstoneBlock
+			|| block instanceof net.minecraft.block.ScaffoldingBlock;
 	}
 
 	/**
@@ -1256,6 +1598,9 @@ public class ConstructionSession {
 		if (block instanceof FenceGateBlock) {
 			return worldState.get(FenceGateBlock.FACING) == targetState.get(FenceGateBlock.FACING);
 		}
+		if (block instanceof PointedDripstoneBlock) {
+			return worldState.get(PointedDripstoneBlock.VERTICAL_DIRECTION) == targetState.get(PointedDripstoneBlock.VERTICAL_DIRECTION);
+		}
 		return true;
 	}
 
@@ -1277,13 +1622,45 @@ public class ConstructionSession {
 			return true;
 		}
 		if (blueprintState.isOf(Blocks.WATER)) {
-			return worldState.isOf(Blocks.WATER) && worldState.getFluidState().isStill();
+			return (worldState.isOf(Blocks.WATER) && worldState.getFluidState().isStill())
+				|| (worldState.contains(Properties.WATERLOGGED) && worldState.get(Properties.WATERLOGGED));
 		}
 		if (blueprintState.isOf(Blocks.LAVA)) {
 			return worldState.isOf(Blocks.LAVA) && worldState.getFluidState().isStill();
 		}
 		if (isConnectableBlock(blueprintState)) {
 			return isConnectableMatching(worldState, blueprintState);
+		}
+		if (com.example.blueprint.BlockJoiningHelper.isStemSatisfyingTip(worldState, blueprintState)) {
+			return true;
+		}
+		if (blueprintState.getBlock() instanceof MultifaceGrowthBlock && worldState.isOf(blueprintState.getBlock())) {
+			for (Direction dir : MultifaceGrowthBlock.collectDirections(blueprintState)) {
+				if (!MultifaceGrowthBlock.hasDirection(worldState, dir)) {
+					return false;
+				}
+			}
+			return !MultifaceGrowthBlock.collectDirections(worldState).isEmpty();
+		}
+		if (blueprintState.getBlock() instanceof net.minecraft.block.VineBlock && worldState.isOf(blueprintState.getBlock())) {
+			for (Direction dir : Direction.values()) {
+				if (dir == Direction.DOWN) continue;
+				net.minecraft.state.property.BooleanProperty prop = net.minecraft.block.VineBlock.getFacingProperty(dir);
+				if (prop != null && blueprintState.contains(prop) && blueprintState.get(prop)
+					&& (!worldState.contains(prop) || !worldState.get(prop))) {
+					return false;
+				}
+			}
+			return com.example.blueprint.BlockJoiningHelper.countVineFaces(worldState) > 0;
+		}
+		if (blueprintState.getBlock() instanceof net.minecraft.block.SnowyBlock && worldState.isOf(blueprintState.getBlock())) {
+			return true;
+		}
+		if (blueprintState.getBlock() instanceof net.minecraft.block.CampfireBlock && worldState.isOf(blueprintState.getBlock())) {
+			if (blueprintState.contains(net.minecraft.block.CampfireBlock.FACING) && worldState.contains(net.minecraft.block.CampfireBlock.FACING)) {
+				return worldState.get(net.minecraft.block.CampfireBlock.FACING) == blueprintState.get(net.minecraft.block.CampfireBlock.FACING);
+			}
+			return true;
 		}
 
 		// Living / Organic Substrates: DIRT satisfies GRASS_BLOCK and MYCELIUM (seeded precursor)

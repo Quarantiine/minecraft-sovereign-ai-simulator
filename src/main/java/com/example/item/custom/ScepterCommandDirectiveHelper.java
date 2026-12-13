@@ -627,6 +627,14 @@ public final class ScepterCommandDirectiveHelper {
 		}
 	}
 
+	/**
+	 * Returns true if {@code mode} supports {@code Cmd/Ctrl + Right-Click} global mode directive broadcasting
+	 * (strictly limited to troop command modes {@link CommandMode#FOLLOW} and {@link CommandMode#STAY}).
+	 */
+	public static boolean isDirectiveModifierMode(CommandMode mode) {
+		return mode == CommandMode.FOLLOW || mode == CommandMode.STAY;
+	}
+
 	public static void executeDirective(PlayerEntity player, World world, CommandMode mode) {
 		executeDirective(player, world, mode, getHeldTargetSquad(player));
 	}

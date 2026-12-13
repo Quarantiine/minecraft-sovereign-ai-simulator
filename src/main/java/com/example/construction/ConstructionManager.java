@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.util.math.Vec3d;
 import net.minecraft.util.Identifier;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+import com.example.network.SyncConstructionMissingPayload;
 import com.example.network.SyncConstructionSessionPayload;
 import com.example.network.EndConstructionSessionPayload;
 import net.minecraft.block.BlockState;
@@ -242,6 +243,13 @@ public class ConstructionManager {
 		Objects.requireNonNull(fillBlockState, "fillBlockState cannot be null");
 		Objects.requireNonNull(owner, "owner cannot be null");
 
+		boolean isTopHalfTarget = fillBlockState.contains(net.minecraft.block.SlabBlock.TYPE)
+			&& fillBlockState.get(net.minecraft.block.SlabBlock.TYPE) == net.minecraft.block.enums.SlabType.TOP;
+		if (com.example.blueprint.BlockJoiningHelper.canSnapFloatingAreaBoxOntoBottomSlabs(world, pos1, pos2, fillBlockState.getBlock(), isTopHalfTarget)) {
+			pos1 = pos1.down();
+			pos2 = pos2.down();
+		}
+
 		int minX = Math.min(pos1.getX(), pos2.getX());
 		int maxX = Math.max(pos1.getX(), pos2.getX());
 		int minY = Math.min(pos1.getY(), pos2.getY());
@@ -261,6 +269,7 @@ public class ConstructionManager {
 		String desc = "Volumetric Area Fill with " + blockName + " from [" + minX + "," + minY + "," + minZ + "] to [" + maxX + "," + maxY + "," + maxZ + "]";
 
 		StructureBlueprint areaBlueprint = StructureBlueprint.createAreaFillBlueprint(
+			world,
 			pos1,
 			pos2,
 			fillBlockState,
@@ -268,6 +277,11 @@ public class ConstructionManager {
 			name,
 			desc
 		);
+
+		if (areaBlueprint.getBlockCount() == 0) {
+			owner.sendMessage(Text.literal("§e⚠ No valid placement surfaces found in that area for " + blockName + "!§r"), true);
+			return null;
+		}
 
 		return startSession(world, anchorPos, areaBlueprint, owner, ConstructionSession.SessionMode.BUILD);
 	}
@@ -573,7 +587,7 @@ public class ConstructionManager {
 
 		// Skip full victory fireworks/toast when completing an automatic interior excavation pre-pass
 		if (!session.isBlueprintInteriorClear()) {
-			// Triumphant sound at structure center
+			// Sparkling amethyst chime at structure center on completion
 			double centerX = (box.getMinX() + box.getMaxX()) / 2.0;
 			double centerY = (box.getMinY() + box.getMaxY()) / 2.0;
 			double centerZ = (box.getMinZ() + box.getMaxZ()) / 2.0;
@@ -583,10 +597,10 @@ public class ConstructionManager {
 				centerX,
 				centerY,
 				centerZ,
-				SoundEvents.UI_TOAST_CHALLENGE_COMPLETE,
+				SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME,
 				SoundCategory.PLAYERS,
-				1.5F,
-				1.0F
+				1.0F,
+				1.2F
 			);
 
 			// Grand celebratory particle eruption across structure perimeter
@@ -658,62 +672,47 @@ public class ConstructionManager {
 			// The outer perimeter is un-excavated solid rock!
 			// Station minions safely onto the CLEARED interior floor of the excavated room or near anchor.
 			int floorY = box.getMinY();
-			int stepX = Math.max(1, (maxX - minX) / 4);
-			int stepZ = Math.max(1, (maxZ - minZ) / 4);
-			for (int x = minX; x <= maxX; x += stepX) {
-				for (int z = minZ; z <= maxZ; z += stepZ) {
-					BlockPos candidate = new BlockPos(x, floorY, z);
-					if (com.example.entity.custom.MinionEntity.isSafeStandingPosition(world, candidate)) {
-						if (!perimeterWaypoints.contains(candidate)) {
-							perimeterWaypoints.add(candidate);
-						}
-					} else {
-						BlockPos safeNear = com.example.entity.custom.MinionEntity.findNearestSafeStandingPosition(world, candidate, 3);
-						if (safeNear != null && !perimeterWaypoints.contains(safeNear)) {
-							perimeterWaypoints.add(safeNear);
-						}
-					}
-				}
-			}
-			if (perimeterWaypoints.isEmpty() && anchor != null) {
-				BlockPos safeAnchor = com.example.entity.custom.MinionEntity.findNearestSafeStandingPosition(world, anchor, 6);
-				if (safeAnchor != null) {
-					perimeterWaypoints.add(safeAnchor);
-				}
-			}
+			collectInteriorFloorWaypoints(world, box, floorY, anchor, perimeterWaypoints);
 		} else {
-			// Surface Quarry or Building Construction
+			// Surface Quarry or Building Construction (including subterranean room builds)
 			// For surface quarry sessions, the perimeter rim of the quarry pit is at the top of the box (maxY + 1);
 			// for building sessions, the ground perimeter is at the foundation level (minY).
 			int baseY = session.isDismantle() ? (box.getMaxY() + 1) : box.getMinY();
+			boolean isUndergroundBuild = !session.isDismantle() && isUndergroundBuildSite(world, box, anchor);
 
 			// 1. South perimeter (Front / maxZ + 2): West to East
 			for (int x = minX; x <= maxX; x++) {
-				BlockPos wp = findSafePerimeterGround(world, new BlockPos(x, baseY, maxZ + 2), box.getMinY(), new BlockPos(x, box.getMinY(), maxZ));
+				BlockPos wp = findSafePerimeterGround(world, new BlockPos(x, baseY, maxZ + 2), box.getMinY(), new BlockPos(x, box.getMinY(), maxZ), !isUndergroundBuild);
 				if (wp != null && !perimeterWaypoints.contains(wp)) {
 					perimeterWaypoints.add(wp);
 				}
 			}
 			// 2. East flank (maxX + 2): South to North
 			for (int z = maxZ + 1; z >= minZ - 1; z--) {
-				BlockPos wp = findSafePerimeterGround(world, new BlockPos(maxX + 2, baseY, z), box.getMinY(), new BlockPos(maxX, box.getMinY(), z));
+				BlockPos wp = findSafePerimeterGround(world, new BlockPos(maxX + 2, baseY, z), box.getMinY(), new BlockPos(maxX, box.getMinY(), z), !isUndergroundBuild);
 				if (wp != null && !perimeterWaypoints.contains(wp)) {
 					perimeterWaypoints.add(wp);
 				}
 			}
 			// 3. North perimeter (Back / minZ - 2): East to West
 			for (int x = maxX; x >= minX; x--) {
-				BlockPos wp = findSafePerimeterGround(world, new BlockPos(x, baseY, minZ - 2), box.getMinY(), new BlockPos(x, box.getMinY(), minZ));
+				BlockPos wp = findSafePerimeterGround(world, new BlockPos(x, baseY, minZ - 2), box.getMinY(), new BlockPos(x, box.getMinY(), minZ), !isUndergroundBuild);
 				if (wp != null && !perimeterWaypoints.contains(wp)) {
 					perimeterWaypoints.add(wp);
 				}
 			}
 			// 4. West flank (minX - 2): North to South
 			for (int z = minZ - 1; z <= maxZ + 1; z++) {
-				BlockPos wp = findSafePerimeterGround(world, new BlockPos(minX - 2, baseY, z), box.getMinY(), new BlockPos(minX, box.getMinY(), z));
+				BlockPos wp = findSafePerimeterGround(world, new BlockPos(minX - 2, baseY, z), box.getMinY(), new BlockPos(minX, box.getMinY(), z), !isUndergroundBuild);
 				if (wp != null && !perimeterWaypoints.contains(wp)) {
 					perimeterWaypoints.add(wp);
 				}
+			}
+
+			// Sealed underground room build: outer +/-2 perimeter was all stone wall, so station on open interior floor
+			if (isUndergroundBuild && perimeterWaypoints.isEmpty()) {
+				int floorY = box.getMinY();
+				collectInteriorFloorWaypoints(world, box, floorY, anchor, perimeterWaypoints);
 			}
 		}
 
@@ -907,35 +906,83 @@ public class ConstructionManager {
 						" §ahas been successfully dismantled and cleared by your minions!§r"),
 					false
 				);
-				player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1.0F, 1.2F);
 			} else {
 				player.sendMessage(
 					Text.literal("§a✔ Construction Complete! §f" + session.getBlueprint().getName() +
 						" §ahas been successfully raised by your minions!§r"),
 					false
 				);
-				player.playSound(SoundEvents.ENTITY_PLAYER_LEVELUP, 1.0F, 1.2F);
+			}
+			if (box == null || player.squaredDistanceTo((box.getMinX() + box.getMaxX()) / 2.0D, (box.getMinY() + box.getMaxY()) / 2.0D, (box.getMinZ() + box.getMaxZ()) / 2.0D) > 256.0D) {
+				player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 0.9F, 1.25F);
 			}
 		}
 	}
 
+	private void collectInteriorFloorWaypoints(
+		ServerWorld world,
+		BlockBox box,
+		int floorY,
+		BlockPos anchor,
+		List<BlockPos> outWaypoints
+	) {
+		int minX = box.getMinX();
+		int maxX = box.getMaxX();
+		int minZ = box.getMinZ();
+		int maxZ = box.getMaxZ();
+		int stepX = Math.max(1, (maxX - minX) / 4);
+		int stepZ = Math.max(1, (maxZ - minZ) / 4);
+		for (int x = minX; x <= maxX; x += stepX) {
+			for (int z = minZ; z <= maxZ; z += stepZ) {
+				BlockPos candidate = new BlockPos(x, floorY, z);
+				if (com.example.entity.custom.MinionEntity.isSafeStandingPosition(world, candidate)) {
+					if (!outWaypoints.contains(candidate)) {
+						outWaypoints.add(candidate);
+					}
+				} else {
+					BlockPos safeNear = com.example.entity.custom.MinionEntity.findNearestSafeStandingPosition(world, candidate, 3);
+					if (safeNear != null && box.contains(safeNear) && !outWaypoints.contains(safeNear)) {
+						outWaypoints.add(safeNear);
+					}
+				}
+			}
+		}
+		if (outWaypoints.isEmpty() && anchor != null) {
+			BlockPos safeAnchor = com.example.entity.custom.MinionEntity.findNearestSafeStandingPosition(world, anchor, 6);
+			if (safeAnchor != null) {
+				outWaypoints.add(safeAnchor);
+			}
+		}
+	}
+
+	private boolean isUndergroundBuildSite(ServerWorld world, BlockBox box, BlockPos anchor) {
+		if (world == null || box == null) {
+			return false;
+		}
+		int roofCheckY = Math.min(world.getTopY() - 1, box.getMaxY() + 1);
+		BlockPos centerRoof = new BlockPos((box.getMinX() + box.getMaxX()) / 2, roofCheckY, (box.getMinZ() + box.getMaxZ()) / 2);
+		boolean centerUnderground = com.example.entity.custom.MinionEntity.isPositionUnderground(world, centerRoof);
+		boolean anchorUnderground = anchor == null
+			|| com.example.entity.custom.MinionEntity.isPositionUnderground(world, new BlockPos(anchor.getX(), roofCheckY, anchor.getZ()));
+		return centerUnderground && anchorUnderground;
+	}
+
 	private BlockPos findSafePerimeterGround(ServerWorld world, BlockPos pos) {
-		return findSafePerimeterGround(world, pos, pos.getY(), null);
+		return findSafePerimeterGround(world, pos, pos.getY(), null, true);
 	}
 
 	private BlockPos findSafePerimeterGround(ServerWorld world, BlockPos pos, int minY, BlockPos fallbackPos) {
+		return findSafePerimeterGround(world, pos, minY, fallbackPos, true);
+	}
+
+	private BlockPos findSafePerimeterGround(ServerWorld world, BlockPos pos, int minY, BlockPos fallbackPos, boolean allowSurfaceHeightmap) {
 		if (world == null || pos == null) {
 			return null;
 		}
 
-		// Determine top of scan: if open to surface, start from surface; otherwise start pos.getY() + 8
-		int highestY;
-		if (!world.getDimension().hasCeiling()) {
-			int topY = world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
-			highestY = Math.min(Math.max(topY + 1, pos.getY() + 8), world.getTopY() - 2);
-		} else {
-			highestY = Math.min(pos.getY() + 8, world.getTopY() - 2);
-		}
+		// Determine top of scan: only start from surface heightmap when the column is actually open to the sky;
+		// underground / rock-covered columns stay bounded around local altitude so minions never warp onto surface roofs.
+		int highestY = resolvePerimeterScanCeilingY(world, pos, allowSurfaceHeightmap);
 		int lowestY = Math.max(world.getBottomY() + 1, minY - 6);
 
 		for (int y = highestY; y >= lowestY; y--) {
@@ -946,13 +993,7 @@ public class ConstructionManager {
 		}
 
 		if (fallbackPos != null) {
-			int fallbackHighestY;
-			if (!world.getDimension().hasCeiling()) {
-				int topY = world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, fallbackPos.getX(), fallbackPos.getZ());
-				fallbackHighestY = Math.min(Math.max(topY + 1, fallbackPos.getY() + 8), world.getTopY() - 2);
-			} else {
-				fallbackHighestY = Math.min(fallbackPos.getY() + 8, world.getTopY() - 2);
-			}
+			int fallbackHighestY = resolvePerimeterScanCeilingY(world, fallbackPos, allowSurfaceHeightmap);
 			for (int y = fallbackHighestY; y >= lowestY; y--) {
 				BlockPos check = new BlockPos(fallbackPos.getX(), y, fallbackPos.getZ());
 				if (com.example.entity.custom.MinionEntity.isSafeStandingPosition(world, check)) {
@@ -974,6 +1015,16 @@ public class ConstructionManager {
 		}
 
 		return null;
+	}
+
+	private static int resolvePerimeterScanCeilingY(ServerWorld world, BlockPos pos, boolean allowSurfaceHeightmap) {
+		boolean coveredUnderground = !allowSurfaceHeightmap
+			|| com.example.entity.custom.MinionEntity.isPositionUnderground(world, pos);
+		if (!world.getDimension().hasCeiling() && !coveredUnderground) {
+			int topY = world.getTopY(net.minecraft.world.Heightmap.Type.MOTION_BLOCKING_NO_LEAVES, pos.getX(), pos.getZ());
+			return Math.min(Math.max(topY + 1, pos.getY() + 8), world.getTopY() - 2);
+		}
+		return Math.min(pos.getY() + 8, world.getTopY() - 2);
 	}
 
 	/**
@@ -1547,11 +1598,68 @@ public class ConstructionManager {
 			for (ConstructionSession session : finishedDismantle) {
 				completeSession(session, world);
 			}
+			broadcastMissingResourceUpdates(world, currentTick);
 			renderHologramParticles(world);
+		} else {
+			broadcastMissingResourceDirtyUpdates(world, currentTick);
 		}
 
 		// 3. Prune dead or cancelled sessions
 		pruneInactiveSessions(world);
+	}
+
+	private void broadcastMissingResourceUpdates(ServerWorld world, long currentTick) {
+		for (ConstructionSession session : this.activeSessions.values()) {
+			if (!session.isActive() || session.isDismantle() || !session.getDimension().equals(world.getRegistryKey())) {
+				continue;
+			}
+			boolean dirty = session.consumeMissingResourcesSyncDirty();
+			if (!dirty && !session.hasTrackedMissingResources() && !session.wasLastBroadcastNonEmpty()) {
+				continue;
+			}
+			sendMissingResourcesPayload(world, session, currentTick);
+		}
+	}
+
+	private void broadcastMissingResourceDirtyUpdates(ServerWorld world, long currentTick) {
+		for (ConstructionSession session : this.activeSessions.values()) {
+			if (!session.isActive() || session.isDismantle() || !session.getDimension().equals(world.getRegistryKey())) {
+				continue;
+			}
+			if (session.consumeMissingResourcesSyncDirty()) {
+				sendMissingResourcesPayload(world, session, currentTick);
+			}
+		}
+	}
+
+	private void sendMissingResourcesPayload(ServerWorld world, ConstructionSession session, long currentTick) {
+		List<ConstructionSession.MissingResourceSummary> summaries = session.computeMissingResourcesSnapshot(world, currentTick);
+		boolean hasAny = !summaries.isEmpty();
+		if (!hasAny && !session.wasLastBroadcastNonEmpty()) {
+			return;
+		}
+		session.markMissingBroadcastState(hasAny);
+		SyncConstructionMissingPayload payload = buildMissingPayload(session, summaries);
+		for (ServerPlayerEntity p : world.getPlayers()) {
+			ServerPlayNetworking.send(p, payload);
+		}
+	}
+
+	private static SyncConstructionMissingPayload buildMissingPayload(
+		ConstructionSession session,
+		List<ConstructionSession.MissingResourceSummary> summaries
+	) {
+		String bpName = session.getBlueprint() != null && session.getBlueprint().getName() != null
+			? session.getBlueprint().getName()
+			: "Blueprint";
+		List<SyncConstructionMissingPayload.MissingEntry> entries = new ArrayList<>(summaries.size());
+		for (ConstructionSession.MissingResourceSummary summary : summaries) {
+			Identifier itemId = net.minecraft.registry.Registries.ITEM.getId(summary.item());
+			if (itemId != null) {
+				entries.add(new SyncConstructionMissingPayload.MissingEntry(itemId, summary.remainingCount()));
+			}
+		}
+		return new SyncConstructionMissingPayload(session.getId(), bpName, entries);
 	}
 
 	private void renderHologramParticles(ServerWorld world) {
@@ -1678,6 +1786,13 @@ public class ConstructionManager {
 					new java.util.ArrayList<>(session.getCuratedBlockIds())
 				);
 				ServerPlayNetworking.send(player, syncPayload);
+				if (!session.isDismantle() && session.hasTrackedMissingResources()) {
+					List<ConstructionSession.MissingResourceSummary> summaries =
+						session.computeMissingResourcesSnapshot(player.getServerWorld(), player.getServerWorld().getTime());
+					if (!summaries.isEmpty()) {
+						ServerPlayNetworking.send(player, buildMissingPayload(session, summaries));
+					}
+				}
 			}
 		}
 	}

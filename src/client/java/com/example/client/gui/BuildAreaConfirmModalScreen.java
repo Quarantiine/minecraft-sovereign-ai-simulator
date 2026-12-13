@@ -69,6 +69,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			this.facing = ClientBuildCaptureTracker.getFacing();
 		}
 		this.invertedHalf = ClientBuildCaptureTracker.isInvertedHalf();
+		reSyncCornersForSelectedBlock(mc);
 	}
 
 	public BuildAreaConfirmModalScreen(ItemStack scepterStack, Screen parentScreen) {
@@ -95,7 +96,25 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		if (id != null) {
 			this.selectedBlockId = id;
 			ClientBuildCaptureTracker.setLastSelectedBlockId(id);
+			try {
+				reSyncCornersForSelectedBlock(MinecraftClient.getInstance());
+			} catch (Throwable ignored) {}
 			updateStartButtonState();
+		}
+	}
+
+	private void reSyncCornersForSelectedBlock(MinecraftClient mc) {
+		if (mc == null || mc.world == null || this.selectedBlockId == null) {
+			return;
+		}
+		net.minecraft.block.Block fillBlock = Registries.BLOCK.getOrEmpty(this.selectedBlockId).orElse(null);
+		if (fillBlock != null && ClientBuildCaptureTracker.reEvaluateCornersForSelectedBlock(mc.world, fillBlock, this.invertedHalf)) {
+			BlockPos updated1 = ClientBuildCaptureTracker.getPos1();
+			BlockPos updated2 = ClientBuildCaptureTracker.getPos2();
+			if (updated1 != null && updated2 != null) {
+				this.pos1 = updated1;
+				this.pos2 = updated2;
+			}
 		}
 	}
 
@@ -233,6 +252,9 @@ public class BuildAreaConfirmModalScreen extends Screen {
 	public void toggleHalf() {
 		this.invertedHalf = !this.invertedHalf;
 		ClientBuildCaptureTracker.setInvertedHalf(this.invertedHalf);
+		try {
+			reSyncCornersForSelectedBlock(MinecraftClient.getInstance());
+		} catch (Throwable ignored) {}
 		updateOrientationButtons();
 	}
 

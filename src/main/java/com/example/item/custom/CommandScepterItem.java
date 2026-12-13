@@ -127,6 +127,14 @@ public class CommandScepterItem extends Item {
 
 	public static BuildCornerResetter BUILD_CORNER_RESETTER = null;
 	public static Runnable BUILD_CLICK_CONSUMER = null;
+	public static java.util.function.Supplier<net.minecraft.block.Block> CLIENT_BUILD_FILL_BLOCK_SUPPLIER = null;
+
+	@FunctionalInterface
+	public interface BuildCornerOriginRecorder {
+		void recordOrigin(int step, BlockPos clickedBlock, net.minecraft.util.math.Direction side);
+	}
+
+	public static BuildCornerOriginRecorder BUILD_CORNER_ORIGIN_RECORDER = null;
 
 	@FunctionalInterface
 	public interface BarrierNodeAppender {
@@ -718,6 +726,7 @@ public class CommandScepterItem extends Item {
 		tooltip.add(Text.literal("§8• Right-Click Ground: 32b Waypoint Ping (Selected Units Move & Hold)"));
 		tooltip.add(Text.literal("§8• Right-Click Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
 		tooltip.add(Text.literal("§8• Cmd/Ctrl + Left-Click: Deselect All Minions / Reset Draft"));
+		tooltip.add(Text.literal("§8• Cmd/Ctrl + Right-Click: Broadcast Follow / Stay Directive Anywhere"));
 		tooltip.add(Text.literal("§8• Press [R]: Rotate Active Blueprint 90° (Build Mode)"));
 		tooltip.add(Text.literal("§8• Shift + Left-Click Minion: Prime as Escort (Right-Click leader to bind)"));
 		tooltip.add(Text.literal("§8• DESIGN: Left-Click for Pos1 then Pos2, Right-Click to Capture Blueprint"));

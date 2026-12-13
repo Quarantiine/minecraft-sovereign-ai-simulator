@@ -378,4 +378,33 @@ public class MinionAutoPriorityAndHealingTest {
 			"tickBuildingEgress must end phasing egress immediately when AUTO adapts away from BUILDER"
 		);
 	}
+
+	@Test
+	@DisplayName("AUTO self-healing prioritizes self via SentinelHealAllyGoal without eating backpack food")
+	void testAutoSelfHealPriorityAndNoBackpackFood() throws IOException {
+		String healGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/SentinelHealAllyGoal.java"));
+		String guardGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/SentinelGuardGoal.java"));
+		String minionEntitySource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+
+		// SentinelHealAllyGoal compares selfRatio against allyRatio so critically wounded minions self-heal first
+		Assertions.assertTrue(
+			healGoalSource.contains("if (!urgentOwner && (selfRatio < 0.50F || selfRatio <= allyRatio))"),
+			"SentinelHealAllyGoal must prioritize self-healing when minion is critically hurt or more wounded than allies"
+		);
+
+		// SentinelHealAllyGoal is registered before SentinelGuardGoal and GuardGoal yields when healing is ready/active
+		int healRegIdx = minionEntitySource.indexOf("this.goalSelector.add(3, this.sentinelHealGoal);");
+		int guardRegIdx = minionEntitySource.indexOf("this.goalSelector.add(3, new SentinelGuardGoal(this));");
+		Assertions.assertTrue(healRegIdx > 0 && guardRegIdx > healRegIdx,
+			"SentinelHealAllyGoal must be registered before SentinelGuardGoal at priority 3");
+		Assertions.assertTrue(
+			guardGoalSource.contains("if (this.minion.isActivelyHealing())")
+				&& guardGoalSource.contains("if (this.minion.isMedicHealReadyOrActive())"),
+			"SentinelGuardGoal must yield when SentinelHealAllyGoal is active or ready to heal"
+		);
+
+		// Food items remain strictly for manual player-click healing (never auto-consumed by AI)
+		Assertions.assertFalse(healGoalSource.contains("DataComponentTypes.FOOD"),
+			"SentinelHealAllyGoal must use Sentinel ability rather than eating backpack food");
+	}
 }

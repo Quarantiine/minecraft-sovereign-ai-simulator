@@ -303,6 +303,28 @@ public class NetworkingPayloadTest {
 	}
 
 	@Test
+	@DisplayName("Validate ExecuteDirectivePayload round-trip codec, fields, and IDs")
+	void testExecuteDirectivePayload() {
+		ExecuteDirectivePayload follow = new ExecuteDirectivePayload(CommandMode.FOLLOW, SquadGroup.ALPHA);
+		Assertions.assertEquals(CommandMode.FOLLOW, follow.mode());
+		Assertions.assertEquals(SquadGroup.ALPHA, follow.targetSquad());
+		Assertions.assertEquals(ExecuteDirectivePayload.ID, follow.getId());
+		Assertions.assertEquals(ExampleMod.MOD_ID, follow.getId().id().getNamespace());
+		Assertions.assertEquals("execute_directive", follow.getId().id().getPath());
+		Assertions.assertNotNull(ExecuteDirectivePayload.PACKET_CODEC);
+
+		RegistryByteBuf buf = new RegistryByteBuf(Unpooled.buffer(), null);
+		try {
+			ExecuteDirectivePayload.PACKET_CODEC.encode(buf, follow);
+			ExecuteDirectivePayload decoded = ExecuteDirectivePayload.PACKET_CODEC.decode(buf);
+			Assertions.assertEquals(follow, decoded);
+			Assertions.assertEquals(0, buf.readableBytes());
+		} finally {
+			buf.release();
+		}
+	}
+
+	@Test
 	@DisplayName("Validate RetreatPayload squad group channel, IDs, constructors, and packet codec")
 	void testRetreatPayload() {
 		RetreatPayload payload = new RetreatPayload(SquadGroup.BRAVO);

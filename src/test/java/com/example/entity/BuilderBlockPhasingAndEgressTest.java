@@ -256,9 +256,13 @@ public class BuilderBlockPhasingAndEgressTest {
 		Assertions.assertTrue(content.contains("List<BlockPos> perimeterWaypoints = new ArrayList<>();"),
 			"ConstructionManager must calculate perimeter waypoints around finished building");
 
-		// Golden beacon beam particles and chime SFX
+		// Golden beacon beam particles and amethyst-only completion chime SFX
 		Assertions.assertTrue(content.contains("BLOCK_AMETHYST_BLOCK_CHIME"),
-			"ConstructionManager must play chime sound at perimeter waypoints");
+			"ConstructionManager must play chime sound on completion");
+		Assertions.assertFalse(content.contains("UI_TOAST_CHALLENGE_COMPLETE"),
+			"ConstructionManager must not play loud UI_TOAST_CHALLENGE_COMPLETE fanfare on completion");
+		Assertions.assertFalse(content.contains("ENTITY_PLAYER_LEVELUP"),
+			"ConstructionManager must not play ENTITY_PLAYER_LEVELUP jingle on completion");
 		Assertions.assertTrue(content.contains("minion.startEgressFromStructure(box, anchor, Vec3d.ofBottomCenter(waypoint));"),
 			"ConstructionManager must dispatch builder minions to perimeter waypoints via startEgressFromStructure");
 

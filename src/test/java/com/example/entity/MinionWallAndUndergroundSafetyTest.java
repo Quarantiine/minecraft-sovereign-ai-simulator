@@ -296,4 +296,63 @@ public class MinionWallAndUndergroundSafetyTest {
 		Assertions.assertTrue(minionContent.contains("this.setAir(this.getMaxAir());"),
 			"MinionEntity must replenish air when building underwater to prevent drowning");
 	}
+
+	@Test
+	@DisplayName("Source Invariant: MinionEntity provides underground detection, tunnel-aware teleportation, and safe cave formation adjustment")
+	void testMinionEntityUndergroundHelpersAndTeleportInvariants() throws IOException {
+		String minionContent = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+
+		Assertions.assertTrue(minionContent.contains("public static boolean isPositionUnderground(World world, BlockPos pos)"),
+			"MinionEntity must expose isPositionUnderground(World, BlockPos)");
+		Assertions.assertTrue(minionContent.contains("public boolean isUnderground()"),
+			"MinionEntity must expose instance helper isUnderground()");
+		Assertions.assertTrue(minionContent.contains("public static boolean isInSameEnclosingSpace(World world, Entity viewer, BlockPos targetFeet)"),
+			"MinionEntity must verify same-chamber line-of-sight when underground so minions do not warp across stone walls");
+		Assertions.assertTrue(minionContent.contains("public static Vec3d adjustFormationTargetForEnvironment(World world, LivingEntity leader, double targetX, double walkableY, double targetZ)"),
+			"MinionEntity must adjust formation stations inward for underground tunnels");
+		Assertions.assertTrue(minionContent.contains("public static Vec3d findSafeTeleportDestination(ServerWorld world, LivingEntity player)"),
+			"MinionEntity must generalize findSafeTeleportDestination for any LivingEntity (players and minion leaders)");
+		Assertions.assertTrue(minionContent.contains("Priority 2A-bis: Narrow underground tunnel floor"),
+			"findSafeTeleportDestination must support narrow 1x2 underground tunnel floors even while mid-hop");
+		Assertions.assertTrue(minionContent.contains("if (undergroundSite) {"),
+			"findExteriorExitPosition must keep finished underground builders inside the cavern floor when outer walls are solid stone");
+	}
+
+	@Test
+	@DisplayName("Source Invariant: ConstructionManager and MinionBuildGoal keep underground builds & cave exits subterranean")
+	void testUndergroundBuildCompletionAndEgressInvariants() throws IOException {
+		String managerContent = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		Assertions.assertTrue(managerContent.contains("private boolean isUndergroundBuildSite(ServerWorld world, BlockBox box, BlockPos anchor)"),
+			"ConstructionManager must detect underground non-dismantle build sites");
+		Assertions.assertTrue(managerContent.contains("private static int resolvePerimeterScanCeilingY(ServerWorld world, BlockPos pos, boolean allowSurfaceHeightmap)"),
+			"ConstructionManager must avoid jumping to surface heightmap when perimeter columns are underground");
+		Assertions.assertTrue(managerContent.contains("if (isUndergroundBuild && perimeterWaypoints.isEmpty()) {"),
+			"ConstructionManager must fall back to safe interior floor stations when an underground build fills its carved room");
+
+		String goalContent = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		Assertions.assertTrue(goalContent.contains("BlockPos undergroundFallback = null;"),
+			"MinionBuildGoal.findStructureExitWaypoint must retain valid underground exterior cavern waypoints under stone ceilings");
+		Assertions.assertTrue(goalContent.contains("if (this.approachStallTicks >= 50) {"),
+			"MinionBuildGoal.tickApproachConstructionSite must detect surface-above-cave vertical stalls and transit cleanly");
+	}
+
+	@Test
+	@DisplayName("Source Invariant: Follow goals handle underground-vs-surface layer mismatches, headroom in resolveWalkableY, and tunnel filing")
+	void testFollowGoalsUndergroundAwarenessInvariants() throws IOException {
+		String followContent = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionFormationFollowGoal.java"));
+		Assertions.assertTrue(followContent.contains("boolean undergroundLayerMismatch = (ownerUnderground != minionUnderground) && verticalGap >= 5.0D;"),
+			"MinionFormationFollowGoal must detect surface-vs-underground vertical separation for catch-up teleport");
+		Assertions.assertTrue(followContent.contains("MinionEntity.adjustFormationTargetForEnvironment("),
+			"MinionFormationFollowGoal must fold wing formation slots inward inside narrow tunnels");
+		Assertions.assertTrue(followContent.contains("if (MinionEntity.isSafeStandingPosition(world, mutable)) {"),
+			"MinionFormationFollowGoal.resolveWalkableY must prioritize 2-block-tall non-hazardous footing over 1-block fissures");
+
+		String leaderContent = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionFollowLeaderGoal.java"));
+		Assertions.assertTrue(leaderContent.contains("boolean undergroundLayerMismatch = (resolvedLeader.isUnderground() != this.minion.isUnderground()) && verticalGap >= 5.0D;"),
+			"MinionFollowLeaderGoal must detect surface-vs-underground separation from leader");
+		Assertions.assertTrue(leaderContent.contains("Vec3d safeDest = MinionEntity.findSafeTeleportDestination(sw, resolvedLeader);"),
+			"MinionFollowLeaderGoal must resolve safe landing coordinates via MinionEntity.findSafeTeleportDestination");
+		Assertions.assertTrue(leaderContent.contains("MinionEntity.adjustFormationTargetForEnvironment("),
+			"MinionFollowLeaderGoal must fold escort formation slots inward inside narrow tunnels");
+	}
 }

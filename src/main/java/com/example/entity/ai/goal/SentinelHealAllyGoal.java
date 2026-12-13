@@ -70,17 +70,27 @@ public class SentinelHealAllyGoal extends Goal {
 			return false;
 		}
 
-		// 1. Search for lowest-health allied player or minion within 10 blocks
+		// 1. Compare lowest-health allied player/minion against self-health so wounded minions don't starve their own healing
 		LivingEntity bestAlly = findMostWoundedAlly();
-		if (bestAlly != null) {
-			this.targetAlly = bestAlly;
-			return true;
+		float selfThreshold = this.minion.getRole() == MinionRole.AUTO ? ALLY_HEALTH_THRESHOLD : SELF_HEALTH_THRESHOLD;
+		float selfRatio = this.minion.getMaxHealth() > 0.0F ? (this.minion.getHealth() / this.minion.getMaxHealth()) : 1.0F;
+		boolean selfNeedsHeal = selfRatio < selfThreshold;
+
+		if (selfNeedsHeal) {
+			if (bestAlly == null) {
+				this.targetAlly = this.minion;
+				return true;
+			}
+			float allyRatio = bestAlly.getMaxHealth() > 0.0F ? (bestAlly.getHealth() / bestAlly.getMaxHealth()) : 1.0F;
+			boolean urgentOwner = bestAlly == this.minion.getOwner() && allyRatio < 0.50F;
+			if (!urgentOwner && (selfRatio < 0.50F || selfRatio <= allyRatio)) {
+				this.targetAlly = this.minion;
+				return true;
+			}
 		}
 
-		// 2. Fallback: Self-healing if Sentinel itself is critically wounded (or Auto-role needs heal under 70%) and no allies need aid
-		float selfThreshold = this.minion.getRole() == MinionRole.AUTO ? ALLY_HEALTH_THRESHOLD : SELF_HEALTH_THRESHOLD;
-		if (this.minion.getHealth() < this.minion.getMaxHealth() * selfThreshold) {
-			this.targetAlly = this.minion;
+		if (bestAlly != null) {
+			this.targetAlly = bestAlly;
 			return true;
 		}
 

@@ -84,6 +84,8 @@ public class MinionBuildGoal extends Goal {
 	private int stallCollisionTicks = 0;
 	private boolean groundNavigationForced = false;
 	private int exitTraverseTicks = 0;
+	private int approachStallTicks = 0;
+	private double lastApproachDist = Double.MAX_VALUE;
 
 	// Equipment preservation across construction cycles
 	private ItemStack savedHeldWeapon = ItemStack.EMPTY;
@@ -134,9 +136,25 @@ public class MinionBuildGoal extends Goal {
 		}
 
 		ConstructionSession session = sessionOpt.get();
-		ConstructionTask task = session.claimNextTask(this.minion.getUuid(), serverWorld.getTime(), serverWorld);
-		if (task == null) {
+		if (ConstructionManager.getInstance().isBlockedByOverlappingOlderSession(session)) {
 			return false;
+		}
+
+		ConstructionTask task = null;
+		if (session.isMinionWithinOnSiteRadius(this.minion)) {
+			task = session.claimNextTask(this.minion.getUuid(), serverWorld.getTime(), serverWorld);
+			if (task == null && !session.hasUnfinishedTasks()) {
+				return false;
+			}
+			if (task == null) {
+				return false;
+			}
+		} else {
+			// Distant minion: mobilize and commute toward the site WITHOUT locking a block lease yet
+			// so on-site minions never wait for stragglers crossing the map.
+			if (!session.hasUnfinishedTasks()) {
+				return false;
+			}
 		}
 
 		// Mobilize from stationed/sitting posture to construct
@@ -267,6 +285,8 @@ public class MinionBuildGoal extends Goal {
 		this.minion.setActivelyBuilding(false);
 		this.ticksNavigating = 0;
 		this.workTicks = 0;
+		this.approachStallTicks = 0;
+		this.lastApproachDist = Double.MAX_VALUE;
 		this.nextAutonomousHarvestTick = 0L;
 		this.minion.getNavigation().stop();
 		this.minion.fallDistance = 0.0F;
@@ -323,6 +343,15 @@ public class MinionBuildGoal extends Goal {
 		}
 
 		if (this.currentTask == null || this.currentTask.isCompleted() || this.currentSession == null || !this.currentSession.isActive()) {
+			// If commuting to an active session from outside on-site proximity, travel toward the site
+			// without locking a block lease until arriving within ON_SITE_CLAIM_RADIUS.
+			if (this.currentSession != null && this.currentSession.isActive()
+					&& ConstructionManager.getInstance().getSession(this.currentSession.getId()).isPresent()
+					&& !this.currentSession.isMinionWithinOnSiteRadius(this.minion)) {
+				tickApproachConstructionSite(serverWorld);
+				return;
+			}
+
 			if (tryClaimTaskOrChainNextSession(serverWorld)) {
 				return;
 			}
@@ -717,7 +746,10 @@ public class MinionBuildGoal extends Goal {
 		BlockState targetState = this.currentTask.getBlueprintBlock().state();
 		boolean alreadyPlaced;
 		if (targetState.isOf(Blocks.WATER)) {
-			alreadyPlaced = serverWorld.getBlockState(targetPos).isOf(Blocks.WATER) && serverWorld.getFluidState(targetPos).isStill();
+			BlockState existingWaterState = serverWorld.getBlockState(targetPos);
+			alreadyPlaced = (existingWaterState.isOf(Blocks.WATER) && serverWorld.getFluidState(targetPos).isStill())
+				|| (existingWaterState.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+					&& existingWaterState.get(net.minecraft.state.property.Properties.WATERLOGGED));
 		} else if (targetState.isOf(Blocks.LAVA)) {
 			alreadyPlaced = serverWorld.getBlockState(targetPos).isOf(Blocks.LAVA) && serverWorld.getFluidState(targetPos).isStill();
 		} else if (ConstructionSession.isConnectableBlock(targetState)) {
@@ -884,6 +916,11 @@ public class MinionBuildGoal extends Goal {
 								targetState = com.example.blueprint.StructureBlueprint.transferBlockStateProperties(targetState, bi.getBlock());
 							}
 						}
+					} else if (scavengeNearbyContainers(serverWorld, fallbackItem)) {
+						hasResources = true;
+						if (fallbackItem instanceof BlockItem bi) {
+							targetState = com.example.blueprint.StructureBlueprint.transferBlockStateProperties(targetState, bi.getBlock());
+						}
 					}
 				}
 			}
@@ -899,22 +936,41 @@ public class MinionBuildGoal extends Goal {
 		}
 
 		// Execute block placement in world if not already matching
+		boolean partialMultiItemPlacement = false;
+		Item partialDeficientItem = requiredItem;
 		if (!alreadyPlaced) {
 			// Self-intersection nudging: ensure minion is not entombed inside targetPos before placement
 			nudgeMinionAwayFromTargetBlock(serverWorld, targetPos);
 
 			// Pre-clearing existing obstacles (water, lava, fluids) at target block before placement
 			BlockState currentWorldState = serverWorld.getBlockState(targetPos);
+			boolean isUnderwaterPlant = targetState.getBlock() instanceof net.minecraft.block.FluidFillable;
 			if (!targetState.isOf(Blocks.WATER) && (currentWorldState.isOf(Blocks.WATER) || !currentWorldState.getFluidState().isEmpty())) {
-				if (!targetState.contains(net.minecraft.state.property.Properties.WATERLOGGED)) {
+				if (!targetState.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+					&& !(isUnderwaterPlant && (currentWorldState.isOf(Blocks.WATER) || currentWorldState.getFluidState().isOf(net.minecraft.fluid.Fluids.WATER)))) {
 					removeFluidSource(serverWorld, targetPos, currentWorldState, currentWorldState.isOf(Blocks.WATER));
 				}
 			}
 
-			// Zero-drop pre-clearing in creative mode
-			if (this.currentSession.isCreative()) {
+			// Zero-drop pre-clearing in creative mode (skip when joining/waterlogging onto compatible existing blocks or placing underwater plants in water)
+			boolean preserveExistingJoinTarget =
+				(targetState.isOf(Blocks.WATER)
+					&& currentWorldState.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+					&& !currentWorldState.get(net.minecraft.state.property.Properties.WATERLOGGED))
+				|| (isUnderwaterPlant && (currentWorldState.isOf(Blocks.WATER) || currentWorldState.getFluidState().isOf(net.minecraft.fluid.Fluids.WATER)))
+				|| com.example.blueprint.BlockJoiningHelper.canMergeHalfSlabs(currentWorldState, targetState)
+				|| (currentWorldState.getBlock() == targetState.getBlock()
+					&& (com.example.blueprint.BlockJoiningHelper.getStackCountProperty(targetState.getBlock()) != null
+						|| targetState.getBlock() instanceof net.minecraft.block.MultifaceGrowthBlock
+						|| targetState.getBlock() instanceof net.minecraft.block.VineBlock));
+			if (this.currentSession.isCreative() && !preserveExistingJoinTarget) {
 				cleanPreExistingObstacles(serverWorld, targetPos);
+				currentWorldState = serverWorld.getBlockState(targetPos);
 			}
+			BlockState prePlacementWorldState = currentWorldState;
+			boolean placedViaWaterlog = targetState.isOf(Blocks.WATER)
+				&& currentWorldState.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+				&& !currentWorldState.get(net.minecraft.state.property.Properties.WATERLOGGED);
 
 			// Nether water evaporation safeguard: prevent infinite vaporizing loops
 			if (targetState.isOf(Blocks.WATER) && serverWorld.getDimension().ultrawarm()) {
@@ -928,11 +984,15 @@ public class MinionBuildGoal extends Goal {
 				targetState = targetState.with(net.minecraft.block.LeavesBlock.PERSISTENT, true);
 			}
 
-			// Waterlogging preservation
+			// Waterlogging preservation (extinguish waterlogged campfires)
 			if (targetState.contains(net.minecraft.state.property.Properties.WATERLOGGED)) {
 				boolean isCurrentWater = currentWorldState.isOf(Blocks.WATER) || currentWorldState.getFluidState().isOf(net.minecraft.fluid.Fluids.WATER);
 				if (isCurrentWater) {
 					targetState = targetState.with(net.minecraft.state.property.Properties.WATERLOGGED, true);
+					if (targetState.getBlock() instanceof net.minecraft.block.CampfireBlock
+						&& targetState.contains(net.minecraft.block.CampfireBlock.LIT)) {
+						targetState = targetState.with(net.minecraft.block.CampfireBlock.LIT, false);
+					}
 				}
 			}
 
@@ -944,9 +1004,9 @@ public class MinionBuildGoal extends Goal {
 				if (!currentWorldState.isOf(Blocks.DIRT) && !currentWorldState.isOf(Blocks.GRASS_BLOCK)) {
 					serverWorld.setBlockState(targetPos, Blocks.DIRT.getDefaultState(), Block.NOTIFY_ALL);
 				}
-				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, HoeItem.class);
+				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, HoeItem.class, this.currentSession);
 				ItemStack held = this.minion.getMainHandStack();
-				if (held.isDamageable()) {
+				if (held.isDamageable() && com.example.entity.custom.ModEquipmentCompat.matchesToolClass(held, HoeItem.class)) {
 					held.damage(1, this.minion, EquipmentSlot.MAINHAND);
 				}
 				serverWorld.playSound(null, targetPos, SoundEvents.ITEM_HOE_TILL, SoundCategory.BLOCKS, 1.0F, 1.0F);
@@ -956,35 +1016,39 @@ public class MinionBuildGoal extends Goal {
 				if (!currentWorldState.isOf(Blocks.DIRT) && !currentWorldState.isOf(Blocks.GRASS_BLOCK)) {
 					serverWorld.setBlockState(targetPos, Blocks.DIRT.getDefaultState(), Block.NOTIFY_ALL);
 				}
-				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShovelItem.class);
+				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShovelItem.class, this.currentSession);
 				ItemStack held = this.minion.getMainHandStack();
-				if (held.isDamageable()) {
+				if (held.isDamageable() && com.example.entity.custom.ModEquipmentCompat.matchesToolClass(held, ShovelItem.class)) {
 					held.damage(1, this.minion, EquipmentSlot.MAINHAND);
 				}
 				serverWorld.playSound(null, targetPos, SoundEvents.ITEM_SHOVEL_FLATTEN, SoundCategory.BLOCKS, 1.0F, 1.0F);
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else if (transformType == com.example.blueprint.BlueprintBlock.ToolTransformationType.SHEAR_CARVE) {
-				// Carve pumpkin with shears
-				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShearsItem.class);
-				ItemStack held = this.minion.getMainHandStack();
-				if (held.isDamageable()) {
-					held.damage(1, this.minion, EquipmentSlot.MAINHAND);
+				// Carve pumpkin with shears (skip duplicate wear if Survival already consumed a carved pumpkin item)
+				if (this.currentSession.isCreative() || itemToConsume != requiredItem) {
+					com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShearsItem.class, this.currentSession);
+					ItemStack held = this.minion.getMainHandStack();
+					if (held.isDamageable() && com.example.entity.custom.ModEquipmentCompat.matchesToolClass(held, ShearsItem.class)) {
+						held.damage(1, this.minion, EquipmentSlot.MAINHAND);
+					}
+					serverWorld.playSound(null, targetPos, SoundEvents.BLOCK_PUMPKIN_CARVE, SoundCategory.BLOCKS, 1.0F, 1.0F);
+					this.minion.getInventory().addStack(new ItemStack(Items.PUMPKIN_SEEDS, 4));
 				}
-				serverWorld.playSound(null, targetPos, SoundEvents.BLOCK_PUMPKIN_CARVE, SoundCategory.BLOCKS, 1.0F, 1.0F);
-				this.minion.getInventory().addStack(new ItemStack(Items.PUMPKIN_SEEDS, 4));
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else if (transformType == com.example.blueprint.BlueprintBlock.ToolTransformationType.AXE_STRIP) {
-				// Strip log with axe
-				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, AxeItem.class);
-				ItemStack held = this.minion.getMainHandStack();
-				if (held.isDamageable()) {
-					held.damage(1, this.minion, EquipmentSlot.MAINHAND);
+				// Strip log with axe (skip duplicate wear if Survival already consumed a stripped log item)
+				if (this.currentSession.isCreative() || itemToConsume != requiredItem) {
+					com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, AxeItem.class, this.currentSession);
+					ItemStack held = this.minion.getMainHandStack();
+					if (held.isDamageable() && com.example.entity.custom.ModEquipmentCompat.matchesToolClass(held, AxeItem.class)) {
+						held.damage(1, this.minion, EquipmentSlot.MAINHAND);
+					}
+					serverWorld.playSound(null, targetPos, SoundEvents.ITEM_AXE_STRIP, SoundCategory.BLOCKS, 1.0F, 1.0F);
 				}
-				serverWorld.playSound(null, targetPos, SoundEvents.ITEM_AXE_STRIP, SoundCategory.BLOCKS, 1.0F, 1.0F);
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else if (transformType == com.example.blueprint.BlueprintBlock.ToolTransformationType.SHOVEL_EXTINGUISH) {
 				// Extinguish campfire with shovel
-				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShovelItem.class);
+				com.example.entity.ai.logistics.MinionHarvestingHelper.ensureTool(this.minion, serverWorld, ShovelItem.class, this.currentSession);
 				ItemStack held = this.minion.getMainHandStack();
 				if (held.isDamageable()) {
 					held.damage(1, this.minion, EquipmentSlot.MAINHAND);
@@ -1034,16 +1098,23 @@ public class MinionBuildGoal extends Goal {
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_LISTENERS);
 				serverWorld.setBlockState(otherPos, otherState, Block.NOTIFY_ALL);
 			} else if (targetState.getBlock() instanceof TallPlantBlock) {
-				DoubleBlockHalf half = targetState.get(TallPlantBlock.HALF);
-				BlockPos otherPos = (half == DoubleBlockHalf.LOWER) ? targetPos.up() : targetPos.down();
-				nudgeMinionAwayFromTargetBlock(serverWorld, otherPos);
-				if (this.currentSession.isCreative()) {
-					cleanPreExistingObstacles(serverWorld, otherPos);
+				boolean isSingleBlockPitcher = targetState.getBlock() instanceof net.minecraft.block.PitcherCropBlock
+					&& targetState.contains(net.minecraft.block.PitcherCropBlock.AGE)
+					&& targetState.get(net.minecraft.block.PitcherCropBlock.AGE) < 3;
+				if (isSingleBlockPitcher) {
+					serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
+				} else {
+					DoubleBlockHalf half = targetState.get(TallPlantBlock.HALF);
+					BlockPos otherPos = (half == DoubleBlockHalf.LOWER) ? targetPos.up() : targetPos.down();
+					nudgeMinionAwayFromTargetBlock(serverWorld, otherPos);
+					if (this.currentSession.isCreative() && !(targetState.getBlock() instanceof net.minecraft.block.FluidFillable)) {
+						cleanPreExistingObstacles(serverWorld, otherPos);
+					}
+					DoubleBlockHalf otherHalf = (half == DoubleBlockHalf.LOWER) ? DoubleBlockHalf.UPPER : DoubleBlockHalf.LOWER;
+					BlockState otherState = targetState.with(TallPlantBlock.HALF, otherHalf);
+					serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_LISTENERS);
+					serverWorld.setBlockState(otherPos, otherState, Block.NOTIFY_ALL);
 				}
-				DoubleBlockHalf otherHalf = (half == DoubleBlockHalf.LOWER) ? DoubleBlockHalf.UPPER : DoubleBlockHalf.LOWER;
-				BlockState otherState = targetState.with(TallPlantBlock.HALF, otherHalf);
-				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_LISTENERS);
-				serverWorld.setBlockState(otherPos, otherState, Block.NOTIFY_ALL);
 			} else if (targetState.isOf(Blocks.GRASS_BLOCK) && itemToConsume == Items.DIRT) {
 				// Organic Substrate: Dirt placed as precursor. Accelerate with Bone Meal if adjacent grass exists!
 				boolean hasAdjacentGrass = hasAdjacentBlock(serverWorld, targetPos, Blocks.GRASS_BLOCK);
@@ -1096,9 +1167,59 @@ public class MinionBuildGoal extends Goal {
 				}
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else {
+				targetState = com.example.blueprint.BlockJoiningHelper.resolvePlacementState(
+					serverWorld,
+					targetPos,
+					targetState,
+					currentWorldState
+				);
 				if (ConstructionSession.isConnectableBlock(targetState)) {
 					targetState = Block.postProcessState(targetState, serverWorld, targetPos);
 				}
+
+				// Multi-item cell assembly: consume additional items BEFORE placement in Survival
+				// (covers SlabType.DOUBLE = 2 slabs minus any existing world half, plus snow layers/candles/pickles/eggs/petals).
+				// If Survival only has partial stock, place the partial stack cleanly and keep the task open instead of duplicating items.
+				if (!placedViaWaterlog && !this.currentSession.isCreative()) {
+					int additionalNeeded = com.example.blueprint.BlockJoiningHelper.getAdditionalItemCount(prePlacementWorldState, targetState);
+					int extraToConsume = Math.max(0, additionalNeeded - 1);
+					if (targetState.getBlock() instanceof net.minecraft.block.SlabBlock
+						&& targetState.get(net.minecraft.block.SlabBlock.TYPE) == net.minecraft.block.enums.SlabType.DOUBLE
+						&& extraToConsume > 0) {
+						extraToConsume = 1;
+					}
+					Item extraItem = (targetState.getBlock().asItem() != null && targetState.getBlock().asItem() != Items.AIR)
+						? targetState.getBlock().asItem()
+						: requiredItem;
+					int actuallyConsumedExtra = 0;
+					for (int i = 0; i < extraToConsume; i++) {
+						int extraSlot = findItemSlot(this.minion.getInventory(), extraItem);
+						if (extraSlot == -1 && extraItem != requiredItem) {
+							extraSlot = findItemSlot(this.minion.getInventory(), requiredItem);
+						}
+						if (extraSlot != -1) {
+							consumeResourceFromInventory(this.minion.getInventory(), extraSlot, this.minion.getInventory().getStack(extraSlot).getItem());
+							actuallyConsumedExtra++;
+						} else if (scavengeNearbyContainers(serverWorld, extraItem)) {
+							actuallyConsumedExtra++;
+						} else {
+							break;
+						}
+					}
+					if (actuallyConsumedExtra < extraToConsume) {
+						int existingCount = (prePlacementWorldState.getBlock() == targetState.getBlock())
+							? com.example.blueprint.BlockJoiningHelper.getStackCount(prePlacementWorldState)
+							: 0;
+						int placedCount = existingCount + 1 + actuallyConsumedExtra;
+						BlockState partialState = com.example.blueprint.BlockJoiningHelper.withStackCount(targetState, placedCount);
+						if (partialState != null) {
+							targetState = partialState;
+						}
+						partialMultiItemPlacement = true;
+						partialDeficientItem = extraItem;
+					}
+				}
+
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			}
 
@@ -1113,22 +1234,16 @@ public class MinionBuildGoal extends Goal {
 				}
 			}
 
-			// Double slab assembly: consume second slab if in inventory
-			if (targetState.getBlock() instanceof net.minecraft.block.SlabBlock && targetState.get(net.minecraft.block.SlabBlock.TYPE) == net.minecraft.block.enums.SlabType.DOUBLE) {
-				int secondSlabSlot = findItemSlot(this.minion.getInventory(), requiredItem);
-				if (secondSlabSlot != -1) {
-					consumeResourceFromInventory(this.minion.getInventory(), secondSlabSlot, requiredItem);
-				}
-			}
-
-			// Post-placement bidirectional clipping: notify adjacent connectable blocks (fences, glass panes, walls, stairs)
+			// Post-placement bidirectional clipping: notify adjacent connectable blocks (fences, glass panes, walls, stairs, rails, dripstone, vines/kelp)
 			// so they immediately connect and clip to this newly placed block with no visual gap.
 			updateConnectableNeighbors(serverWorld, targetPos);
 			if (targetState.getBlock() instanceof DoorBlock) {
 				updateConnectableNeighbors(serverWorld, targetPos.up());
 			}
 
-			if (targetState.isOf(Blocks.WATER)) {
+			if (targetState.isOf(Blocks.WATER)
+				|| (targetState.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+					&& targetState.get(net.minecraft.state.property.Properties.WATERLOGGED))) {
 				serverWorld.scheduleFluidTick(targetPos, net.minecraft.fluid.Fluids.WATER, net.minecraft.fluid.Fluids.WATER.getTickRate(serverWorld));
 			} else if (targetState.isOf(Blocks.LAVA)) {
 				serverWorld.scheduleFluidTick(targetPos, net.minecraft.fluid.Fluids.LAVA, net.minecraft.fluid.Fluids.LAVA.getTickRate(serverWorld));
@@ -1212,6 +1327,12 @@ public class MinionBuildGoal extends Goal {
 			0.8F,
 			1.0F + (this.minion.getRandom().nextFloat() * 0.2F)
 		);
+
+		if (partialMultiItemPlacement) {
+			this.workTicks = 0;
+			handleResourceDeficiency(serverWorld, partialDeficientItem);
+			return;
+		}
 
 		// Complete the task in the session
 		this.currentSession.completeTask(this.currentTask, serverWorld);
@@ -1410,7 +1531,18 @@ public class MinionBuildGoal extends Goal {
 		// Fallback: Scavenge base crafting ingredients from nearby containers (vanilla + modded) and craft into requiredItem
 		List<Item> ingredients = com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
 		if (!ingredients.isEmpty()) {
+			SimpleInventory minionInv = this.minion.getInventory();
+			if (com.example.entity.ai.logistics.MinionInventoryStorageHelper.isInventoryFull(minionInv)) {
+				com.example.entity.ai.logistics.MinionInventoryStorageHelper.checkAndDepositExcessMaterials(this.minion, world, this.currentSession, false);
+			}
 			for (Item ing : ingredients) {
+				if (com.example.entity.ai.logistics.MinionInventoryStorageHelper.isInventoryFull(minionInv)) {
+					com.example.entity.ai.logistics.MinionInventoryStorageHelper.checkAndDepositExcessMaterials(this.minion, world, this.currentSession, false);
+				}
+				int room = getAvailableInventoryRoom(minionInv, ing);
+				if (room <= 0) {
+					continue;
+				}
 				for (long coord : chunkCoords) {
 					int cx = net.minecraft.util.math.ChunkPos.getPackedX(coord);
 					int cz = net.minecraft.util.math.ChunkPos.getPackedZ(coord);
@@ -1425,30 +1557,38 @@ public class MinionBuildGoal extends Goal {
 						if (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
 							continue;
 						}
+						room = getAvailableInventoryRoom(minionInv, ing);
+						if (room <= 0) {
+							break;
+						}
 						ItemStack withdrawn = ItemStack.EMPTY;
 						if (be instanceof Inventory containerInv
 								&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
 							int ingSlot = findItemSlot(containerInv, ing);
 							if (ingSlot != -1) {
 								ItemStack stack = containerInv.getStack(ingSlot);
-								int withdrawCount = Math.min(6, stack.getCount());
-								withdrawn = containerInv.removeStack(ingSlot, withdrawCount);
-								be.markDirty();
+								int withdrawCount = Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()));
+								if (withdrawCount > 0) {
+									withdrawn = containerInv.removeStack(ingSlot, withdrawCount);
+									be.markDirty();
+								}
 							}
 						} else if (com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
-							withdrawn = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, ing, 6);
+							int extractCap = Math.min(new ItemStack(ing).getMaxCount(), room);
+							if (extractCap > 0) {
+								withdrawn = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, ing, extractCap);
+							}
 						}
 
 						if (!withdrawn.isEmpty()) {
-							this.minion.getInventory().addStack(withdrawn);
-							this.minion.getInventory().markDirty();
+							minionInv.addStack(withdrawn);
+							minionInv.markDirty();
 
 							// Attempt craft with acquired ingredients
 							if (com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, world, requiredItem, this.currentSession)) {
-								int slot = findItemSlot(this.minion.getInventory(), requiredItem);
+								int slot = findItemSlot(minionInv, requiredItem);
 								if (slot != -1) {
-									this.minion.getInventory().removeStack(slot, 1);
-									this.minion.getInventory().markDirty();
+									consumeResourceFromInventory(minionInv, slot, requiredItem);
 
 									world.spawnParticles(
 										ParticleTypes.CLOUD,
@@ -1523,9 +1663,14 @@ public class MinionBuildGoal extends Goal {
 
 	/**
 	 * Handles missing resources: emits smoke particles, rate-limited dispenser fail sound,
-	 * releases the task back to the pending pool, and sends a throttled action-bar alert to the master.
+	 * marks the missing item on the active session (triggering red 3D wireframe & look-at HUD card),
+	 * and releases the task back to the pending pool.
 	 */
 	private void handleResourceDeficiency(ServerWorld world, Item requiredItem) {
+		if (this.currentSession != null && requiredItem != null && requiredItem != Items.AIR) {
+			this.currentSession.recordMissingResource(requiredItem, world.getTime());
+		}
+
 		world.spawnParticles(
 			ParticleTypes.SMOKE,
 			this.minion.getX(),
@@ -1553,15 +1698,6 @@ public class MinionBuildGoal extends Goal {
 				0.5F,
 				1.2F
 			);
-
-			// Notify owner via action bar (throttled to once every 5 seconds)
-			ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(this.currentSession.getOwnerUuid());
-			if (owner != null) {
-				owner.sendMessage(
-					Text.literal("§cMinion needs §e" + requiredItem.getName().getString() + " §cto continue building!§r"),
-					true
-				);
-			}
 		}
 
 		// Tag task with deficiency cooldown so this minion skips it to build other ready tasks!
@@ -2060,6 +2196,8 @@ public class MinionBuildGoal extends Goal {
 			BlockBox box = this.currentSession.getWorldBoundingBox();
 			BlockPos anchor = this.currentSession.getAnchorPos();
 			int floorY = anchor.getY();
+			BlockPos undergroundFallback = null;
+			double minUndergroundDistSq = Double.MAX_VALUE;
 
 			// 1. Scan for doors in the active blueprint session
 			BlockPos bestDoorway = null;
@@ -2073,11 +2211,16 @@ public class MinionBuildGoal extends Goal {
 					for (Direction dir : Direction.Type.HORIZONTAL) {
 						BlockPos candidate = doorPos.offset(dir);
 						BlockPos stand = findGroundStandNear(world, candidate, 2);
-						if (stand != null && isExteriorPosition(world, stand, box)) {
+						if (stand != null && !box.contains(stand)) {
 							double dSq = this.minion.squaredDistanceTo(stand.getX() + 0.5D, stand.getY(), stand.getZ() + 0.5D);
-							if (dSq < minDoorDistSq) {
-								minDoorDistSq = dSq;
-								bestDoorway = stand;
+							if (isExteriorPosition(world, stand, box)) {
+								if (dSq < minDoorDistSq) {
+									minDoorDistSq = dSq;
+									bestDoorway = stand;
+								}
+							} else if (MinionEntity.isSafeStandingPosition(world, stand) && dSq < minUndergroundDistSq) {
+								minUndergroundDistSq = dSq;
+								undergroundFallback = stand;
 							}
 						}
 					}
@@ -2103,8 +2246,13 @@ public class MinionBuildGoal extends Goal {
 							BlockPos outside = p.offset(dir);
 							if (!box.contains(outside)) {
 								BlockPos stand = findGroundStandNear(world, outside, 2);
-								if (stand != null && isExteriorPosition(world, stand, box)) {
-									return stand;
+								if (stand != null && !box.contains(stand)) {
+									if (isExteriorPosition(world, stand, box)) {
+										return stand;
+									}
+									if (undergroundFallback == null && MinionEntity.isSafeStandingPosition(world, stand)) {
+										undergroundFallback = stand;
+									}
 								}
 							}
 						}
@@ -2123,25 +2271,40 @@ public class MinionBuildGoal extends Goal {
 					default -> new BlockPos(box.getMinX() - offset, floorY, box.getMinZ() - offset);
 				};
 				BlockPos stand = findGroundStandNear(world, candidate, 3);
-				if (stand != null && isExteriorPosition(world, stand, box)) {
-					return stand;
+				if (stand != null && !box.contains(stand)) {
+					if (isExteriorPosition(world, stand, box)) {
+						return stand;
+					}
+					if (undergroundFallback == null && MinionEntity.isSafeStandingPosition(world, stand)) {
+						undergroundFallback = stand;
+					}
 				}
+			}
+
+			if (undergroundFallback != null) {
+				return undergroundFallback;
 			}
 		}
 
-		// Universal fallback: find nearest walkable block with open sky around the minion
+		// Universal fallback: find nearest walkable block with open sky around the minion (or enclosed cavern floor if underground)
 		BlockPos minionPos = this.minion.getBlockPos();
+		BlockPos enclosedStandFallback = null;
 		for (int radius = 2; radius <= 8; radius += 2) {
 			for (Direction dir : Direction.Type.HORIZONTAL) {
 				BlockPos cand = minionPos.offset(dir, radius);
 				BlockPos stand = findGroundStandNear(world, cand, 2);
-				if (stand != null && !hasCeilingAbove(world, stand, 4)) {
-					return stand;
+				if (stand != null) {
+					if (!hasCeilingAbove(world, stand, 4)) {
+						return stand;
+					}
+					if (enclosedStandFallback == null && MinionEntity.isSafeStandingPosition(world, stand)) {
+						enclosedStandFallback = stand;
+					}
 				}
 			}
 		}
 
-		return null;
+		return enclosedStandFallback;
 	}
 
 	private BlockPos findGroundStandNear(ServerWorld world, BlockPos pos, int maxVerticalSearch) {
@@ -2638,18 +2801,92 @@ public class MinionBuildGoal extends Goal {
 		tryClaimTaskOrChainNextSession(serverWorld);
 	}
 
+	/**
+	 * Moves a commuting minion toward an active build/mine site without reserving any block task until
+	 * it arrives within {@link ConstructionSession#ON_SITE_CLAIM_RADIUS}.
+	 */
+	private void tickApproachConstructionSite(ServerWorld serverWorld) {
+		this.minion.setActivelyBuilding(true);
+		this.minion.touchConstructionActivity();
+		Vec3d approachTarget = this.currentSession.findApproachPointForMinion(this.minion);
+		this.minion.getLookControl().lookAt(approachTarget.x, approachTarget.y, approachTarget.z, 30.0F, 30.0F);
+		double dx = approachTarget.x - this.minion.getX();
+		double dy = approachTarget.y - this.minion.getY();
+		double dz = approachTarget.z - this.minion.getZ();
+		double dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+		if (dist > 0.25D) {
+			if (dist < this.lastApproachDist - 0.12D) {
+				this.approachStallTicks = 0;
+			} else if (this.minion.horizontalCollision || this.minion.verticalCollision || this.minion.getVelocity().lengthSquared() < 0.004D) {
+				this.approachStallTicks++;
+			}
+			this.lastApproachDist = dist;
+
+			boolean targetUnderground = MinionEntity.isPositionUnderground(serverWorld, BlockPos.ofFloored(approachTarget));
+			boolean blockedAgainstGroundAboveCave = (targetUnderground || dy < -2.0D)
+				&& (this.minion.isOnGround() || this.minion.verticalCollision)
+				&& dy < -1.5D;
+			boolean ceilingBlocked = hasCeilingAboveMinion(serverWorld, 2);
+
+			// Phase-shift into sealed underground sites or unreachable surface->cave transitions after stalled commuting
+			if (this.approachStallTicks >= 50) {
+				BlockPos safeApproach = MinionEntity.findNearestSafeStandingPosition(serverWorld, BlockPos.ofFloored(approachTarget), 4);
+				Vec3d dest = safeApproach != null ? Vec3d.ofBottomCenter(safeApproach) : approachTarget;
+				serverWorld.spawnParticles(ParticleTypes.PORTAL, this.minion.getX(), this.minion.getY() + 0.5D, this.minion.getZ(), 20, 0.35D, 0.5D, 0.35D, 0.15D);
+				serverWorld.playSound(null, this.minion.getBlockPos(), SoundEvents.ENTITY_ENDERMAN_TELEPORT, SoundCategory.NEUTRAL, 0.9F, 1.1F);
+				this.minion.requestTeleport(dest.x, dest.y, dest.z);
+				this.approachStallTicks = 0;
+				this.lastApproachDist = Double.MAX_VALUE;
+				this.minion.getNavigation().stop();
+				return;
+			}
+
+			if (!ceilingBlocked && !blockedAgainstGroundAboveCave && this.approachStallTicks < 20) {
+				this.minion.setArcaneLevitating(true);
+				double speed = 0.55D * (com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent() / 100.0D);
+				speed = Math.max(0.25D, Math.min(1.25D, speed));
+				double vx = (dx / dist) * speed;
+				double vy = Math.max(-0.35D, Math.min(0.45D, (dy / dist) * speed + 0.04D));
+				if (this.minion.horizontalCollision) {
+					vy = 0.42D;
+				}
+				double vz = (dz / dist) * speed;
+				this.minion.setVelocity(vx, vy, vz);
+				this.minion.velocityModified = true;
+				this.minion.fallDistance = 0.0F;
+			} else {
+				this.minion.setArcaneLevitating(false);
+				autoOpenNearbyDoors(serverWorld);
+				double hopDist = Math.min(dist, 20.0D);
+				double hopX = this.minion.getX() + (dx / dist) * hopDist;
+				double hopZ = this.minion.getZ() + (dz / dist) * hopDist;
+				this.minion.getNavigation().startMovingTo(hopX, approachTarget.y, hopZ, 1.2D);
+			}
+		} else {
+			this.approachStallTicks = 0;
+			this.lastApproachDist = Double.MAX_VALUE;
+		}
+	}
+
 	private boolean tryClaimTaskOrChainNextSession(ServerWorld serverWorld) {
 		// 1. Try to claim the next task from the current session if still active
 		if (this.currentSession != null && this.currentSession.isActive()
 				&& ConstructionManager.getInstance().getSession(this.currentSession.getId()).isPresent()) {
+			if (!this.currentSession.isMinionWithinOnSiteRadius(this.minion)) {
+				return false;
+			}
 			ConstructionTask nextTask = this.currentSession.claimNextTask(this.minion.getUuid(), serverWorld.getTime(), serverWorld);
 			if (nextTask != null) {
 				this.currentTask = nextTask;
 				this.minion.setActivelyBuilding(true);
-				ItemStack toolOrBlock = this.currentSession.isDismantle()
-					? resolveDismantleTool()
-					: (this.currentSession.isCreative() ? this.currentTask.getBlueprintBlock().getRequiredStack() : ItemStack.EMPTY);
-				this.minion.equipStack(EquipmentSlot.MAINHAND, toolOrBlock);
+				if (this.currentSession.isDismantle()) {
+					saveHeldWeapon();
+					this.minion.equipStack(EquipmentSlot.MAINHAND, resolveDismantleTool());
+				} else if (this.currentSession.isCreative()) {
+					saveHeldWeapon();
+					this.minion.equipStack(EquipmentSlot.MAINHAND, this.currentTask.getBlueprintBlock().getRequiredStack());
+				}
 				setupTaskKinematics(serverWorld, nextTask.getWorldPos());
 				return true;
 			}
@@ -2682,25 +2919,29 @@ public class MinionBuildGoal extends Goal {
 
 			if (chainedOpt.isPresent() && chainedOpt.get().isActive()) {
 				ConstructionSession chainedSession = chainedOpt.get();
-				ConstructionTask chainedTask = chainedSession.claimNextTask(this.minion.getUuid(), serverWorld.getTime(), serverWorld);
 				this.currentSession = chainedSession;
+				this.minion.setActivelyBuilding(true);
+				this.minion.setSitting(false);
+				this.minion.setGuardAnchorPos(null);
+				if (!chainedSession.isMinionWithinOnSiteRadius(this.minion)) {
+					this.currentTask = null;
+					return true;
+				}
+				ConstructionTask chainedTask = chainedSession.claimNextTask(this.minion.getUuid(), serverWorld.getTime(), serverWorld);
 				if (chainedTask != null) {
 					this.currentTask = chainedTask;
-					this.minion.setActivelyBuilding(true);
-					this.minion.setSitting(false);
-					this.minion.setGuardAnchorPos(null);
-					ItemStack toolOrBlock = chainedSession.isDismantle()
-						? resolveDismantleTool()
-						: (chainedSession.isCreative() ? chainedTask.getBlueprintBlock().getRequiredStack() : ItemStack.EMPTY);
-					this.minion.equipStack(EquipmentSlot.MAINHAND, toolOrBlock);
+					if (chainedSession.isDismantle()) {
+						saveHeldWeapon();
+						this.minion.equipStack(EquipmentSlot.MAINHAND, resolveDismantleTool());
+					} else if (chainedSession.isCreative()) {
+						saveHeldWeapon();
+						this.minion.equipStack(EquipmentSlot.MAINHAND, chainedTask.getBlueprintBlock().getRequiredStack());
+					}
 					setupTaskKinematics(serverWorld, chainedTask.getWorldPos());
 					return true;
 				}
 				// New session is active but all tasks claimed or blocked by dependencies
 				this.currentTask = null;
-				this.minion.setActivelyBuilding(true);
-				this.minion.setSitting(false);
-				this.minion.setGuardAnchorPos(null);
 				return true;
 			}
 		}
@@ -2742,10 +2983,12 @@ public class MinionBuildGoal extends Goal {
 		if (world == null || pos == null) {
 			return;
 		}
+		com.example.blueprint.BlockJoiningHelper.updateJoinedNeighbors(world, pos);
 		for (Direction dir : Direction.values()) {
 			BlockPos neighborPos = pos.offset(dir);
 			BlockState neighborState = world.getBlockState(neighborPos);
-			if (ConstructionSession.isConnectableBlock(neighborState)) {
+			if (ConstructionSession.isConnectableBlock(neighborState)
+				&& !(neighborState.getBlock() instanceof net.minecraft.block.AbstractRailBlock)) {
 				BlockState updated = Block.postProcessState(neighborState, world, neighborPos);
 				if (!updated.equals(neighborState)) {
 					world.setBlockState(neighborPos, updated, Block.NOTIFY_ALL);

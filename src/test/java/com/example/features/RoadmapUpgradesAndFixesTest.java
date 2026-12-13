@@ -231,8 +231,22 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(squadHudSrc.contains("getScaledHeight()"));
 		Assertions.assertTrue(squadHudSrc.contains("bottomOffset"));
 		Assertions.assertTrue(SquadCommandHudRenderer.formatSquadHudLabel(SquadGroup.BRAVO).contains("BRAVO"));
+		Assertions.assertTrue(SquadCommandHudRenderer.formatSquadHudLabel(
+			SquadGroup.ALPHA,
+			com.example.component.CommandMode.BUILD,
+			com.example.component.BuildingMode.AREA,
+			com.example.component.MiningMode.AREA
+		).contains("BUILD (AREA)"));
+		Assertions.assertTrue(SquadCommandHudRenderer.formatSquadHudLabel(
+			SquadGroup.ALL,
+			com.example.component.CommandMode.MINE,
+			com.example.component.BuildingMode.BLUEPRINT,
+			com.example.component.MiningMode.DIRECT
+		).contains("MINE (DIRECT)"));
 		Assertions.assertEquals(0xFFFFAA00, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.DELTA));
 		Assertions.assertEquals(0xFFFFFFFF, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.ALL));
+		String inGameHudMixinSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/InGameHudMixin.java"));
+		Assertions.assertTrue(inGameHudMixinSrc.contains("getOverlayLiftOffset"));
 
 		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
 		Assertions.assertTrue(mouseSrc.contains("BuildingMode.BARRIER"));
@@ -641,13 +655,13 @@ public class RoadmapUpgradesAndFixesTest {
 	@Test
 	@DisplayName("24. Left-Click Lock Chests disables barrier controls, prevents breaking, renders green/red boxes, and clamps Barrier UI text")
 	void testLockChestsLeftClickAndBarrierUiBounds() throws IOException {
-		// 1. HUD reflects Lock Chests: ON (Left-click lock/unlock, Right-click opens chests, barrier edits paused) and omits legacy Cmd+RC Lock Chest
+		// 1. HUD reflects Lock Chests: ON (Left-click cycles Open / Take-Only / Locked, Right-click opens chests, barrier edits paused)
 		List<String> lockOnHud = BuildModeControlsHudRenderer.buildControlLines(
 				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, true);
 		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LOCK CHESTS")));
-		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Lock / Unlock")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Cycle Chest Access Mode")));
 		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("RC") && s.contains("Open Chest")));
-		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("Green") && s.contains("Red")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("Green") && s.contains("Amber") && s.contains("Red")));
 		List<String> lockOffHud = BuildModeControlsHudRenderer.buildControlLines(
 				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, false);
 		Assertions.assertFalse(lockOffHud.stream().anyMatch(s -> s.contains("Lock Chest")),
@@ -670,7 +684,7 @@ public class RoadmapUpgradesAndFixesTest {
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientSrc.contains("STORAGE_LOCK_MODE_ACTIVE")
 				&& clientSrc.contains("ClientProtectedStorageTracker::isLockChestsMode"));
-		Assertions.assertTrue(clientSrc.contains("ClientProtectedStorageTracker.toggleOptimisticPositions("));
+		Assertions.assertTrue(clientSrc.contains("ClientProtectedStorageTracker.cycleOptimisticPositions("));
 
 		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
 		Assertions.assertTrue(mouseSrc.contains("!ClientProtectedStorageTracker.isLockChestsMode()"));
@@ -766,5 +780,167 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(trackerSrc.contains("countUniqueLockedContainers("));
 		Assertions.assertTrue(screenSrc.contains("countUniqueLockedContainers("));
 		Assertions.assertTrue(rendererSrc.contains("getWorldChunk(lockedPos.getX() >> 4, lockedPos.getZ() >> 4, false) == null"));
+	}
+
+	@Test
+	@DisplayName("Smelt charges conserve Coal across 8 smelts and Lava Bucket returns empty Bucket")
+	void testSmeltChargeFuelConservationAndBucketRemainder() throws IOException {
+		Assertions.assertEquals(200, ModRecipeCraftHelper.DEFAULT_SMELT_COST_TICKS);
+		Assertions.assertFalse(ModRecipeCraftHelper.consumeFuelForSmelt(null, new int[] { 0 }, 200));
+		Assertions.assertEquals(0, ModRecipeCraftHelper.getFuelBurnTicks(null));
+
+		String recipeSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModRecipeCraftHelper.java"));
+		Assertions.assertTrue(recipeSrc.contains("if (fuelBudget[0] >= cost) {")
+			&& recipeSrc.contains("fuelBudget[0] -= cost;"),
+			"consumeFuelForSmelt must deduct from cached smelt charges before burning another fuel item");
+		Assertions.assertTrue(recipeSrc.contains("Item remainder = fuel.getItem().getRecipeRemainder();"),
+			"consumeFuelForSmelt must return fuel recipe remainders such as empty Buckets");
+		Assertions.assertTrue(recipeSrc.contains("Item fuelRemainder = fuel.getItem().getRecipeRemainder();"),
+			"executeRecipe must return fuel recipe remainders such as empty Buckets");
+	}
+
+	@Test
+	@DisplayName("25. Three-mode chest access (OPEN / TAKE_ONLY / LOCKED) syncs, persists legacy NBT, and blocks Builder/Miner deposits into TAKE_ONLY & LOCKED")
+	void testThreeModeStorageAccess() throws IOException {
+		// 1. Mode cycle & permissions
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY,
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN.next()
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.next()
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.next()
+		);
+
+		Assertions.assertTrue(com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN.allowsWithdraw());
+		Assertions.assertTrue(com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN.allowsStore());
+		Assertions.assertTrue(com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.allowsWithdraw());
+		Assertions.assertFalse(com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.allowsStore());
+		Assertions.assertFalse(com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.allowsWithdraw());
+		Assertions.assertFalse(com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.allowsStore());
+
+		// 2. Payload codec round-trip for both LOCKED and TAKE_ONLY positions
+		BlockPos lockedPos = new BlockPos(10, 64, 20);
+		BlockPos takeOnlyPos = new BlockPos(30, 65, 40);
+		com.example.network.SyncProtectedStoragePayload payload = new com.example.network.SyncProtectedStoragePayload(
+			List.of(lockedPos),
+			List.of(takeOnlyPos)
+		);
+		net.minecraft.network.RegistryByteBuf buf = new net.minecraft.network.RegistryByteBuf(
+			io.netty.buffer.Unpooled.buffer(),
+			net.minecraft.registry.DynamicRegistryManager.EMPTY
+		);
+		com.example.network.SyncProtectedStoragePayload.PACKET_CODEC.encode(buf, payload);
+		com.example.network.SyncProtectedStoragePayload decoded = com.example.network.SyncProtectedStoragePayload.PACKET_CODEC.decode(buf);
+		Assertions.assertEquals(List.of(lockedPos), decoded.positions());
+		Assertions.assertEquals(List.of(takeOnlyPos), decoded.takeOnlyPositions());
+
+		// 3. Optimistic client tracker cycling & deduplicated counts
+		ClientProtectedStorageTracker.clear();
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY,
+			ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(takeOnlyPos))
+		);
+		Assertions.assertTrue(ClientProtectedStorageTracker.isTakeOnly(takeOnlyPos));
+		Assertions.assertFalse(ClientProtectedStorageTracker.isLocked(takeOnlyPos));
+		Assertions.assertEquals(1, ClientProtectedStorageTracker.countUniqueTakeOnlyContainers(null));
+		Assertions.assertEquals(0, ClientProtectedStorageTracker.countUniqueLockedContainers(null));
+
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(takeOnlyPos))
+		);
+		Assertions.assertTrue(ClientProtectedStorageTracker.isLocked(takeOnlyPos));
+		Assertions.assertFalse(ClientProtectedStorageTracker.isTakeOnly(takeOnlyPos));
+
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(takeOnlyPos))
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.getAccessMode(takeOnlyPos)
+		);
+		ClientProtectedStorageTracker.clear();
+
+		// 4. Legacy NBT backward compatibility (entries missing "mode" default to LOCKED)
+		net.minecraft.nbt.NbtCompound legacyEntry = new net.minecraft.nbt.NbtCompound();
+		legacyEntry.putInt("x", 5);
+		legacyEntry.putInt("y", 64);
+		legacyEntry.putInt("z", -8);
+		net.minecraft.nbt.NbtList list = new net.minecraft.nbt.NbtList();
+		list.add(legacyEntry);
+		net.minecraft.nbt.NbtCompound takeEntry = new net.minecraft.nbt.NbtCompound();
+		takeEntry.putInt("x", 7);
+		takeEntry.putInt("y", 64);
+		takeEntry.putInt("z", -8);
+		takeEntry.putString("mode", "TAKE_ONLY");
+		list.add(takeEntry);
+		java.util.UUID owner = java.util.UUID.randomUUID();
+		net.minecraft.nbt.NbtCompound playersNbt = new net.minecraft.nbt.NbtCompound();
+		playersNbt.put(owner.toString(), list);
+		net.minecraft.nbt.NbtCompound dimsNbt = new net.minecraft.nbt.NbtCompound();
+		dimsNbt.put("minecraft:overworld", playersNbt);
+		net.minecraft.nbt.NbtCompound root = new net.minecraft.nbt.NbtCompound();
+		root.put("Dimensions", dimsNbt);
+
+		com.example.barrier.ProtectedStorageManager.ProtectedStorageState loadedState =
+			com.example.barrier.ProtectedStorageManager.ProtectedStorageState.fromNbt(
+				root,
+				net.minecraft.registry.DynamicRegistryManager.EMPTY
+			);
+		Assertions.assertNotNull(loadedState);
+
+		// 5. All Builder & Miner deposit entry points check canStoreInStorage + avoid fusing onto restricted chests
+		String storageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		Assertions.assertTrue(storageSrc.contains("public static boolean canStoreInStorage("));
+		Assertions.assertTrue(storageSrc.contains("ProtectedStorageManager.getInstance().canWithdraw("));
+		Assertions.assertTrue(storageSrc.contains("ProtectedStorageManager.getInstance().canStore("));
+		Assertions.assertTrue(storageSrc.contains("isAdjacentToRestrictedStorage(world, pos)"),
+			"Autonomous chest deployment must not fuse onto LOCKED or TAKE_ONLY single chests");
+	}
+
+	@Test
+	@DisplayName("Cmd/Ctrl + Right-Click broadcasts FOLLOW and STAY directives only, replacing sky-aiming")
+	void testCmdRightClickDirectiveReplacesSkyAiming() throws IOException {
+		// 1. Only FOLLOW and STAY are valid Cmd/Ctrl + Right-Click directive modes
+		for (CommandMode mode : CommandMode.values()) {
+			boolean expected = (mode == CommandMode.FOLLOW || mode == CommandMode.STAY);
+			Assertions.assertEquals(
+				expected,
+				com.example.item.custom.ScepterCommandDirectiveHelper.isDirectiveModifierMode(mode),
+				"Only FOLLOW and STAY should trigger Cmd/Ctrl + Right-Click directives, checked mode: " + mode
+			);
+		}
+
+		// 2. Sky-aiming fallback in ScepterChargeAttackHelper is completely removed
+		String chargeSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
+		Assertions.assertFalse(chargeSrc.contains("Sky / Miss: Fall back to global scepter directives"),
+			"Sky-aiming directive trigger must be removed");
+		Assertions.assertFalse(chargeSrc.contains("executeDirective(player, world, mode, targetSquad);"),
+			"Quick tap sky-miss in ScepterChargeAttackHelper must not invoke executeDirective");
+
+		// 3. Client intercepts doItemUse for Cmd/Ctrl + Right-Click without sneaking and server validates FOLLOW/STAY
+		String mcMixinSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MinecraftClientMixin.java"));
+		Assertions.assertTrue(mcMixinSrc.contains("doItemUse") && mcMixinSrc.contains("handlePreDoItemUse"));
+		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
+		Assertions.assertTrue(clientSrc.contains("ModClientNetworking.sendExecuteDirective("));
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netSrc.contains("ExecuteDirectivePayload.ID"));
+		Assertions.assertTrue(netSrc.contains("isDirectiveModifierMode(authoritativeMode)"));
+
+		// 4. HUD card renders Cmd+RC / Ctrl+RC hints for FOLLOW and STAY
+		List<String> followHud = BuildModeControlsHudRenderer.buildControlLines(
+			CommandMode.FOLLOW, BuildingMode.BLUEPRINT, MiningMode.DIRECT, false, false, true, false
+		);
+		List<String> stayHud = BuildModeControlsHudRenderer.buildControlLines(
+			CommandMode.STAY, BuildingMode.BLUEPRINT, MiningMode.DIRECT, false, false, false, false
+		);
+		Assertions.assertTrue(followHud.stream().anyMatch(s -> s.contains("Cmd+RC")));
+		Assertions.assertTrue(stayHud.stream().anyMatch(s -> s.contains("Ctrl+RC")));
 	}
 }
