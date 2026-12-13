@@ -342,8 +342,9 @@ public class BarrierHologramRenderer {
 			}
 		}
 
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.captureCurrent(client);
 		if (hoveredConfirmed != null && isBarrierMode) {
-			renderBillboardTag(matrices, camera, consumers, textRenderer, "§6✦ [ Left-Click: Extend | Right-Click: Remove ] ✦", hoveredConfirmed.getX() + 0.5D, hoveredConfirmed.getY() + 1.85D, hoveredConfirmed.getZ() + 0.5D);
+			renderBillboardTag(matrices, camera, consumers, textRenderer, "§6✦ [ " + keys.attackFull() + ": Extend | " + keys.useFull() + ": Remove ] ✦", hoveredConfirmed.getX() + 0.5D, hoveredConfirmed.getY() + 1.85D, hoveredConfirmed.getZ() + 0.5D);
 		}
 
 		// 2. Active pending barrier node badges
@@ -355,7 +356,7 @@ public class BarrierHologramRenderer {
 			}
 
 			if (snapToClose && p0 != null) {
-				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a✦ [ Left-Click to Close & Seal ] ✦", p0.getX() + 0.5D, p0.getY() + 1.85D, p0.getZ() + 0.5D);
+				renderBillboardTag(matrices, camera, consumers, textRenderer, "§a✦ [ " + keys.attackFull() + " to Close & Seal ] ✦", p0.getX() + 0.5D, p0.getY() + 1.85D, p0.getZ() + 0.5D);
 			}
 		}
 
@@ -364,21 +365,21 @@ public class BarrierHologramRenderer {
 		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, takeOnlyContainers, "§6[📥 Take Only", "§6]");
 		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, filteredOpenContainers, "§a[🔓 Open", "§a]");
 		if (hoveredStoragePos != null) {
-			String modKey = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
+			String modKey = keys.modKey();
 			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
 			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN || hoveredHasFilter;
-			String filterHintTag = "§b[" + modKey + "+LC → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
+			String filterHintTag = "§b[" + modKey + "+" + keys.attackShort() + " → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
 			if (lockChestsMode) {
 				ClientProtectedStorageTracker.ChestInteractMode brushMode = ClientProtectedStorageTracker.getChestInteractMode();
 				String actionTag;
 				if (brushMode == ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY) {
 					actionTag = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY
-						? "§a[Left-Click → Open]"
-						: "§6[Left-Click → Take Only]";
+						? "§a[" + keys.attackFull() + " → Open]"
+						: "§6[" + keys.attackFull() + " → Take Only]";
 				} else {
 					actionTag = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED
-						? "§a[Left-Click → Open]"
-						: "§c[Left-Click → Lock]";
+						? "§a[" + keys.attackFull() + " → Open]"
+						: "§c[" + keys.attackFull() + " → Lock]";
 				}
 				double actionY = hoveredHasStaticBadge ? 1.55D : 1.25D;
 				renderBillboardTag(matrices, camera, consumers, textRenderer, actionTag,

@@ -468,12 +468,13 @@ public class CommandScepterScreen extends Screen {
 				&& (this.selectedBuildingMode == BuildingMode.BLUEPRINT);
 		this.addDrawableChild(this.explorerBtn);
 
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		this.rotateBtn = ButtonWidget.builder(
 				getRotateButtonText(),
 				b -> cycleRotationGui())
 				.dimensions(startX + 320, bpToolY, 46, 16)
 				.tooltip(
-						Tooltip.of(Text.literal("§6✦ Rotate Blueprint 90° Clockwise\n§7In-Game: Press [R] or Left-Click with Scepter.")))
+						Tooltip.of(Text.literal("§6✦ Rotate Blueprint 90° Clockwise\n§7In-Game: Press [" + keys.retreat() + "] or " + keys.attackFull() + " with Scepter.")))
 				.build();
 		this.rotateBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BLUEPRINT;
@@ -562,7 +563,7 @@ public class CommandScepterScreen extends Screen {
 				b -> selectBarrierChestMode(com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY))
 				.dimensions(startX + 259, modeBarY, 82, 15)
 				.tooltip(Tooltip.of(Text.literal(
-						"§6📥 Take-Only Chests Mode\n§7Left-clicking Chests, Barrels, or Shulkers\n§7toggles §6Take-Only §7(withdraw only, never store) ↔ §aOpen§7.\n§8Right-click opens chests; Barrier edits pause while active.")))
+						"§6📥 Take-Only Chests Mode\n§7" + keys.attackFull() + " on Chests, Barrels, or Shulkers\n§7toggles §6Take-Only §7(withdraw only, never store) ↔ §aOpen§7.\n§8" + keys.useFull() + " opens chests; Barrier edits pause while active.")))
 				.build();
 		this.takeOnlyChestsBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -573,7 +574,7 @@ public class CommandScepterScreen extends Screen {
 				b -> selectBarrierChestMode(com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.LOCKED))
 				.dimensions(startX + 344, modeBarY, 74, 15)
 				.tooltip(Tooltip.of(Text.literal(
-						"§c🔒 Lock Chests Mode\n§7Left-clicking Chests, Barrels, or Shulkers\n§7toggles §cLocked §7(no take/store) ↔ §aOpen§7.\n§8Right-click opens chests; Barrier edits pause while active.")))
+						"§c🔒 Lock Chests Mode\n§7" + keys.attackFull() + " on Chests, Barrels, or Shulkers\n§7toggles §cLocked §7(no take/store) ↔ §aOpen§7.\n§8" + keys.useFull() + " opens chests; Barrier edits pause while active.")))
 				.build();
 		this.lockChestsBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -756,8 +757,9 @@ public class CommandScepterScreen extends Screen {
 				if (index >= 0 && index < zones.size()) {
 					com.example.client.renderer.ClientBarrierTracker.resumeZone(zones.get(index).getId());
 					if (this.client != null && this.client.player != null) {
+						String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 						this.client.player.sendMessage(Text.literal("§6✦ Resumed editing " + zones.get(index).getName()
-								+ ". Left-click points and snap to any waypoint to Seal!§r"), true);
+								+ ". " + atk + " points and snap to any waypoint to Seal!§r"), true);
 					}
 					this.close();
 				}
@@ -1209,11 +1211,12 @@ public class CommandScepterScreen extends Screen {
 		int waypointCount = route.waypoints().size();
 		boolean isActive = (route.routeId() == this.activePatrolRouteId);
 		String status = isActive ? "§a[Active Channel]\n" : "§eClick to select as active pathway.\n";
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		return Tooltip.of(Text.literal(
 				"§6✦ " + route.getFormattedName() + " §8[" + com.example.patrol.PatrolRoute.toHexCode(route.colorRgb()) + "]\n" +
 						status +
 						"§7Waypoints: §e" + waypointCount + "\n" +
-						"§7Hold Scepter & Right-Click blocks to append points."));
+						"§7Hold Scepter & " + keys.useFull() + " blocks to append points."));
 	}
 
 	private Tooltip getRouteChannelTooltip(int routeId) {
@@ -2255,9 +2258,10 @@ public class CommandScepterScreen extends Screen {
 		updateBarrierButtons();
 		updateConfirmationControls();
 		if (this.client != null && this.client.player != null) {
+			com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 			String msg = switch (mode) {
-				case TAKE_ONLY -> "§6📥 Take-Only Mode ON: §7Left-click chests, barrels, or shulkers to toggle Take-Only ↔ Open. §8(Barrier controls paused; Right-click opens chests.)";
-				case LOCKED -> "§c🔒 Lock Chests Mode ON: §7Left-click chests, barrels, or shulkers to toggle Locked ↔ Open. §8(Barrier controls paused; Right-click opens chests.)";
+				case TAKE_ONLY -> "§6📥 Take-Only Mode ON: §7" + keys.attackFull() + " chests, barrels, or shulkers to toggle Take-Only ↔ Open. §8(Barrier controls paused; " + keys.useFull() + " opens chests.)";
+				case LOCKED -> "§c🔒 Lock Chests Mode ON: §7" + keys.attackFull() + " chests, barrels, or shulkers to toggle Locked ↔ Open. §8(Barrier controls paused; " + keys.useFull() + " opens chests.)";
 				case OFF -> "§a✔ Barrier Mode ON: §7Barrier waypoint placement and editing controls re-enabled.";
 			};
 			this.client.player.sendMessage(Text.literal(msg), true);
@@ -2403,7 +2407,8 @@ public class CommandScepterScreen extends Screen {
 				startY + 6,
 				0xFFFFFF);
 
-		Text shiftCloseText = Text.literal("§e[Shift] §7Close");
+		com.example.item.custom.ScepterKeybindLabels.Snapshot hubKeys = com.example.client.ClientKeybindLabels.get();
+		Text shiftCloseText = Text.literal("§e[" + hubKeys.sneak() + "] §7Close");
 		context.drawTextWithShadow(
 				this.textRenderer,
 				shiftCloseText,
@@ -2529,6 +2534,7 @@ public class CommandScepterScreen extends Screen {
 
 	private void renderRightWorkspace(DrawContext context, int startX, int startY, int cardX, int cardY, int cardW,
 			int cardH) {
+		com.example.item.custom.ScepterKeybindLabels.Snapshot hubKeys = com.example.client.ClientKeybindLabels.get();
 		int wsX = startX + 178;
 		int wsW = 240;
 		int wsCenterX = startX + 298;
@@ -2590,7 +2596,7 @@ public class CommandScepterScreen extends Screen {
 								nextY + 4, wsW - 4, 0x55FF55);
 					} else {
 						drawWrappedLines(context,
-								Text.literal("§7Left-click 2 corners in-world, then Right-click or click [✦ Open Area Fill]."), wsX + 2,
+								Text.literal("§7" + hubKeys.attackFull() + " 2 corners in-world, then " + hubKeys.useFull() + " or click [✦ Open Area Fill]."), wsX + 2,
 								nextY + 6, wsW - 4, 0xAAAAAA);
 					}
 				} else {
@@ -2621,8 +2627,8 @@ public class CommandScepterScreen extends Screen {
 									? "§6📥 Take-Only ACTIVE — Barrier edits paused."
 									: "§c🔒 Lock Chests ACTIVE — Barrier edits paused.";
 							String clickAction = interactMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
-									? "§e• Left-Click container: §7Toggle Take-Only ↔ Open."
-									: "§e• Left-Click container: §7Toggle Locked ↔ Open.";
+									? "§e• " + hubKeys.attackFull() + " container: §7Toggle Take-Only ↔ Open."
+									: "§e• " + hubKeys.attackFull() + " container: §7Toggle Locked ↔ Open.";
 							int nextY = drawWrappedLines(context,
 									Text.literal(activeTitle), wsX + 2, startY + 138,
 									wsW - 4, 0xFFBB55);
@@ -2633,10 +2639,10 @@ public class CommandScepterScreen extends Screen {
 									Text.literal(clickAction), wsX + 2, nextY + 3,
 									wsW - 4, 0xFFD700);
 							nextY = drawWrappedLines(context,
-									Text.literal("§b• Cmd/Ctrl+LC container: §7Filter allowed deposit items."), wsX + 2, nextY + 3,
+									Text.literal("§b• " + hubKeys.modKey() + "+" + hubKeys.attackShort() + " container: §7Filter allowed deposit items."), wsX + 2, nextY + 3,
 									wsW - 4, 0x55FFFF);
 							drawWrappedLines(context,
-									Text.literal("§7• Right-Click opens chests normally."), wsX + 2, nextY + 3,
+									Text.literal("§7• " + hubKeys.useFull() + " opens chests normally."), wsX + 2, nextY + 3,
 									wsW - 4, 0x999999);
 						} else {
 							int nextY = drawWrappedLines(context,
@@ -2644,11 +2650,11 @@ public class CommandScepterScreen extends Screen {
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§6Pending Nodes: §f" + pendingCount + pendingStatus),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFA500);
-							nextY = drawWrappedLines(context, Text.literal("§7• Left-click points to place; §cRight-click §7to remove/seal."),
+							nextY = drawWrappedLines(context, Text.literal("§7• " + hubKeys.attackFull() + " points to place; §c" + hubKeys.useFull() + " §7to remove/seal."),
 									wsX + 2, nextY + 3, wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§e• Snap Point 1 or click [✦ Seal] to enclose."),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-							drawWrappedLines(context, Text.literal("§b• Cmd/Ctrl+LC container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
+							drawWrappedLines(context, Text.literal("§b• " + hubKeys.modKey() + "+" + hubKeys.attackShort() + " container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
 									wsW - 4, 0x55FFFF);
 						}
 					} else {
@@ -2679,7 +2685,7 @@ public class CommandScepterScreen extends Screen {
 							nextY + 4, wsW - 4, 0x55FF55);
 				} else {
 					drawWrappedLines(context,
-							Text.literal("§7Left-click 2 opposite corners in-world, then Right-click or click [✦ Capture Blueprint]."),
+							Text.literal("§7" + hubKeys.attackFull() + " 2 opposite corners in-world, then " + hubKeys.useFull() + " or click [✦ Capture Blueprint]."),
 							wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
 				}
 			} else if (this.selectedMode == CommandMode.MINE) {
@@ -2703,7 +2709,7 @@ public class CommandScepterScreen extends Screen {
 							wsW - 4, 0x55FF55);
 				} else {
 					drawWrappedLines(context,
-							Text.literal("§7Left-click 2 corners in-world, then Right-click or click [⛏ Confirm Area]."), wsX + 2, nextY + 6,
+							Text.literal("§7" + hubKeys.attackFull() + " 2 corners in-world, then " + hubKeys.useFull() + " or click [⛏ Confirm Area]."), wsX + 2, nextY + 6,
 							wsW - 4, 0xAAAAAA);
 				}
 			} else if (this.selectedMode == CommandMode.PATHWAY) {
@@ -2711,7 +2717,7 @@ public class CommandScepterScreen extends Screen {
 						.getAllRoutesList();
 				int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
 				drawWrappedLines(context,
-						Text.literal("§7Arm a route, LC blocks to plot/move/splice, RC Point to remove or Seal (≥2)."), wsX + 2,
+						Text.literal("§7Arm a route, " + hubKeys.attackShort() + " blocks to plot/move/splice, " + hubKeys.useShort() + " Point to remove or Seal (≥2)."), wsX + 2,
 						startY + 196, wsW - 4, 0xAAAAAA);
 				context.drawCenteredTextWithShadow(
 						this.textRenderer,
@@ -2726,7 +2732,7 @@ public class CommandScepterScreen extends Screen {
 						wsX + 2, nextY + 6, wsW - 4, 0xAAAAAA);
 				nextY = drawWrappedLines(context, Text.literal("§7• Open doors, chests, and engage mobs normally."), wsX + 2,
 						nextY + 4, wsW - 4, 0xAAAAAA);
-				drawWrappedLines(context, Text.literal("§e• Press [V] or Sneak + Right-Click in air to reopen Command Hub."),
+				drawWrappedLines(context, Text.literal("§e• Press [" + hubKeys.hub() + "] or " + hubKeys.sneak() + " + " + hubKeys.useFull() + " in air to reopen Command Hub."),
 						wsX + 2, nextY + 6, wsW - 4, 0xFFFF55);
 			} else {
 				String roleLabelSuffix = this.selectedRole != null
@@ -2769,7 +2775,7 @@ public class CommandScepterScreen extends Screen {
 					int nextY = drawWrappedLines(context, Text.literal("§dEnthralment Recruitment"), wsX + 2, startY + 134, wsW - 4,
 							0xFF55FF);
 					nextY = drawWrappedLines(context,
-							Text.literal("§7• Right-click mobs in-world matching your Filter to enthrall them."), wsX + 2, nextY + 4,
+							Text.literal("§7• " + hubKeys.useFull() + " mobs in-world matching your Filter to enthrall them."), wsX + 2, nextY + 4,
 							wsW - 4, 0xAAAAAA);
 					drawWrappedLines(context, Text.literal("§7• Assign an initial Mass Role above before recruiting new thralls."),
 							wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);

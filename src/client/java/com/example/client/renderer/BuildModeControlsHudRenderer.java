@@ -1,9 +1,11 @@
 package com.example.client.renderer;
 
+import com.example.client.ClientKeybindLabels;
 import com.example.component.BuildingMode;
 import com.example.component.CommandMode;
 import com.example.component.MiningMode;
 import com.example.item.custom.CommandScepterItem;
+import com.example.item.custom.ScepterKeybindLabels;
 import java.util.ArrayList;
 import java.util.List;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
@@ -74,12 +76,38 @@ public final class BuildModeControlsHudRenderer {
 		boolean isMac,
 		ClientProtectedStorageTracker.ChestInteractMode chestInteractMode
 	) {
+		return buildControlLines(
+			mode,
+			buildingMode,
+			miningMode,
+			hasBlueprintSelected,
+			isStaged,
+			chestInteractMode,
+			ScepterKeybindLabels.defaults(isMac)
+		);
+	}
+
+	public static List<String> buildControlLines(
+		CommandMode mode,
+		BuildingMode buildingMode,
+		MiningMode miningMode,
+		boolean hasBlueprintSelected,
+		boolean isStaged,
+		ClientProtectedStorageTracker.ChestInteractMode chestInteractMode,
+		ScepterKeybindLabels.Snapshot keyLabels
+	) {
 		if (mode == null) {
 			return List.of();
 		}
 		ClientProtectedStorageTracker.ChestInteractMode barrierInteractMode =
 			(chestInteractMode != null) ? chestInteractMode : ClientProtectedStorageTracker.ChestInteractMode.OFF;
-		String modKey = isMac ? "Cmd" : "Ctrl";
+		ScepterKeybindLabels.Snapshot keys = keyLabels != null ? keyLabels : ScepterKeybindLabels.defaults(false);
+		String modKey = keys.modKey();
+		String lc = keys.attackShort();
+		String rc = keys.useShort();
+		String sneak = keys.sneak();
+		String hub = keys.hub();
+		String rot = keys.retreat();
 		List<String> lines = new ArrayList<>();
 
 		if (mode == CommandMode.BUILD) {
@@ -92,76 +120,83 @@ public final class BuildModeControlsHudRenderer {
 						return List.of();
 					} else if (!hasBlueprintSelected) {
 						lines.add("§b✦ BUILD: UNSELECTED");
-						lines.add("§7RC passes through to vanilla");
-						lines.add("§eV / Shift+RC §7Pick Blueprint");
+						lines.add("§7" + rc + " passes through to vanilla");
+						lines.add("§e" + hub + " / " + sneak + "+" + rc + " §7Pick Blueprint");
 					} else {
 						lines.add("§b✦ BUILD: BLUEPRINT");
-						lines.add("§aRC §7Stage Preview   §eR §7Rotate");
-						lines.add("§e" + modKey + "+G §7Grid   §eV §7Hub / Unselect");
+						lines.add("§a" + rc + " §7Stage Preview   §e" + rot + " §7Rotate");
+						lines.add("§e" + modKey + "+G §7Grid   §e" + hub + " §7Hub / Unselect");
 					}
 				}
 				case AREA -> {
 					lines.add("§3✦ BUILD: AREA MODE");
-					lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
+					lines.add("§e" + lc + " §7Set Pos1/Pos2   §c" + modKey + "+" + lc + " §7Reset");
 					lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 					lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-					lines.add("§eR §7Rotate Facing   §aRC §7Confirm & 3D");
+					lines.add("§e" + rot + " §7Rotate Facing   §a" + rc + " §7Confirm & 3D");
 				}
 				case BARRIER -> {
 					if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY) {
 						lines.add("§6📥 BARRIER: TAKE-ONLY");
-						lines.add("§eLC §7Toggle Take-Only ↔ Open");
-						lines.add("§eRC §7Open Chest Normally");
-						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
+						lines.add("§e" + lc + " §7Toggle Take-Only ↔ Open");
+						lines.add("§e" + rc + " §7Open Chest Normally");
+						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
 						lines.add("§8Barrier edits & reset paused (Off in Hub)");
 					} else if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.LOCKED) {
 						lines.add("§c🔒 BARRIER: LOCK CHESTS");
-						lines.add("§eLC §7Toggle Locked ↔ Open");
-						lines.add("§eRC §7Open Chest Normally");
-						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
+						lines.add("§e" + lc + " §7Toggle Locked ↔ Open");
+						lines.add("§e" + rc + " §7Open Chest Normally");
+						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
 						lines.add("§8Barrier edits & reset paused (Off in Hub)");
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
-						lines.add("§eLC §7Place / Move   §c" + modKey + "+LC §7Reset Nodes");
-						lines.add("§eRC §7Remove / Seal (≥2)   §e[ / ] §7±1 / ±5");
-						lines.add("§b" + modKey + "+LC Chest §7Filter Allowed Items");
+						lines.add("§e" + lc + " §7Place / Move   §c" + modKey + "+" + lc + " §7Reset Nodes");
+						lines.add("§e" + rc + " §7Remove / Seal (≥2)   §e[ / ] §7±1 / ±5");
+						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter Allowed Items");
 					}
 				}
 			}
 		} else if (mode == CommandMode.DESIGN) {
 			lines.add("§d✦ DESIGN CAPTURE");
-			lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
+			lines.add("§e" + lc + " §7Set Pos1/Pos2   §c" + modKey + "+" + lc + " §7Reset");
 			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-			lines.add("§aRC §7Capture Blueprint");
+			lines.add("§a" + rc + " §7Capture Blueprint");
 		} else if (mode == CommandMode.MINE && miningMode == MiningMode.AREA) {
 			lines.add("§e✦ MINE: AREA QUARRY");
-			lines.add("§eLC §7Set Pos1/Pos2   §c" + modKey + "+LC §7Reset");
+			lines.add("§e" + lc + " §7Set Pos1/Pos2   §c" + modKey + "+" + lc + " §7Reset");
 			lines.add("§eArrows §7Move XZ   §e" + modKey + "+↑↓ §7Move Y");
 			lines.add("§e[ / ] §7Height ±1   §e" + modKey + "+[ ] §7±5");
-			lines.add("§aRC §7Curate & Confirm Quarry");
+			lines.add("§a" + rc + " §7Curate & Confirm Quarry");
 		} else if (mode == CommandMode.PATHWAY) {
 			lines.add("§3✦ PATHWAY: PATROL ROUTE");
-			lines.add("§eLC §7Place / Click Box to Move");
-			lines.add("§c" + modKey + "+LC §7Reset   §eRC §7Remove / Seal (≥2)");
-			lines.add("§eMinion RC §7Assign Route   §eIdle RC Air §7Cycle");
+			lines.add("§e" + lc + " §7Place / Click Box to Move");
+			lines.add("§c" + modKey + "+" + lc + " §7Reset   §e" + rc + " §7Remove / Seal (≥2)");
+			lines.add("§eMinion " + rc + " §7Assign Route   §eIdle " + rc + " Air §7Cycle");
 		} else if (mode == CommandMode.FOLLOW) {
 			lines.add("§a✦ FOLLOW MODE");
-			lines.add("§a" + modKey + "+RC §7Follow Squad   §c" + modKey + "+LC §7Deselect");
-			lines.add("§eRC Block §7Waypoint Ping   §eHold RC §7Rally / Attack");
-			lines.add("§eShift+RC / V §7Command Hub");
+			lines.add("§a" + modKey + "+" + rc + " §7Follow Squad   §c" + modKey + "+" + lc + " §7Deselect");
+			lines.add("§e" + rc + " Block §7Waypoint Ping   §eHold " + rc + " §7Rally / Attack");
+			lines.add("§e" + sneak + "+" + rc + " / " + hub + " §7Command Hub");
 		} else if (mode == CommandMode.STAY) {
 			lines.add("§e✦ STAY MODE");
-			lines.add("§e" + modKey + "+RC §7Hold Squad     §c" + modKey + "+LC §7Deselect");
-			lines.add("§eRC Block §7Waypoint Ping   §eHold RC §7Rally / Attack");
-			lines.add("§eShift+RC / V §7Command Hub");
+			lines.add("§e" + modKey + "+" + rc + " §7Hold Squad     §c" + modKey + "+" + lc + " §7Deselect");
+			lines.add("§e" + rc + " Block §7Waypoint Ping   §eHold " + rc + " §7Rally / Attack");
+			lines.add("§e" + sneak + "+" + rc + " / " + hub + " §7Command Hub");
 		}
 
 		if (!lines.isEmpty()) {
-			String modDesc = isMac ? "Cmd=Command/Ctrl" : "Ctrl=Control Key";
-			lines.add("§8LC=Left Click  RC=Right Click  " + modDesc);
+			List<String> legendParts = new ArrayList<>();
+			if (keys.usesLcLegend()) {
+				legendParts.add("LC=Left Click");
+			}
+			if (keys.usesRcLegend()) {
+				legendParts.add("RC=Right Click");
+			}
+			legendParts.add(keys.isMac() ? "Cmd=Command/Ctrl" : "Ctrl=Control Key");
+			lines.add("§8" + String.join("  ", legendParts));
 		}
 
 		return lines;
@@ -200,8 +235,9 @@ public final class BuildModeControlsHudRenderer {
 		boolean isStaged = ClientStagedBlueprintTracker.isActiveForPlayer(client.player);
 
 		List<String> lines = buildControlLines(
-			mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC,
-			ClientProtectedStorageTracker.getChestInteractMode()
+			mode, buildingMode, miningMode, hasBp, isStaged,
+			ClientProtectedStorageTracker.getChestInteractMode(),
+			ClientKeybindLabels.captureCurrent(client)
 		);
 		if (lines.isEmpty()) {
 			return;

@@ -171,12 +171,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos.getZ() - pos2.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§d✦ Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Capture]§r"),
+					Text.literal("§d✦ Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Capture]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§d✦ Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click next block for Pos2)§r"),
+					Text.literal("§d✦ Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " next block for Pos2)§r"),
 					true
 				);
 			}
@@ -337,12 +337,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos1.getZ() - pos.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§d✦ Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Capture]§r"),
+					Text.literal("§d✦ Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Capture]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§d✦ Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click block for Pos1)§r"),
+					Text.literal("§d✦ Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " block for Pos1)§r"),
 					true
 				);
 			}
@@ -493,12 +493,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos.getZ() - pos2.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§6✦ Mine Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Confirm Area]§r"),
+					Text.literal("§6✦ Mine Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Confirm Area]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§6✦ Mine Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click next block for Pos2)§r"),
+					Text.literal("§6✦ Mine Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " next block for Pos2)§r"),
 					true
 				);
 			}
@@ -547,12 +547,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos1.getZ() - pos.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§6✦ Mine Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Confirm Area]§r"),
+					Text.literal("§6✦ Mine Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Confirm Area]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§6✦ Mine Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click block for Pos1)§r"),
+					Text.literal("§6✦ Mine Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " block for Pos1)§r"),
 					true
 				);
 			}
@@ -744,12 +744,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos.getZ() - pos2.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§3✦ Build Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Confirm Fill]§r"),
+					Text.literal("§3✦ Build Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Confirm Fill]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§3✦ Build Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click next block for Pos2)§r"),
+					Text.literal("§3✦ Build Pos1 (Corner 1) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " next block for Pos2)§r"),
 					true
 				);
 			}
@@ -772,12 +772,12 @@ public final class ScepterAreaSelectionHelper {
 				int sz = Math.abs(pos1.getZ() - pos.getZ()) + 1;
 				int volume = sx * sy * sz;
 				player.sendMessage(
-					Text.literal("§3✦ Build Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[Right-Click to Confirm Fill]§r"),
+					Text.literal("§3✦ Build Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §8(§e" + sx + "x" + sy + "x" + sz + " §7" + volume + "b§8) §a[" + ScepterKeybindLabels.get().useFull() + " to Confirm Fill]§r"),
 					true
 				);
 			} else {
 				player.sendMessage(
-					Text.literal("§3✦ Build Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(Left-click block for Pos1)§r"),
+					Text.literal("§3✦ Build Pos2 (Corner 2) Set: §f[" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + "] §7(" + ScepterKeybindLabels.get().attackFull() + " block for Pos1)§r"),
 					true
 				);
 			}
@@ -828,7 +828,8 @@ public final class ScepterAreaSelectionHelper {
 		if (resumer != null && resumer.tryResumeAt(targetPos, clickedPos)) return 0;
 		if (appender != null && targetPos != null) {
 			int nodeCount = appender.addNode(targetPos);
-			player.sendMessage(Text.literal(prefix + "✦ " + label + " Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(Left-Click Point 1 or Right-Click ground to Seal | Right-Click waypoint to Remove)"), true);
+			ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+			player.sendMessage(Text.literal(prefix + "✦ " + label + " Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(" + keys.attackFull() + " Point 1 or " + keys.useFull() + " ground to Seal | " + keys.useFull() + " waypoint to Remove)"), true);
 			world.playSound(player, targetPos, SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, SoundCategory.PLAYERS, 0.8F, 1.2F + (nodeCount * 0.03F));
 		}
 		return 0;
@@ -899,7 +900,8 @@ public final class ScepterAreaSelectionHelper {
 				}
 				if (BARRIER_NODE_APPENDER != null && targetPos != null) {
 					int nodeCount = BARRIER_NODE_APPENDER.addNode(targetPos);
-					player.sendMessage(Text.literal("§6✦ Barrier Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(Left-click Point 1 or Right-click ground to Seal | Right-click waypoint to Remove)"), true);
+					ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+					player.sendMessage(Text.literal("§6✦ Barrier Point #" + nodeCount + " set at [" + targetPos.toShortString() + "] §7(" + keys.attackFull() + " Point 1 or " + keys.useFull() + " ground to Seal | " + keys.useFull() + " waypoint to Remove)"), true);
 					world.playSound(player, targetPos, SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, SoundCategory.PLAYERS, 0.8F, 1.2F);
 				}
 			}

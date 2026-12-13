@@ -1,5 +1,6 @@
 package com.example.mixin.client;
 
+import com.example.client.ExampleModClient;
 import com.example.client.renderer.ClientBarrierTracker;
 import com.example.client.renderer.ClientBlueprintGridConfig;
 import com.example.client.renderer.ClientBuildCaptureTracker;
@@ -76,6 +77,25 @@ public class KeyboardMixin {
 			}
 			ci.cancel();
 			return;
+		}
+
+		// Handle rebound keyboard Attack key + Cmd/Ctrl anywhere (open air, beyond reach, chest filter, reset/deselect)
+		if (action == GLFW.GLFW_PRESS
+			&& client.mouse != null
+			&& client.mouse.isCursorLocked()
+			&& isPlatformCommandOrCtrlDown(window, modifiers)
+			&& client.options != null
+			&& client.options.attackKey != null
+			&& client.options.attackKey.matchesKey(key, scancode)) {
+			net.minecraft.item.ItemStack heldScepter = CommandScepterItem.getHeldScepter(client.player);
+			if (!heldScepter.isEmpty() && ExampleModClient.handleCommandModifierLeftClickReset(client, heldScepter)) {
+				try {
+					client.options.attackKey.setPressed(false);
+				} catch (Throwable ignored) {
+				}
+				ci.cancel();
+				return;
+			}
 		}
 
 		if (!ClientStagedBlueprintTracker.isActiveForPlayer(client.player)) {

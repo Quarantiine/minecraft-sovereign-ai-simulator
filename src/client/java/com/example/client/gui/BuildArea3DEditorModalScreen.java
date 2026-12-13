@@ -201,16 +201,17 @@ public class BuildArea3DEditorModalScreen extends Screen {
 			.build();
 		this.addDrawableChild(this.untouchSelBtn);
 
+		String modKey = com.example.client.ClientKeybindLabels.get().modKey();
 		// Undo / Redo row
 		this.undoBtn = ButtonWidget.builder(Text.literal("↶ Undo"), b -> performUndo())
 			.dimensions(sideX, this.winY + 228, 76, 18)
-			.tooltip(Tooltip.of(Text.literal("Undo last selection, replacement, or edit (Cmd/Ctrl+Z)")))
+			.tooltip(Tooltip.of(Text.literal("Undo last selection, replacement, or edit (" + modKey + "+Z)")))
 			.build();
 		this.addDrawableChild(this.undoBtn);
 
 		this.redoBtn = ButtonWidget.builder(Text.literal("↷ Redo"), b -> performRedo())
 			.dimensions(sideX + 79, this.winY + 228, 77, 18)
-			.tooltip(Tooltip.of(Text.literal("Redo undone selection, replacement, or edit (Cmd/Ctrl+Y)")))
+			.tooltip(Tooltip.of(Text.literal("Redo undone selection, replacement, or edit (" + modKey + "+Y)")))
 			.build();
 		this.addDrawableChild(this.redoBtn);
 

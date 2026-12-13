@@ -435,7 +435,7 @@ public final class ScepterChargeAttackHelper {
 					int routeId = getActivePatrolRoute(stack);
 					PatrolRoute route = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
 					if (route == null || route.waypoints().isEmpty()) {
-						player.sendMessage(Text.literal("§c✦ Cannot assign patrol: " + (route != null ? route.getFormattedName() : "Route") + " has no waypoints! Left-Click blocks & Seal to create a route."), true);
+						player.sendMessage(Text.literal("§c✦ Cannot assign patrol: " + (route != null ? route.getFormattedName() : "Route") + " has no waypoints! " + ScepterKeybindLabels.get().attackFull() + " blocks & Seal to create a route."), true);
 						return;
 					}
 

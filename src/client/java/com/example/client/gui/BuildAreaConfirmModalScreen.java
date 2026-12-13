@@ -273,7 +273,8 @@ public class BuildAreaConfirmModalScreen extends Screen {
 				String label = BlockOrientationHelper.formatFacingButtonLabel(state, this.facing, playerLook);
 				String tip = BlockOrientationHelper.formatOrientationSummaryLine(state, this.facing, this.invertedHalf, playerLook);
 				this.facingButton.setMessage(Text.literal("§e⟳ " + this.textRenderer.trimToWidth(label, 90)));
-				this.facingButton.setTooltip(Tooltip.of(Text.literal(tip + "\n§7Click or press [R] in-world to rotate 90°")));
+				String rotKey = com.example.client.ClientKeybindLabels.get().retreat();
+				this.facingButton.setTooltip(Tooltip.of(Text.literal(tip + "\n§7Click or press [" + rotKey + "] in-world to rotate 90°")));
 
 				if (hasHalf) {
 					this.facingButton.setX(startX + 80);
@@ -519,7 +520,8 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, hintY + 14, 0xAAAAAA);
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Left-click blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7" + atk + " blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

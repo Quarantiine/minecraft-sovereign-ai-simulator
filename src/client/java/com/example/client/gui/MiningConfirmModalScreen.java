@@ -406,7 +406,8 @@ public class MiningConfirmModalScreen extends Screen {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§8Bedrock & unselected types are skipped.", maxContentW)), startX + 16, startY + 140, 0x888888);
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Left-click blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
+			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7" + atk + " blocks in AREA mode for Pos1 & Pos2.", maxContentW)), startX + 16, startY + 54, 0xAAAAAA);
 		}
 
 		super.render(context, mouseX, mouseY, delta);

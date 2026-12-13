@@ -388,6 +388,7 @@ public class PathwayHologramRenderer {
 			matrices.pop();
 		}
 
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.captureCurrent(client);
 		// Snap-to-close prompt
 		if (snapToClose && snapPoint0 != null) {
 			double promptY = (client.world != null && !client.world.getBlockState(snapPoint0).isReplaceable()) ? snapPoint0.getY() + 2.05D : snapPoint0.getY() + 1.70D;
@@ -396,7 +397,7 @@ public class PathwayHologramRenderer {
 			matrices.multiply(camera.getRotation());
 			matrices.scale(-0.02F, -0.02F, 0.02F);
 			Matrix4f matrix = matrices.peek().getPositionMatrix();
-			Text prompt = Text.literal("§a✦ [ Left-Click to Close & Seal ] ✦");
+			Text prompt = Text.literal("§a✦ [ " + keys.attackFull() + " to Close & Seal ] ✦");
 			float xOffset = -client.textRenderer.getWidth(prompt) / 2.0F;
 			client.textRenderer.draw(prompt, xOffset, 0, 0xFF4ADE80, false, matrix, consumers, TextRenderer.TextLayerType.SEE_THROUGH, 0x70000000, 0xF000F0);
 			matrices.pop();
@@ -410,7 +411,7 @@ public class PathwayHologramRenderer {
 			matrices.multiply(camera.getRotation());
 			matrices.scale(-0.018F, -0.018F, 0.018F);
 			Matrix4f matrix = matrices.peek().getPositionMatrix();
-			Text prompt = Text.literal("§6✦ [ Left-Click: Move | Right-Click: Remove ] ✦");
+			Text prompt = Text.literal("§6✦ [ " + keys.attackFull() + ": Move | " + keys.useFull() + ": Remove ] ✦");
 			float xOffset = -client.textRenderer.getWidth(prompt) / 2.0F;
 			client.textRenderer.draw(prompt, xOffset, 0, 0xFFFFAA00, false, matrix, consumers, TextRenderer.TextLayerType.SEE_THROUGH, 0x70000000, 0xF000F0);
 			matrices.pop();

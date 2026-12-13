@@ -202,8 +202,9 @@ public final class ScepterWorldInteractionHelper {
 		int angle = getRotationIndex(stack) * 90;
 		String doorDir = resolveDoorDirection(rotatedBlueprint, rotation);
 		if (isStaged) {
+			ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
 			player.sendMessage(
-				Text.literal("§6✦ STAGED: " + rotatedBlueprint.getName() + " §8| §bRot: " + angle + "° §8| §eArrows Nudge · RC Confirm · Esc Cancel"),
+				Text.literal("§6✦ STAGED: " + rotatedBlueprint.getName() + " §8| §bRot: " + angle + "° §8| §eArrows Nudge · " + keys.useShort() + " Confirm · Esc Cancel"),
 				true
 			);
 		} else {
@@ -396,7 +397,8 @@ public final class ScepterWorldInteractionHelper {
 					return ActionResult.SUCCESS;
 				}
 				if (count == 1) {
-					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+					ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (" + keys.attackFull() + ") before sealing, or " + keys.useFull() + " Point 1 to remove."), true);
 					return ActionResult.SUCCESS;
 				}
 			}
@@ -619,7 +621,8 @@ public final class ScepterWorldInteractionHelper {
 					return TypedActionResult.success(stack, world.isClient());
 				}
 				if (count == 1) {
-					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+					ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (" + keys.attackFull() + ") before sealing, or " + keys.useFull() + " Point 1 to remove."), true);
 					return TypedActionResult.success(stack, world.isClient());
 				}
 			}
@@ -712,7 +715,8 @@ public final class ScepterWorldInteractionHelper {
 				return ActionResult.SUCCESS;
 			}
 			if (draftCount == 1) {
-				user.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."), true);
+				ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+				user.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (" + keys.attackFull() + ") before sealing, or " + keys.useFull() + " Point 1 to remove."), true);
 				return ActionResult.SUCCESS;
 			}
 		}

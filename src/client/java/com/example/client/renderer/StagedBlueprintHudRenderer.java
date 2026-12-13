@@ -88,9 +88,10 @@ public final class StagedBlueprintHudRenderer {
 			oz > 0 ? "+" : "", oz);
 		String lineAnchor = "§7Anchor: §f" + anchor.getX() + ", " + anchor.getY() + ", " + anchor.getZ()
 			+ "  §8|  " + distColor + String.format("%.0fm", dist) + " §8(" + facingName + ")";
-		String verticalMod = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.captureCurrent(client);
+		String verticalMod = keys.modKey();
 		String lineControls1 = "§e↑↓←→ §7NudgeXZ (Facing)   §e" + verticalMod + "+↑↓ §7Height Y";
-		String lineControls2 = "§eR §7Rotate 90°   §e" + verticalMod + "+G §7Grid   §aRC §7Confirm   §cEsc §7Cancel";
+		String lineControls2 = "§e" + keys.retreat() + " §7Rotate 90°   §e" + verticalMod + "+G §7Grid   §a" + keys.useShort() + " §7Confirm   §cEsc §7Cancel";
 
 		TextRenderer tr = client.textRenderer;
 		String[] lines = new String[] {

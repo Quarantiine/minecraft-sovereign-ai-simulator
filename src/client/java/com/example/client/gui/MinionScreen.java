@@ -446,7 +446,8 @@ public class MinionScreen extends HandledScreen<MinionScreenHandler> {
 			Text headerTitle = Text.literal("§6✦ MINION COMMAND ✦");
 			context.drawTextWithShadow(this.textRenderer, headerTitle, startX + 4, startY - TOP_PANEL_HEIGHT + 3, 0xFFFFFF);
 
-			Text shiftCloseText = Text.literal("§e[Shift] §7Close");
+			String sneakLabel = com.example.client.ClientKeybindLabels.get().sneak();
+			Text shiftCloseText = Text.literal("§e[" + sneakLabel + "] §7Close");
 			int shiftCloseWidth = this.textRenderer.getWidth(shiftCloseText);
 			context.drawTextWithShadow(this.textRenderer, shiftCloseText, startX + this.backgroundWidth - shiftCloseWidth - 4, startY - TOP_PANEL_HEIGHT + 3, 0xE0E0E0);
 		}

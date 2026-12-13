@@ -459,7 +459,8 @@ public class BlueprintCaptureModalScreen extends Screen {
 			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Blocks: §e" + this.precompiledBlueprint.getBlockCount() + "b §8| §7Size: §f" + getDimensionX() + "x" + getDimensionY() + "x" + getDimensionZ()), startX + 20, startY + 48, 0xAAAAAA);
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)"), startX + 20, startY + 34, 0xFF5555);
-			context.drawTextWithShadow(this.textRenderer, Text.literal("§7Left-click blocks in DESIGN mode to mark Pos1 and Pos2."), startX + 20, startY + 48, 0xAAAAAA);
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
+			context.drawTextWithShadow(this.textRenderer, Text.literal("§7" + atk + " blocks in DESIGN mode to mark Pos1 and Pos2."), startX + 20, startY + 48, 0xAAAAAA);
 		}
 
 		// Input field labels

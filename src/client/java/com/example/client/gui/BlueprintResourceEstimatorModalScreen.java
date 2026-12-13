@@ -104,15 +104,16 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 			}
 			playClickSound();
 			if (this.client != null && this.client.player != null) {
+				String use = com.example.client.ClientKeybindLabels.get().useFull();
 				if (isCreativeMode()) {
 					this.client.player.sendMessage(
-						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §b(Creative Mode: Unlimited Materials). Right-click ground to anchor!"),
+						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §b(Creative Mode: Unlimited Materials). " + use + " ground to anchor!"),
 						true
 					);
 				} else {
 					int pct = this.estimation != null ? this.estimation.getReadinessPercentage() : 0;
 					this.client.player.sendMessage(
-						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §7(" + pct + "% materials ready). Right-click ground to anchor!"),
+						Text.literal("§6✦ Selected Blueprint: §b" + this.blueprint.getName() + " §7(" + pct + "% materials ready). " + use + " ground to anchor!"),
 						true
 					);
 				}

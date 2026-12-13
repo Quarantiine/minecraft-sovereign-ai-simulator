@@ -121,8 +121,9 @@ public class BarrierConfirmModalScreen extends Screen {
 
 	public void cancelModal() {
 		if (this.client != null && this.client.player != null) {
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 			this.client.player.sendMessage(
-					Text.literal("§7✦ Barrier draft retained. Left-click to place more points or close on any waypoint to Seal.§r"),
+					Text.literal("§7✦ Barrier draft retained. " + atk + " to place more points or close on any waypoint to Seal.§r"),
 					true);
 			this.client.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.6F, 1.0F);
 		}

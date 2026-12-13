@@ -112,11 +112,13 @@ public class BuildFlightManager {
 				player.getAbilities().allowFlying = true;
 				player.getAbilities().flying = true;
 
+				com.example.item.custom.ScepterKeybindLabels.Snapshot keys = ClientKeybindLabels.captureCurrent(client);
+				String altKeys = keys.jump() + "/" + keys.sneak();
 				Text welcomeMsg = isMineMode
-					? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[Space/Shift] Alt")
+					? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt")
 					: (isDesignMode
-						? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[Space/Shift] Alt §8| §7[Pos1/Pos2] Capture")
-						: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[Space/Shift] Alt §8| §7[R/L-Click] Rotate"));
+						? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[Pos1/Pos2] Capture")
+						: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[" + keys.retreat() + "/" + keys.attackFull() + "] Rotate"));
 				player.sendMessage(welcomeMsg, true);
 				statusMessageCooldown = 40;
 			} else {
@@ -141,11 +143,13 @@ public class BuildFlightManager {
 				statusMessageCooldown--;
 				if (statusMessageCooldown <= 0) {
 					statusMessageCooldown = 50;
+					com.example.item.custom.ScepterKeybindLabels.Snapshot keys = ClientKeybindLabels.captureCurrent(client);
+					String altKeys = keys.jump() + "/" + keys.sneak();
 					Text statusMsg = isMineMode
-						? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[Space/Shift] Alt")
+						? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt")
 						: (isDesignMode
-							? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[Space/Shift] Alt §8| §7[Pos1/Pos2] Capture")
-							: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[Space/Shift] Alt §8| §7[R] Rotate"));
+							? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[Pos1/Pos2] Capture")
+							: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[" + keys.retreat() + "] Rotate"));
 					player.sendMessage(statusMsg, true);
 				}
 			}

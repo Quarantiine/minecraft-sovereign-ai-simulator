@@ -97,6 +97,9 @@ public class ExampleModClient implements ClientModInitializer {
 		com.example.client.renderer.BarrierHologramRenderer.register();
 		com.example.client.renderer.SectorCallHologramRenderer.register();
 
+		// Register live client keybind label resolver for HUDs, holograms, screens, and tooltips
+		com.example.item.custom.ScepterKeybindLabels.registerClientResolver(() -> ClientKeybindLabels.captureCurrent(MinecraftClient.getInstance()));
+
 		// Register the Command Hub GUI opener callback for CommandScepterItem sneak-right-click
 		CommandScepterItem.SCREEN_OPENER = (player, hand, stack) -> {
 			MinecraftClient.getInstance().setScreen(new CommandScepterScreen(hand, stack));
@@ -114,7 +117,8 @@ public class ExampleModClient implements ClientModInitializer {
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new BlueprintCaptureModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
-				player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before capturing!§r"), true);
+				String atk = ClientKeybindLabels.get().attackFull();
+				player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before capturing!§r"), true);
 			}
 		};
 
@@ -130,7 +134,8 @@ public class ExampleModClient implements ClientModInitializer {
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new com.example.client.gui.MiningConfirmModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
-				player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before confirming mining area!§r"), true);
+				String atk = ClientKeybindLabels.get().attackFull();
+				player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming mining area!§r"), true);
 			}
 		};
 
@@ -146,7 +151,8 @@ public class ExampleModClient implements ClientModInitializer {
 			if (p1 != null && p2 != null) {
 				MinecraftClient.getInstance().setScreen(new com.example.client.gui.BuildAreaConfirmModalScreen(p1, p2, stack, null));
 			} else if (player != null) {
-				player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
+				String atk = ClientKeybindLabels.get().attackFull();
+				player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
 			}
 		};
 
@@ -211,8 +217,9 @@ public class ExampleModClient implements ClientModInitializer {
 					com.example.client.renderer.ClientBarrierTracker.trySpliceWithConfirmedNode(targetPos, clickedPos);
 				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED) {
 					if (client.player != null) {
+						String use = ClientKeybindLabels.get().useFull();
 						client.player.sendMessage(
-							Text.literal("§a✦ Connected to " + splice.zone().getName() + "! Click a 2nd waypoint on it to merge/expand, or Right-Click to seal separately."),
+							Text.literal("§a✦ Connected to " + splice.zone().getName() + "! Click a 2nd waypoint on it to merge/expand, or " + use + " to seal separately."),
 							true
 						);
 						client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.2F);
@@ -245,8 +252,9 @@ public class ExampleModClient implements ClientModInitializer {
 			if (com.example.client.renderer.ClientBarrierTracker.tryStartMoveConfirmedNode(targetPos, clickedPos)) {
 				if (client.player != null) {
 					int idx = com.example.client.renderer.ClientBarrierTracker.getMovingNodeIndex();
+					String atk = ClientKeybindLabels.get().attackFull();
 					client.player.sendMessage(
-						Text.literal("§b✦ Moving Waypoint #" + (idx + 1) + " — Left-Click new block to place, Esc to cancel."),
+						Text.literal("§b✦ Moving Waypoint #" + (idx + 1) + " — " + atk + " new block to place, Esc to cancel."),
 						true
 					);
 					client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, 0.9F, 1.3F);
@@ -273,11 +281,13 @@ public class ExampleModClient implements ClientModInitializer {
 			() -> isCommandOrControlModifierDown(MinecraftClient.getInstance());
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE =
 			com.example.client.renderer.ClientProtectedStorageTracker::isLockChestsMode;
-		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER = () ->
-			com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
+		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER = () -> {
+			String atk = ClientKeybindLabels.get().attackFull();
+			return com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
 				== com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
-				? "§6📥 Take-Only Mode ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers)."
-				: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
+				? "§6📥 Take-Only Mode ON: §7" + atk + " a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers)."
+				: "§c🔒 Lock Chests ON: §7" + atk + " a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
+		};
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER = clickedPos -> {
 			if (clickedPos == null) return false;
 			com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode brushMode =
@@ -340,7 +350,8 @@ public class ExampleModClient implements ClientModInitializer {
 					com.example.client.renderer.ClientBarrierTracker.startExtensionFrom(matchedNode);
 					MinecraftClient client = MinecraftClient.getInstance();
 					if (client.player != null) {
-						client.player.sendMessage(Text.literal("§6✦ Started barrier extension from [" + matchedNode.toShortString() + "]. Left-click to place points and close on any waypoint to Seal!§r"), true);
+						String atk = ClientKeybindLabels.get().attackFull();
+						client.player.sendMessage(Text.literal("§6✦ Started barrier extension from [" + matchedNode.toShortString() + "]. " + atk + " to place points and close on any waypoint to Seal!§r"), true);
 						client.player.playSound(SoundEvents.BLOCK_ENCHANTMENT_TABLE_USE, 1.0F, 1.2F);
 					}
 					return true;
@@ -417,8 +428,9 @@ public class ExampleModClient implements ClientModInitializer {
 					com.example.client.renderer.ClientPatrolRouteTracker.trySpliceWithConfirmedRoute(targetPos, clickedPos);
 				if (splice.status() == com.example.client.renderer.ClientBarrierTracker.SpliceStatus.FIRST_ANCHOR_ATTACHED) {
 					if (client.player != null) {
+						String use = ClientKeybindLabels.get().useFull();
 						client.player.sendMessage(
-							Text.literal("§a✦ Connected to " + splice.route().getFormattedName() + "§a! Click a 2nd waypoint on it to splice/expand, or Right-Click to seal separately."),
+							Text.literal("§a✦ Connected to " + splice.route().getFormattedName() + "§a! Click a 2nd waypoint on it to splice/expand, or " + use + " to seal separately."),
 							true
 						);
 						client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, 1.0F, 1.2F);
@@ -451,8 +463,9 @@ public class ExampleModClient implements ClientModInitializer {
 			if (com.example.client.renderer.ClientPatrolRouteTracker.tryStartMoveConfirmedNode(targetPos, clickedPos)) {
 				if (client.player != null) {
 					int idx = com.example.client.renderer.ClientPatrolRouteTracker.getMovingNodeIndex();
+					String atk = ClientKeybindLabels.get().attackFull();
 					client.player.sendMessage(
-						Text.literal("§b✦ Moving Patrol Waypoint #" + (idx + 1) + " — Left-Click new block to place, Esc to cancel."),
+						Text.literal("§b✦ Moving Patrol Waypoint #" + (idx + 1) + " — " + atk + " new block to place, Esc to cancel."),
 						true
 					);
 					client.player.playSound(SoundEvents.BLOCK_AMETHYST_BLOCK_HIT, 0.9F, 1.3F);
@@ -665,7 +678,8 @@ public class ExampleModClient implements ClientModInitializer {
 					player.swingHand(hand);
 					return TypedActionResult.success(stack);
 				} else {
-					player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before capturing!§r"), true);
+					String atk = ClientKeybindLabels.get().attackFull();
+					player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before capturing!§r"), true);
 					player.getItemCooldownManager().set(stack.getItem(), 4);
 					return TypedActionResult.success(stack);
 				}
@@ -686,7 +700,8 @@ public class ExampleModClient implements ClientModInitializer {
 					player.swingHand(hand);
 					return TypedActionResult.success(stack);
 				} else {
-					player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before confirming mining area!§r"), true);
+					String atk = ClientKeybindLabels.get().attackFull();
+					player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming mining area!§r"), true);
 					player.getItemCooldownManager().set(stack.getItem(), 4);
 					return TypedActionResult.success(stack);
 				}
@@ -708,7 +723,8 @@ public class ExampleModClient implements ClientModInitializer {
 						player.swingHand(hand);
 						return TypedActionResult.success(stack);
 					} else {
-						player.sendMessage(Text.literal("§c✦ Left-click two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
+						String atk = ClientKeybindLabels.get().attackFull();
+						player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
 						player.getItemCooldownManager().set(stack.getItem(), 4);
 						return TypedActionResult.success(stack);
 					}
@@ -1141,9 +1157,10 @@ public class ExampleModClient implements ClientModInitializer {
 					if (!handled) {
 						com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode modeNow =
 							com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode();
+						String atk = ClientKeybindLabels.get().attackFull();
 						String prompt = (modeNow == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
-							? "§6📥 Take-Only Mode ON: §7Left-click a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers)."
-							: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers).";
+							? "§6📥 Take-Only Mode ON: §7" + atk + " a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers)."
+							: "§c🔒 Lock Chests ON: §7" + atk + " a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers).";
 						client.player.sendMessage(Text.literal(prompt), true);
 					}
 					return true;
@@ -1385,9 +1402,9 @@ public class ExampleModClient implements ClientModInitializer {
 			player.getItemCooldownManager().set(stack.getItem(), 4);
 			player.swingHand(hand);
 			client.world.playSound(player, baseAnchor, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.BLOCKS, 0.9F, 1.15F);
-			String verticalMod = MinecraftClient.IS_SYSTEM_MAC ? "Cmd" : "Ctrl";
+			com.example.item.custom.ScepterKeybindLabels.Snapshot labels = ClientKeybindLabels.get();
 			player.sendMessage(
-				Text.literal("§6✦ Blueprint staged! §eArrows §7to move, §e" + verticalMod + "+↑/↓ §7height, §eRC §7confirm, §cEsc §7cancel."),
+				Text.literal("§6✦ Blueprint staged! §eArrows §7to move, §e" + labels.modKey() + "+↑/↓ §7height, §e" + labels.useShort() + " §7confirm, §cEsc §7cancel."),
 				true
 			);
 		}
@@ -1438,8 +1455,9 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 		if (count == 1) {
 			CommandScepterItem.recordBuildClick();
+			com.example.item.custom.ScepterKeybindLabels.Snapshot labels = ClientKeybindLabels.get();
 			player.sendMessage(
-				Text.literal("§3✦ Place at least 2 waypoints (Left-Click) before sealing, or Right-Click Point 1 to remove."),
+				Text.literal("§3✦ Place at least 2 waypoints (" + labels.attackFull() + ") before sealing, or " + labels.useFull() + " Point 1 to remove."),
 				true
 			);
 			return true;
@@ -1529,6 +1547,18 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 		ModClientNetworking.sendDeselectAllMinions();
 		return true;
+	}
+
+	public static KeyBinding getCommandHubKey() {
+		return commandHubKey;
+	}
+
+	public static KeyBinding getRetreatKey() {
+		return retreatKey;
+	}
+
+	public static KeyBinding getTacticalCameraKey() {
+		return tacticalCameraKey;
 	}
 
 	/**

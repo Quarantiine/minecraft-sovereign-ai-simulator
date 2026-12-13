@@ -37,9 +37,12 @@ public class MouseMixin {
 		if (client == null || client.player == null || client.world == null || client.currentScreen != null) {
 			return;
 		}
+		boolean isAttackMouse = client.options != null && client.options.attackKey != null
+			? client.options.attackKey.matchesMouse(button)
+			: button == GLFW.GLFW_MOUSE_BUTTON_LEFT;
 		if (window != client.getWindow().getHandle()
 			|| action != GLFW.GLFW_PRESS
-			|| button != GLFW.GLFW_MOUSE_BUTTON_LEFT
+			|| !isAttackMouse
 			|| !client.mouse.isCursorLocked()) {
 			return;
 		}

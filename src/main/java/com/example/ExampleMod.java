@@ -211,7 +211,7 @@ public class ExampleMod implements ModInitializer {
 							if (!handled && player != null) {
 								String msg = com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER != null
 									? com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER.get()
-									: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
+									: "§c🔒 Lock Chests ON: §7" + com.example.item.custom.ScepterKeybindLabels.get().attackFull() + " a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
 								player.sendMessage(net.minecraft.text.Text.literal(msg), true);
 							}
 						}

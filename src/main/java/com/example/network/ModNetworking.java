@@ -1770,7 +1770,7 @@ public class ModNetworking {
 					world.playSound(null, payload.pos().getX(), payload.pos().getY(), payload.pos().getZ(),
 						SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.2F, 1.0F + (count * 0.05F));
 					world.spawnParticles(ParticleTypes.ENCHANT, payload.pos().getX() + 0.5D, payload.pos().getY() + 1.0D, payload.pos().getZ() + 0.5D, 12, 0.2D, 0.2D, 0.2D, 0.1D);
-					player.sendMessage(Text.literal("§6✦ Sovereign Barrier Node #" + count + " set at [" + payload.pos().toShortString() + "] §7(Left-Click or GUI to Seal)"), true);
+					player.sendMessage(Text.literal("§6✦ Sovereign Barrier Node #" + count + " set at [" + payload.pos().toShortString() + "] §7(" + com.example.item.custom.ScepterKeybindLabels.get().attackFull() + " or GUI to Seal)"), true);
 				}
 			}
 			case REMOVE_LAST_NODE -> {
@@ -1839,7 +1839,7 @@ public class ModNetworking {
 				if (active != null) {
 					world.playSound(null, player.getX(), player.getY(), player.getZ(),
 						SoundEvents.BLOCK_ENCHANTMENT_TABLE_USE, SoundCategory.PLAYERS, 1.2F, 1.2F);
-					player.sendMessage(Text.literal("§6✦ Expanded " + active.getName() + " with new perimeter point (connected to nearest node). Left-click to Seal!§r"), true);
+					player.sendMessage(Text.literal("§6✦ Expanded " + active.getName() + " with new perimeter point (connected to nearest node). " + com.example.item.custom.ScepterKeybindLabels.get().attackFull() + " to Seal!§r"), true);
 				}
 			}
 			case RENAME_ZONE -> {

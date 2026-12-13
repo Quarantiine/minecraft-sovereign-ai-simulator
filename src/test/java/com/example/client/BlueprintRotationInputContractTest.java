@@ -63,10 +63,15 @@ public class BlueprintRotationInputContractTest {
 			"BuildFlightManager must check sneakKey.isPressed() to lower altitude"
 		);
 
-		// 3. Action bar feedback includes keys
+		// 3. Action bar feedback includes dynamic keys for altitude & rotation
 		Assertions.assertTrue(
-			content.contains("[Space/Shift] Alt") && content.contains("[R] Rotate"),
-			"Action bar message must guide player on flight altitude and R rotation key"
+			content.contains("ClientKeybindLabels.captureCurrent(client)")
+				&& content.contains("keys.jump()")
+				&& content.contains("keys.sneak()")
+				&& content.contains("keys.retreat()")
+				&& content.contains("] Alt")
+				&& content.contains("] Rotate"),
+			"Action bar message must dynamically guide player on bound flight altitude and rotation keys"
 		);
 	}
 

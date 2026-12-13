@@ -140,8 +140,11 @@ public class StagedBlueprintPlacementTest {
 		String hudRenderer = Files.readString(Path.of("src/client/java/com/example/client/renderer/StagedBlueprintHudRenderer.java"));
 		Assertions.assertTrue(hudRenderer.contains("HudRenderCallback.EVENT.register"), "HUD renderer must register HudRenderCallback");
 		Assertions.assertTrue(hudRenderer.contains("HUD_X = 8") && hudRenderer.contains("HUD_Y = 8"), "HUD card must anchor top-left");
-		Assertions.assertTrue(hudRenderer.contains("IS_SYSTEM_MAC ? \"Cmd\" : \"Ctrl\""),
-			"HUD card must display Cmd on macOS and Ctrl on Windows/Linux");
+		Assertions.assertTrue(hudRenderer.contains("ClientKeybindLabels.captureCurrent(client)"),
+			"HUD card must resolve live client keybind labels dynamically");
+		String keyLabels = Files.readString(Path.of("src/client/java/com/example/client/ClientKeybindLabels.java"));
+		Assertions.assertTrue(keyLabels.contains("MinecraftClient.IS_SYSTEM_MAC") && keyLabels.contains("isMac ? \"Cmd\" : \"Ctrl\""),
+			"Keybind labels must display Cmd on macOS and Ctrl on Windows/Linux");
 
 		String clientMod = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientMod.contains("UseBlockCallback.EVENT.register"), "ExampleModClient must handle close-range block clicks in UseBlockCallback");

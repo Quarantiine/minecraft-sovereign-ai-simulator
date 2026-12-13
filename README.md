@@ -204,7 +204,8 @@ src/main/java/com/example/
 │       ├── goal/                     # Dedicated AI goals (Aegis healing, formations, patrols, sappers)
 │       └── logistics/                # Modular harvesting facade (`MinionHarvestingHelper`), storage/hygiene, world gathering, crafting & mob procurement helpers
 ├── item/custom/
-│   └── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
+│   ├── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
+│   └── ScepterKeybindLabels.java     # Common-safe live keybind snapshot & fallback contract for tooltips & actionbars
 ├── mixin/                            # Common mixins (`ProjectileEntityMixin`, `ProjectileEntityAccessor`, `TridentEntityMixin`)
 ├── marketplace/                      # SBM lossless JSON codec, local .blueprint.json I/O, curated categories & models
 ├── network/                          # Fabric Networking API (Custom payloads, chunked sync & client-server state)
@@ -212,9 +213,10 @@ src/main/java/com/example/
 └── targeting/                        # Global/preset mob & opt-in PvP player target filters + raid alerts
 
 src/client/java/com/example/
-├── mixin/client/                     # Client mixins (`MinecraftClientMixin` for pre-attack & melee minion pass-through; `KeyboardMixin` for hotkeys/arrows/`Esc`; `MouseMixin` for Cmd/Ctrl+LC & scroll; `CameraMixin`)
+├── mixin/client/                     # Client mixins (`MinecraftClientMixin` for pre-attack & melee minion pass-through; `KeyboardMixin` for hotkeys/arrows/`Esc`/rebound keyboard Attack; `MouseMixin` for Cmd/Ctrl+Attack & scroll; `CameraMixin`)
 └── client/
     ├── ExampleModClient.java         # Client entrypoint, UseBlockCallback/UseItemCallback routing, keybinds & tick validation
+    ├── ClientKeybindLabels.java      # Live Minecraft & mod keybind formatter (`LC`/`RC`/`MB4`/keyboard/unbound) for HUDs, holograms & screens
     ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, Curation/Pathway/Barrier Search/Archive/Folder Search modals, Marketplace & Profiles)
     ├── marketplace/                  # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
     └── renderer/                     # 3D renderers, HUDs (`BuildModeControlsHudRenderer`, `SquadCommandHudRenderer`, `StagedBlueprintHudRenderer`), protected storage & capture trackers

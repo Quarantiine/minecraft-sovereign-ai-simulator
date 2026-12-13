@@ -58,6 +58,8 @@ A comprehensive, quick-reference manual for all minion commands, controls, squad
 
 ## ⚡ Quick Controls Cheat Sheet
 
+> **Dynamic Keybind Labels**: Defaults shown below (`Left-Click`/`LC`, `Right-Click`/`RC`, `Shift`, `Space`, `V`, `R`, `H`) automatically reflect your live bindings across all in-game HUD cards, world holograms, scepter tooltips, modals, actionbar prompts, and `Cmd/Ctrl + <Attack>` input mixins (`ClientKeybindLabels` / `ScepterKeybindLabels`) whenever customized in Minecraft's **Options → Controls → Key Binds**.
+
 ### 🗡️ Core Scepter Directives & General Controls
 
 | Input                              | Target / Context          | Action                                                                                                                                                                                                                              |

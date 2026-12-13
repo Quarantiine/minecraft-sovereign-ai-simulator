@@ -57,7 +57,7 @@ public final class ScepterCommandDirectiveHelper {
 		world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.PLAYERS, 1.8F, 1.4F);
 		world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_RESONATE, SoundCategory.PLAYERS, 1.8F, 1.2F);
 		world.playSound(null, minion.getX(), minion.getY(), minion.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.8F, 1.4F);
-		player.sendMessage(Text.literal("§6✦ " + minion.getRole().getDisplayName() + " primed as Escort! Right-click another minion to assign as Leader."), true);
+		player.sendMessage(Text.literal("§6✦ " + minion.getRole().getDisplayName() + " primed as Escort! " + ScepterKeybindLabels.get().useFull() + " another minion to assign as Leader."), true);
 	}
 
 	/**
@@ -649,7 +649,8 @@ public final class ScepterCommandDirectiveHelper {
 			case PATHWAY -> broadcastPathway(player, world, targetSquad);
 			case DESIGN -> {
 				if (!world.isClient()) {
-					player.sendMessage(Text.literal("§d✦ Design Mode Active: Left-click twice for Pos1 and Pos2, Right-click to capture blueprint.§r"), true);
+					ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
+					player.sendMessage(Text.literal("§d✦ Design Mode Active: " + keys.attackFull() + " twice for Pos1 and Pos2, " + keys.useFull() + " to capture blueprint.§r"), true);
 				}
 				world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.7F);
 			}
@@ -658,7 +659,7 @@ public final class ScepterCommandDirectiveHelper {
 					String bpId = stack.isEmpty() ? "" : getBlueprintId(stack);
 					StructureBlueprint bp = BlueprintRegistry.get(bpId).orElse(null);
 					if (bp != null && bp.getBlockCount() > 0) {
-						player.sendMessage(Text.literal("§b✦ Build Mode Active: Right-click ground to anchor " + bp.getName() + "!§r"), true);
+						player.sendMessage(Text.literal("§b✦ Build Mode Active: " + ScepterKeybindLabels.get().useFull() + " ground to anchor " + bp.getName() + "!§r"), true);
 					} else {
 						player.sendMessage(Text.literal("§b✦ Build Mode Active: No blueprint selected. Capture a structure in DESIGN mode!§r"), true);
 					}
@@ -677,7 +678,7 @@ public final class ScepterCommandDirectiveHelper {
 			int routeId = getActivePatrolRoute(stack);
 			PatrolRoute route = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
 			if (route == null || route.waypoints().isEmpty()) {
-				player.sendMessage(Text.literal("§c✦ Cannot assign patrol: " + (route != null ? route.getFormattedName() : "Route") + " has no waypoints! Right-click blocks to set points."), true);
+				player.sendMessage(Text.literal("§c✦ Cannot assign patrol: " + (route != null ? route.getFormattedName() : "Route") + " has no waypoints! " + ScepterKeybindLabels.get().useFull() + " blocks to set points."), true);
 				return;
 			}
 			Box searchBox = player.getBoundingBox().expand(MINION_COMMAND_RADIUS);
@@ -965,7 +966,7 @@ public final class ScepterCommandDirectiveHelper {
 
 	private static void sendRecruitTip(PlayerEntity player, World world) {
 		if (!world.isClient()) {
-			player.sendMessage(Text.literal("§d✦ Recruit Mode Active: Right-click living mobs to transfigure them into Minions!§r"), true);
+			player.sendMessage(Text.literal("§d✦ Recruit Mode Active: " + ScepterKeybindLabels.get().useFull() + " living mobs to transfigure them into Minions!§r"), true);
 		}
 		world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.ENTITY_ILLUSIONER_PREPARE_MIRROR, SoundCategory.PLAYERS, 0.8F, 1.2F);
 	}

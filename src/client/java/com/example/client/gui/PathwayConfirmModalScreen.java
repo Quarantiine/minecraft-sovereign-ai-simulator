@@ -158,8 +158,9 @@ public class PathwayConfirmModalScreen extends Screen {
 				CommandScepterItem.setActivePatrolRoute(this.scepterStack, sealed.routeId());
 			}
 			if (this.client != null && this.client.player != null) {
+				String use = com.example.client.ClientKeybindLabels.get().useFull();
 				this.client.player.sendMessage(
-					Text.literal("§3✦ Patrol Route '" + sealed.name() + "' sealed! Right-Click a minion to assign them.§r"),
+					Text.literal("§3✦ Patrol Route '" + sealed.name() + "' sealed! " + use + " a minion to assign them.§r"),
 					true
 				);
 				this.client.player.playSound(SoundEvents.BLOCK_BEACON_ACTIVATE, 1.1F, 1.45F);
@@ -176,8 +177,9 @@ public class PathwayConfirmModalScreen extends Screen {
 
 	public void cancelModal() {
 		if (this.client != null && this.client.player != null) {
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 			this.client.player.sendMessage(
-				Text.literal("§7✦ Pathway draft retained. Left-Click to add more points or close on Point 1 to Seal.§r"),
+				Text.literal("§7✦ Pathway draft retained. " + atk + " to add more points or close on Point 1 to Seal.§r"),
 				true
 			);
 			this.client.player.playSound(SoundEvents.UI_BUTTON_CLICK.value(), 0.6F, 1.0F);
@@ -214,9 +216,10 @@ public class PathwayConfirmModalScreen extends Screen {
 		);
 
 		int nodeCount = ClientPatrolRouteTracker.getPendingNodeCount();
+		String use = com.example.client.ClientKeybindLabels.get().useFull();
 		context.drawTextWithShadow(
 			this.textRenderer,
-			Text.literal("§3Pathway: §f" + nodeCount + " Waypoints   §8|   §7Right-Click minion to assign"),
+			Text.literal("§3Pathway: §f" + nodeCount + " Waypoints   §8|   §7" + use + " minion to assign"),
 			startX + 16,
 			startY + 28,
 			0x00E5FF

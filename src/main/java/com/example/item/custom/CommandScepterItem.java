@@ -698,9 +698,10 @@ public class CommandScepterItem extends Item {
 					tooltip.add(Text.literal("§7Fill Volume: §e" + sx + "x" + sy + "x" + sz + " §8(" + (sx * sy * sz) + " blocks)"));
 				}
 			} else if (buildingMode == BuildingMode.BARRIER) {
+				ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
 				tooltip.add(Text.literal("§7Barrier: §6Harvest Protection & Chest Controls"));
-				tooltip.add(Text.literal("§8Left-Click: Add/Extend | Right-Click: Remove/Seal"));
-				tooltip.add(Text.literal("§8Cmd/Ctrl + Left-Click Chest: Filter Allowed Deposit Items"));
+				tooltip.add(Text.literal("§8" + keys.attackFull() + ": Add/Extend | " + keys.useFull() + ": Remove/Seal"));
+				tooltip.add(Text.literal("§8" + keys.modKey() + " + " + keys.attackFull() + " Chest: Filter Allowed Deposit Items"));
 			} else {
 				String bpId = getBlueprintId(stack);
 				StructureBlueprint bp = BlueprintRegistry.get(bpId).orElse(null);
@@ -714,27 +715,28 @@ public class CommandScepterItem extends Item {
 			}
 		}
 
+		ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
 		if (mode == CommandMode.PATHWAY) {
 			int routeId = getActivePatrolRoute(stack);
 			tooltip.add(Text.literal("§7Active Route: " + PatrolRoute.CHANNEL_FORMATTED_NAMES[Math.floorMod(routeId, PatrolRoute.CHANNEL_FORMATTED_NAMES.length)]));
-			tooltip.add(Text.literal("§8Left-Click: Add/Move Waypoints | Right-Click: Remove/Seal"));
+			tooltip.add(Text.literal("§8" + keys.attackFull() + ": Add/Move Waypoints | " + keys.useFull() + ": Remove/Seal"));
 		}
 
 		tooltip.add(Text.empty());
-		tooltip.add(Text.literal("§8• Shift + Right-Click / Press [V]: Open Command Hub GUI"));
-		tooltip.add(Text.literal("§8• Hold Right-Click: Channel 90° Banner of Courage Outline (Rally / Attack)"));
-		tooltip.add(Text.literal("§8• Right-Click Minion: Select / Deselect Unit (Squad Glowing Outline)"));
-		tooltip.add(Text.literal("§8• Right-Click Ground: 32b Waypoint Ping (Selected Units Move & Hold)"));
-		tooltip.add(Text.literal("§8• Right-Click Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
-		tooltip.add(Text.literal("§8• Cmd/Ctrl + Left-Click: Deselect All Minions / Reset Draft"));
-		tooltip.add(Text.literal("§8• Cmd/Ctrl + Right-Click: Broadcast Follow / Stay Directive Anywhere"));
-		tooltip.add(Text.literal("§8• Cmd/Ctrl + Left-Click Chest (Barrier): Set Allowed Deposit Items"));
-		tooltip.add(Text.literal("§8• Press [R]: Rotate Active Blueprint 90° (Build Mode)"));
-		tooltip.add(Text.literal("§8• Shift + Left-Click Minion: Prime as Escort (Right-Click leader to bind)"));
-		tooltip.add(Text.literal("§8• DESIGN: Left-Click for Pos1 then Pos2, Right-Click to Capture Blueprint"));
-		tooltip.add(Text.literal("§8• PATHWAY: Left-Click to Add/Move Waypoints, Right-Click to Remove/Seal"));
-		tooltip.add(Text.literal("§8• PATHWAY: Right-Click minion to assign to route, Right-Click air (idle) to cycle route"));
-		tooltip.add(Text.literal("§8• Right-Click Ground (Build): Anchor Construction (Retains Blueprint)"));
-		tooltip.add(Text.literal("§8• Right-Click Mob (Recruit): Enthrall into Minion"));
+		tooltip.add(Text.literal("§8• " + keys.sneak() + " + " + keys.useFull() + " / Press [" + keys.hub() + "]: Open Command Hub GUI"));
+		tooltip.add(Text.literal("§8• Hold " + keys.useFull() + ": Channel 90° Banner of Courage Outline (Rally / Attack)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Minion: Select / Deselect Unit (Squad Glowing Outline)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Ground: 32b Waypoint Ping (Selected Units Move & Hold)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
+		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + ": Deselect All Minions / Reset Draft"));
+		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.useFull() + ": Broadcast Follow / Stay Directive Anywhere"));
+		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + " Chest (Barrier): Set Allowed Deposit Items"));
+		tooltip.add(Text.literal("§8• Press [" + keys.retreat() + "]: Rotate Active Blueprint 90° (Build Mode)"));
+		tooltip.add(Text.literal("§8• " + keys.sneak() + " + " + keys.attackFull() + " Minion: Prime as Escort (" + keys.useFull() + " leader to bind)"));
+		tooltip.add(Text.literal("§8• DESIGN: " + keys.attackFull() + " for Pos1 then Pos2, " + keys.useFull() + " to Capture Blueprint"));
+		tooltip.add(Text.literal("§8• PATHWAY: " + keys.attackFull() + " to Add/Move Waypoints, " + keys.useFull() + " to Remove/Seal"));
+		tooltip.add(Text.literal("§8• PATHWAY: " + keys.useFull() + " minion to assign to route, " + keys.useFull() + " air (idle) to cycle route"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Ground (Build): Anchor Construction (Retains Blueprint)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Mob (Recruit): Enthrall into Minion"));
 	}
 }

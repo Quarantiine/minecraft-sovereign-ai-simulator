@@ -186,11 +186,12 @@ public class BarrierOverviewModalScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.modeOffBtn);
 
+		String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 		this.modeTakeOnlyBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY))
 				.dimensions(startX + 231, startY + 3, 84, 16)
-				.tooltip(Tooltip.of(Text.literal("§6📥 Take-Only Mode\n§7Left-click containers in-world to toggle §6Take-Only §7↔ §aOpen§7.")))
+				.tooltip(Tooltip.of(Text.literal("§6📥 Take-Only Mode\n§7" + atk + " containers in-world to toggle §6Take-Only §7↔ §aOpen§7.")))
 				.build();
 		this.addDrawableChild(this.modeTakeOnlyBtn);
 
@@ -198,7 +199,7 @@ public class BarrierOverviewModalScreen extends Screen {
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.LOCKED))
 				.dimensions(startX + 318, startY + 3, 66, 16)
-				.tooltip(Tooltip.of(Text.literal("§c🔒 Lock Chests Mode\n§7Left-click containers in-world to toggle §cLocked §7↔ §aOpen§7.")))
+				.tooltip(Tooltip.of(Text.literal("§c🔒 Lock Chests Mode\n§7" + atk + " containers in-world to toggle §cLocked §7↔ §aOpen§7.")))
 				.build();
 		this.addDrawableChild(this.modeLockBtn);
 		refreshModeOptionButtons();
@@ -616,14 +617,15 @@ public class BarrierOverviewModalScreen extends Screen {
 				: Set.of();
 		boolean hasFilter = !allowed.isEmpty();
 		rw.filterBtn.setMessage(Text.literal(hasFilter ? "§b⚙" : "§7⚙"));
+		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		if (!entry.chunkLoaded()) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit item filter.")));
 		} else if (hasFilter) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: Cmd/Ctrl + Left-Click chest.")));
+					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
 		} else {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: Cmd/Ctrl + Left-Click chest.")));
+					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
 		}
 	}
 
@@ -680,8 +682,9 @@ public class BarrierOverviewModalScreen extends Screen {
 		if (entry == null || entry.zone() == null) return;
 		ClientBarrierTracker.resumeZone(entry.zone().getId());
 		if (this.client != null && this.client.player != null) {
+			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 			this.client.player.sendMessage(Text.literal(
-					"§6✦ Resumed editing " + entry.zone().getName() + ". Left-click points and snap to any waypoint to Seal!§r"), true);
+					"§6✦ Resumed editing " + entry.zone().getName() + ". " + atk + " points and snap to any waypoint to Seal!§r"), true);
 		}
 		if (this.client != null) {
 			this.client.setScreen(null);
