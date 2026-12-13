@@ -52,9 +52,33 @@ public final class BuildModeControlsHudRenderer {
 		boolean isMac,
 		boolean lockChestsMode
 	) {
+		return buildControlLines(
+			mode,
+			buildingMode,
+			miningMode,
+			hasBlueprintSelected,
+			isStaged,
+			isMac,
+			lockChestsMode
+				? ClientProtectedStorageTracker.ChestInteractMode.LOCKED
+				: ClientProtectedStorageTracker.ChestInteractMode.OFF
+		);
+	}
+
+	public static List<String> buildControlLines(
+		CommandMode mode,
+		BuildingMode buildingMode,
+		MiningMode miningMode,
+		boolean hasBlueprintSelected,
+		boolean isStaged,
+		boolean isMac,
+		ClientProtectedStorageTracker.ChestInteractMode chestInteractMode
+	) {
 		if (mode == null) {
 			return List.of();
 		}
+		ClientProtectedStorageTracker.ChestInteractMode barrierInteractMode =
+			(chestInteractMode != null) ? chestInteractMode : ClientProtectedStorageTracker.ChestInteractMode.OFF;
 		String modKey = isMac ? "Cmd" : "Ctrl";
 		List<String> lines = new ArrayList<>();
 
@@ -84,13 +108,20 @@ public final class BuildModeControlsHudRenderer {
 					lines.add("§eR §7Rotate Facing   §aRC §7Confirm & 3D");
 				}
 				case BARRIER -> {
-					if (lockChestsMode) {
-						lines.add("§c🔒 BARRIER: LOCK CHESTS");
-						lines.add("§eLC §7Cycle Chest Access Mode");
+					if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY) {
+						lines.add("§6📥 BARRIER: TAKE-ONLY");
+						lines.add("§eLC §7Toggle Take-Only ↔ Open");
 						lines.add("§eRC §7Open Chest Normally");
 						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
-						lines.add("§8Barrier edits paused (Toggle OFF in Hub)");
+						lines.add("§8Barrier edits paused (Switch to Off in Hub)");
+					} else if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.LOCKED) {
+						lines.add("§c🔒 BARRIER: LOCK CHESTS");
+						lines.add("§eLC §7Toggle Locked ↔ Open");
+						lines.add("§eRC §7Open Chest Normally");
+						lines.add("§b" + modKey + "+RC Chest §7Filter Allowed Items");
+						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
+						lines.add("§8Barrier edits paused (Switch to Off in Hub)");
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
 						lines.add("§eLC §7Place / Move   §c" + modKey + "+LC §7Reset Nodes");
@@ -168,7 +199,10 @@ public final class BuildModeControlsHudRenderer {
 		boolean hasBp = bpId != null && !bpId.isBlank();
 		boolean isStaged = ClientStagedBlueprintTracker.isActiveForPlayer(client.player);
 
-		List<String> lines = buildControlLines(mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC, com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode());
+		List<String> lines = buildControlLines(
+			mode, buildingMode, miningMode, hasBp, isStaged, MinecraftClient.IS_SYSTEM_MAC,
+			ClientProtectedStorageTracker.getChestInteractMode()
+		);
 		if (lines.isEmpty()) {
 			return;
 		}

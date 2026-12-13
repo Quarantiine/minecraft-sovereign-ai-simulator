@@ -114,7 +114,9 @@ public class BarrierOverviewModalScreen extends Screen {
 
 	private TextFieldWidget searchField;
 	private ButtonWidget clearSearchBtn;
-	private ButtonWidget lockModeBtn;
+	private ButtonWidget modeOffBtn;
+	private ButtonWidget modeTakeOnlyBtn;
+	private ButtonWidget modeLockBtn;
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
 	private ButtonWidget refreshBtn;
@@ -176,22 +178,30 @@ public class BarrierOverviewModalScreen extends Screen {
 		int startX = (this.width - WINDOW_WIDTH) / 2;
 		int startY = (this.height - WINDOW_HEIGHT) / 2;
 
-		boolean lockOn = ClientProtectedStorageTracker.isLockChestsMode();
-		this.lockModeBtn = ButtonWidget.builder(
-				Text.literal(lockOn ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"),
-				b -> {
-					boolean nowLocked = ClientProtectedStorageTracker.toggleLockChestsMode();
-					if (nowLocked) {
-						ClientBarrierTracker.cancelMovingNode();
-					}
-					b.setMessage(Text.literal(nowLocked ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"));
-					updateVisibleRows();
-				})
-				.dimensions(startX + WINDOW_WIDTH - 126, startY + 3, 118, 16)
-				.tooltip(Tooltip.of(Text.literal(
-						"§c🔒 Protected Storage Toggle\n§7When ON, Left-clicking containers in-world locks them\n§7and disables barrier editing controls.")))
+		this.modeOffBtn = ButtonWidget.builder(
+				Text.empty(),
+				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.OFF))
+				.dimensions(startX + 172, startY + 3, 56, 16)
+				.tooltip(Tooltip.of(Text.literal("§6✦ Barrier Mode (Off)\n§7Re-enable Barrier waypoint placement and editing.")))
 				.build();
-		this.addDrawableChild(this.lockModeBtn);
+		this.addDrawableChild(this.modeOffBtn);
+
+		this.modeTakeOnlyBtn = ButtonWidget.builder(
+				Text.empty(),
+				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY))
+				.dimensions(startX + 231, startY + 3, 84, 16)
+				.tooltip(Tooltip.of(Text.literal("§6📥 Take-Only Mode\n§7Left-click containers in-world to toggle §6Take-Only §7↔ §aOpen§7.")))
+				.build();
+		this.addDrawableChild(this.modeTakeOnlyBtn);
+
+		this.modeLockBtn = ButtonWidget.builder(
+				Text.empty(),
+				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.LOCKED))
+				.dimensions(startX + 318, startY + 3, 66, 16)
+				.tooltip(Tooltip.of(Text.literal("§c🔒 Lock Chests Mode\n§7Left-click containers in-world to toggle §cLocked §7↔ §aOpen§7.")))
+				.build();
+		this.addDrawableChild(this.modeLockBtn);
+		refreshModeOptionButtons();
 
 		this.searchField = new TextFieldWidget(
 				this.textRenderer,
@@ -515,11 +525,9 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.page = 0;
 		}
 
-		boolean lockChestsActive = ClientProtectedStorageTracker.isLockChestsMode();
-		if (this.lockModeBtn != null) {
-			this.lockModeBtn.setMessage(Text.literal(lockChestsActive ? "§c🔒 Lock Chests: ON" : "§7🔓 Lock Chests: OFF"));
-		}
+		refreshModeOptionButtons();
 
+		boolean lockChestsActive = ClientProtectedStorageTracker.isLockChestsMode();
 		int pendingCount = ClientBarrierTracker.getPendingNodeCount();
 		for (int slot = 0; slot < PAGE_SIZE; slot++) {
 			RowWidgets rw = this.rowWidgets.get(slot);
@@ -616,6 +624,31 @@ public class BarrierOverviewModalScreen extends Screen {
 		} else {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
 					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: Cmd/Ctrl + Right-Click chest.")));
+		}
+	}
+
+	private void selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode mode) {
+		ClientProtectedStorageTracker.setChestInteractMode(mode);
+		if (mode != ClientProtectedStorageTracker.ChestInteractMode.OFF) {
+			ClientBarrierTracker.cancelMovingNode();
+		}
+		refreshModeOptionButtons();
+		updateVisibleRows();
+	}
+
+	private void refreshModeOptionButtons() {
+		ClientProtectedStorageTracker.ChestInteractMode mode = ClientProtectedStorageTracker.getChestInteractMode();
+		if (this.modeOffBtn != null) {
+			this.modeOffBtn.setMessage(Text.literal(
+					mode == ClientProtectedStorageTracker.ChestInteractMode.OFF ? "§a✔ Off" : "§7🔓 Off"));
+		}
+		if (this.modeTakeOnlyBtn != null) {
+			this.modeTakeOnlyBtn.setMessage(Text.literal(
+					mode == ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY ? "§6✔ Take-Only" : "§7📥 Take-Only"));
+		}
+		if (this.modeLockBtn != null) {
+			this.modeLockBtn.setMessage(Text.literal(
+					mode == ClientProtectedStorageTracker.ChestInteractMode.LOCKED ? "§c✔ Lock" : "§7🔒 Lock"));
 		}
 	}
 

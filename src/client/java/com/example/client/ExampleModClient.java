@@ -272,9 +272,16 @@ public class ExampleModClient implements ClientModInitializer {
 			() -> isCommandOrControlModifierDown(MinecraftClient.getInstance());
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE =
 			com.example.client.renderer.ClientProtectedStorageTracker::isLockChestsMode;
+		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER = () ->
+			com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
+				== com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
+				? "§6📥 Take-Only Mode ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers)."
+				: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER = clickedPos -> {
 			if (clickedPos == null) return false;
-			if (!com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()) {
+			com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode brushMode =
+				com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode();
+			if (brushMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.OFF) {
 				return false;
 			}
 			MinecraftClient client = MinecraftClient.getInstance();
@@ -285,8 +292,11 @@ public class ExampleModClient implements ClientModInitializer {
 			if (!isStorage) return false;
 			java.util.List<BlockPos> targets = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, clickedPos);
 			com.example.barrier.ProtectedStorageManager.StorageAccessMode nextMode =
-				com.example.client.renderer.ClientProtectedStorageTracker.cycleOptimisticPositions(targets);
-			ModClientNetworking.sendToggleProtectedStorage(clickedPos);
+				com.example.client.renderer.ClientProtectedStorageTracker.applyBrushOptimistic(targets, brushMode);
+			int targetOrdinal = (brushMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
+				? com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.ordinal()
+				: com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.ordinal();
+			ModClientNetworking.sendToggleProtectedStorage(clickedPos, targetOrdinal);
 			if (client.player != null) {
 				String feedback = switch (nextMode) {
 					case TAKE_ONLY -> "§6📥 Container Take-Only — Minions may take, NEVER store [" + clickedPos.toShortString() + "]";
@@ -1027,7 +1037,7 @@ public class ExampleModClient implements ClientModInitializer {
 		CommandMode scepterMode = CommandScepterItem.getMode(heldScepter);
 		if (scepterMode == CommandMode.BUILD
 				&& CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER) {
-			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 32.0F);
+			BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 			if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
 				if (client.crosshairTarget instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
 					hit = bhr;
@@ -1039,6 +1049,11 @@ public class ExampleModClient implements ClientModInitializer {
 				boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
 					|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, targetPos, be);
 				if (isStorage) {
+					if (client.player.squaredDistanceTo(targetPos.getX() + 0.5D, targetPos.getY() + 0.5D, targetPos.getZ() + 0.5D) > 128.0D * 128.0D) {
+						client.player.sendMessage(Text.literal("§c⚠ Move within 128m of container to edit its item filter."), true);
+						client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
+						return true;
+					}
 					BlockPos canonicalPos = com.example.barrier.ProtectedStorageManager.getCanonicalContainerPos(client.world, targetPos);
 					client.setScreen(new com.example.client.gui.ChestItemFilterModalScreen(canonicalPos, null));
 					client.player.getItemCooldownManager().set(heldScepter.getItem(), 4);
@@ -1152,7 +1167,12 @@ public class ExampleModClient implements ClientModInitializer {
 						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(hit.getBlockPos());
 					CommandScepterItem.recordBuildClick();
 					if (!handled) {
-						client.player.sendMessage(Text.literal("§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (turn OFF in Hub to edit barriers)."), true);
+						com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode modeNow =
+							com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode();
+						String prompt = (modeNow == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
+							? "§6📥 Take-Only Mode ON: §7Left-click a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers)."
+							: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (switch to Off in Hub to edit barriers).";
+						client.player.sendMessage(Text.literal(prompt), true);
 					}
 					return true;
 				}
@@ -1488,7 +1508,11 @@ public class ExampleModClient implements ClientModInitializer {
 				|| CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER)) {
 			if (CommandScepterItem.getBuildingMode(heldScepter) == com.example.component.BuildingMode.BARRIER
 				&& com.example.client.renderer.ClientProtectedStorageTracker.isLockChestsMode()) {
-				client.player.sendMessage(Text.literal("§c🔒 Lock Chests ON: §7Barrier controls disabled (turn OFF in Hub to edit barriers)."), true);
+				String modeName = com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode()
+					== com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY
+					? "§6📥 Take-Only ON:"
+					: "§c🔒 Lock Chests ON:";
+				client.player.sendMessage(Text.literal(modeName + " §7Barrier controls disabled (switch to Off in Hub to edit barriers)."), true);
 				return true;
 			}
 			lastBuildClickTick = currentTick;

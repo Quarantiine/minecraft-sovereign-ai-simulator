@@ -66,8 +66,10 @@ public final class ScepterWorldInteractionHelper {
 	public static java.util.function.BooleanSupplier PATHWAY_MOVE_CANCELLER = null;
 	/** Optional client-side callback handling Pathway waypoint move pickup/drop and Option A seam splicing. */
 	public static CommandScepterItem.BarrierCloser PATHWAY_NODE_MOVER = null;
-	/** Optional client-side supplier reporting whether {@code BUILD -> BARRIER} Lock Chests mode is currently ON. */
+	/** Optional client-side supplier reporting whether {@code BUILD -> BARRIER} Lock/Take-Only chest mode is active. */
 	public static java.util.function.BooleanSupplier STORAGE_LOCK_MODE_ACTIVE = null;
+	/** Optional client-side supplier providing mode-specific paused-barrier prompt text ({@code Take-Only} vs {@code Lock Chests}). */
+	public static java.util.function.Supplier<String> STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER = null;
 	/** Optional client-side handler toggling Protected Storage ("Do Not Touch") locks on Left-Click when Lock Chests mode is ON. */
 	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
 	/** Optional client-side supplier reporting whether Cmd/Ctrl reset/action modifier is held during left-clicks. */

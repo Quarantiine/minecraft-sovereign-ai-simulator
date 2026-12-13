@@ -42,13 +42,14 @@ import org.lwjgl.glfw.GLFW;
 public class ChestItemFilterModalScreen extends Screen {
 
 	public static final int WINDOW_WIDTH = 408;
-	public static final int WINDOW_HEIGHT = 264;
+	public static final int WINDOW_HEIGHT = 284;
 
 	private static final int COLUMNS = 14;
 	private static final int VISIBLE_ROWS = 5;
 	private static final int SLOT_SIZE = 24;
 	private static final int ICON_INSET = 4;
 	private static final int SCROLLBAR_WIDTH = 6;
+	private static final int CUSTOM_PRESETS_PER_PAGE = 2;
 
 	public record ItemEntry(Identifier id, Item item, ItemStack stack, String displayName, String searchKey) {}
 
@@ -65,6 +66,14 @@ public class ChestItemFilterModalScreen extends Screen {
 	private TextFieldWidget searchField;
 	private ButtonWidget clearSearchBtn;
 	private ButtonWidget selectedOnlyBtn;
+	private ButtonWidget savePresetBtn;
+	private ButtonWidget customPrevBtn;
+	private ButtonWidget customNextBtn;
+	private final List<ButtonWidget> customApplyButtons = new ArrayList<>();
+	private final List<ButtonWidget> customDeleteButtons = new ArrayList<>();
+	private int customPresetPage = 0;
+	private String transientNotice = null;
+	private long transientNoticeUntilMs = 0L;
 	private ButtonWidget matchContentsBtn;
 	private ButtonWidget clearFilterBtn;
 	private ButtonWidget applyBtn;
@@ -101,6 +110,26 @@ public class ChestItemFilterModalScreen extends Screen {
 	public void onStorageSyncUpdated() {
 		loadInitialSelection();
 		applyFilter();
+	}
+
+	/**
+	 * Called by {@link ChestPresetTitleModalScreen} right after saving/updating a custom preset
+	 * so it immediately appears at Slot 1 of the Custom Presets bar without losing selections.
+	 */
+	public void onCustomPresetSaved(String savedName) {
+		this.customPresetPage = 0;
+		this.transientNotice = "§a✔ Saved preset \"§f" + savedName + "§a\"";
+		this.transientNoticeUntilMs = System.currentTimeMillis() + 3500L;
+		updateCustomPresetWidgets();
+	}
+
+	/**
+	 * Called when a saved custom preset is deleted from the confirmation modal or Shift+Click.
+	 */
+	public void onCustomPresetDeleted() {
+		this.transientNotice = "§e🗑 Deleted custom preset";
+		this.transientNoticeUntilMs = System.currentTimeMillis() + 3000L;
+		updateCustomPresetWidgets();
 	}
 
 	private static void initItemCache() {
@@ -168,25 +197,73 @@ public class ChestItemFilterModalScreen extends Screen {
 			.build();
 		this.addDrawableChild(this.selectedOnlyBtn);
 
-		// Quick Category Preset Row
+		// Quick Category Preset Row (5 accurate presets aligned across 384px workspace)
 		int presetY = this.winY + 56;
 		int px = this.winX + 12;
-		String[] presetNames = { "Ores", "Stone", "Wood", "Tools", "Food", "Drops" };
-		int[] presetWidths = { 58, 60, 58, 60, 58, 62 };
-		for (int i = 0; i < presetNames.length; i++) {
-			final String preset = presetNames[i];
-			int pw = presetWidths[i];
+		String[] presetNames = { "Ores", "Stone", "Wood", "Tools", "Food" };
+		int presetW = 72;
+		int presetGap = 6;
+		for (String preset : presetNames) {
 			ButtonWidget presetBtn = ButtonWidget.builder(Text.literal("§e+ " + preset), b -> addPresetItems(preset))
-				.dimensions(px, presetY, pw, 16)
-				.tooltip(Tooltip.of(Text.literal("§eAdd " + preset + " Preset\n§7Adds common " + preset.toLowerCase(Locale.ROOT) + " items to this chest's allowlist.")))
+				.dimensions(px, presetY, presetW, 16)
+				.tooltip(Tooltip.of(Text.literal("§eAdd " + preset + " Preset\n§7Adds " + preset.toLowerCase(Locale.ROOT) + " items to this chest's allowlist.")))
 				.build();
 			this.addDrawableChild(presetBtn);
-			px += pw + 5;
+			px += presetW + presetGap;
 		}
+
+		// Custom User Presets Bar (Row 3)
+		int customY = this.winY + 75;
+		this.customApplyButtons.clear();
+		this.customDeleteButtons.clear();
+
+		this.savePresetBtn = ButtonWidget.builder(Text.literal("§b💾 Save Preset"), b -> openSavePresetModal())
+			.dimensions(this.winX + 12, customY, 94, 16)
+			.build();
+		this.addDrawableChild(this.savePresetBtn);
+
+		this.customPrevBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
+			if (this.customPresetPage > 0) {
+				this.customPresetPage--;
+				updateCustomPresetWidgets();
+			}
+		})
+			.dimensions(this.winX + 110, customY, 18, 16)
+			.tooltip(Tooltip.of(Text.literal("Previous Custom Presets")))
+			.build();
+		this.addDrawableChild(this.customPrevBtn);
+
+		int[] slotX = { this.winX + 131, this.winX + 256 };
+		for (int i = 0; i < CUSTOM_PRESETS_PER_PAGE; i++) {
+			final int slot = i;
+			ButtonWidget applyPresetBtn = ButtonWidget.builder(Text.empty(), b -> applyCustomPresetSlot(slot))
+				.dimensions(slotX[i], customY, 104, 16)
+				.build();
+			ButtonWidget delPresetBtn = ButtonWidget.builder(Text.literal("§c✕"), b -> deleteCustomPresetSlot(slot))
+				.dimensions(slotX[i] + 105, customY, 16, 16)
+				.build();
+			this.customApplyButtons.add(applyPresetBtn);
+			this.customDeleteButtons.add(delPresetBtn);
+			this.addDrawableChild(applyPresetBtn);
+			this.addDrawableChild(delPresetBtn);
+		}
+
+		this.customNextBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
+			List<ClientChestPresetManager.ChestPreset> allCustom = ClientChestPresetManager.getPresets();
+			int totalPages = Math.max(1, (allCustom.size() + CUSTOM_PRESETS_PER_PAGE - 1) / CUSTOM_PRESETS_PER_PAGE);
+			if (this.customPresetPage + 1 < totalPages) {
+				this.customPresetPage++;
+				updateCustomPresetWidgets();
+			}
+		})
+			.dimensions(this.winX + 380, customY, 16, 16)
+			.tooltip(Tooltip.of(Text.literal("Next Custom Presets")))
+			.build();
+		this.addDrawableChild(this.customNextBtn);
 
 		// Grid viewport geometry
 		this.gridX = this.winX + 12;
-		this.gridY = this.winY + 78;
+		this.gridY = this.winY + 96;
 		this.gridW = COLUMNS * SLOT_SIZE;
 		this.gridH = VISIBLE_ROWS * SLOT_SIZE;
 
@@ -220,6 +297,128 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.addDrawableChild(this.cancelBtn);
 
 		applyFilter();
+		updateCustomPresetWidgets();
+	}
+
+	private void openSavePresetModal() {
+		if (this.client == null || this.selectedItems.isEmpty()) {
+			return;
+		}
+		this.client.setScreen(new ChestPresetTitleModalScreen(this, this.selectedItems));
+	}
+
+	private ClientChestPresetManager.ChestPreset getVisibleCustomPreset(int slot) {
+		List<ClientChestPresetManager.ChestPreset> all = ClientChestPresetManager.getPresets();
+		int idx = this.customPresetPage * CUSTOM_PRESETS_PER_PAGE + slot;
+		return (idx >= 0 && idx < all.size()) ? all.get(idx) : null;
+	}
+
+	private void applyCustomPresetSlot(int slot) {
+		ClientChestPresetManager.ChestPreset preset = getVisibleCustomPreset(slot);
+		if (preset == null) return;
+		int[] counts = ClientChestPresetManager.mergePresetIntoSelection(preset, this.selectedItems);
+		int added = counts[0];
+		int missing = counts[1];
+		int capped = counts[2];
+		playClickSound(added > 0 ? 1.3F : 0.9F);
+		if (missing > 0) {
+			this.transientNotice = "§e+ " + preset.name() + ": added " + added + " (" + missing + " missing mod item(s) skipped)";
+		} else if (capped > 0) {
+			this.transientNotice = "§e+ " + preset.name() + ": 256-item cap reached (" + capped + " skipped)";
+		} else {
+			this.transientNotice = "§b★ Applied \"" + preset.name() + "\" (" + preset.items().size() + " items)";
+		}
+		this.transientNoticeUntilMs = System.currentTimeMillis() + 3500L;
+		applyFilter();
+	}
+
+	private void deleteCustomPresetSlot(int slot) {
+		ClientChestPresetManager.ChestPreset preset = getVisibleCustomPreset(slot);
+		if (preset == null || this.client == null) return;
+		if (hasShiftDown()) {
+			ClientChestPresetManager.deletePreset(preset.name());
+			playClickSound(0.85F);
+			onCustomPresetDeleted();
+		} else {
+			this.client.setScreen(new ChestPresetTitleModalScreen.DeleteConfirmScreen(this, preset.name()));
+		}
+	}
+
+	private void updateCustomPresetWidgets() {
+		if (this.savePresetBtn != null) {
+			boolean canSave = !this.selectedItems.isEmpty();
+			this.savePresetBtn.active = canSave;
+			this.savePresetBtn.setTooltip(Tooltip.of(Text.literal(
+				canSave
+					? "§b💾 Save Custom Preset\n§7Save your §e" + this.selectedItems.size() + "§7 selected item(s) under a custom title."
+					: "§7Select 1 or more items below first to save as a custom preset."
+			)));
+		}
+
+		List<ClientChestPresetManager.ChestPreset> all = ClientChestPresetManager.getPresets();
+		int totalPages = Math.max(1, (all.size() + CUSTOM_PRESETS_PER_PAGE - 1) / CUSTOM_PRESETS_PER_PAGE);
+		if (this.customPresetPage >= totalPages) {
+			this.customPresetPage = totalPages - 1;
+		}
+		if (this.customPresetPage < 0) {
+			this.customPresetPage = 0;
+		}
+
+		boolean showPager = all.size() > CUSTOM_PRESETS_PER_PAGE;
+		if (this.customPrevBtn != null) {
+			this.customPrevBtn.visible = showPager;
+			this.customPrevBtn.active = this.customPresetPage > 0;
+		}
+		if (this.customNextBtn != null) {
+			this.customNextBtn.visible = showPager;
+			this.customNextBtn.active = (this.customPresetPage + 1) < totalPages;
+		}
+
+		for (int slot = 0; slot < CUSTOM_PRESETS_PER_PAGE; slot++) {
+			ButtonWidget applyBtnWidget = slot < this.customApplyButtons.size() ? this.customApplyButtons.get(slot) : null;
+			ButtonWidget delBtnWidget = slot < this.customDeleteButtons.size() ? this.customDeleteButtons.get(slot) : null;
+			ClientChestPresetManager.ChestPreset preset = getVisibleCustomPreset(slot);
+			if (applyBtnWidget != null && delBtnWidget != null) {
+				if (preset == null) {
+					applyBtnWidget.visible = false;
+					delBtnWidget.visible = false;
+				} else {
+					applyBtnWidget.visible = true;
+					delBtnWidget.visible = true;
+					String countBadge = " §8(" + preset.items().size() + ")";
+					int maxLabelW = Math.max(24, applyBtnWidget.getWidth() - 16 - this.textRenderer.getWidth(countBadge));
+					String trimmed = this.textRenderer.trimToWidth(preset.name(), maxLabelW);
+					if (!trimmed.equals(preset.name())) {
+						trimmed = trimmed + "…";
+					}
+					applyBtnWidget.setMessage(Text.literal("§d★ " + trimmed + countBadge));
+					applyBtnWidget.setTooltip(Tooltip.of(Text.literal(buildCustomPresetTooltip(preset))));
+					delBtnWidget.setTooltip(Tooltip.of(Text.literal(
+						"§c✕ Delete Preset \"" + preset.name() + "\"\n§7Click to confirm §8(Shift+Click: delete immediately)"
+					)));
+				}
+			}
+		}
+	}
+
+	private static String buildCustomPresetTooltip(ClientChestPresetManager.ChestPreset preset) {
+		StringBuilder sb = new StringBuilder("§d★ " + preset.name() + " §8(" + preset.items().size() + " items)\n§7Click to add items:");
+		int shown = 0;
+		for (Identifier id : preset.items()) {
+			if (shown >= 5) {
+				sb.append("\n§8  + ").append(preset.items().size() - shown).append(" more...");
+				break;
+			}
+			String name;
+			try {
+				name = Registries.ITEM.containsId(id) ? Registries.ITEM.get(id).getName().getString() : (id.toString() + " (Unloaded)");
+			} catch (Throwable ignored) {
+				name = id.toString();
+			}
+			sb.append("\n§7  • ").append(name);
+			shown++;
+		}
+		return sb.toString();
 	}
 
 	private Text getSelectedOnlyText() {
@@ -241,51 +440,196 @@ public class ChestItemFilterModalScreen extends Screen {
 		applyFilter();
 	}
 
+	private static final Set<String> ORE_EXACT_PATHS = Set.of(
+		"coal", "charcoal",
+		"raw_iron", "raw_copper", "raw_gold",
+		"raw_iron_block", "raw_copper_block", "raw_gold_block",
+		"iron_ingot", "copper_ingot", "gold_ingot", "netherite_ingot", "netherite_scrap",
+		"iron_nugget", "gold_nugget",
+		"diamond", "emerald", "lapis_lazuli", "redstone", "quartz", "amethyst_shard",
+		"ancient_debris", "gilded_blackstone",
+		"coal_block", "iron_block", "copper_block", "gold_block",
+		"diamond_block", "emerald_block", "lapis_block", "redstone_block",
+		"netherite_block", "quartz_block", "amethyst_block"
+	);
+
+	private static final Set<String> STONE_FAMILY_BASES = Set.of(
+		"stone", "smooth_stone", "cobblestone", "mossy_cobblestone",
+		"stone_brick", "mossy_stone_brick", "cracked_stone_brick", "chiseled_stone_brick",
+		"granite", "polished_granite",
+		"diorite", "polished_diorite",
+		"andesite", "polished_andesite",
+		"deepslate", "cobbled_deepslate", "polished_deepslate", "deepslate_brick", "cracked_deepslate_brick",
+		"deepslate_tile", "cracked_deepslate_tile", "chiseled_deepslate",
+		"tuff", "chiseled_tuff", "polished_tuff", "tuff_brick", "chiseled_tuff_brick",
+		"calcite", "dripstone_block", "pointed_dripstone",
+		"sandstone", "chiseled_sandstone", "cut_sandstone", "smooth_sandstone",
+		"red_sandstone", "chiseled_red_sandstone", "cut_red_sandstone", "smooth_red_sandstone",
+		"basalt", "polished_basalt", "smooth_basalt",
+		"blackstone", "polished_blackstone", "chiseled_polished_blackstone",
+		"polished_blackstone_brick", "cracked_polished_blackstone_brick", "gilded_blackstone",
+		"netherrack", "nether_brick", "cracked_nether_brick", "chiseled_nether_brick", "red_nether_brick",
+		"end_stone", "end_stone_brick",
+		"obsidian", "crying_obsidian",
+		"prismarine", "prismarine_brick", "dark_prismarine",
+		"purpur_block", "purpur_pillar", "purpur_slab", "purpur_stairs"
+	);
+
+	private static final String[] WOOD_TYPE_PREFIXES = {
+		"oak_", "spruce_", "birch_", "jungle_", "acacia_", "dark_oak_",
+		"mangrove_", "cherry_", "bamboo_", "crimson_", "warped_"
+	};
+
+	private static final String[] WOOD_BLOCK_SUFFIXES = {
+		"_log", "_wood", "_stem", "_hyphae", "_planks", "_slab", "_stairs",
+		"_fence", "_fence_gate", "_door", "_trapdoor", "_pressure_plate", "_button",
+		"_sign", "_hanging_sign", "_sapling", "_boat", "_chest_boat", "_raft", "_chest_raft"
+	};
+
+	private static final Set<String> WOOD_EXACT_PATHS = Set.of(
+		"stick", "bamboo", "bamboo_block", "stripped_bamboo_block",
+		"bamboo_mosaic", "bamboo_mosaic_slab", "bamboo_mosaic_stairs",
+		"mangrove_propagule", "azalea", "flowering_azalea"
+	);
+
+	private static final Set<String> TOOL_EXACT_PATHS = Set.of(
+		"shears", "flint_and_steel", "fishing_rod", "brush", "spyglass",
+		"compass", "recovery_compass", "clock", "lead", "name_tag",
+		"bucket", "water_bucket", "lava_bucket", "powder_snow_bucket", "milk_bucket",
+		"carrot_on_a_stick", "warped_fungus_on_a_stick", "bundle"
+	);
+
+	private static final Set<String> FOOD_EXCLUDED_PATHS = Set.of(
+		"rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "ominous_bottle"
+	);
+
+	private static final Set<String> FOOD_EXACT_PATHS = Set.of(
+		"apple", "baked_potato", "beef", "beetroot", "beetroot_soup", "bread", "cake",
+		"carrot", "chicken", "chorus_fruit", "cod", "cooked_beef", "cooked_chicken",
+		"cooked_cod", "cooked_mutton", "cooked_porkchop", "cooked_rabbit", "cooked_salmon",
+		"cookie", "dried_kelp", "enchanted_golden_apple", "glow_berries", "golden_apple",
+		"golden_carrot", "honey_bottle", "melon_slice", "mushroom_stew", "mutton",
+		"porkchop", "potato", "pumpkin_pie", "rabbit", "rabbit_stew", "salmon",
+		"suspicious_stew", "sweet_berries", "tropical_fish"
+	);
+
 	public static boolean matchesPreset(String preset, ItemEntry entry) {
 		if (preset == null || entry == null || entry.id() == null) return false;
 		Item item = entry.item();
 		ItemStack stack = entry.stack();
 		String path = entry.id().getPath().toLowerCase(Locale.ROOT);
+		boolean isEdibleComponent = item != null && item.getComponents().contains(DataComponentTypes.FOOD);
 		return switch (preset) {
-			case "Ores" -> path.endsWith("_ore") || path.startsWith("raw_") || path.endsWith("_ingot")
-				|| path.endsWith("_nugget") || path.equals("coal") || path.equals("charcoal")
-				|| path.equals("diamond") || path.equals("emerald") || path.equals("lapis_lazuli")
-				|| path.equals("redstone") || path.equals("quartz") || path.equals("amethyst_shard")
-				|| path.equals("netherite_scrap") || path.equals("ancient_debris");
-			case "Stone" -> (stack != null && (stack.isIn(ItemTags.STONE_CRAFTING_MATERIALS) || stack.isIn(ItemTags.STONE_BRICKS)))
-				|| path.equals("stone") || path.equals("cobblestone") || path.equals("cobbled_deepslate")
-				|| path.equals("deepslate") || path.equals("andesite") || path.equals("diorite")
-				|| path.equals("granite") || path.equals("tuff") || path.equals("calcite")
-				|| path.equals("sandstone") || path.equals("red_sandstone") || path.equals("smooth_stone")
-				|| path.equals("netherrack") || path.equals("basalt") || path.equals("blackstone")
-				|| path.equals("gravel") || path.equals("sand") || path.equals("red_sand") || path.equals("dirt");
-			case "Wood" -> (stack != null && (stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS)
-				|| stack.isIn(ItemTags.SAPLINGS) || stack.isIn(ItemTags.WOODEN_SLABS)
-				|| stack.isIn(ItemTags.WOODEN_STAIRS) || stack.isIn(ItemTags.WOODEN_FENCES)
-				|| stack.isIn(ItemTags.WOODEN_DOORS)))
-				|| path.endsWith("_log") || path.endsWith("_wood") || path.endsWith("_planks")
-				|| path.endsWith("_sapling") || path.equals("stick") || path.equals("bamboo") || path.equals("bamboo_block");
-			case "Tools" -> (item != null && (item instanceof ToolItem || item instanceof ArmorItem))
-				|| (stack != null && ModEquipmentCompat.isProtectedGear(stack))
-				|| path.endsWith("_pickaxe") || path.endsWith("_axe") || path.endsWith("_shovel")
-				|| path.endsWith("_hoe") || path.endsWith("_sword")
-				|| path.equals("shears") || path.equals("flint_and_steel") || path.equals("bucket")
-				|| path.equals("water_bucket") || path.equals("lava_bucket") || path.equals("fishing_rod");
-			case "Food" -> (item != null && item.getComponents().contains(DataComponentTypes.FOOD))
-				|| path.equals("bread") || path.equals("apple") || path.equals("golden_apple")
-				|| path.equals("cooked_beef") || path.equals("cooked_porkchop") || path.equals("cooked_chicken")
-				|| path.equals("wheat") || path.equals("wheat_seeds") || path.equals("beetroot_seeds")
-				|| path.equals("pumpkin_seeds") || path.equals("melon_seeds") || path.equals("sugar_cane")
-				|| path.equals("nether_wart") || path.equals("cocoa_beans");
-			case "Drops" -> (stack != null && stack.isIn(ItemTags.WOOL))
-				|| path.equals("rotten_flesh") || path.equals("bone") || path.equals("string")
-				|| path.equals("spider_eye") || path.equals("gunpowder") || path.equals("ender_pearl")
-				|| path.equals("slime_ball") || path.equals("blaze_rod") || path.equals("ghast_tear")
-				|| path.equals("magma_cream") || path.equals("leather") || path.equals("feather")
-				|| path.equals("ink_sac") || path.equals("glow_ink_sac") || path.equals("prismarine_shard")
-				|| path.equals("prismarine_crystals") || path.equals("phantom_membrane") || path.endsWith("_wool");
+			case "Ores" -> ORE_EXACT_PATHS.contains(path)
+				|| path.endsWith("_ore")
+				|| path.endsWith("_ingot")
+				|| path.endsWith("_nugget")
+				|| (path.startsWith("raw_") && !isEdibleComponent);
+			case "Stone" -> matchesStonePreset(path, stack);
+			case "Wood" -> matchesWoodPreset(path, stack);
+			case "Tools" -> matchesToolsPreset(path, item, stack);
+			case "Food" -> !FOOD_EXCLUDED_PATHS.contains(path)
+				&& (isEdibleComponent || FOOD_EXACT_PATHS.contains(path));
 			default -> false;
 		};
+	}
+
+	private static boolean matchesStonePreset(String path, ItemStack stack) {
+		if (path.startsWith("infested_")
+			|| path.endsWith("_ore")
+			|| path.endsWith("_pickaxe")
+			|| path.endsWith("_axe")
+			|| path.endsWith("_shovel")
+			|| path.endsWith("_hoe")
+			|| path.endsWith("_sword")
+			|| path.equals("nether_brick")
+			|| path.equals("stonecutter")
+			|| path.equals("grindstone")
+			|| path.equals("lodestone")
+			|| path.equals("redstone")
+			|| path.startsWith("redstone_")
+			|| path.startsWith("glowstone")) {
+			return false;
+		}
+		if (stack != null && (stack.isIn(ItemTags.STONE_CRAFTING_MATERIALS) || stack.isIn(ItemTags.STONE_BRICKS))) {
+			return true;
+		}
+		String stem = path;
+		for (String suf : new String[] { "_pressure_plate", "_stairs", "_slab", "_wall", "_fence", "_button" }) {
+			if (path.endsWith(suf)) {
+				stem = path.substring(0, path.length() - suf.length());
+				break;
+			}
+		}
+		if (STONE_FAMILY_BASES.contains(stem)) {
+			return true;
+		}
+		// Vanilla plural block names (stone_bricks, deepslate_bricks, deepslate_tiles, nether_bricks, etc.)
+		if (stem.endsWith("s") && STONE_FAMILY_BASES.contains(stem.substring(0, stem.length() - 1))) {
+			return true;
+		}
+		return false;
+	}
+
+	private static boolean matchesWoodPreset(String path, ItemStack stack) {
+		if (path.equals("petrified_oak_slab")
+			|| path.equals("warped_wart_block")
+			|| path.equals("carrot_on_a_stick")
+			|| path.equals("warped_fungus_on_a_stick")) {
+			return false;
+		}
+		if (WOOD_EXACT_PATHS.contains(path)) {
+			return true;
+		}
+		if (stack != null && (stack.isIn(ItemTags.LOGS) || stack.isIn(ItemTags.PLANKS)
+			|| stack.isIn(ItemTags.SAPLINGS) || stack.isIn(ItemTags.WOODEN_SLABS)
+			|| stack.isIn(ItemTags.WOODEN_STAIRS) || stack.isIn(ItemTags.WOODEN_FENCES)
+			|| stack.isIn(ItemTags.FENCE_GATES) || stack.isIn(ItemTags.WOODEN_DOORS)
+			|| stack.isIn(ItemTags.WOODEN_TRAPDOORS) || stack.isIn(ItemTags.WOODEN_PRESSURE_PLATES)
+			|| stack.isIn(ItemTags.WOODEN_BUTTONS) || stack.isIn(ItemTags.SIGNS)
+			|| stack.isIn(ItemTags.HANGING_SIGNS) || stack.isIn(ItemTags.BOATS))) {
+			return true;
+		}
+		String base = path.startsWith("stripped_") ? path.substring("stripped_".length()) : path;
+		for (String prefix : WOOD_TYPE_PREFIXES) {
+			if (base.startsWith(prefix)) {
+				for (String suffix : WOOD_BLOCK_SUFFIXES) {
+					if (base.endsWith(suffix)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static boolean matchesToolsPreset(String path, Item item, ItemStack stack) {
+		if (item instanceof net.minecraft.item.ArmorItem
+			|| item instanceof net.minecraft.item.SwordItem
+			|| item instanceof net.minecraft.item.BowItem
+			|| item instanceof net.minecraft.item.CrossbowItem
+			|| item instanceof net.minecraft.item.ShieldItem
+			|| item instanceof net.minecraft.item.TridentItem
+			|| item instanceof net.minecraft.item.MaceItem
+			|| path.endsWith("_sword")) {
+			return false;
+		}
+		if (TOOL_EXACT_PATHS.contains(path)
+			|| path.endsWith("_pickaxe")
+			|| path.endsWith("_axe")
+			|| path.endsWith("_shovel")
+			|| path.endsWith("_hoe")) {
+			return true;
+		}
+		if (item instanceof net.minecraft.item.MiningToolItem) {
+			return true;
+		}
+		if (stack != null && (stack.isIn(ItemTags.PICKAXES) || stack.isIn(ItemTags.AXES)
+			|| stack.isIn(ItemTags.SHOVELS) || stack.isIn(ItemTags.HOES)
+			|| ModEquipmentCompat.isMiningTool(stack))) {
+			return true;
+		}
+		return false;
 	}
 
 	private void applyFilter() {
@@ -321,6 +665,9 @@ public class ChestItemFilterModalScreen extends Screen {
 
 		if (this.selectedOnlyBtn != null) {
 			this.selectedOnlyBtn.setMessage(getSelectedOnlyText());
+		}
+		if (this.savePresetBtn != null) {
+			updateCustomPresetWidgets();
 		}
 		clampScroll();
 	}
@@ -409,6 +756,16 @@ public class ChestItemFilterModalScreen extends Screen {
 		String hintLine = "§7Click items to allow storing into this chest (Access mode stays independent).";
 		context.drawTextWithShadow(this.textRenderer, hintLine, this.winX + 12, this.winY + 20, 0x99AAB8);
 
+		if (ClientChestPresetManager.getPresets().isEmpty()) {
+			context.drawTextWithShadow(
+				this.textRenderer,
+				"§8No custom presets yet — pick items & click Save Preset",
+				this.winX + 114,
+				this.winY + 79,
+				0x8899AA
+			);
+		}
+
 		// Grid backing
 		context.fill(this.gridX - 1, this.gridY - 1, this.gridX + this.gridW + 1, this.gridY + this.gridH + 1, 0xFF0B0E15);
 		context.drawBorder(this.gridX - 1, this.gridY - 1, this.gridW + 2, this.gridH + 2, 0xFF283548);
@@ -465,10 +822,21 @@ public class ChestItemFilterModalScreen extends Screen {
 		}
 
 		// Live status line above footer
-		String footerInfo = this.selectedItems.isEmpty()
-			? "§aMode: Allow Any Item §8(Unfiltered — accepts overflow deposits)"
-			: ("§bMode: Whitelist (" + this.selectedItems.size() + "/" + ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER + ") §8— Priority deposit target for matching items");
-		context.drawTextWithShadow(this.textRenderer, footerInfo, this.winX + 12, this.gridY + this.gridH + 8, 0xD0D8E8);
+		String footerInfo;
+		if (this.transientNotice != null && System.currentTimeMillis() < this.transientNoticeUntilMs) {
+			footerInfo = this.transientNotice;
+		} else {
+			footerInfo = this.selectedItems.isEmpty()
+				? "§aMode: Allow Any Item §8(Unfiltered — accepts overflow deposits)"
+				: ("§bMode: Whitelist (" + this.selectedItems.size() + "/" + ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER + ") §8— Priority deposit target for matching items");
+		}
+		context.drawTextWithShadow(
+			this.textRenderer,
+			net.minecraft.util.Language.getInstance().reorder(this.textRenderer.trimToWidth(Text.literal(footerInfo), WINDOW_WIDTH - 24)),
+			this.winX + 12,
+			this.gridY + this.gridH + 8,
+			0xD0D8E8
+		);
 
 		if (this.searchField != null) {
 			this.searchField.render(context, mouseX, mouseY, delta);
@@ -514,6 +882,9 @@ public class ChestItemFilterModalScreen extends Screen {
 					}
 					if (this.selectedOnlyBtn != null) {
 						this.selectedOnlyBtn.setMessage(getSelectedOnlyText());
+					}
+					if (this.savePresetBtn != null) {
+						updateCustomPresetWidgets();
 					}
 					if (this.selectedOnly) {
 						applyFilter();

@@ -369,11 +369,17 @@ public class BarrierHologramRenderer {
 			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN || hoveredHasFilter;
 			String filterHintTag = "§b[" + modKey + "+RC → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
 			if (lockChestsMode) {
-				String actionTag = switch (hoveredStorageMode) {
-					case OPEN -> "§6[Left-Click → Take Only]";
-					case TAKE_ONLY -> "§c[Left-Click → Lock]";
-					case LOCKED -> "§a[Left-Click → Open]";
-				};
+				ClientProtectedStorageTracker.ChestInteractMode brushMode = ClientProtectedStorageTracker.getChestInteractMode();
+				String actionTag;
+				if (brushMode == ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY) {
+					actionTag = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY
+						? "§a[Left-Click → Open]"
+						: "§6[Left-Click → Take Only]";
+				} else {
+					actionTag = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED
+						? "§a[Left-Click → Open]"
+						: "§c[Left-Click → Lock]";
+				}
 				double actionY = hoveredHasStaticBadge ? 1.55D : 1.25D;
 				renderBillboardTag(matrices, camera, consumers, textRenderer, actionTag,
 					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY, hoveredStoragePos.getZ() + 0.5D);

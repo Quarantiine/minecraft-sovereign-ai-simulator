@@ -972,4 +972,30 @@ public class NetworkingPayloadTest {
 			buf.release();
 		}
 	}
+
+	@Test
+	@DisplayName("Validate ToggleProtectedStoragePayload 1-arg cycle and 2-arg explicit Take-Only / Lock codecs")
+	void testToggleProtectedStoragePayload() {
+		net.minecraft.util.math.BlockPos pos = new net.minecraft.util.math.BlockPos(-10, 72, 18);
+		ToggleProtectedStoragePayload cycle = new ToggleProtectedStoragePayload(pos);
+		ToggleProtectedStoragePayload takeOnly = new ToggleProtectedStoragePayload(pos, 1);
+		ToggleProtectedStoragePayload lock = new ToggleProtectedStoragePayload(pos, 2);
+
+		Assertions.assertEquals(-1, cycle.targetModeOrdinal());
+		Assertions.assertEquals(1, takeOnly.targetModeOrdinal());
+		Assertions.assertEquals(2, lock.targetModeOrdinal());
+
+		for (ToggleProtectedStoragePayload p : List.of(cycle, takeOnly, lock)) {
+			RegistryByteBuf buf = new RegistryByteBuf(Unpooled.buffer(), null);
+			try {
+				ToggleProtectedStoragePayload.PACKET_CODEC.encode(buf, p);
+				Assertions.assertTrue(buf.readableBytes() > 0);
+				ToggleProtectedStoragePayload decoded = ToggleProtectedStoragePayload.PACKET_CODEC.decode(buf);
+				Assertions.assertEquals(p, decoded);
+				Assertions.assertEquals(0, buf.readableBytes());
+			} finally {
+				buf.release();
+			}
+		}
+	}
 }

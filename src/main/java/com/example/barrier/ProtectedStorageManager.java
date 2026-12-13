@@ -225,6 +225,19 @@ public class ProtectedStorageManager {
 	 * @return New {@link StorageAccessMode}, or {@code null} if not a valid storage container.
 	 */
 	public synchronized StorageAccessMode cycleContainerMode(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
+		return applyOrCycleContainerMode(world, player, pos, -1);
+	}
+
+	/**
+	 * When {@code targetModeOrdinal < 0}, cycles {@code OPEN -> TAKE_ONLY -> LOCKED -> OPEN}.
+	 * When {@code targetModeOrdinal} matches {@code TAKE_ONLY} or {@code LOCKED}, toggles that mode directly with {@code OPEN}.
+	 */
+	public synchronized StorageAccessMode applyOrCycleContainerMode(
+		ServerWorld world,
+		ServerPlayerEntity player,
+		BlockPos pos,
+		int targetModeOrdinal
+	) {
 		if (world == null || player == null || pos == null) return null;
 		String dim = dimKey(world);
 		UUID owner = player.getUuid();
@@ -255,7 +268,14 @@ public class ProtectedStorageManager {
 					current = StorageAccessMode.TAKE_ONLY;
 				}
 			}
-			StorageAccessMode next = current.next();
+			StorageAccessMode next;
+			if (targetModeOrdinal == StorageAccessMode.TAKE_ONLY.ordinal()) {
+				next = (current == StorageAccessMode.TAKE_ONLY) ? StorageAccessMode.OPEN : StorageAccessMode.TAKE_ONLY;
+			} else if (targetModeOrdinal == StorageAccessMode.LOCKED.ordinal()) {
+				next = (current == StorageAccessMode.LOCKED) ? StorageAccessMode.OPEN : StorageAccessMode.LOCKED;
+			} else {
+				next = current.next();
+			}
 			if (next == StorageAccessMode.OPEN) {
 				for (BlockPos p : targets) {
 					ownerMap.remove(p);

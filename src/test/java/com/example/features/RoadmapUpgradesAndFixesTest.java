@@ -655,17 +655,24 @@ public class RoadmapUpgradesAndFixesTest {
 	@Test
 	@DisplayName("24. Left-Click Lock Chests disables barrier controls, prevents breaking, renders green/red boxes, and clamps Barrier UI text")
 	void testLockChestsLeftClickAndBarrierUiBounds() throws IOException {
-		// 1. HUD reflects Lock Chests: ON (Left-click cycles Open / Take-Only / Locked, Right-click opens chests, barrier edits paused)
+		// 1. HUD reflects all 3 Barrier UI options (OFF / TAKE_ONLY / LOCKED)
 		List<String> lockOnHud = BuildModeControlsHudRenderer.buildControlLines(
 				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, true);
 		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LOCK CHESTS")));
-		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Cycle Chest Access Mode")));
+		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Toggle Locked")));
 		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("RC") && s.contains("Open Chest")));
 		Assertions.assertTrue(lockOnHud.stream().anyMatch(s -> s.contains("Green") && s.contains("Amber") && s.contains("Red")));
+
+		List<String> takeOnlyHud = BuildModeControlsHudRenderer.buildControlLines(
+				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true,
+				ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY);
+		Assertions.assertTrue(takeOnlyHud.stream().anyMatch(s -> s.contains("TAKE-ONLY")));
+		Assertions.assertTrue(takeOnlyHud.stream().anyMatch(s -> s.contains("LC") && s.contains("Toggle Take-Only")));
+
 		List<String> lockOffHud = BuildModeControlsHudRenderer.buildControlLines(
 				CommandMode.BUILD, BuildingMode.BARRIER, null, false, false, true, false);
 		Assertions.assertFalse(lockOffHud.stream().anyMatch(s -> s.contains("Lock Chest")),
-				"Normal BARRIER HUD should not advertise Cmd/Ctrl+RC Lock Chest");
+				"Normal BARRIER HUD should not advertise Lock Chests");
 
 		// 2. Left-click handles Lock Chests (canceling block break via ActionResult.FAIL) and Right-click opens chests cleanly
 		String exampleModSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
@@ -684,7 +691,7 @@ public class RoadmapUpgradesAndFixesTest {
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientSrc.contains("STORAGE_LOCK_MODE_ACTIVE")
 				&& clientSrc.contains("ClientProtectedStorageTracker::isLockChestsMode"));
-		Assertions.assertTrue(clientSrc.contains("ClientProtectedStorageTracker.cycleOptimisticPositions("));
+		Assertions.assertTrue(clientSrc.contains("ClientProtectedStorageTracker.applyBrushOptimistic("));
 
 		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
 		Assertions.assertTrue(mouseSrc.contains("!ClientProtectedStorageTracker.isLockChestsMode()"));
@@ -703,7 +710,7 @@ public class RoadmapUpgradesAndFixesTest {
 
 		// 5. Barrier menus clamp/wrap text within menu box bounds, disable edits while Lock Chests is ON, and avoid Gaussian blur
 		String screenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
-		Assertions.assertTrue(screenSrc.contains("topRowMaxW = (startX + 298) - (wsX + 2)"));
+		Assertions.assertTrue(screenSrc.contains("int topRowMaxW = wsW - 4;"));
 		Assertions.assertTrue(screenSrc.contains("this.textRenderer.trimToWidth(z.getName()"));
 		Assertions.assertTrue(screenSrc.contains("ClientBarrierTracker.cancelMovingNode()"));
 
@@ -1025,32 +1032,72 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertTrue(writtenStr.contains("minecraft:raw_iron"), "Written NBT must preserve raw_iron filter");
 		Assertions.assertTrue(writtenStr.contains("minecraft:coal"), "Written NBT must preserve coal filter");
 
-		// 3. ChestItemFilterModalScreen preset matcher categorizes representative items accurately (null-safe / registry-safe)
-		var ironEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			ironId, null, null, "Raw Iron", "raw iron minecraft:raw_iron"
+		// 3. ChestItemFilterModalScreen removes Drops and categorizes all 5 presets accurately (zero false positives or missing items)
+		java.util.function.Function<String, com.example.client.gui.ChestItemFilterModalScreen.ItemEntry> entryOf = path ->
+			new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(Identifier.ofVanilla(path), null, null, path, path);
+
+		// Drops button removed and preset matcher returns false for Drops
+		Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Drops", entryOf.apply("bone")));
+
+		// Ores: ores, raw/raw_blocks, ingots, nuggets, gems, mineral blocks; NOT doors or tools
+		for (String ok : List.of("raw_iron", "raw_iron_block", "deepslate_copper_ore", "netherite_ingot", "gold_nugget", "iron_block", "lapis_lazuli", "gilded_blackstone")) {
+			Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", entryOf.apply(ok)), "Ores should match " + ok);
+		}
+		for (String bad : List.of("copper_door", "cobblestone", "diamond_pickaxe", "diamond_sword")) {
+			Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", entryOf.apply(bad)), "Ores should NOT match " + bad);
+		}
+
+		// Stone: full natural + worked stone families; NOT dirt/sand/gravel/infested/tools/stonecutter
+		for (String ok : List.of("cobblestone", "stone_slab", "polished_andesite_stairs", "tuff_bricks", "cobbled_deepslate_wall", "smooth_sandstone", "blackstone", "end_stone", "prismarine")) {
+			Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Stone", entryOf.apply(ok)), "Stone should match " + ok);
+		}
+		for (String bad : List.of("dirt", "sand", "red_sand", "gravel", "infested_stone", "reinforced_deepslate", "nether_brick", "stone_pickaxe", "stonecutter")) {
+			Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Stone", entryOf.apply(bad)), "Stone should NOT match " + bad);
+		}
+
+		// Wood: logs, stems, hyphae, bamboo blocks/mosaic, slabs/trapdoors/gates/signs/boats/saplings/stick; NOT petrified_oak_slab, iron_door, wooden tools
+		for (String ok : List.of("oak_log", "stripped_bamboo_block", "bamboo_mosaic_slab", "crimson_hyphae", "stripped_warped_hyphae", "oak_trapdoor", "spruce_fence_gate", "cherry_hanging_sign", "mangrove_propagule", "oak_boat", "stick")) {
+			Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Wood", entryOf.apply(ok)), "Wood should match " + ok);
+		}
+		for (String bad : List.of("petrified_oak_slab", "warped_wart_block", "wooden_pickaxe", "iron_door", "copper_trapdoor")) {
+			Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Wood", entryOf.apply(bad)), "Wood should NOT match " + bad);
+		}
+
+		// Tools: pickaxes/axes/shovels/hoes & utility tools/buckets; NOT armor, skulls, carved_pumpkin, swords, bows, shields
+		for (String ok : List.of("diamond_pickaxe", "iron_axe", "wooden_hoe", "stone_shovel", "shears", "flint_and_steel", "brush", "spyglass", "compass", "water_bucket", "bucket", "lead")) {
+			Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Tools", entryOf.apply(ok)), "Tools should match " + ok);
+		}
+		for (String bad : List.of("diamond_helmet", "diamond_sword", "bow", "shield", "creeper_head", "carved_pumpkin", "elytra")) {
+			Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Tools", entryOf.apply(bad)), "Tools should NOT match " + bad);
+		}
+
+		// Food: safe edible foods & cake; NOT rotten_flesh, spider_eye, poisonous_potato, pufferfish, or seeds
+		for (String ok : List.of("bread", "cake", "cooked_beef", "golden_apple", "sweet_berries", "honey_bottle", "pumpkin_pie")) {
+			Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Food", entryOf.apply(ok)), "Food should match " + ok);
+		}
+		for (String bad : List.of("rotten_flesh", "spider_eye", "poisonous_potato", "pufferfish", "wheat_seeds", "nether_wart", "cocoa_beans", "sugar_cane", "bone")) {
+			Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Food", entryOf.apply(bad)), "Food should NOT match " + bad);
+		}
+
+		// 3b. 3-option Barrier UI mode buttons + direct Take-Only / Lock brush toggling
+		ClientProtectedStorageTracker.clear();
+		ClientProtectedStorageTracker.setChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
 		);
-		var cobbleEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			net.minecraft.util.Identifier.ofVanilla("cobblestone"), null, null, "Cobblestone", "cobblestone minecraft:cobblestone"
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
 		);
-		var stickEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			net.minecraft.util.Identifier.ofVanilla("stick"), null, null, "Stick", "stick minecraft:stick"
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.LOCKED)
 		);
-		var pickEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			net.minecraft.util.Identifier.ofVanilla("diamond_pickaxe"), null, null, "Diamond Pickaxe", "diamond pickaxe minecraft:diamond_pickaxe"
-		);
-		var breadEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			net.minecraft.util.Identifier.ofVanilla("bread"), null, null, "Bread", "bread minecraft:bread"
-		);
-		var boneEntry = new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(
-			net.minecraft.util.Identifier.ofVanilla("bone"), null, null, "Bone", "bone minecraft:bone"
-		);
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", ironEntry));
-		Assertions.assertFalse(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Ores", cobbleEntry));
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Stone", cobbleEntry));
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Wood", stickEntry));
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Tools", pickEntry));
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Food", breadEntry));
-		Assertions.assertTrue(com.example.client.gui.ChestItemFilterModalScreen.matchesPreset("Drops", boneEntry));
+		ClientProtectedStorageTracker.clear();
+
+		String filterModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
+		Assertions.assertFalse(filterModalSrc.contains("\"Drops\""), "Drops preset button must be removed from ChestItemFilterModalScreen");
 
 		// 4. End-to-end architecture contracts across storage routing, in-world trigger, and Barrier UI
 		String storageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
@@ -1070,10 +1117,14 @@ public class RoadmapUpgradesAndFixesTest {
 		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
 		Assertions.assertTrue(overviewSrc.contains("public void onStorageSyncUpdated()"));
 		Assertions.assertTrue(overviewSrc.contains("new ChestItemFilterModalScreen("));
+		Assertions.assertTrue(overviewSrc.contains("modeOffBtn") && overviewSrc.contains("modeTakeOnlyBtn") && overviewSrc.contains("modeLockBtn"),
+			"BarrierOverviewModalScreen must include all 3 Barrier UI mode option buttons (Off / Take-Only / Lock)");
 
 		String scepterScreenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
 		Assertions.assertTrue(scepterScreenSrc.contains("Text.literal(\"§b🔍 Search\")"),
 			"Search button label in CommandScepterScreen must remain unchanged");
+		Assertions.assertTrue(scepterScreenSrc.contains("barrierEditModeBtn") && scepterScreenSrc.contains("takeOnlyChestsBtn") && scepterScreenSrc.contains("lockChestsBtn"),
+			"CommandScepterScreen Barrier tab must show all 3 mode options (Off, Take-Only, Lock)");
 		Assertions.assertTrue(scepterScreenSrc.contains("countUniqueFilteredContainers("));
 
 		// 5. HUD hints show Cmd/Ctrl+RC Chest Filter Allowed Items in BUILD -> BARRIER (both lockChests ON & OFF)
@@ -1085,5 +1136,89 @@ public class RoadmapUpgradesAndFixesTest {
 		);
 		Assertions.assertTrue(barrierHudOff.stream().anyMatch(s -> s.contains("Cmd+RC Chest") && s.contains("Filter")));
 		Assertions.assertTrue(barrierHudOn.stream().anyMatch(s -> s.contains("Ctrl+RC Chest") && s.contains("Filter")));
+	}
+
+	@Test
+	@DisplayName("User-Created Custom Chest Presets: title validation, reserved names, JSON persistence, 256 cap, and modal wiring")
+	void testCustomChestPresetsPersistenceAndEdgeCases(@org.junit.jupiter.api.io.TempDir Path tempRunDir) throws IOException {
+		com.example.client.gui.ClientChestPresetManager.resetForTesting();
+		try {
+			Identifier redstone = Identifier.ofVanilla("redstone");
+			Identifier repeater = Identifier.ofVanilla("repeater");
+			Identifier air = Identifier.ofVanilla("air");
+
+			// 1. Validation rejects blank titles, empty item lists, and reserved built-in preset names
+			Assertions.assertEquals(
+				com.example.client.gui.ClientChestPresetManager.SaveStatus.EMPTY_TITLE,
+				com.example.client.gui.ClientChestPresetManager.savePreset("   ", List.of(redstone), tempRunDir).status()
+			);
+			Assertions.assertEquals(
+				com.example.client.gui.ClientChestPresetManager.SaveStatus.RESERVED_NAME,
+				com.example.client.gui.ClientChestPresetManager.savePreset("  Ores ", List.of(redstone), tempRunDir).status()
+			);
+			Assertions.assertEquals(
+				com.example.client.gui.ClientChestPresetManager.SaveStatus.RESERVED_NAME,
+				com.example.client.gui.ClientChestPresetManager.savePreset("FOOD", List.of(redstone), tempRunDir).status()
+			);
+			Assertions.assertEquals(
+				com.example.client.gui.ClientChestPresetManager.SaveStatus.EMPTY_ITEMS,
+				com.example.client.gui.ClientChestPresetManager.savePreset("Redstone Kit", List.of(air), tempRunDir).status()
+			);
+
+			// 2. Saving normalizes spaces/length, filters out minecraft:air/duplicates, and persists to sovereign-chest-presets.json
+			var save1 = com.example.client.gui.ClientChestPresetManager.savePreset(
+				"  Redstone   Logic  ", List.of(redstone, air, repeater, redstone), tempRunDir
+			);
+			Assertions.assertEquals(com.example.client.gui.ClientChestPresetManager.SaveStatus.SAVED, save1.status());
+			Assertions.assertEquals("Redstone Logic", save1.preset().name());
+			Assertions.assertEquals(List.of(redstone, repeater), save1.preset().items());
+
+			Path jsonPath = tempRunDir.resolve("config").resolve("sovereign-chest-presets.json");
+			Assertions.assertTrue(Files.exists(jsonPath), "Custom presets JSON must be saved in config/sovereign-chest-presets.json");
+
+			// Reload from disk cleanly
+			com.example.client.gui.ClientChestPresetManager.resetForTesting();
+			var reloaded = com.example.client.gui.ClientChestPresetManager.getPresets(tempRunDir);
+			Assertions.assertEquals(1, reloaded.size());
+			Assertions.assertEquals("Redstone Logic", reloaded.get(0).name());
+			Assertions.assertEquals(List.of(redstone, repeater), reloaded.get(0).items());
+
+			// 3. Updating case-insensitively replaces existing preset without duplicating and promotes to index 0
+			var save2 = com.example.client.gui.ClientChestPresetManager.savePreset(
+				"Deepslate Build", List.of(Identifier.ofVanilla("cobbled_deepslate")), tempRunDir
+			);
+			Assertions.assertEquals(com.example.client.gui.ClientChestPresetManager.SaveStatus.SAVED, save2.status());
+			var update1 = com.example.client.gui.ClientChestPresetManager.savePreset(
+				"redstone logic", List.of(redstone, Identifier.ofVanilla("comparator")), tempRunDir
+			);
+			Assertions.assertEquals(com.example.client.gui.ClientChestPresetManager.SaveStatus.UPDATED, update1.status());
+			var afterUpdate = com.example.client.gui.ClientChestPresetManager.getPresets(tempRunDir);
+			Assertions.assertEquals(2, afterUpdate.size());
+			Assertions.assertEquals("redstone logic", afterUpdate.get(0).name());
+
+			// 4. Merging preset honors MAX_FILTER_ITEMS_PER_CONTAINER (256)
+			Set<Identifier> merged = new java.util.LinkedHashSet<>();
+			for (int i = 0; i < 255; i++) {
+				merged.add(Identifier.of("testmod", "item_" + i));
+			}
+			int[] counts = com.example.client.gui.ClientChestPresetManager.mergePresetIntoSelection(afterUpdate.get(0), merged);
+			Assertions.assertEquals(1, counts[0], "Only 1 slot should remain before hitting 256 cap");
+			Assertions.assertEquals(1, counts[2], "2nd preset item must be reported as capped");
+			Assertions.assertEquals(com.example.barrier.ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER, merged.size());
+
+			// 5. Deleting persists removal cleanly
+			Assertions.assertTrue(com.example.client.gui.ClientChestPresetManager.deletePreset("REDSTONE LOGIC", tempRunDir));
+			com.example.client.gui.ClientChestPresetManager.resetForTesting();
+			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.getPresets(tempRunDir).size());
+
+			// 6. Modal UI wiring contracts
+			String filterModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
+			Assertions.assertTrue(filterModalSrc.contains("Save Preset") && filterModalSrc.contains("ChestPresetTitleModalScreen"));
+			Assertions.assertTrue(filterModalSrc.contains("onCustomPresetSaved(") && filterModalSrc.contains("DeleteConfirmScreen"));
+			String titleModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestPresetTitleModalScreen.java"));
+			Assertions.assertTrue(titleModalSrc.contains("savePreset(") && titleModalSrc.contains("DeleteConfirmScreen"));
+		} finally {
+			com.example.client.gui.ClientChestPresetManager.resetForTesting();
+		}
 	}
 }

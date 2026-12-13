@@ -209,7 +209,10 @@ public class ExampleMod implements ModInitializer {
 							boolean handled = com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null
 								&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(pos);
 							if (!handled && player != null) {
-								player.sendMessage(net.minecraft.text.Text.literal("§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (turn OFF in Hub to edit barriers)."), true);
+								String msg = com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER != null
+									? com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER.get()
+									: "§c🔒 Lock Chests ON: §7Left-click a Chest, Barrel, Shulker, or storage block (select Off in Hub to edit barriers).";
+								player.sendMessage(net.minecraft.text.Text.literal(msg), true);
 							}
 						}
 						return ActionResult.FAIL;

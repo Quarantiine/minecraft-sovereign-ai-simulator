@@ -190,7 +190,7 @@ public class ModNetworking {
 					return;
 				}
 				com.example.barrier.ProtectedStorageManager.StorageAccessMode mode =
-					com.example.barrier.ProtectedStorageManager.getInstance().cycleContainerMode(world, player, pos);
+					com.example.barrier.ProtectedStorageManager.getInstance().applyOrCycleContainerMode(world, player, pos, payload.targetModeOrdinal());
 				if (mode == null) {
 					player.sendMessage(Text.literal("§e⚠ Aim at a Chest, Barrel, Shulker Box, or modded storage block to change access mode."), true);
 				} else if (mode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY) {

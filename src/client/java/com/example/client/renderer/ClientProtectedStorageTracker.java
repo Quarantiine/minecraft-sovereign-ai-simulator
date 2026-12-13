@@ -17,24 +17,39 @@ import net.minecraft.util.math.BlockPos;
  */
 public final class ClientProtectedStorageTracker {
 
+	/** Active Barrier UI storage-brush mode: normal barrier editing vs Take-Only toggle vs Lock toggle. */
+	public enum ChestInteractMode {
+		OFF,
+		TAKE_ONLY,
+		LOCKED
+	}
+
 	private static final Set<BlockPos> lockedPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static final Set<BlockPos> takeOnlyPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static final Map<BlockPos, Set<Identifier>> itemFilters = Collections.synchronizedMap(new LinkedHashMap<>());
-	private static volatile boolean lockChestsMode = false;
+	private static volatile ChestInteractMode chestInteractMode = ChestInteractMode.OFF;
 
 	private ClientProtectedStorageTracker() {}
 
+	public static ChestInteractMode getChestInteractMode() {
+		return chestInteractMode;
+	}
+
+	public static void setChestInteractMode(ChestInteractMode mode) {
+		chestInteractMode = (mode != null) ? mode : ChestInteractMode.OFF;
+	}
+
 	public static boolean isLockChestsMode() {
-		return lockChestsMode;
+		return chestInteractMode != ChestInteractMode.OFF;
 	}
 
 	public static void setLockChestsMode(boolean enabled) {
-		lockChestsMode = enabled;
+		chestInteractMode = enabled ? ChestInteractMode.LOCKED : ChestInteractMode.OFF;
 	}
 
 	public static boolean toggleLockChestsMode() {
-		lockChestsMode = !lockChestsMode;
-		return lockChestsMode;
+		chestInteractMode = (chestInteractMode == ChestInteractMode.OFF) ? ChestInteractMode.LOCKED : ChestInteractMode.OFF;
+		return chestInteractMode != ChestInteractMode.OFF;
 	}
 
 	public static synchronized void setLockedPositions(List<BlockPos> positions) {
@@ -201,6 +216,46 @@ public final class ClientProtectedStorageTracker {
 		return next;
 	}
 
+	/**
+	 * Optimistically applies the active Barrier UI mode ({@code TAKE_ONLY} or {@code LOCKED}) to all resolved positions
+	 * of a container, toggling that mode with {@code OPEN}.
+	 */
+	public static synchronized StorageAccessMode applyBrushOptimistic(List<BlockPos> positions, ChestInteractMode brushMode) {
+		if (positions == null || positions.isEmpty()) return StorageAccessMode.OPEN;
+		if (brushMode == null || brushMode == ChestInteractMode.OFF) {
+			return cycleOptimisticPositions(positions);
+		}
+		StorageAccessMode current = StorageAccessMode.OPEN;
+		for (BlockPos p : positions) {
+			if (p == null) continue;
+			if (lockedPositions.contains(p)) {
+				current = StorageAccessMode.LOCKED;
+				break;
+			}
+			if (takeOnlyPositions.contains(p)) {
+				current = StorageAccessMode.TAKE_ONLY;
+			}
+		}
+		StorageAccessMode target = (brushMode == ChestInteractMode.TAKE_ONLY) ? StorageAccessMode.TAKE_ONLY : StorageAccessMode.LOCKED;
+		StorageAccessMode next = (current == target) ? StorageAccessMode.OPEN : target;
+		for (BlockPos p : positions) {
+			if (p != null) {
+				lockedPositions.remove(p);
+				takeOnlyPositions.remove(p);
+			}
+		}
+		if (next == StorageAccessMode.TAKE_ONLY) {
+			for (BlockPos p : positions) {
+				if (p != null) takeOnlyPositions.add(p.toImmutable());
+			}
+		} else if (next == StorageAccessMode.LOCKED) {
+			for (BlockPos p : positions) {
+				if (p != null) lockedPositions.add(p.toImmutable());
+			}
+		}
+		return next;
+	}
+
 	public static synchronized boolean toggleOptimisticPositions(List<BlockPos> positions) {
 		return cycleOptimisticPositions(positions) != StorageAccessMode.OPEN;
 	}
@@ -209,6 +264,6 @@ public final class ClientProtectedStorageTracker {
 		lockedPositions.clear();
 		takeOnlyPositions.clear();
 		itemFilters.clear();
-		lockChestsMode = false;
+		chestInteractMode = ChestInteractMode.OFF;
 	}
 }

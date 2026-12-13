@@ -647,8 +647,12 @@ public class ModClientNetworking {
 	}
 
 	public static void sendToggleProtectedStorage(net.minecraft.util.math.BlockPos pos) {
+		sendToggleProtectedStorage(pos, -1);
+	}
+
+	public static void sendToggleProtectedStorage(net.minecraft.util.math.BlockPos pos, int targetModeOrdinal) {
 		if (pos != null) {
-			ClientPlayNetworking.send(new com.example.network.ToggleProtectedStoragePayload(pos));
+			ClientPlayNetworking.send(new com.example.network.ToggleProtectedStoragePayload(pos, targetModeOrdinal));
 		}
 	}
 
