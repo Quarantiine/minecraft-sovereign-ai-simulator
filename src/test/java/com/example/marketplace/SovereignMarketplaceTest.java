@@ -1676,6 +1676,97 @@ public class SovereignMarketplaceTest {
 		assertTrue(fileIoSrc.contains("computeContentHashSafe(decoded)") && fileIoSrc.contains("contentHash"));
 	}
 
+	@Test
+	@DisplayName("22. Profile delete/archive/publish/edit evicts underfilled or shifted feed pages for full 5-card refill & blocks in-flight race overwrites")
+	void testFeedRefillAfterProfileDeleteArchiveBundleAndRace() throws IOException {
+		MarketplaceSessionCache cache = MarketplaceSessionCache.getInstance();
+		cache.clearAll();
+		String author = "22222222-2222-2222-2222-222222222222";
+		List<MarketplaceModels.BlueprintSummary> all = new java.util.ArrayList<>();
+		for (int i = 1; i <= 7; i++) {
+			all.add(sampleSummary("bp_" + i, "Build " + i, author, i * 10));
+		}
+
+		MarketplaceSessionCache.FeedQueryKey p0 = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.TRENDING, "", "", "", 0, 5);
+		MarketplaceSessionCache.FeedQueryKey p1 = p0.withPage(1);
+		cache.putFeedPage(p0, new MarketplaceModels.PagedBlueprints(all.subList(0, 5), 0, 5, 7, true));
+		cache.putFeedPage(p1, new MarketplaceModels.PagedBlueprints(all.subList(5, 7), 1, 5, 7, false));
+		cache.putTopCreatorsPage(0, 7, new MarketplaceModels.PagedCreators(
+			List.of(new MarketplaceModels.CreatorSummary(author, "Author", 1, false, true, 7, 280)), 0, 7, 1, false
+		));
+
+		long preDeleteSeq = cache.getOwnMutationSeq();
+		long gen = cache.getCacheGeneration();
+		long followEpoch = cache.getFollowingEpoch();
+		long startedAt = cache.currentTimeMillis();
+
+		// 1. Delete #2 from Profile: both cached page 0 and page 1 must evict from fresh feedPages so returning to Marketplace refills all 5 cards,
+		// while offline stale fallback pulls #6 forward cleanly and topCreatorsPages invalidates.
+		cache.onOwnBlueprintDeleted("bp_2", author);
+		assertNull(cache.getFeedPage(p0), "Underfilled 4-card page 0 must evict from fresh feedPages to refetch 5 cards from server");
+		assertNull(cache.getFeedPage(p1), "Shifted page 1 must also evict so #6 is not duplicated across pages");
+		assertNull(cache.getTopCreatorsPage(0, 7), "Deleting a blueprint must invalidate top creators leaderboard counts");
+
+		MarketplaceModels.PagedBlueprints offlinePage0 = cache.getStaleFeedPage(p0);
+		assertNotNull(offlinePage0);
+		assertEquals(5, offlinePage0.items().size(), "Offline fallback should pull #6 into slot 5 when page 1 was cached");
+		assertEquals(List.of("bp_1", "bp_3", "bp_4", "bp_5", "bp_6"),
+			offlinePage0.items().stream().map(MarketplaceModels.BlueprintSummary::id).toList());
+		assertTrue(offlinePage0.hasMore());
+
+		// 2. Stale in-flight fetch started before deletion must be discarded by ownMutationSeq guard
+		cache.putFeedPageIfCurrent(p0, new MarketplaceModels.PagedBlueprints(all.subList(0, 5), 0, 5, 7, true),
+			startedAt, gen, followEpoch, preDeleteSeq);
+		assertNull(cache.getFeedPage(p0), "Pre-delete response must not overwrite cache after mutation");
+
+		// 3. Archive also evicts underfilled page cleanly while leaving 5-card offline backup
+		cache.putFeedPage(p0, new MarketplaceModels.PagedBlueprints(all.subList(0, 5), 0, 5, 7, true));
+		cache.putFeedPage(p1, new MarketplaceModels.PagedBlueprints(all.subList(5, 7), 1, 5, 7, false));
+		MarketplaceModels.BlueprintSummary archived3 = new MarketplaceModels.BlueprintSummary(
+			"bp_3", "Build 3", "Sample", "castle", List.of("survival"),
+			16, 20, 16, 120, List.of(), 30, "1.21", false, author, "SampleCreator", false, false,
+			"2026-12-01T00:00:00Z", null, false, List.of(), 0, "", "", "", true
+		);
+		cache.onOwnBlueprintArchivedUpdated("bp_3", author, archived3);
+		assertNull(cache.getFeedPage(p0));
+		assertNull(cache.getFeedPage(p1));
+		assertEquals(5, cache.getStaleFeedPage(p0).items().size());
+
+		// 4. Publishing onto a cached 5-item page 0 evicts stale shifted page 1 and marks hasMore = true
+		MarketplaceSessionCache.FeedQueryKey catPage0 = new MarketplaceSessionCache.FeedQueryKey(
+			MarketplaceModels.FeedTab.NEWEST, "castle", "", "", 0, 5);
+		MarketplaceSessionCache.FeedQueryKey catPage1 = catPage0.withPage(1);
+		cache.putFeedPage(catPage0, new MarketplaceModels.PagedBlueprints(all.subList(0, 5), 0, 5, 5, false));
+		cache.putFeedPage(catPage1, new MarketplaceModels.PagedBlueprints(all.subList(5, 7), 1, 5, 7, false));
+		MarketplaceModels.BlueprintSummary pub = sampleSummary("bp_new_top", "New Top", author, 0);
+		cache.onOwnBlueprintPublished(pub);
+		assertEquals(5, cache.getFeedPage(catPage0).items().size());
+		assertEquals("bp_new_top", cache.getFeedPage(catPage0).items().get(0).id());
+		assertTrue(cache.getFeedPage(catPage0).hasMore(), "Publishing 6th build must update hasMore to true");
+		assertNull(cache.getFeedPage(catPage1), "Publishing onto page 0 must evict shifted page 1");
+
+		// 5. Editing category out of cached category filter evicts that category cache
+		MarketplaceModels.BlueprintSummary movedToRedstone = new MarketplaceModels.BlueprintSummary(
+			"bp_1", "Build 1", "Sample", "redstone", List.of(),
+			16, 20, 16, 120, List.of(), 10, "1.21", false, author, "SampleCreator", false, false,
+			"2026-12-01T00:00:00Z", null, false, List.of(), 0, "", "", "", false
+		);
+		cache.onOwnBlueprintUpdated(movedToRedstone);
+		assertNull(cache.getFeedPage(catPage0), "Editing a blueprint out of cached category must evict that category feed");
+
+		// 6. MarketplaceScreen pagination clamp & selection drop contracts
+		String marketSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/MarketplaceScreen.java"), StandardCharsets.UTF_8);
+		int initStart = marketSrc.indexOf("protected void init()");
+		int initEnd = marketSrc.indexOf("this.notificationsBtn", initStart);
+		String initHeader = marketSrc.substring(initStart, initEnd);
+		assertFalse(initHeader.contains("this.explicitExternalSelection = true;"),
+			"MarketplaceScreen.init must not mark existing card selection as an external deep link");
+		assertTrue(marketSrc.contains("int clampedPage = Math.max(0, (this.totalCount - 1) / FEED_PAGE_SIZE);")
+				&& marketSrc.contains("(deletedInSession || (!externalFocus && archivedSinceSelection))"),
+			"MarketplaceScreen must clamp empty higher pages back and always drop session-deleted selections");
+	}
+
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
 		return new java.net.http.HttpResponse<>() {
 			@Override public int statusCode() { return statusCode; }

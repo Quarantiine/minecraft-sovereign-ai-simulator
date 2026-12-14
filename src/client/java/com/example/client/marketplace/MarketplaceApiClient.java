@@ -189,6 +189,7 @@ public final class MarketplaceApiClient {
 		}
 		final long expectedGeneration = this.cache.getCacheGeneration();
 		final long expectedFollowingEpoch = this.cache.getFollowingEpoch();
+		final long expectedOwnMutationSeq = this.cache.getOwnMutationSeq();
 		final long fetchStartedAtMs = this.cache.currentTimeMillis();
 		return CompletableFuture.supplyAsync(() -> {
 			try {
@@ -226,7 +227,7 @@ public final class MarketplaceApiClient {
 				String raw = getWithRetry(url.toString(), bearer);
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
 				MarketplaceModels.PagedBlueprints paged = parsePagedBlueprints(root, page, limit);
-				this.cache.putFeedPageIfCurrent(key, paged, fetchStartedAtMs, expectedGeneration, expectedFollowingEpoch);
+				this.cache.putFeedPageIfCurrent(key, paged, fetchStartedAtMs, expectedGeneration, expectedFollowingEpoch, expectedOwnMutationSeq);
 				return new FeedFetchResult(paged, false, "");
 			} catch (Exception e) {
 				MarketplaceModels.PagedBlueprints stale = isTransientFetchFailure(e) ? this.cache.getStaleFeedPage(key) : null;

@@ -197,7 +197,6 @@ public class MarketplaceScreen extends Screen {
 		this.creatorRowButtons.clear();
 		if (this.selectedSummary != null) {
 			this.preserveCurrentSelectionOnce = true;
-		this.explicitExternalSelection = true;
 		}
 
 		if (this.client != null && this.client.runDirectory != null) {
@@ -616,6 +615,15 @@ public class MarketplaceScreen extends Screen {
 							this.hasMore = res.data().hasMore();
 							this.offlineBanner = res.offlineFallback();
 							this.statusNotice = res.statusMessage();
+							if (this.page > 0 && this.currentItems.isEmpty() && this.totalCount > 0) {
+								int clampedPage = Math.max(0, (this.totalCount - 1) / FEED_PAGE_SIZE);
+								if (clampedPage < this.page) {
+									this.page = clampedPage;
+									this.preserveCurrentSelectionOnce = false;
+									loadActiveView();
+									return;
+								}
+							}
 						}
 						applyFeedSelectionAfterLoad();
 						updateWidgetVisibility();
@@ -642,9 +650,8 @@ public class MarketplaceScreen extends Screen {
 			boolean archivedSinceSelection = !this.selectedSummary.archived()
 					&& MarketplaceSessionCache.getInstance().isBlueprintHiddenFromFeeds(this.selectedSummary.id());
 			boolean dropStaleHiddenSelection = !foundInFeed
-					&& !externalFocus
 					&& !this.selectedSummary.isLocalFile()
-					&& (deletedInSession || archivedSinceSelection);
+					&& (deletedInSession || (!externalFocus && archivedSinceSelection));
 			if (!dropStaleHiddenSelection) {
 				if (this.loadedPreviewBlueprint == null) {
 					loadPreviewForSelection(this.selectedSummary);

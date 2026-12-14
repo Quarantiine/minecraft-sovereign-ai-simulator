@@ -17,11 +17,13 @@ import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -69,11 +71,26 @@ public final class MarketplaceSessionCache {
 		) {
 			this(tab, MarketplaceModels.ModdedFilter.ALL, categorySlug, searchQuery, authorUuid, page, limit);
 		}
+
+		public FeedQueryKey withPage(int nextPage) {
+			return new FeedQueryKey(this.tab, this.moddedFilter, this.categorySlug, this.searchQuery, this.authorUuid, nextPage, this.limit);
+		}
+
+		public boolean sameQueryGroup(FeedQueryKey other) {
+			return other != null
+					&& this.tab == other.tab
+					&& this.moddedFilter == other.moddedFilter
+					&& Objects.equals(this.categorySlug, other.categorySlug)
+					&& Objects.equals(this.searchQuery, other.searchQuery)
+					&& Objects.equals(this.authorUuid, other.authorUuid)
+					&& this.limit == other.limit;
+		}
 	}
 
 	private static final MarketplaceSessionCache INSTANCE = new MarketplaceSessionCache();
 
 	private final Map<FeedQueryKey, MarketplaceModels.PagedBlueprints> feedPages = createLruMap(MarketplaceConfig.MAX_RAM_FEED_PAGES);
+	private final Map<FeedQueryKey, MarketplaceModels.PagedBlueprints> staleFeedPages = createLruMap(MarketplaceConfig.MAX_RAM_FEED_PAGES);
 	private final Map<String, MarketplaceModels.PagedCreators> topCreatorsPages = createLruMap(MarketplaceConfig.MAX_RAM_CREATOR_PAGES);
 	private final Map<String, CachedCreatorProfile> creatorProfiles = createLruMap(MarketplaceConfig.MAX_RAM_PROFILES);
 	private final Map<String, BlueprintJsonCodec.DecodedBlueprintResult> payloadRamCache = createLruMap(MarketplaceConfig.MAX_RAM_PAYLOADS);
@@ -266,6 +283,10 @@ public final class MarketplaceSessionCache {
 		return this.followingEpoch.get();
 	}
 
+	public long getOwnMutationSeq() {
+		return this.ownMutationSeq.get();
+	}
+
 	private static boolean isExpired(long cachedAtMs, long nowMs, long ttlMs) {
 		return cachedAtMs <= 0L || nowMs < cachedAtMs || (nowMs - cachedAtMs) >= ttlMs;
 	}
@@ -304,17 +325,18 @@ public final class MarketplaceSessionCache {
 	}
 
 	/**
-	 * Returns a previously cached feed page even if its 1-hour TTL has elapsed (for transient offline fallback).
+	 * Returns a previously cached feed page even if its 1-hour TTL has elapsed or it was evicted for fresh refill (for transient offline fallback).
 	 */
 	public MarketplaceModels.PagedBlueprints getStaleFeedPage(FeedQueryKey key) {
 		if (key == null) return null;
 		synchronized (this.feedPages) {
-			return this.feedPages.get(key);
+			MarketplaceModels.PagedBlueprints fresh = this.feedPages.get(key);
+			return fresh != null ? fresh : this.staleFeedPages.get(key);
 		}
 	}
 
 	public void putFeedPage(FeedQueryKey key, MarketplaceModels.PagedBlueprints page) {
-		putFeedPageIfCurrent(key, page, currentTimeMillis(), -1L, -1L);
+		putFeedPageIfCurrent(key, page, currentTimeMillis(), -1L, -1L, -1L);
 	}
 
 	public void putFeedPageIfCurrent(
@@ -323,6 +345,17 @@ public final class MarketplaceSessionCache {
 		long fetchStartedAtMs,
 		long expectedGeneration,
 		long expectedFollowingEpoch
+	) {
+		putFeedPageIfCurrent(key, page, fetchStartedAtMs, expectedGeneration, expectedFollowingEpoch, -1L);
+	}
+
+	public void putFeedPageIfCurrent(
+		FeedQueryKey key,
+		MarketplaceModels.PagedBlueprints page,
+		long fetchStartedAtMs,
+		long expectedGeneration,
+		long expectedFollowingEpoch,
+		long expectedOwnMutationSeq
 	) {
 		if (key == null || page == null) return;
 		synchronized (this.feedPages) {
@@ -334,12 +367,17 @@ public final class MarketplaceSessionCache {
 				&& expectedFollowingEpoch != this.followingEpoch.get()) {
 				return;
 			}
+			if (expectedOwnMutationSeq >= 0L && expectedOwnMutationSeq != this.ownMutationSeq.get()) {
+				return;
+			}
 			long now = currentTimeMillis();
 			if (this.feedCacheEpochStartedAtMs <= 0L || isExpired(this.feedCacheEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
 				this.feedPages.clear();
+				this.staleFeedPages.clear();
 				this.feedCacheEpochStartedAtMs = resolveEpochTimestamp(fetchStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS);
 			}
 			this.feedPages.put(key, page);
+			this.staleFeedPages.put(key, page);
 		}
 	}
 
@@ -470,6 +508,7 @@ public final class MarketplaceSessionCache {
 	private boolean clearFeedPagesIfExpiredLocked(long now) {
 		if (this.feedCacheEpochStartedAtMs <= 0L || isExpired(this.feedCacheEpochStartedAtMs, now, MarketplaceConfig.FEED_CACHE_TTL_MS)) {
 			this.feedPages.clear();
+			this.staleFeedPages.clear();
 			this.feedCacheEpochStartedAtMs = 0L;
 			return true;
 		}
@@ -623,30 +662,38 @@ public final class MarketplaceSessionCache {
 			}
 		}
 		// Prepend on page 0 of empty-filter NEWEST and TRENDING caches so the creator sees it immediately
+		List<FeedQueryKey> shiftedGroups = new ArrayList<>();
 		synchronized (this.feedPages) {
-			if (clearFeedPagesIfExpiredLocked(now)) {
-				return;
-			}
-			for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-				FeedQueryKey fk = entry.getKey();
-				if (fk.page() == 0 && fk.searchQuery().isEmpty()
-					&& fk.moddedFilter().matches(summary.modded())
-					&& (fk.tab() == MarketplaceModels.FeedTab.NEWEST || fk.tab() == MarketplaceModels.FeedTab.TRENDING)
-					&& (fk.categorySlug().isEmpty() || fk.categorySlug().equals(summary.categorySlug()) || summary.tagSlugs().contains(fk.categorySlug()))) {
-					List<MarketplaceModels.BlueprintSummary> list = new ArrayList<>();
-					list.add(summary);
-					for (MarketplaceModels.BlueprintSummary b : entry.getValue().items()) {
-						if (!b.id().equals(summary.id()) && list.size() < entry.getValue().limit()) {
-							list.add(b);
+			if (!clearFeedPagesIfExpiredLocked(now)) {
+				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					FeedQueryKey fk = entry.getKey();
+					if (fk.page() == 0 && fk.searchQuery().isEmpty()
+						&& fk.moddedFilter().matches(summary.modded())
+						&& (fk.tab() == MarketplaceModels.FeedTab.NEWEST || fk.tab() == MarketplaceModels.FeedTab.TRENDING)
+						&& (fk.categorySlug().isEmpty() || fk.categorySlug().equals(summary.categorySlug()) || summary.tagSlugs().contains(fk.categorySlug()))) {
+						List<MarketplaceModels.BlueprintSummary> list = new ArrayList<>();
+						list.add(summary);
+						for (MarketplaceModels.BlueprintSummary b : entry.getValue().items()) {
+							if (!b.id().equals(summary.id()) && list.size() < entry.getValue().limit()) {
+								list.add(b);
+							}
 						}
+						int nextTotal = entry.getValue().totalCount() + 1;
+						boolean nextHasMore = list.size() < nextTotal;
+						MarketplaceModels.PagedBlueprints updatedPage = new MarketplaceModels.PagedBlueprints(
+							List.copyOf(list), 0, entry.getValue().limit(), nextTotal, nextHasMore
+						);
+						entry.setValue(updatedPage);
+						this.staleFeedPages.put(fk, updatedPage);
+						shiftedGroups.add(fk);
 					}
-					entry.setValue(new MarketplaceModels.PagedBlueprints(
-						List.copyOf(list), 0, entry.getValue().limit(), entry.getValue().totalCount() + 1,
-						entry.getValue().hasMore()
-					));
+				}
+				if (!shiftedGroups.isEmpty()) {
+					this.feedPages.keySet().removeIf(k -> k.page() >= 1 && shiftedGroups.stream().anyMatch(k::sameQueryGroup));
 				}
 			}
 		}
+		clearTopCreatorsCacheLocked();
 	}
 
 	/**
@@ -662,25 +709,42 @@ public final class MarketplaceSessionCache {
 		}
 		recordOwnCatalogMutation(now);
 		synchronized (this.feedPages) {
-			if (!clearFeedPagesIfExpiredLocked(now)) {
+			if (updated.archived()) {
+				pruneHiddenIdsFromFeedPagesLocked(Set.of(updated.id()), now);
+			} else if (!clearFeedPagesIfExpiredLocked(now)) {
+				List<FeedQueryKey> evictFromKeys = new ArrayList<>();
 				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+					FeedQueryKey fk = entry.getKey();
 					MarketplaceModels.PagedBlueprints page = entry.getValue();
+					boolean matchesQueryFilter = fk.moddedFilter().matches(updated.modded())
+						&& (fk.categorySlug().isEmpty()
+							|| fk.categorySlug().equals(updated.categorySlug())
+							|| updated.tagSlugs().contains(fk.categorySlug()));
 					List<MarketplaceModels.BlueprintSummary> items = new ArrayList<>(page.items().size());
-					boolean changed = false;
+					boolean containsUpdated = false;
 					for (MarketplaceModels.BlueprintSummary item : page.items()) {
 						if (item.id().equals(updated.id())) {
-							items.add(updated);
-							changed = true;
+							containsUpdated = true;
+							if (matchesQueryFilter) {
+								items.add(updated);
+							}
 						} else {
 							items.add(item);
 						}
 					}
-					if (changed) {
-						entry.setValue(new MarketplaceModels.PagedBlueprints(
+					if (containsUpdated && !matchesQueryFilter) {
+						evictFromKeys.add(fk);
+					} else if (!containsUpdated && !fk.categorySlug().isEmpty() && matchesQueryFilter) {
+						evictFromKeys.add(fk);
+					} else if (containsUpdated) {
+						MarketplaceModels.PagedBlueprints patched = new MarketplaceModels.PagedBlueprints(
 							List.copyOf(items), page.page(), page.limit(), page.totalCount(), page.hasMore()
-						));
+						);
+						entry.setValue(patched);
+						this.staleFeedPages.put(fk, patched);
 					}
 				}
+				evictFromKeys.forEach(evictKey -> evictFeedGroupFromPageLocked(evictKey, evictKey.page()));
 			}
 		}
 		if (updated.authorUuid() != null) {
@@ -718,26 +782,9 @@ public final class MarketplaceSessionCache {
 		this.payloadRamCache.remove(blueprintId);
 		this.decodedContentHashes.remove(blueprintId);
 		synchronized (this.feedPages) {
-			if (!clearFeedPagesIfExpiredLocked(now)) {
-				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-					MarketplaceModels.PagedBlueprints page = entry.getValue();
-					List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
-					boolean removed = false;
-					for (MarketplaceModels.BlueprintSummary item : page.items()) {
-						if (item.id().equals(blueprintId)) {
-							removed = true;
-						} else {
-							kept.add(item);
-						}
-					}
-					if (removed) {
-						entry.setValue(new MarketplaceModels.PagedBlueprints(
-							List.copyOf(kept), page.page(), page.limit(), Math.max(0, page.totalCount() - 1), page.hasMore()
-						));
-					}
-				}
-			}
+			pruneHiddenIdsFromFeedPagesLocked(Set.of(blueprintId), now);
 		}
+		clearTopCreatorsCacheLocked();
 		if (authorUuid != null && !authorUuid.isBlank()) {
 			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
 			synchronized (this.creatorProfiles) {
@@ -787,34 +834,14 @@ public final class MarketplaceSessionCache {
 		}
 		synchronized (this.feedPages) {
 			if (updated.archived()) {
-				if (!clearFeedPagesIfExpiredLocked(now)) {
-					for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-						MarketplaceModels.PagedBlueprints page = entry.getValue();
-						List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
-						boolean removed = false;
-						for (MarketplaceModels.BlueprintSummary item : page.items()) {
-							if (item.id().equals(blueprintId)) {
-								removed = true;
-							} else {
-								kept.add(item);
-							}
-						}
-						if (removed) {
-							entry.setValue(new MarketplaceModels.PagedBlueprints(
-								List.copyOf(kept), page.page(), page.limit(), Math.max(0, page.totalCount() - 1), page.hasMore()
-							));
-						}
-					}
-				}
+				pruneHiddenIdsFromFeedPagesLocked(Set.of(blueprintId), now);
 			} else {
 				this.feedPages.clear();
+				this.staleFeedPages.clear();
 				this.feedCacheEpochStartedAtMs = 0L;
 			}
 		}
-		synchronized (this.topCreatorsPages) {
-			this.topCreatorsPages.clear();
-			this.topCreatorsEpochStartedAtMs = 0L;
-		}
+		clearTopCreatorsCacheLocked();
 		if (authorUuid != null && !authorUuid.isBlank()) {
 			String key = authorUuid.trim().toLowerCase(Locale.ROOT);
 			synchronized (this.creatorProfiles) {
@@ -1011,29 +1038,34 @@ public final class MarketplaceSessionCache {
 
 		synchronized (this.feedPages) {
 			if (!clearFeedPagesIfExpiredLocked(now)) {
-				for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
-					MarketplaceModels.PagedBlueprints page = entry.getValue();
-					List<MarketplaceModels.BlueprintSummary> next = new ArrayList<>(page.items().size());
-					int removedCount = 0;
-					boolean changed = false;
-					for (MarketplaceModels.BlueprintSummary item : page.items()) {
-						if (bundleId.equals(item.bundleId())) {
-							changed = true;
-							if (deleteBuilds) {
+				if (deleteBuilds) {
+					for (MarketplaceModels.PagedBlueprints page : this.feedPages.values()) {
+						for (MarketplaceModels.BlueprintSummary item : page.items()) {
+							if (bundleId.equals(item.bundleId())) {
 								removedIds.add(item.id());
-								removedCount++;
-							} else {
-								next.add(item.withBundle("", ""));
 							}
-						} else {
-							next.add(item);
 						}
 					}
-					if (changed) {
-						entry.setValue(new MarketplaceModels.PagedBlueprints(
-							List.copyOf(next), page.page(), page.limit(),
-							Math.max(0, page.totalCount() - removedCount), page.hasMore()
-						));
+				} else {
+					for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : this.feedPages.entrySet()) {
+						MarketplaceModels.PagedBlueprints page = entry.getValue();
+						List<MarketplaceModels.BlueprintSummary> next = new ArrayList<>(page.items().size());
+						boolean changed = false;
+						for (MarketplaceModels.BlueprintSummary item : page.items()) {
+							if (bundleId.equals(item.bundleId())) {
+								changed = true;
+								next.add(item.withBundle("", ""));
+							} else {
+								next.add(item);
+							}
+						}
+						if (changed) {
+							MarketplaceModels.PagedBlueprints updatedPage = new MarketplaceModels.PagedBlueprints(
+								List.copyOf(next), page.page(), page.limit(), page.totalCount(), page.hasMore()
+							);
+							entry.setValue(updatedPage);
+							this.staleFeedPages.put(entry.getKey(), updatedPage);
+						}
 					}
 				}
 			}
@@ -1086,12 +1118,124 @@ public final class MarketplaceSessionCache {
 			this.deletedIdsThisSession.addAll(removedIds);
 			for (String id : removedIds) {
 				this.payloadRamCache.remove(id);
+				this.decodedContentHashes.remove(id);
 			}
-			synchronized (this.topCreatorsPages) {
-				this.topCreatorsPages.clear();
-				this.topCreatorsEpochStartedAtMs = 0L;
+			synchronized (this.feedPages) {
+				pruneHiddenIdsFromFeedPagesLocked(removedIds, now);
+			}
+			clearTopCreatorsCacheLocked();
+		}
+	}
+
+	private void clearTopCreatorsCacheLocked() {
+		synchronized (this.topCreatorsPages) {
+			this.topCreatorsPages.clear();
+			this.topCreatorsEpochStartedAtMs = 0L;
+		}
+	}
+
+	/**
+	 * Removes deleted/archived blueprint IDs from cached feed pages (and stale backups),
+	 * shifting items forward from subsequent cached pages into offline fallback and evicting
+	 * underfilled or page-shifted entries from fresh {@link #feedPages} when more results exist
+	 * on the server so Marketplace always refills back up to a full page.
+	 */
+	private void pruneHiddenIdsFromFeedPagesLocked(Set<String> removedIds, long now) {
+		if (removedIds == null || removedIds.isEmpty()) {
+			return;
+		}
+		pruneStaleBackupEntriesLocked(removedIds);
+		if (clearFeedPagesIfExpiredLocked(now)) {
+			return;
+		}
+		List<FeedQueryKey> minEvictedPerGroup = new ArrayList<>();
+		List<Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints>> snapshot = new ArrayList<>(this.feedPages.entrySet());
+		for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : snapshot) {
+			FeedQueryKey fk = entry.getKey();
+			MarketplaceModels.PagedBlueprints page = entry.getValue();
+			List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
+			int removedHere = 0;
+			for (MarketplaceModels.BlueprintSummary item : page.items()) {
+				if (removedIds.contains(item.id())) {
+					removedHere++;
+				} else {
+					kept.add(item);
+				}
+			}
+			if (removedHere <= 0) {
+				continue;
+			}
+			int nextTotal = Math.max(0, page.totalCount() - removedHere);
+			int offset = Math.max(0, fk.page()) * Math.max(1, page.limit());
+			boolean hasMoreBeyondPage = page.hasMore() || nextTotal > (offset + kept.size());
+			boolean underfilledWithMore = kept.size() < page.limit() && hasMoreBeyondPage;
+
+			// Build offline fallback filled from subsequent cached pages of the same query when available.
+			List<MarketplaceModels.BlueprintSummary> staleFilled = new ArrayList<>(kept);
+			if (staleFilled.size() < page.limit()) {
+				Set<String> seenIds = new HashSet<>();
+				for (MarketplaceModels.BlueprintSummary b : staleFilled) {
+					seenIds.add(b.id());
+				}
+				for (int lookahead = fk.page() + 1; staleFilled.size() < page.limit(); lookahead++) {
+					MarketplaceModels.PagedBlueprints nextPage = this.feedPages.get(fk.withPage(lookahead));
+					if (nextPage == null || nextPage.items().isEmpty()) {
+						break;
+					}
+					for (MarketplaceModels.BlueprintSummary candidate : nextPage.items()) {
+						if (!removedIds.contains(candidate.id()) && seenIds.add(candidate.id())) {
+							staleFilled.add(candidate);
+							if (staleFilled.size() >= page.limit()) {
+								break;
+							}
+						}
+					}
+				}
+			}
+			MarketplaceModels.PagedBlueprints stalePage = new MarketplaceModels.PagedBlueprints(
+				List.copyOf(staleFilled), page.page(), page.limit(), nextTotal, (offset + staleFilled.size()) < nextTotal
+			);
+			this.staleFeedPages.put(fk, stalePage);
+
+			if (underfilledWithMore) {
+				minEvictedPerGroup.add(fk);
+			} else {
+				MarketplaceModels.PagedBlueprints updatedPage = new MarketplaceModels.PagedBlueprints(
+					List.copyOf(kept), page.page(), page.limit(), nextTotal, (offset + kept.size()) < nextTotal
+				);
+				this.feedPages.put(fk, updatedPage);
+				this.staleFeedPages.put(fk, updatedPage);
 			}
 		}
+		for (FeedQueryKey evicted : minEvictedPerGroup) {
+			evictFeedGroupFromPageLocked(evicted, evicted.page());
+		}
+	}
+
+	private void pruneStaleBackupEntriesLocked(Set<String> removedIds) {
+		for (Map.Entry<FeedQueryKey, MarketplaceModels.PagedBlueprints> entry : new ArrayList<>(this.staleFeedPages.entrySet())) {
+			MarketplaceModels.PagedBlueprints page = entry.getValue();
+			List<MarketplaceModels.BlueprintSummary> kept = new ArrayList<>(page.items().size());
+			int removedHere = 0;
+			for (MarketplaceModels.BlueprintSummary item : page.items()) {
+				if (removedIds.contains(item.id())) {
+					removedHere++;
+				} else {
+					kept.add(item);
+				}
+			}
+			if (removedHere > 0) {
+				int nextTotal = Math.max(0, page.totalCount() - removedHere);
+				int offset = Math.max(0, entry.getKey().page()) * Math.max(1, page.limit());
+				entry.setValue(new MarketplaceModels.PagedBlueprints(
+					List.copyOf(kept), page.page(), page.limit(), nextTotal, (offset + kept.size()) < nextTotal
+				));
+			}
+		}
+	}
+
+	private void evictFeedGroupFromPageLocked(FeedQueryKey groupKey, int minPage) {
+		this.feedPages.keySet().removeIf(k -> k.page() >= minPage && k.sameQueryGroup(groupKey));
 	}
 
 	private static int countPublicBuilds(List<MarketplaceModels.BlueprintSummary> builds) {
@@ -1359,6 +1503,7 @@ public final class MarketplaceSessionCache {
 		this.followingEpoch.incrementAndGet();
 		synchronized (this.feedPages) {
 			this.feedPages.clear();
+			this.staleFeedPages.clear();
 			this.feedCacheEpochStartedAtMs = 0L;
 		}
 		synchronized (this.topCreatorsPages) {

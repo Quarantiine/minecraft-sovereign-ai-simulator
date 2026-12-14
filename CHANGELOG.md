@@ -6,9 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
-> **Verified Test Suite**: `978` passing automated tests across `115` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+> **Verified Test Suite**: `979` passing automated tests across `115` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 #### Fixed
+
+- **Marketplace Profile Delete / Archive / Publish 5-Card Page Refill, Selection Drop & Race Guard (`MarketplaceSessionCache`, `MarketplaceApiClient`, `MarketplaceScreen`, `SovereignMarketplaceTest`)**:
+  - Fixed deleting or archiving a blueprint from `CreatorProfileScreen` (or cascade-deleting a folder's builds) leaving cached `MarketplaceScreen` feed pages stuck at `4` items instead of refilling slot `5` from the next page: `MarketplaceSessionCache.pruneHiddenIdsFromFeedPagesLocked` now evicts underfilled/shifted cached pages (`k.page() >= evictedPage`) from fresh `feedPages` while shifting items forward across cached pages into `staleFeedPages` for offline fallback and recalculating `hasMore` dynamically.
+  - Updated `onOwnBlueprintPublished` (evicting shifted `page >= 1` caches and flipping `hasMore` when crossing page boundaries), `onOwnBlueprintUpdated` (evicting stale category/modded feed slices), and `clearTopCreatorsCacheLocked` across deletes/publishes; added an `expectedOwnMutationSeq` race guard in `putFeedPageIfCurrent` / `MarketplaceApiClient.fetchBlueprints`; fixed `MarketplaceScreen.init()` not to mark existing card selections as `explicitExternalSelection`; always drops session-deleted selections; and steps empty higher pages (`this.page > 0`) back to `(totalCount - 1) / FEED_PAGE_SIZE`.
 
 - **Modded Block `FabricBakedModel`, Shape-Aware Opacity, Translucent Layer & Particle-Sprite Viewer Rendering Fix (`VoxelPreviewRenderHelper`, `Area3DEditorWidget`, `BlueprintExplorerScreen`, `VoxelPreviewRenderHelperTest`)**:
   - Fixed modded non-full blocks that omit `.nonOpaque()` collapsing into opaque `1×1×1` cubes by adding `isFullCubeOutline` (`Block.isShapeFullCube`) inside `isFullOpaqueBlock` before ID/opacity checks, and unified `BlueprintExplorerScreen.isOpaque` and `Area3DEditorWidget.isNonOpaqueOrNonFull` / `isTranslucentMaterial` onto `VoxelPreviewRenderHelper`.
@@ -216,19 +220,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### 🧩 Modpack Compatibility Pack (Cross-Mod Support)
 
-#### Fixed
-
-- **Modded Block `FabricBakedModel`, Shape-Aware Opacity, Translucent Layer & Particle-Sprite Viewer Rendering Fix (`VoxelPreviewRenderHelper`, `Area3DEditorWidget`, `BlueprintExplorerScreen`, `VoxelPreviewRenderHelperTest`)**:
-  - Fixed modded non-full blocks that omit `.nonOpaque()` collapsing into opaque `1×1×1` cubes by adding `isFullCubeOutline` (`Block.isShapeFullCube`) inside `isFullOpaqueBlock` before ID/opacity checks, and unified `BlueprintExplorerScreen.isOpaque` and `Area3DEditorWidget.isNonOpaqueOrNonFull` / `isTranslucentMaterial` onto `VoxelPreviewRenderHelper`.
-  - Added full Fabric Rendering API (`FabricBakedModel.emitBlockQuads` with `MeshBuilder`, `SpriteFinder`, `QuadTransform` proxy forwarding, nested `bakedModelConsumer`, `fallbackConsumer`, `BlendMode.TRANSLUCENT`, `emissive`, and `disableDiffuse` / `disableColorIndex`) inside `extractNonFullPreviewQuads` and shared `sampleModelFace` (used by both `resolveFaceVisual` and `Area3DEditorWidget.resolveRealBlockColor`) so CTM/dynamic/modded Fabric models render textured geometry instead of flat boxes.
-  - Added `RenderLayers.getBlockLayer(state) == RenderLayer.getTranslucent()` detection (excluding `LeavesBlock`), scoped fluid water tinting strictly to `FluidTags.WATER` so modded non-water fluids retain their true texture colors, and expanded `isThinOrCrossCutoutBlock` across vanilla plant/rail/chain/vine/coral base classes.
-
-- **Underground Blueprint Surface-Attached Block Ordering, Silent Pre-Clearing & Support Dependency Fix (`BlockJoiningHelper`, `BlueprintBlock`, `ConstructionSession`, `ConstructionTask`, `MinionBuildGoal`, `UndergroundSupportDependencyTest`)**:
-  - Fixed levers, buttons, pressure plates, wall/floor torches, redstone dust/repeaters/comparators, rails, carpets, signs, banners, ladders, hanging/standing lanterns, bells, vines, multiface growths, dripstone, and doors disappearing or re-orienting when blueprints are placed inside solid underground terrain:
-    - Added unified attachment classification and support-direction resolution (`BlockJoiningHelper.isSupportDependentDetailBlock`, `getRequiredSupportDirections`, `requiresAnySupportDirection`, `DoorBlock` lower floor check, excluding freestanding `GrindstoneBlock`) and ordered structural blocks ahead of attached/hanging details on the same `Y` layer (`BlueprintBlock.compareTo`).
-    - Updated `ConstructionSession.isBuildTaskReady` (with `O(1)` `tasksByWorldPos` lookup, cycle-free `hasTaskDependingDirectlyOn` checks, and `isNonStructuralDetail` exemption so ceiling-mounted details never deadlock roofs) to hold attached blocks whenever the blueprint's own supporting wall/floor/ceiling task is uncompleted, while blocking the `!world.getBlockState(targetPos.down()).isAir()` underground dirt/stone shortcut when `underneath` has an uncompleted task or the target is a support-dependent detail.
-    - Updated `MinionBuildGoal.cleanPreExistingObstacles` to remove obstacles silently with `Block.NOTIFY_LISTENERS` + `removeBlockEntity` (eliminating `world.breakBlock` neighbor-update pop-offs of adjacent levers/buttons/plates/torches) and protect `abovePos` coordinates belonging to `hasBlueprintTaskAt`, disabled `attachDirectionalBlockToValidSurface` for non-Area-Fill structure blueprints (`resolvePlacementState(..., allowReorientAttachment = false)`), and added a bounded completion-time safety pass (`ConstructionSession.reopenBrokenSupportDependentTasks`, `ConstructionTask.reopenIfBroken`) verified by `UndergroundSupportDependencyTest`.
-
 #### Added
 
 - **Mod-Safe Registry-ID Blueprint Persistence & Modded Blocks/Fluids (`CustomBlueprintPersistentState`, `BlueprintBlock`)**:
@@ -253,19 +244,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Added unit and contract tests covering all four modpack compatibility pillars and all 6 edge-case safeguards (815 total passing tests).
 
 ### 🌐 Blueprint Marketplace (SBM) — Local Sharing & Cloud-Ready Client
-
-#### Fixed
-
-- **Modded Block `FabricBakedModel`, Shape-Aware Opacity, Translucent Layer & Particle-Sprite Viewer Rendering Fix (`VoxelPreviewRenderHelper`, `Area3DEditorWidget`, `BlueprintExplorerScreen`, `VoxelPreviewRenderHelperTest`)**:
-  - Fixed modded non-full blocks that omit `.nonOpaque()` collapsing into opaque `1×1×1` cubes by adding `isFullCubeOutline` (`Block.isShapeFullCube`) inside `isFullOpaqueBlock` before ID/opacity checks, and unified `BlueprintExplorerScreen.isOpaque` and `Area3DEditorWidget.isNonOpaqueOrNonFull` / `isTranslucentMaterial` onto `VoxelPreviewRenderHelper`.
-  - Added full Fabric Rendering API (`FabricBakedModel.emitBlockQuads` with `MeshBuilder`, `SpriteFinder`, `QuadTransform` proxy forwarding, nested `bakedModelConsumer`, `fallbackConsumer`, `BlendMode.TRANSLUCENT`, `emissive`, and `disableDiffuse` / `disableColorIndex`) inside `extractNonFullPreviewQuads` and shared `sampleModelFace` (used by both `resolveFaceVisual` and `Area3DEditorWidget.resolveRealBlockColor`) so CTM/dynamic/modded Fabric models render textured geometry instead of flat boxes.
-  - Added `RenderLayers.getBlockLayer(state) == RenderLayer.getTranslucent()` detection (excluding `LeavesBlock`), scoped fluid water tinting strictly to `FluidTags.WATER` so modded non-water fluids retain their true texture colors, and expanded `isThinOrCrossCutoutBlock` across vanilla plant/rail/chain/vine/coral base classes.
-
-- **Underground Blueprint Surface-Attached Block Ordering, Silent Pre-Clearing & Support Dependency Fix (`BlockJoiningHelper`, `BlueprintBlock`, `ConstructionSession`, `ConstructionTask`, `MinionBuildGoal`, `UndergroundSupportDependencyTest`)**:
-  - Fixed levers, buttons, pressure plates, wall/floor torches, redstone dust/repeaters/comparators, rails, carpets, signs, banners, ladders, hanging/standing lanterns, bells, vines, multiface growths, dripstone, and doors disappearing or re-orienting when blueprints are placed inside solid underground terrain:
-    - Added unified attachment classification and support-direction resolution (`BlockJoiningHelper.isSupportDependentDetailBlock`, `getRequiredSupportDirections`, `requiresAnySupportDirection`, `DoorBlock` lower floor check, excluding freestanding `GrindstoneBlock`) and ordered structural blocks ahead of attached/hanging details on the same `Y` layer (`BlueprintBlock.compareTo`).
-    - Updated `ConstructionSession.isBuildTaskReady` (with `O(1)` `tasksByWorldPos` lookup, cycle-free `hasTaskDependingDirectlyOn` checks, and `isNonStructuralDetail` exemption so ceiling-mounted details never deadlock roofs) to hold attached blocks whenever the blueprint's own supporting wall/floor/ceiling task is uncompleted, while blocking the `!world.getBlockState(targetPos.down()).isAir()` underground dirt/stone shortcut when `underneath` has an uncompleted task or the target is a support-dependent detail.
-    - Updated `MinionBuildGoal.cleanPreExistingObstacles` to remove obstacles silently with `Block.NOTIFY_LISTENERS` + `removeBlockEntity` (eliminating `world.breakBlock` neighbor-update pop-offs of adjacent levers/buttons/plates/torches) and protect `abovePos` coordinates belonging to `hasBlueprintTaskAt`, disabled `attachDirectionalBlockToValidSurface` for non-Area-Fill structure blueprints (`resolvePlacementState(..., allowReorientAttachment = false)`), and added a bounded completion-time safety pass (`ConstructionSession.reopenBrokenSupportDependentTasks`, `ConstructionTask.reopenIfBroken`) verified by `UndergroundSupportDependencyTest`.
 
 #### Added
 
