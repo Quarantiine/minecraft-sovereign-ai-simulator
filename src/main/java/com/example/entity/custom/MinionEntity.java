@@ -1806,12 +1806,18 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.this.isReadyOrChannelingMedicHeal()) {
 					return false;
 				}
+				if (MinionEntity.this.isActivelyOrganizing()) {
+					return false;
+				}
 				return super.canStart();
 			}
 
 			@Override
 			public boolean shouldContinue() {
 				if (MinionEntity.this.isReadyOrChannelingMedicHeal()) {
+					return false;
+				}
+				if (MinionEntity.this.isActivelyOrganizing()) {
 					return false;
 				}
 				return super.shouldContinue();

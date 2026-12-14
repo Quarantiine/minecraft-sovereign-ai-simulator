@@ -130,7 +130,7 @@ public class MinionFollowLeaderGoal extends Goal {
 		}
 
 		// Yield during active building or construction engagement
-		if (this.minion.isActivelyBuilding() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
+		if (this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			return false;
 		}
 
@@ -182,7 +182,7 @@ public class MinionFollowLeaderGoal extends Goal {
 			return false;
 		}
 
-		if (this.minion.isActivelyBuilding() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
+		if (this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			return false;
 		}
 

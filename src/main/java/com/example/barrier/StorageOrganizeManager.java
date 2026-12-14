@@ -350,6 +350,14 @@ public final class StorageOrganizeManager {
 		String dimId = world.getRegistryKey().getValue().toString();
 		OrganizeSession session = new OrganizeSession(ownerUuid, dimId, player.getBlockPos(), world.getTime());
 		this.sessionsByOwner.put(ownerUuid, session);
+		for (MinionEntity candidate : candidates) {
+			if (candidate.isSitting()) {
+				candidate.setSitting(false);
+			}
+			if (candidate.getGuardAnchorPos() != null) {
+				candidate.setGuardAnchorPos(null);
+			}
+		}
 		player.sendMessage(
 			Text.literal("§b✦ Organizing nearby chests & backpacks with §f" + candidates.size() + " §bidle Builder/Auto minion(s)..."),
 			true

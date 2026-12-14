@@ -290,6 +290,15 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertTrue(hologramSrc.contains("\"Filter / Drain\"") && hologramSrc.contains("\"Filter / Edit Drain\""),
 			"BarrierHologramRenderer hover hint must mention Drain on eligible chests");
 
+		List<String> barrierHudLines = com.example.client.renderer.BuildModeControlsHudRenderer.buildControlLines(
+			com.example.component.CommandMode.BUILD,
+			com.example.component.BuildingMode.BARRIER,
+			com.example.component.MiningMode.DIRECT,
+			false, false, true, false
+		);
+		Assertions.assertFalse(barrierHudLines.stream().anyMatch(s -> s.contains("[ / ]") || s.contains("±1")),
+			"BUILD -> BARRIER HUD must not advertise unused [ / ] ±1 / ±5 height shortcuts");
+
 		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 		Assertions.assertTrue(cmSrc.contains("StorageOrganizeManager.getInstance().cancelForConstructionStart("));
 		Assertions.assertTrue(cmSrc.contains("public boolean hasActiveSessionForOwner("));

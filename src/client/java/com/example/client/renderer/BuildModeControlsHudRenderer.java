@@ -154,8 +154,8 @@ public final class BuildModeControlsHudRenderer {
 					} else {
 						lines.add("§6✦ BUILD: BARRIER");
 						lines.add("§e" + lc + " §7Place / Move   §c" + modKey + "+" + lc + " §7Reset Nodes");
-						lines.add("§e" + rc + " §7Remove / Seal (≥2)   §e[ / ] §7±1 / ±5");
-						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter Allowed Items");
+						lines.add("§e" + rc + " §7Remove / Seal (≥2)");
+						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter / Drain Chests");
 					}
 				}
 			}

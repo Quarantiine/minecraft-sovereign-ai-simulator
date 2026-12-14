@@ -44,6 +44,7 @@ public class WaypointHoldGoal extends Goal {
 			}
 			// Idle Builders (with no active construction/mining work) march to and hold waypoints via WaypointHoldGoal.
 			return this.minion.isActivelyBuilding()
+				|| this.minion.isActivelyOrganizing()
 				|| this.minion.isPhasingBlocks()
 				|| ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion);
 		}
