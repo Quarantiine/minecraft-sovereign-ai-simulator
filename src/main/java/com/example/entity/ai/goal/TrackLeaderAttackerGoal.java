@@ -26,6 +26,7 @@ public class TrackLeaderAttackerGoal extends TrackTargetGoal {
 	@Override
 	public boolean canStart() {
 		if (this.minion.matchesRole(com.example.entity.custom.MinionRole.BUILDER)
+				|| this.minion.shouldSuppressCombatForHealing()
 				|| this.minion.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE) {
 			return false;
 		}

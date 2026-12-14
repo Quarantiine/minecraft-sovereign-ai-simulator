@@ -112,6 +112,10 @@ public class SentinelGuardGoal extends Goal {
 			return false;
 		}
 
+		if (this.minion.isReadyOrChannelingMedicHeal()) {
+			return false;
+		}
+
 		BlockPos anchor = this.getAnchorPos();
 		if (anchor == null) {
 			return false;

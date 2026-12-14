@@ -58,7 +58,7 @@ public class SentinelHealAllyGoal extends Goal {
 
 	@Override
 	public boolean canStart() {
-		if (!this.minion.isAlive() || !this.minion.isTamed() || this.minion.isSitting()) {
+		if (!this.minion.isAlive() || !this.minion.isTamed()) {
 			return false;
 		}
 		if (!this.minion.matchesRole(MinionRole.SENTINEL)) {
@@ -99,7 +99,7 @@ public class SentinelHealAllyGoal extends Goal {
 
 	@Override
 	public boolean shouldContinue() {
-		if (!this.minion.isAlive() || !this.minion.isTamed() || this.minion.isSitting()) {
+		if (!this.minion.isAlive() || !this.minion.isTamed()) {
 			return false;
 		}
 		if (!this.minion.matchesRole(MinionRole.SENTINEL)) {

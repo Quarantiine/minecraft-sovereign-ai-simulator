@@ -94,7 +94,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 		// Sentinels fight like warriors ONLY if no minions or iron golems near them need zero healing.
 		boolean isWarrior = this.minion.matchesRole(MinionRole.WARRIOR);
 		boolean isSentinelWarriorMode = this.minion.matchesRole(MinionRole.SENTINEL)
-				&& !this.minion.hasNearbyAlliesNeedingHealing();
+				&& !this.minion.shouldSuppressCombatForHealing();
 		if (!isWarrior && !isSentinelWarriorMode) {
 			return false;
 		}
@@ -131,6 +131,9 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 	@Override
 	public boolean shouldContinue() {
 		if (this.minion.matchesRole(MinionRole.SENTINEL) && this.minion.hasNearbyAlliesNeedingHealing()) {
+			return false;
+		}
+		if (this.minion.shouldSuppressCombatForHealing()) {
 			return false;
 		}
 		LivingEntity target = this.minion.getTarget();

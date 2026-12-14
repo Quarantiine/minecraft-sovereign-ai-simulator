@@ -407,4 +407,67 @@ public class MinionAutoPriorityAndHealingTest {
 		Assertions.assertFalse(healGoalSource.contains("DataComponentTypes.FOOD"),
 			"SentinelHealAllyGoal must use Sentinel ability rather than eating backpack food");
 	}
+
+	@Test
+	@DisplayName("Roaming & STAY AUTO self-healing: combat suppression, patrol/sit yielding, stale attacker expiry, and faster passive regen")
+	void testAutoRoamingAndStaySelfHealInvariants() throws IOException {
+		String minionEntitySource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		String healGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/SentinelHealAllyGoal.java"));
+		String patrolGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionPatrolGoal.java"));
+		String guardGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/SentinelGuardGoal.java"));
+		String rangedGoalSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionRangedAttackGoal.java"));
+		String activeTargetSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionActiveTargetGoal.java"));
+		String trackLeaderSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/TrackLeaderAttackerGoal.java"));
+		String attackLeaderSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/AttackWithLeaderGoal.java"));
+
+		// 1. Self-wound & ready-heal helpers suppress combat targets symmetrically across all combat/target goals
+		Assertions.assertTrue(
+			minionEntitySource.contains("public boolean isSelfWoundedForHealing()")
+				&& minionEntitySource.contains("public boolean isReadyOrChannelingMedicHeal()")
+				&& minionEntitySource.contains("public boolean shouldSuppressCombatForHealing()"),
+			"MinionEntity must expose unified self-wound, ready-heal, and combat-suppression helpers"
+		);
+		Assertions.assertTrue(
+			minionEntitySource.contains("else if (currentTarget != null && this.shouldSuppressCombatForHealing())")
+				&& minionEntitySource.contains("if (target != null && this.shouldSuppressCombatForHealing())")
+				&& minionEntitySource.contains("if (MinionEntity.this.shouldSuppressCombatForHealing())"),
+			"MinionEntity tick, setTarget, MeleeAttackGoal, and target goals must clear/suppress combat when self or allies need healing"
+		);
+		Assertions.assertTrue(
+			rangedGoalSource.contains("&& !this.minion.shouldSuppressCombatForHealing();")
+				&& activeTargetSource.contains("this.minion.shouldSuppressCombatForHealing()")
+				&& trackLeaderSource.contains("this.minion.shouldSuppressCombatForHealing()")
+				&& attackLeaderSource.contains("this.minion.shouldSuppressCombatForHealing()"),
+			"Ranged, ActiveTarget, TrackLeader, and AttackWithLeader goals must yield during Sentinel self/ally healing"
+		);
+
+		// 2. Priority-3 peer goals (Patrol, Guard) and post-combat return must yield when heal is ready/channeling
+		Assertions.assertTrue(
+			patrolGoalSource.contains("this.minion.isReadyOrChannelingMedicHeal()")
+				&& guardGoalSource.contains("if (this.minion.isReadyOrChannelingMedicHeal())")
+				&& minionEntitySource.contains("|| this.isReadyOrChannelingMedicHeal()"),
+			"Patrol, Guard, and post-combat return must yield while Sentinel Aegis heal is ready or channeling"
+		);
+
+		// 3. Stale attacker expiry & accelerated out-of-combat passive regeneration for 40 HP minions
+		Assertions.assertTrue(
+			minionEntitySource.contains("boolean recentlyAttacked = (this.age - this.getLastAttackedTime()) <= 40;")
+				&& minionEntitySource.contains("this.outOfCombatTicks >= 40 && this.getHealth() < this.getMaxHealth()")
+				&& minionEntitySource.contains("if (this.age % 20 == 0)"),
+			"evaluateAutoRole must expire stale attackers after 40 ticks and passive regen must tick every 20 ticks after 40 ticks out of combat"
+		);
+
+		// 4. STAY (isSitting) minions allow in-place Aegis self/ally healing while keeping wander & melee anchored
+		Assertions.assertFalse(
+			healGoalSource.contains("this.minion.isSitting()"),
+			"SentinelHealAllyGoal must allow sitting (STAY) minions to channel Aegis in place"
+		);
+		Assertions.assertTrue(
+			minionEntitySource.contains("new SitGoal(this)")
+				&& minionEntitySource.contains("if (MinionEntity.this.isReadyOrChannelingMedicHeal())")
+				&& minionEntitySource.contains("if (MinionEntity.this.isSitting()) {\n\t\t\t\t\treturn false;\n\t\t\t\t}")
+				&& minionEntitySource.contains("MinionEntity.this.isSitting() || MinionEntity.this.isReadyOrChannelingMedicHeal()"),
+			"SitGoal must pause only during active/ready heal while keeping sitting melee/wander blocked"
+		);
+	}
 }

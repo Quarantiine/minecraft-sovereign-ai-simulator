@@ -412,6 +412,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			super.setTarget(null);
 			return;
 		}
+		if (target != null && this.shouldSuppressCombatForHealing()) {
+			super.setTarget(null);
+			return;
+		}
 		if (target != null && com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null
 				&& !com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, false)) {
 			super.setTarget(null);
@@ -1784,7 +1788,23 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				return super.shouldContinue();
 			}
 		});
-		this.goalSelector.add(1, new SitGoal(this));
+		this.goalSelector.add(1, new SitGoal(this) {
+			@Override
+			public boolean canStart() {
+				if (MinionEntity.this.isReadyOrChannelingMedicHeal()) {
+					return false;
+				}
+				return super.canStart();
+			}
+
+			@Override
+			public boolean shouldContinue() {
+				if (MinionEntity.this.isReadyOrChannelingMedicHeal()) {
+					return false;
+				}
+				return super.shouldContinue();
+			}
+		});
 		this.goalSelector.add(2, new LongDoorInteractGoal(this, true));
 		this.sentinelHealGoal = new SentinelHealAllyGoal(this);
 		this.goalSelector.add(3, this.sentinelHealGoal);
@@ -1838,6 +1858,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 			@Override
 			public boolean canStart() {
+				if (MinionEntity.this.isSitting()) {
+					return false;
+				}
 				if (MinionEntity.this.matchesRole(MinionRole.BUILDER)) {
 					return false;
 				}
@@ -1846,8 +1869,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.isRangedWeapon(held) && !MinionEntity.isMeleeWeapon(held)) {
 					return false;
 				}
-				// Sentinels fight like warriors ONLY if no minions or iron golems near them need zero healing
+				// Sentinels fight like warriors ONLY if neither nearby allies nor self need healing
 				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+					return false;
+				}
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
 					return false;
 				}
 				if (super.canStart()) {
@@ -1862,6 +1888,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 			@Override
 			public boolean shouldContinue() {
+				if (MinionEntity.this.isSitting()) {
+					return false;
+				}
 				if (MinionEntity.this.matchesRole(MinionRole.BUILDER)) {
 					return false;
 				}
@@ -1870,6 +1899,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					return false;
 				}
 				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+					return false;
+				}
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
 					return false;
 				}
 				if (super.shouldContinue()) {
@@ -1942,12 +1974,21 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.goalSelector.add(7, new WanderAroundFarGoal(this, 1.0D) {
 			@Override
 			public boolean canStart() {
-				if (MinionEntity.this.getGuardAnchorPos() != null || MinionEntity.this.isSelected() || MinionEntity.this.hasLeader()
+				if (MinionEntity.this.isSitting() || MinionEntity.this.isReadyOrChannelingMedicHeal()
+						|| MinionEntity.this.getGuardAnchorPos() != null || MinionEntity.this.isSelected() || MinionEntity.this.hasLeader()
 						|| MinionEntity.this.isActivelyBuilding()
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(MinionEntity.this)) {
 					return false;
 				}
 				return super.canStart();
+			}
+
+			@Override
+			public boolean shouldContinue() {
+				if (MinionEntity.this.isSitting() || MinionEntity.this.isReadyOrChannelingMedicHeal()) {
+					return false;
+				}
+				return super.shouldContinue();
 			}
 
 			@Override
@@ -1975,6 +2016,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.targetSelector.add(1, new TrackOwnerAttackerGoal(this) {
 			@Override
 			public boolean canStart() {
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
+					return false;
+				}
 				if (MinionEntity.this.matchesRole(MinionRole.BUILDER)
 						|| MinionEntity.this.getCombatPolicy() == MinionCombatPolicy.PASSIVE) {
 					return false;
@@ -1984,7 +2028,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(MinionEntity.this)))) {
 					return false;
 				}
-				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
 					return false;
 				}
 				if (!super.canStart()) {
@@ -2011,7 +2055,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(MinionEntity.this)))) {
 					return false;
 				}
-				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
 					return false;
 				}
 				if (!super.canStart()) {
@@ -2027,6 +2071,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.targetSelector.add(3, new RevengeGoal(this) {
 			@Override
 			public boolean canStart() {
+				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
+					return false;
+				}
 				if (MinionEntity.this.matchesRole(MinionRole.BUILDER)
 						|| MinionEntity.this.getCombatPolicy() == MinionCombatPolicy.PASSIVE) {
 					return false;
@@ -2184,8 +2231,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				currentTarget = null;
 			}
 
-			// Sentinels fight like warriors ONLY if no minions or iron golems near them need zero healing
+			// Sentinels fight like warriors ONLY if neither nearby allies nor self need urgent/medic healing
 			if (this.matchesRole(MinionRole.SENTINEL) && currentTarget != null && this.hasNearbyAlliesNeedingHealing()) {
+				this.setTarget(null);
+				currentTarget = null;
+			} else if (currentTarget != null && this.shouldSuppressCombatForHealing()) {
 				this.setTarget(null);
 				currentTarget = null;
 			}
@@ -2212,9 +2262,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 			this.lastCombatTarget = currentTarget;
 
-			// Passive out-of-combat health regeneration: 1 HP every 40 ticks (2 seconds) after 60 ticks out of combat
-			if (this.isAlive() && this.isTamed() && this.outOfCombatTicks >= 60 && this.getHealth() < this.getMaxHealth()) {
-				if (this.age % 40 == 0) {
+			// Passive out-of-combat health regeneration: 1 HP every 20 ticks (1 second) after 40 ticks (2 seconds) out of combat
+			if (this.isAlive() && this.isTamed() && this.outOfCombatTicks >= 40 && this.getHealth() < this.getMaxHealth()) {
+				if (this.age % 20 == 0) {
 					this.heal(1.0F);
 				}
 			}
@@ -2825,6 +2875,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	public void returnToOwnerPostCombat() {
 		if (this.matchesRole(MinionRole.BUILDER) || this.isActivelyBuilding()
+				|| this.isReadyOrChannelingMedicHeal()
 				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 			return;
 		}
@@ -2865,7 +2916,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @return true if this minion can immediately execute or finish channeling {@link SentinelHealAllyGoal}.
 	 */
 	public boolean isMedicHealReadyOrActive() {
-		if (!this.isAlive() || !this.isTamed() || this.isSitting()) {
+		if (!this.isAlive() || !this.isTamed()) {
 			return false;
 		}
 		if (this.isActivelyHealing()) {
@@ -2874,6 +2925,47 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		return this.sentinelHealGoal != null
 			&& this.getWorld() != null
 			&& this.sentinelHealGoal.isOffCooldown(this.getWorld().getTime());
+	}
+
+	/**
+	 * @return true if this minion's own health qualifies for Aegis self-healing under its current role.
+	 */
+	public boolean isSelfWoundedForHealing() {
+		float maxHp = this.getMaxHealth();
+		if (maxHp <= 0.0F) {
+			return false;
+		}
+		float selfThreshold = this.getRole() == MinionRole.AUTO
+			? SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD
+			: SentinelHealAllyGoal.SELF_HEALTH_THRESHOLD;
+		return (this.getHealth() / maxHp) < selfThreshold;
+	}
+
+	/**
+	 * @return true if this SENTINEL-mode minion is currently channeling Aegis or is off cooldown with a valid self/ally heal target.
+	 */
+	public boolean isReadyOrChannelingMedicHeal() {
+		if (!this.isAlive() || !this.isTamed() || !this.matchesRole(MinionRole.SENTINEL)) {
+			return false;
+		}
+		if (this.isActivelyHealing()) {
+			return true;
+		}
+		if (this.sentinelHealGoal == null || this.getWorld() == null
+				|| !this.sentinelHealGoal.isOffCooldown(this.getWorld().getTime())) {
+			return false;
+		}
+		return this.isSelfWoundedForHealing() || this.sentinelHealGoal.findMostWoundedAlly() != null;
+	}
+
+	/**
+	 * @return true if a SENTINEL-mode minion should pause combat targets to prioritize healing self or nearby allies.
+	 */
+	public boolean shouldSuppressCombatForHealing() {
+		if (!this.matchesRole(MinionRole.SENTINEL)) {
+			return false;
+		}
+		return this.hasNearbyAlliesNeedingHealing() || this.isReadyOrChannelingMedicHeal();
 	}
 
 	private boolean isContinuingHealChannel() {
@@ -3005,16 +3097,18 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 		boolean combatAllowed = this.getCombatPolicy() != MinionCombatPolicy.PASSIVE;
 		boolean proactiveScanAllowed = combatAllowed && this.getCombatPolicy() != MinionCombatPolicy.DEFENSIVE;
+		boolean recentlyAttacked = (this.age - this.getLastAttackedTime()) <= 40;
 
 		if (targetAdaptiveRole != null) {
 			// Skip warrior override when urgent medic healing is actively executing or off cooldown
 		} else if (combatAllowed && isValidAutoWarriorTarget(serverWorld, this.getTarget())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
-		} else if (combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())) {
+		} else if (recentlyAttacked && combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else if (proactiveScanAllowed && hasEngageableAssaultTargets(serverWorld)) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else if (combatAllowed && this.getOwner() instanceof LivingEntity owner && owner.isAlive()
+				&& (owner.age - owner.getLastAttackedTime()) <= 60
 				&& isValidAutoWarriorAttacker(serverWorld, owner.getAttacker())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else {
@@ -3080,7 +3174,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.setNoGravity(false);
 			}
 			this.autoEquipFromInventory();
-			if (targetAdaptiveRole == MinionRole.WARRIOR && (this.getTarget() == null || !this.getTarget().isAlive())
+			if (targetAdaptiveRole == MinionRole.SENTINEL && this.shouldSuppressCombatForHealing() && this.getTarget() != null) {
+				this.setTarget(null);
+			} else if (targetAdaptiveRole == MinionRole.WARRIOR && (this.getTarget() == null || !this.getTarget().isAlive())
 					&& this.hasAssaultTargets()) {
 				this.acquireNextAssaultTarget();
 			}

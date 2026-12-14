@@ -96,7 +96,7 @@ public class MinionRangedAttackGoal extends Goal {
 		}
 		boolean isWarrior = this.minion.matchesRole(MinionRole.WARRIOR);
 		boolean isSentinelWarriorMode = this.minion.matchesRole(MinionRole.SENTINEL)
-				&& !this.minion.hasNearbyAlliesNeedingHealing();
+				&& !this.minion.shouldSuppressCombatForHealing();
 		if (!isWarrior && !isSentinelWarriorMode) {
 			return false;
 		}
@@ -128,7 +128,7 @@ public class MinionRangedAttackGoal extends Goal {
 		}
 		boolean isWarrior = this.minion.matchesRole(MinionRole.WARRIOR);
 		boolean isSentinelWarriorMode = this.minion.matchesRole(MinionRole.SENTINEL)
-				&& !this.minion.hasNearbyAlliesNeedingHealing();
+				&& !this.minion.shouldSuppressCombatForHealing();
 		if (!isWarrior && !isSentinelWarriorMode) {
 			return false;
 		}
