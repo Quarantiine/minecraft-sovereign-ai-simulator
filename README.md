@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-976%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-978%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -154,8 +154,9 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
 | Key / Action                             | Context        | What It Does                                                                                         |
 | :--------------------------------------- | :------------- | :--------------------------------------------------------------------------------------------------- |
 | **`[ 🔍 3D View ]` / `[ 🛒 Market ]`**   | Command Hub    | Opens the fullscreen **3D Blueprint Explorer** or the **Blueprint Marketplace**.                     |
-| **`Tab` / `F` / Right-Drag / `▲▼`**      | In 3D Explorer | Toggles maximized viewport, pans 3D view, and slices floors layer by layer.                          |
-| **`[ 💾 Save Local ]` / `[ 🚀 Share ]`** | In 3D Explorer | Exports standalone `.blueprint.json` files locally or publishes builds to the community Marketplace. |
+| **`Tab` / `F` / `Cmd/Ctrl + L-Drag` / `▲▼`** | In 3D Viewers   | Toggles maximized viewport (Explorer), moves/pans 3D view (`L-Drag` rotates), and slices floors layer by layer. |
+| **`[ 💾 Save Local ]` / `[ 🚀 Share ]`**   | In 3D Explorer  | Exports standalone `.blueprint.json` files locally or publishes builds to the community Marketplace. |
+| **`[ ℹ Info ]` / `[ 📋 BOM ]`**            | In Marketplace  | Opens scrollable in-viewport popups for full unpruned title/description/tags (`ℹ Info`) or live Survival stack counts (`📋 BOM`). |
 
 > 📖 For the full controls & `/sovereign` command manual, see [**COMMANDS.md**](COMMANDS.md).
 

@@ -995,17 +995,27 @@ public class BlueprintExplorerScreen extends Screen {
 			}
 			this.setFocused(null);
 
-			// Left click -> Rotate
+			// Cmd/Ctrl + Left-Click -> Pan; Left-Click -> Rotate
 			if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
-				this.dragging = true;
-				this.lastDragX = mouseX;
-				this.lastDragY = mouseY;
+				boolean cmdOrCtrl = com.example.client.ExampleModClient.isCommandOrControlModifierDown(this.client);
+				if (cmdOrCtrl) {
+					this.panning = true;
+					this.dragging = false;
+					this.lastPanX = mouseX;
+					this.lastPanY = mouseY;
+				} else {
+					this.dragging = true;
+					this.panning = false;
+					this.lastDragX = mouseX;
+					this.lastDragY = mouseY;
+				}
 				this.autoSpin = false;
 				return true;
 			}
 			// Right click -> Pan
 			if (button == GLFW.GLFW_MOUSE_BUTTON_2) {
 				this.panning = true;
+				this.dragging = false;
 				this.lastPanX = mouseX;
 				this.lastPanY = mouseY;
 				this.autoSpin = false;
@@ -1044,8 +1054,9 @@ public class BlueprintExplorerScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(double mouseX, double mouseY, int button) {
-		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && this.dragging) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && (this.dragging || this.panning)) {
 			this.dragging = false;
+			this.panning = false;
 			return true;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_2 && this.panning) {
@@ -1982,7 +1993,11 @@ public class BlueprintExplorerScreen extends Screen {
 		}
 
 		// 3. Controls Guide HUD (Bottom Right of Viewport)
-		String guide = "§8L-Drag: Rotate • R-Drag: Pan • Scroll: Zoom";
+		String modKey = com.example.client.ClientKeybindLabels.get().modKey();
+		String guide = "§8L-Drag: Rotate • " + modKey + "+L-Drag: Move • Scroll: Zoom";
+		if (this.textRenderer.getWidth(guide) > vpW - 14) {
+			guide = this.textRenderer.trimToWidth("§8L-Drag: Rotate • " + modKey + "+LC: Move • Scroll: Zoom", vpW - 14);
+		}
 		int guideW = this.textRenderer.getWidth(guide);
 		context.drawTextWithShadow(this.textRenderer, Text.literal(guide), vpX + vpW - guideW - 8, vpY + vpH - 14, 0x667788);
 	}

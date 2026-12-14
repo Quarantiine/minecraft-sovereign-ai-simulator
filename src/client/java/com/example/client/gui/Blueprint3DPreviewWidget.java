@@ -204,6 +204,30 @@ public class Blueprint3DPreviewWidget {
 		return this.autoSpin;
 	}
 
+	float getYaw() {
+		return this.yaw;
+	}
+
+	float getPitch() {
+		return this.pitch;
+	}
+
+	float getPanX() {
+		return this.panX;
+	}
+
+	float getPanY() {
+		return this.panY;
+	}
+
+	boolean isDragging() {
+		return this.dragging;
+	}
+
+	boolean isPanning() {
+		return this.panning;
+	}
+
 	public void toggleAutoSpin() {
 		this.autoSpin = !this.autoSpin;
 	}
@@ -245,16 +269,38 @@ public class Blueprint3DPreviewWidget {
 	}
 
 	public boolean mouseClicked(double mouseX, double mouseY, int button, int vpX, int vpY, int vpW, int vpH) {
+		boolean cmdOrCtrl = com.example.client.ExampleModClient.isCommandOrControlModifierDown(
+			net.minecraft.client.MinecraftClient.getInstance());
+		return mouseClicked(mouseX, mouseY, button, vpX, vpY, vpW, vpH, cmdOrCtrl);
+	}
+
+	public boolean mouseClicked(
+			double mouseX,
+			double mouseY,
+			int button,
+			int vpX,
+			int vpY,
+			int vpW,
+			int vpH,
+			boolean cmdOrCtrlDown
+	) {
 		if (mouseX < vpX || mouseX > vpX + vpW || mouseY < vpY || mouseY > vpY + vpH) {
 			return false;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
-			this.dragging = true;
+			if (cmdOrCtrlDown) {
+				this.panning = true;
+				this.dragging = false;
+			} else {
+				this.dragging = true;
+				this.panning = false;
+			}
 			this.autoSpin = false;
 			return true;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_2) {
 			this.panning = true;
+			this.dragging = false;
 			this.autoSpin = false;
 			return true;
 		}
@@ -283,8 +329,9 @@ public class Blueprint3DPreviewWidget {
 	}
 
 	public boolean mouseReleased(int button) {
-		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && this.dragging) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && (this.dragging || this.panning)) {
 			this.dragging = false;
+			this.panning = false;
 			return true;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_2 && this.panning) {
@@ -529,7 +576,11 @@ public class Blueprint3DPreviewWidget {
 			int tot = maxY - minY + 1;
 			context.drawTextWithShadow(textRenderer, Text.literal("§eL" + cur + "/" + tot), vpX + 6, vpY + 29, 0xFFFF55);
 		}
-		String guide = "§8Drag: Rotate • Scroll: Zoom";
+		String modKey = com.example.client.ClientKeybindLabels.get().modKey();
+		String guide = "§8L-Drag: Rotate • " + modKey + "+L-Drag: Move • Scroll: Zoom";
+		if (textRenderer.getWidth(guide) > vpW - 12) {
+			guide = textRenderer.trimToWidth("§8L-Drag: Rotate • " + modKey + "+LC: Move • Scroll: Zoom", vpW - 12);
+		}
 		context.drawTextWithShadow(textRenderer, Text.literal(guide), vpX + vpW - textRenderer.getWidth(guide) - 6, vpY + vpH - 12, 0x667788);
 	}
 

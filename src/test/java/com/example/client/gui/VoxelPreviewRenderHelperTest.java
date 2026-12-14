@@ -334,4 +334,64 @@ public class VoxelPreviewRenderHelperTest {
 		assertFalse(VoxelPreviewRenderHelper.usesBakedNonFullMesh(fullOpaqueShapeState),
 			"Full 1x1x1 opaque block must use standard culled cube path");
 	}
+
+	@Test
+	@DisplayName("3D viewports rotate on plain Left-Click drag and pan on Cmd/Ctrl + Left-Click drag cleanly")
+	void testCmdOrCtrlLeftDragPansAndPlainLeftDragRotates3DViewports() throws IOException {
+		Blueprint3DPreviewWidget preview = new Blueprint3DPreviewWidget();
+		float initialYaw = preview.getYaw();
+		float initialPitch = preview.getPitch();
+
+		// Plain Left-Click drag -> Rotate only
+		assertTrue(preview.mouseClicked(40, 40, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1, 0, 0, 200, 150, false));
+		assertTrue(preview.isDragging());
+		assertFalse(preview.isPanning());
+		assertTrue(preview.mouseDragged(25.0, -10.0));
+		assertNotEquals(initialYaw, preview.getYaw(), 1e-5F);
+		assertNotEquals(initialPitch, preview.getPitch(), 1e-5F);
+		assertEquals(0.0F, preview.getPanX(), 1e-5F);
+		assertEquals(0.0F, preview.getPanY(), 1e-5F);
+		assertTrue(preview.mouseReleased(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1));
+		assertFalse(preview.isDragging());
+		assertFalse(preview.mouseDragged(10.0, 10.0));
+
+		// Cmd/Ctrl + Left-Click drag -> Pan only, and releasing BUTTON_1 stops panning even if modifier was released
+		float rotatedYaw = preview.getYaw();
+		float rotatedPitch = preview.getPitch();
+		assertTrue(preview.mouseClicked(40, 40, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1, 0, 0, 200, 150, true));
+		assertTrue(preview.isPanning());
+		assertFalse(preview.isDragging());
+		assertTrue(preview.mouseDragged(18.0, -14.0));
+		assertEquals(18.0F, preview.getPanX(), 1e-5F);
+		assertEquals(-14.0F, preview.getPanY(), 1e-5F);
+		assertEquals(rotatedYaw, preview.getYaw(), 1e-5F);
+		assertEquals(rotatedPitch, preview.getPitch(), 1e-5F);
+		assertTrue(preview.mouseReleased(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1));
+		assertFalse(preview.isPanning());
+		assertFalse(preview.mouseDragged(9.0, 9.0));
+
+		// Area3DEditorWidget: Cmd/Ctrl + Left-Click drag pans cleanly without starting selection/orbiting
+		Area3DEditorWidget editor = new Area3DEditorWidget(
+			net.minecraft.util.math.BlockPos.ORIGIN,
+			new net.minecraft.util.math.BlockPos(1, 1, 1),
+			null,
+			null
+		);
+		assertTrue(editor.mouseClicked(40, 40, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1, 0, 0, 200, 150, false, true, null));
+		assertTrue(editor.isPanning());
+		assertFalse(editor.isOrbiting());
+		assertTrue(editor.mouseDragged(40, 40, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1, 12.0, -8.0));
+		assertEquals(12.0F, editor.getPanX(), 1e-5F);
+		assertEquals(-8.0F, editor.getPanY(), 1e-5F);
+		assertEquals(0, editor.getSelectedCount());
+		assertTrue(editor.mouseReleased(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1));
+		assertFalse(editor.isPanning());
+		assertFalse(editor.mouseDragged(40, 40, org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_1, 5.0, 5.0));
+
+		// BlueprintExplorerScreen: Cmd/Ctrl + Left-Click pan & release contract
+		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
+		assertTrue(explorerSrc.contains("isCommandOrControlModifierDown(this.client)"), "BlueprintExplorerScreen must check Cmd/Ctrl modifier on Left-Click");
+		assertTrue(explorerSrc.contains("button == GLFW.GLFW_MOUSE_BUTTON_1 && (this.dragging || this.panning)"), "BlueprintExplorerScreen must clear panning on Left-Click release");
+		assertTrue(explorerSrc.contains("+L-Drag: Move"), "BlueprintExplorerScreen HUD guide must reflect Cmd/Ctrl + L-Drag move control");
+	}
 }

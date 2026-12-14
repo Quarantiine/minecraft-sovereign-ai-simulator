@@ -566,6 +566,30 @@ public class Area3DEditorWidget {
 		return c;
 	}
 
+	float getYaw() {
+		return this.yaw;
+	}
+
+	float getPitch() {
+		return this.pitch;
+	}
+
+	float getPanX() {
+		return this.panX;
+	}
+
+	float getPanY() {
+		return this.panY;
+	}
+
+	boolean isOrbiting() {
+		return this.orbiting;
+	}
+
+	boolean isPanning() {
+		return this.panning;
+	}
+
 	public void clearSelection() {
 		Arrays.fill(this.selected, false);
 		for (BlockTypeEntry e : this.blockTypes) {
@@ -681,10 +705,33 @@ public class Area3DEditorWidget {
 	}
 
 	public boolean mouseClicked(double mouseX, double mouseY, int button, int vpX, int vpY, int vpW, int vpH, boolean shiftDown, BlockState activeBrushState) {
+		boolean cmdOrCtrl = com.example.client.ExampleModClient.isCommandOrControlModifierDown(
+			net.minecraft.client.MinecraftClient.getInstance());
+		return mouseClicked(mouseX, mouseY, button, vpX, vpY, vpW, vpH, shiftDown, cmdOrCtrl, activeBrushState);
+	}
+
+	public boolean mouseClicked(
+			double mouseX,
+			double mouseY,
+			int button,
+			int vpX,
+			int vpY,
+			int vpW,
+			int vpH,
+			boolean shiftDown,
+			boolean cmdOrCtrlDown,
+			BlockState activeBrushState
+	) {
 		if (mouseX < vpX || mouseX > vpX + vpW || mouseY < vpY || mouseY > vpY + vpH) {
 			return false;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
+			if (cmdOrCtrlDown) {
+				this.panning = true;
+				this.orbiting = false;
+				this.dragSelecting = false;
+				return true;
+			}
 			int cell = pickHoveredCell(mouseX, mouseY);
 			if (cell >= 0) {
 				pushUndoSnapshot();
@@ -702,7 +749,7 @@ public class Area3DEditorWidget {
 			return true;
 		}
 		if (button == GLFW.GLFW_MOUSE_BUTTON_2) {
-			if (shiftDown) {
+			if (shiftDown || cmdOrCtrlDown) {
 				this.panning = true;
 			} else {
 				this.orbiting = true;
@@ -760,19 +807,31 @@ public class Area3DEditorWidget {
 	}
 
 	public boolean mouseReleased(int button) {
-		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && this.dragSelecting) {
-			this.dragSelecting = false;
-			return true;
+		boolean handled = false;
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1) {
+			if (this.dragSelecting) {
+				this.dragSelecting = false;
+				handled = true;
+			}
+			if (this.orbiting) {
+				this.orbiting = false;
+				handled = true;
+			}
+			if (this.panning) {
+				this.panning = false;
+				handled = true;
+			}
+			return handled;
 		}
-		if ((button == GLFW.GLFW_MOUSE_BUTTON_1 || button == GLFW.GLFW_MOUSE_BUTTON_2) && this.orbiting) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_2 && this.orbiting) {
 			this.orbiting = false;
-			return true;
+			handled = true;
 		}
 		if ((button == GLFW.GLFW_MOUSE_BUTTON_2 || button == GLFW.GLFW_MOUSE_BUTTON_3) && this.panning) {
 			this.panning = false;
-			return true;
+			handled = true;
 		}
-		return false;
+		return handled;
 	}
 
 	public boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount, int vpX, int vpY, int vpW, int vpH) {
@@ -1005,7 +1064,8 @@ public class Area3DEditorWidget {
 
 		context.draw();
 
-		String guide = textRenderer.trimToWidth("§8LC Block+Drag: Select • LC Empty+Drag: Orbit • Scroll: Zoom", vpW - 12);
+		String modKey = com.example.client.ClientKeybindLabels.get().modKey();
+		String guide = textRenderer.trimToWidth("§8LC: Select/Orbit • " + modKey + "+LC: Move • Scroll: Zoom", vpW - 12);
 		context.drawTextWithShadow(textRenderer, Text.literal(guide), vpX + 6, vpY + vpH - 12, 0x778899);
 
 		context.disableScissor();

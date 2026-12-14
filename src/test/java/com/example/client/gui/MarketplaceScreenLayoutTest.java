@@ -453,4 +453,74 @@ public class MarketplaceScreenLayoutTest {
 			"MarketplaceSessionCache must compute public build counts excluding archived blueprints"
 		);
 	}
+
+	@Test
+	@DisplayName("MarketplaceScreen exposes Info button + scrollable popup with unpruned title, description & metadata")
+	void testInfoButtonAndPopupOverlay() throws IOException {
+		String screenSrc = Files.readString(MARKETPLACE_SCREEN_PATH, StandardCharsets.UTF_8);
+
+		Assertions.assertTrue(
+			screenSrc.contains("private ButtonWidget infoBtn;")
+				&& screenSrc.contains("§bℹ Info")
+				&& screenSrc.contains("§b✕ Info")
+				&& screenSrc.contains("renderInfoOverlay(")
+				&& screenSrc.contains("handleInfoMouseClicked(")
+				&& screenSrc.contains("renderViewportOverlayScrollbarAndFooter("),
+			"MarketplaceScreen must expose the Info button and scrollable viewport popup overlay"
+		);
+		Assertions.assertTrue(
+			screenSrc.contains("this.showInfoOverlay = false;")
+				&& screenSrc.contains("this.showBomOverlay = false;")
+				&& screenSrc.contains("!this.showInfoOverlay"),
+			"Info and BOM overlays must be mutually exclusive and suppress 3D hover tooltips when open"
+		);
+
+		String fullTitle = "Grand Sovereign Ironworks Keep With Portcullis Gatehouse And Watchtower Ramparts (Unpruned 100ch)";
+		String multiParaDesc = "First paragraph explaining the entrance gatehouse.\n\nSecond paragraph detailing storage & towers.";
+		MarketplaceModels.BlueprintSummary summary = new MarketplaceModels.BlueprintSummary(
+			"quarantiine-ironworks-1",
+			fullTitle,
+			multiParaDesc,
+			"fortress",
+			List.of("redstone", "survival"),
+			15, 12, 18, 420,
+			List.of(),
+			42,
+			"1.21",
+			false,
+			"00000000-0000-0000-0000-000000000001",
+			"Quarantiine",
+			true,
+			true,
+			"2026-12-13T00:00:00Z",
+			null,
+			true,
+			List.of(new MarketplaceModels.RequiredMod("create", "Create", "")),
+			24,
+			"bundle-1",
+			"Village Builds",
+			"abc123"
+		);
+
+		List<MarketplaceScreen.InfoSectionEntry> entries = MarketplaceScreen.buildBlueprintInfoEntries(summary, null);
+		List<String> lines = entries.stream().map(MarketplaceScreen.InfoSectionEntry::text).toList();
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains(fullTitle)), "Info popup must include full unpruned title");
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains("entrance gatehouse")), "Info popup must include first description paragraph");
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains("storage & towers")), "Info popup must include second description paragraph");
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains("Quarantiine") && s.contains("Mod Founder")), "Info popup must include author badge");
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains("Village Builds")), "Info popup must include bundle/folder");
+		Assertions.assertTrue(lines.stream().anyMatch(s -> s.contains("Create")), "Info popup must include required mods");
+
+		MarketplaceModels.BlueprintSummary blankDesc = new MarketplaceModels.BlueprintSummary(
+			"id-2", "Short Build", "   ", "housing", List.of(),
+			5, 5, 5, 50, List.of(), 0, "1.21", false,
+			"00000000-0000-0000-0000-000000000002", "Builder", false, false,
+			"2026-12-13T00:00:00Z", null, false, List.of(), 0, "", "", "def456"
+		);
+		List<MarketplaceScreen.InfoSectionEntry> blankEntries = MarketplaceScreen.buildBlueprintInfoEntries(blankDesc, null);
+		Assertions.assertTrue(
+			blankEntries.stream().anyMatch(e -> e.text().contains("No description provided.")),
+			"Blank blueprint descriptions must render a clean fallback line"
+		);
+	}
 }

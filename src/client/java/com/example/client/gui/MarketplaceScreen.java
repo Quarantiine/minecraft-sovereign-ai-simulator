@@ -95,10 +95,18 @@ public class MarketplaceScreen extends Screen {
 	private boolean loadingFeed = false;
 	private boolean offlineBanner = false;
 	private String statusNotice = "";
+	private static final int INFO_LINE_HEIGHT = 11;
 	private boolean showBomOverlay = false;
 	private List<MarketplaceModels.PaletteEntry> cachedBomEntries = List.of();
 	private int bomScrollOffset = 0;
 	private boolean bomScrollbarDragging = false;
+	private boolean showInfoOverlay = false;
+	private int infoScrollOffset = 0;
+	private boolean infoScrollbarDragging = false;
+	private List<InfoLine> cachedInfoLines = List.of();
+	private MarketplaceModels.BlueprintSummary cachedInfoSummary = null;
+	private StructureBlueprint cachedInfoBlueprint = null;
+	private int cachedInfoWrapWidth = -1;
 	private final Set<String> pendingImportIds = new HashSet<>();
 	private final Set<String> pendingImportHashes = new HashSet<>();
 	private String hoveredWorldBadgeTip = null;
@@ -138,6 +146,7 @@ public class MarketplaceScreen extends Screen {
 	private ButtonWidget authorBtn;
 	private ButtonWidget bundleBtn;
 	private ButtonWidget bomBtn;
+	private ButtonWidget infoBtn;
 	private ButtonWidget reportBtn;
 	private ButtonWidget deleteLocalBtn;
 	private ButtonWidget modsBtn;
@@ -330,36 +339,52 @@ public class MarketplaceScreen extends Screen {
 		int btnY = detailY + (hasSelectedBundle() ? 43 : 29);
 		this.bomBtn = ButtonWidget.builder(Text.literal("§e📋 BOM"), b -> {
 			this.showNotifDropdown = false;
+			this.showInfoOverlay = false;
+			this.infoScrollbarDragging = false;
 			this.showBomOverlay = !this.showBomOverlay;
 			this.bomScrollOffset = 0;
 			this.bomScrollbarDragging = false;
 			updateWidgetVisibility();
 		})
-				.dimensions(vpX + 4, btnY, 48, 17)
+				.dimensions(vpX + 4, btnY, 44, 17)
 				.tooltip(Tooltip.of(Text.literal("Toggle full scrollable materials list (BOM)")))
 				.build();
 		this.addDrawableChild(this.bomBtn);
 
+		this.infoBtn = ButtonWidget.builder(Text.literal("§bℹ Info"), b -> {
+			this.showNotifDropdown = false;
+			this.showBomOverlay = false;
+			this.bomScrollbarDragging = false;
+			this.showInfoOverlay = !this.showInfoOverlay;
+			this.infoScrollOffset = 0;
+			this.infoScrollbarDragging = false;
+			updateWidgetVisibility();
+		})
+				.dimensions(vpX + 50, btnY, 42, 17)
+				.tooltip(Tooltip.of(Text.literal("View full unpruned title, description & build details")))
+				.build();
+		this.addDrawableChild(this.infoBtn);
+
 		this.reportBtn = ButtonWidget.builder(Text.literal("§c⚑"), b -> openReportModal())
-				.dimensions(vpX + 55, btnY, 22, 17)
+				.dimensions(vpX + 94, btnY, 20, 17)
 				.tooltip(Tooltip.of(Text.literal("Report inappropriate blueprint")))
 				.build();
 		this.addDrawableChild(this.reportBtn);
 
 		this.deleteLocalBtn = ButtonWidget.builder(Text.literal("§c🗑"), b -> promptDeleteLocalBlueprint())
-				.dimensions(vpX + 55, btnY, 22, 17)
+				.dimensions(vpX + 94, btnY, 20, 17)
 				.tooltip(Tooltip.of(Text.literal("§c🗑 Delete Local File\n§7Permanently delete this .blueprint.json file from disk.")))
 				.build();
 		this.addDrawableChild(this.deleteLocalBtn);
 
 		this.modsBtn = ButtonWidget.builder(Text.literal("§d📦 Mods"), b -> openRequiredModsModal())
-				.dimensions(vpX + 80, btnY, 52, 17)
+				.dimensions(vpX + 116, btnY, 46, 17)
 				.tooltip(Tooltip.of(Text.literal("Inspect required mods & download links")))
 				.build();
 		this.addDrawableChild(this.modsBtn);
 
 		this.importBtn = ButtonWidget.builder(Text.literal("§a📥 Add to My World"), b -> importSelectedToWorld())
-				.dimensions(vpX + 80, btnY, 174, 17)
+				.dimensions(vpX + 116, btnY, 138, 17)
 				.tooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")))
 				.build();
 		this.addDrawableChild(this.importBtn);
@@ -446,6 +471,9 @@ public class MarketplaceScreen extends Screen {
 		this.notifFilterMenuOpen = false;
 		this.showBomOverlay = false;
 		this.bomScrollbarDragging = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
 		if (this.feedDropdown != null) {
 			this.feedDropdown.close();
 		}
@@ -485,6 +513,9 @@ public class MarketplaceScreen extends Screen {
 		this.moddedFilter = this.moddedFilter.next();
 		this.page = 0;
 		this.showBomOverlay = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
 		this.preserveCurrentSelectionOnce = false;
 		loadActiveView();
 	}
@@ -509,6 +540,9 @@ public class MarketplaceScreen extends Screen {
 		this.activeTab = tab;
 		this.page = 0;
 		this.showBomOverlay = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
 		this.pendingDeleteLocalSummary = null;
 		this.preserveCurrentSelectionOnce = false;
 		if (this.feedDropdown != null) {
@@ -672,6 +706,12 @@ public class MarketplaceScreen extends Screen {
 		this.showBomOverlay = false;
 		this.bomScrollOffset = 0;
 		this.bomScrollbarDragging = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
+		this.cachedInfoSummary = null;
+		this.cachedInfoBlueprint = null;
+		this.cachedInfoLines = List.of();
 		this.cachedBomEntries = List.of();
 		this.loadedDecodeResult = null;
 		loadPreviewForSelection(summary);
@@ -741,6 +781,8 @@ public class MarketplaceScreen extends Screen {
 				? BlueprintJsonCodec.computePaletteSummary(bp, Integer.MAX_VALUE)
 				: List.of();
 		this.bomScrollOffset = 0;
+		this.cachedInfoBlueprint = null;
+		this.cachedInfoLines = List.of();
 
 		if (bp != null && bp.getBlockCount() > 0) {
 			this.previewWidget.setBlueprint(bp, null);
@@ -985,6 +1027,9 @@ public class MarketplaceScreen extends Screen {
 		this.notifFilterMenuOpen = false;
 		this.showBomOverlay = false;
 		this.bomScrollbarDragging = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
 		if (this.feedDropdown != null) {
 			this.feedDropdown.close();
 		}
@@ -1014,6 +1059,12 @@ public class MarketplaceScreen extends Screen {
 				this.loadedDecodeResult = null;
 				this.loadedPreviewBlueprint = null;
 				this.cachedBomEntries = List.of();
+				this.showInfoOverlay = false;
+				this.infoScrollOffset = 0;
+				this.infoScrollbarDragging = false;
+				this.cachedInfoSummary = null;
+				this.cachedInfoBlueprint = null;
+				this.cachedInfoLines = List.of();
 				this.previewWidget.clearMesh();
 			}
 			this.preserveCurrentSelectionOnce = false;
@@ -1055,7 +1106,8 @@ public class MarketplaceScreen extends Screen {
 
 		boolean showPreviewPane = !isCreatorsTab;
 		boolean bomOpen = showPreviewPane && this.showBomOverlay && this.loadedPreviewBlueprint != null;
-		boolean hidePreviewControls = bomOpen || this.showNotifDropdown;
+		boolean infoOpen = showPreviewPane && this.showInfoOverlay && this.selectedSummary != null;
+		boolean hidePreviewControls = bomOpen || infoOpen || this.showNotifDropdown;
 		this.sliceDownBtn.visible = showPreviewPane && !hidePreviewControls;
 		this.sliceResetBtn.visible = showPreviewPane && !hidePreviewControls;
 		this.sliceUpBtn.visible = showPreviewPane && !hidePreviewControls;
@@ -1128,29 +1180,61 @@ public class MarketplaceScreen extends Screen {
 			this.moddedFilterBtn.setTooltip(getModdedFilterTooltip());
 		}
 
+		int nextBtnX = vpX + 4;
+		boolean showBomBtn = showPreviewPane && this.loadedPreviewBlueprint != null && this.loadedPreviewBlueprint.getBlockCount() > 0;
+		this.bomBtn.setX(nextBtnX);
 		this.bomBtn.setY(btnY);
-		this.bomBtn.visible = showPreviewPane && this.loadedPreviewBlueprint != null && this.loadedPreviewBlueprint.getBlockCount() > 0;
+		this.bomBtn.setWidth(44);
+		this.bomBtn.visible = showBomBtn;
 		this.bomBtn.active = this.bomBtn.visible && !deleteModalOpen;
 		this.bomBtn.setMessage(Text.literal(bomOpen ? "§e✕ BOM" : "§e📋 BOM"));
-		this.reportBtn.setY(btnY);
-		this.reportBtn.visible = showPreviewPane && this.selectedSummary != null
+		if (showBomBtn) {
+			nextBtnX += 46;
+		}
+
+		boolean showInfoBtn = showPreviewPane && this.selectedSummary != null;
+		if (this.infoBtn != null) {
+			this.infoBtn.setX(nextBtnX);
+			this.infoBtn.setY(btnY);
+			this.infoBtn.setWidth(42);
+			this.infoBtn.visible = showInfoBtn;
+			this.infoBtn.active = showInfoBtn && !deleteModalOpen;
+			this.infoBtn.setMessage(Text.literal(infoOpen ? "§b✕ Info" : "§bℹ Info"));
+			if (showInfoBtn) {
+				nextBtnX += 44;
+			}
+		}
+
+		boolean showReportBtn = showPreviewPane && this.selectedSummary != null
 				&& !this.selectedSummary.isLocalFile()
 				&& !isOwnBlueprint(this.selectedSummary);
-		this.reportBtn.active = this.reportBtn.visible && !deleteModalOpen;
+		this.reportBtn.setX(nextBtnX);
+		this.reportBtn.setY(btnY);
+		this.reportBtn.setWidth(20);
+		this.reportBtn.visible = showReportBtn;
+		this.reportBtn.active = showReportBtn && !deleteModalOpen;
 
+		boolean showDeleteLocalBtn = showPreviewPane && this.selectedSummary != null
+				&& this.selectedSummary.isLocalFile()
+				&& this.selectedSummary.localFilePath() != null;
 		if (this.deleteLocalBtn != null) {
+			this.deleteLocalBtn.setX(nextBtnX);
 			this.deleteLocalBtn.setY(btnY);
-			this.deleteLocalBtn.visible = showPreviewPane && this.selectedSummary != null
-					&& this.selectedSummary.isLocalFile()
-					&& this.selectedSummary.localFilePath() != null;
-			this.deleteLocalBtn.active = this.deleteLocalBtn.visible && !deleteModalOpen;
+			this.deleteLocalBtn.setWidth(20);
+			this.deleteLocalBtn.visible = showDeleteLocalBtn;
+			this.deleteLocalBtn.active = showDeleteLocalBtn && !deleteModalOpen;
+		}
+		if (showReportBtn || showDeleteLocalBtn) {
+			nextBtnX += 22;
 		}
 
 		boolean missingReqs = showPreviewPane && hasSelectedMissingRequirements();
 		boolean showModsBtn = showPreviewPane && this.selectedSummary != null
 				&& (this.selectedSummary.modded() || missingReqs);
 		if (this.modsBtn != null) {
+			this.modsBtn.setX(nextBtnX);
 			this.modsBtn.setY(btnY);
+			this.modsBtn.setWidth(46);
 			this.modsBtn.visible = showModsBtn;
 			this.modsBtn.active = showModsBtn && !deleteModalOpen;
 			if (missingReqs) {
@@ -1160,12 +1244,16 @@ public class MarketplaceScreen extends Screen {
 				this.modsBtn.setMessage(Text.literal("§d📦 Mods"));
 				this.modsBtn.setTooltip(Tooltip.of(Text.literal("§dAll required mods installed!\n§7Click to view mod dependencies.")));
 			}
+			if (showModsBtn) {
+				nextBtnX += 48;
+			}
 		}
 
+		int importWidth = Math.max(82, (vpX + 254) - nextBtnX);
 		this.importBtn.setY(btnY);
 		this.importBtn.visible = showPreviewPane && this.selectedSummary != null;
-		this.importBtn.setX(showModsBtn ? vpX + 135 : vpX + 80);
-		this.importBtn.setWidth(showModsBtn ? 119 : 174);
+		this.importBtn.setX(nextBtnX);
+		this.importBtn.setWidth(importWidth);
 
 		boolean alreadyInWorld = this.importBtn.visible && isSelectedAlreadyInWorld();
 		boolean importPending = this.importBtn.visible && !alreadyInWorld && isSelectedImportPending();
@@ -1174,16 +1262,17 @@ public class MarketplaceScreen extends Screen {
 		boolean exceedsServerImportCap = this.importBtn.visible
 				&& this.loadedPreviewBlueprint != null
 				&& this.loadedPreviewBlueprint.getBlockCount() > serverMaxBlocks;
+		boolean compactImport = importWidth < 104;
 		if (alreadyInWorld) {
-			this.importBtn.setMessage(Text.literal("§7✔ In Your World"));
+			this.importBtn.setMessage(Text.literal(compactImport ? "§7✔ In World" : "§7✔ In Your World"));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Already saved in your world catalog (delete it to re-import)")));
 			this.importBtn.active = false;
 		} else if (importPending) {
-			this.importBtn.setMessage(Text.literal("§7⏳ Importing..."));
+			this.importBtn.setMessage(Text.literal(compactImport ? "§7⏳ Saving..." : "§7⏳ Importing..."));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Sending blueprint to server...")));
 			this.importBtn.active = false;
 		} else if (importsBlockedByServer) {
-			this.importBtn.setMessage(Text.literal("§c🔒 Imports Disabled"));
+			this.importBtn.setMessage(Text.literal(compactImport ? "§c🔒 Disabled" : "§c🔒 Imports Disabled"));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("§c⚠ Disabled by server configuration (allowCloudMarketplaceImports=false).")));
 			this.importBtn.active = false;
 		} else if (exceedsServerImportCap) {
@@ -1192,13 +1281,16 @@ public class MarketplaceScreen extends Screen {
 			this.importBtn.active = false;
 		} else if (missingReqs) {
 			List<String> missingNames = getMissingModDisplayNames(this.selectedSummary, this.loadedDecodeResult);
-			String btnLabel = missingNames.size() == 1 ? "§c🔒 Need Mod" : "§c🔒 Missing Mods";
+			String btnLabel = missingNames.size() == 1 ? "§c🔒 Need Mod" : (compactImport ? "§c🔒 Mods" : "§c🔒 Missing Mods");
 			this.importBtn.setMessage(Text.literal(btnLabel));
 			String tipMods = missingNames.isEmpty() ? "missing mod blocks" : String.join(", ", missingNames);
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("§c🔒 Import Locked — Missing: §f" + tipMods + "\n§7Click [📦 Mods] to download & relaunch Minecraft.")));
 			this.importBtn.active = false;
 		} else {
-			this.importBtn.setMessage(Text.literal(showModsBtn ? "§a📥 Add to World" : "§a📥 Add to My World"));
+			String addLabel = importWidth >= 132
+					? "§a📥 Add to My World"
+					: (importWidth >= 104 ? "§a📥 Add to World" : "§a📥 Import");
+			this.importBtn.setMessage(Text.literal(addLabel));
 			this.importBtn.setTooltip(Tooltip.of(Text.literal("Save blueprint into your world catalog & arm on Scepter")));
 			this.importBtn.active = !deleteModalOpen
 					&& this.importBtn.visible
@@ -1229,6 +1321,9 @@ public class MarketplaceScreen extends Screen {
 		this.notifFilterMenuOpen = false;
 		this.showBomOverlay = false;
 		this.bomScrollbarDragging = false;
+		this.showInfoOverlay = false;
+		this.infoScrollOffset = 0;
+		this.infoScrollbarDragging = false;
 		if (this.feedDropdown != null) {
 			this.feedDropdown.close();
 		}
@@ -1368,6 +1463,15 @@ public class MarketplaceScreen extends Screen {
 				return true;
 			}
 		}
+		if (this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS && this.showInfoOverlay
+				&& this.selectedSummary != null) {
+			if (handleInfoMouseClicked(mouseX, mouseY, button, winX + 174, winY + 72, 258, getViewportHeight())) {
+				if (this.searchField != null) {
+					this.searchField.setFocused(false);
+				}
+				return true;
+			}
+		}
 
 		if (super.mouseClicked(mouseX, mouseY, button)) {
 			return true;
@@ -1389,6 +1493,11 @@ public class MarketplaceScreen extends Screen {
 			updateBomScrollFromMouseY(mouseY, winY + 72, getViewportHeight());
 			return true;
 		}
+		if (this.infoScrollbarDragging && this.showInfoOverlay && this.selectedSummary != null) {
+			int winY = (this.height - WINDOW_HEIGHT) / 2;
+			updateInfoScrollFromMouseY(mouseY, winY + 72, getViewportHeight());
+			return true;
+		}
 		if (this.previewWidget.mouseDragged(deltaX, deltaY)) {
 			return true;
 		}
@@ -1399,6 +1508,10 @@ public class MarketplaceScreen extends Screen {
 	public boolean mouseReleased(double mouseX, double mouseY, int button) {
 		if (this.bomScrollbarDragging) {
 			this.bomScrollbarDragging = false;
+			return true;
+		}
+		if (this.infoScrollbarDragging) {
+			this.infoScrollbarDragging = false;
 			return true;
 		}
 		if (this.previewWidget.mouseReleased(button)) {
@@ -1436,6 +1549,14 @@ public class MarketplaceScreen extends Screen {
 				int step = verticalAmount > 0 ? -1 : (verticalAmount < 0 ? 1 : 0);
 				if (step != 0) {
 					setBomScrollOffset(this.bomScrollOffset + step);
+				}
+				return true;
+			}
+			if (this.showInfoOverlay && this.selectedSummary != null
+					&& isInsideRect(mouseX, mouseY, winX + 174, winY + 72, 258, vpH)) {
+				int step = verticalAmount > 0 ? -1 : (verticalAmount < 0 ? 1 : 0);
+				if (step != 0) {
+					setInfoScrollOffset(this.infoScrollOffset + step, vpH);
 				}
 				return true;
 			}
@@ -1506,6 +1627,31 @@ public class MarketplaceScreen extends Screen {
 			}
 			if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
 				setBomScrollOffset(this.bomScrollOffset + getBomVisibleRows());
+				return true;
+			}
+		}
+		if (this.showInfoOverlay && this.selectedSummary != null) {
+			int vpH = getViewportHeight();
+			if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
+				this.showInfoOverlay = false;
+				this.infoScrollbarDragging = false;
+				updateWidgetVisibility();
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_UP) {
+				setInfoScrollOffset(this.infoScrollOffset - 1, vpH);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_DOWN) {
+				setInfoScrollOffset(this.infoScrollOffset + 1, vpH);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_PAGE_UP) {
+				setInfoScrollOffset(this.infoScrollOffset - getInfoVisibleRows(vpH), vpH);
+				return true;
+			}
+			if (keyCode == GLFW.GLFW_KEY_PAGE_DOWN) {
+				setInfoScrollOffset(this.infoScrollOffset + getInfoVisibleRows(vpH), vpH);
 				return true;
 			}
 		}
@@ -1604,9 +1750,11 @@ public class MarketplaceScreen extends Screen {
 		boolean suppressHover = this.showNotifDropdown || deleteModalOpen;
 		super.render(context, suppressHover ? -1 : mouseX, suppressHover ? -1 : mouseY, delta);
 
-		// BOM Popup inside right viewport if toggled
+		// BOM / Info Popup inside right viewport if toggled
 		if (this.showBomOverlay && this.loadedPreviewBlueprint != null) {
 			renderBomOverlay(context, winX + 174, winY + 72, 258, getViewportHeight(), mouseX, mouseY);
+		} else if (this.showInfoOverlay && this.selectedSummary != null) {
+			renderInfoOverlay(context, winX + 174, winY + 72, 258, getViewportHeight(), mouseX, mouseY);
 		}
 
 		boolean anyDropdownOpen = deleteModalOpen
@@ -1620,7 +1768,7 @@ public class MarketplaceScreen extends Screen {
 			context.drawTooltip(this.textRenderer, Text.literal(headsUp), mouseX, mouseY);
 		} else if (!anyDropdownOpen && this.hoveredWorldBadgeTip != null) {
 			context.drawTooltip(this.textRenderer, Text.literal(this.hoveredWorldBadgeTip), mouseX, mouseY);
-		} else if (!anyDropdownOpen && !this.showBomOverlay
+		} else if (!anyDropdownOpen && !this.showBomOverlay && !this.showInfoOverlay
 				&& this.activeTab != MarketplaceModels.FeedTab.TOP_CREATORS
 				&& this.loadedPreviewBlueprint != null) {
 			BlockState hoveredState = this.previewWidget.pickHoveredBlockState(mouseX, mouseY);
@@ -1754,7 +1902,9 @@ public class MarketplaceScreen extends Screen {
 		int vpY = winY + 72;
 		int vpW = 258;
 		int vpH = getViewportHeight();
-		if ((this.showBomOverlay && this.loadedPreviewBlueprint != null) || this.showNotifDropdown) {
+		if ((this.showBomOverlay && this.loadedPreviewBlueprint != null)
+				|| (this.showInfoOverlay && this.selectedSummary != null)
+				|| this.showNotifDropdown) {
 			context.fill(vpX, vpY, vpX + vpW, vpY + vpH, 0xFF0A0F16);
 			context.drawBorder(vpX, vpY, vpW, vpH, 0xFF2A3D54);
 		} else {
@@ -1879,6 +2029,9 @@ public class MarketplaceScreen extends Screen {
 		this.notifFilterMenuOpen = false;
 		if (this.showNotifDropdown) {
 			this.showBomOverlay = false;
+			this.bomScrollbarDragging = false;
+			this.showInfoOverlay = false;
+			this.infoScrollbarDragging = false;
 			if (this.feedDropdown != null) this.feedDropdown.close();
 			if (this.categoryDropdown != null) this.categoryDropdown.close();
 			if (this.searchField != null) this.searchField.setFocused(false);
@@ -2462,19 +2615,8 @@ public class MarketplaceScreen extends Screen {
 		if (this.textRenderer.getWidth(header) > maxHeaderW) {
 			header = this.textRenderer.trimToWidth(header, Math.max(20, maxHeaderW - 6)) + "…";
 		}
-		context.drawTextWithShadow(this.textRenderer, Text.literal(header), boxX + 6, boxY + 5, 0xFFCC00);
-
-		int closeX = boxX + boxW - 16;
-		int closeY = boxY + 3;
-		boolean closeHov = isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12);
-		context.fill(closeX, closeY, closeX + 13, closeY + 12, closeHov ? 0xAA882222 : 0x66222E3E);
-		context.drawBorder(closeX, closeY, 13, 12, closeHov ? 0xFFFF6666 : 0xFF4A607A);
-		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(closeHov ? "§c✕" : "§7✕"), closeX + 7, closeY + 2,
-				0xFFFFFF);
-
-		// Header divider
+		renderViewportOverlayHeaderChrome(context, boxX, boxY, boxW, boxH, 0xFFFFCC00, header, 0xFFCC00, mouseX, mouseY);
 		int listY = boxY + 19;
-		context.fill(boxX + 4, listY - 2, boxX + boxW - 4, listY - 1, 0xFF2A3D54);
 
 		int visibleRows = getBomVisibleRows();
 		int listH = visibleRows * BOM_ROW_HEIGHT;
@@ -2530,48 +2672,322 @@ public class MarketplaceScreen extends Screen {
 		}
 		context.disableScissor();
 
-		// Scrollbar track & thumb
+		// Scrollbar track & Footer bar
+		String bomFooter = totalTypes == 1 ? "§7Showing 1 material" : "§7Showing all " + totalTypes + " materials";
+		String bomRange = scrollable
+				? "§7" + (this.bomScrollOffset + 1) + "–" + Math.min(totalTypes, this.bomScrollOffset + visibleRows)
+						+ " of " + totalTypes + " §8• Scroll wheel or ▲/▼"
+				: bomFooter;
+		renderViewportOverlayScrollbarAndFooter(
+				context, boxX, boxY, boxW, boxH, listY, listH,
+				this.bomScrollOffset, maxScroll, visibleRows, this.cachedBomEntries.size(),
+				this.bomScrollbarDragging, bomRange, mouseX, mouseY);
+		context.getMatrices().pop();
+	}
+
+	record InfoSectionEntry(String text, int color, boolean spacingAfter) {
+	}
+
+	private record InfoLine(OrderedText text, int color) {
+	}
+
+	static List<InfoSectionEntry> buildBlueprintInfoEntries(
+			MarketplaceModels.BlueprintSummary summary,
+			StructureBlueprint loadedBlueprint
+	) {
+		if (summary == null && loadedBlueprint == null) {
+			return List.of(new InfoSectionEntry("§8No blueprint selected.", 0x888888, false));
+		}
+		List<InfoSectionEntry> entries = new ArrayList<>();
+		String rawTitle = summary != null && summary.title() != null && !summary.title().isBlank()
+				? summary.title()
+				: (loadedBlueprint != null && loadedBlueprint.getName() != null
+						? loadedBlueprint.getName()
+						: "Untitled Blueprint");
+		entries.add(new InfoSectionEntry("§f" + rawTitle.trim(), 0xFFFFFF, true));
+
+		String desc = summary != null && summary.description() != null && !summary.description().isBlank()
+				? summary.description().trim()
+				: (loadedBlueprint != null && loadedBlueprint.getDescription() != null
+						? loadedBlueprint.getDescription().trim()
+						: "");
+		if (desc.isEmpty()) {
+			entries.add(new InfoSectionEntry("§7No description provided.", 0x8899AA, true));
+		} else {
+			String normalized = desc.replace("\r\n", "\n").replace('\r', '\n');
+			String[] paragraphs = normalized.split("\n", -1);
+			for (int i = 0; i < paragraphs.length; i++) {
+				String p = paragraphs[i].trim();
+				boolean isLast = (i == paragraphs.length - 1);
+				if (!p.isEmpty()) {
+					entries.add(new InfoSectionEntry("§f" + p, 0xDCE6F2, isLast));
+				} else if (isLast) {
+					entries.add(new InfoSectionEntry("", 0xDCE6F2, false));
+				}
+			}
+		}
+
+		if (summary != null) {
+			String offBadge = summary.authorFounder() ? " §6[♛ Mod Founder]" : (summary.authorOfficial() ? " §a[✔ Official]" : "");
+			entries.add(new InfoSectionEntry("§7Author: §b" + summary.authorName() + offBadge, 0xAABBCC, false));
+			if (summary.hasBundle()) {
+				entries.add(new InfoSectionEntry("§7Folder: §6📁 " + summary.bundleName(), 0xAABBCC, false));
+			}
+			String catName = MarketplaceCategoryRegistry.getInstance().getDisplayName(summary.categorySlug());
+			entries.add(new InfoSectionEntry("§7Category: §d" + catName, 0xAABBCC, false));
+			if (summary.tagSlugs() != null && !summary.tagSlugs().isEmpty()) {
+				String tags = String.join(", ",
+						summary.tagSlugs().stream().map(MarketplaceCategoryRegistry.getInstance()::getDisplayName).toList());
+				entries.add(new InfoSectionEntry("§7Tags: §f" + tags, 0xAABBCC, false));
+			}
+			int blockCount = loadedBlueprint != null && loadedBlueprint.getBlockCount() > 0
+					? loadedBlueprint.getBlockCount()
+					: summary.totalBlocks();
+			String sizeLine = "§7Size: §e" + summary.width() + "×" + summary.height() + "×" + summary.length()
+					+ " §8• §b" + blockCount + " blocks";
+			if (!summary.isLocalFile()) {
+				sizeLine += " §8• §b" + summary.downloads() + " installs";
+			}
+			entries.add(new InfoSectionEntry(sizeLine, 0xAABBCC, false));
+			if (summary.modded() && summary.requiredMods() != null && !summary.requiredMods().isEmpty()) {
+				String mods = String.join(", ", summary.requiredMods().stream().map(MarketplaceModels.RequiredMod::displayName).toList());
+				entries.add(new InfoSectionEntry("§7Required Mods: §d" + mods, 0xDDBBFF, false));
+			}
+			if (summary.isLocalFile() && summary.localFilePath() != null && summary.localFilePath().getFileName() != null) {
+				entries.add(new InfoSectionEntry("§7File: §6" + summary.localFilePath().getFileName(), 0xAABBCC, false));
+			} else if (summary.id() != null && !summary.id().isBlank()) {
+				entries.add(new InfoSectionEntry("§8ID: " + summary.id(), 0x778899, false));
+			}
+		}
+		return entries;
+	}
+
+	private void ensureInfoLinesCached(int wrapWidth) {
+		int safeWidth = Math.max(40, wrapWidth);
+		if (this.cachedInfoSummary == this.selectedSummary
+				&& this.cachedInfoBlueprint == this.loadedPreviewBlueprint
+				&& this.cachedInfoWrapWidth == safeWidth
+				&& !this.cachedInfoLines.isEmpty()) {
+			return;
+		}
+		this.cachedInfoSummary = this.selectedSummary;
+		this.cachedInfoBlueprint = this.loadedPreviewBlueprint;
+		this.cachedInfoWrapWidth = safeWidth;
+
+		List<InfoSectionEntry> entries = buildBlueprintInfoEntries(this.selectedSummary, this.loadedPreviewBlueprint);
+		List<InfoLine> wrapped = new ArrayList<>();
+		for (InfoSectionEntry entry : entries) {
+			if (entry.text().isEmpty()) {
+				wrapped.add(new InfoLine(OrderedText.EMPTY, entry.color()));
+				continue;
+			}
+			List<OrderedText> lines = this.textRenderer.wrapLines(Text.literal(entry.text()), safeWidth);
+			for (OrderedText line : lines) {
+				wrapped.add(new InfoLine(line, entry.color()));
+			}
+			if (entry.spacingAfter()) {
+				wrapped.add(new InfoLine(OrderedText.EMPTY, entry.color()));
+			}
+		}
+		if (!wrapped.isEmpty() && wrapped.get(wrapped.size() - 1).text() == OrderedText.EMPTY) {
+			wrapped.remove(wrapped.size() - 1);
+		}
+		this.cachedInfoLines = List.copyOf(wrapped);
+	}
+
+	private int getInfoVisibleRows(int vpH) {
+		return Math.max(4, (vpH - 4 - 19 - 15) / INFO_LINE_HEIGHT);
+	}
+
+	private int getInfoMaxScroll(int vpH) {
+		ensureInfoLinesCached(258 - 4 - 19);
+		return Math.max(0, this.cachedInfoLines.size() - getInfoVisibleRows(vpH));
+	}
+
+	private void setInfoScrollOffset(int next, int vpH) {
+		this.infoScrollOffset = Math.max(0, Math.min(getInfoMaxScroll(vpH), next));
+	}
+
+	private void updateInfoScrollFromMouseY(double mouseY, int vpY, int vpH) {
+		int maxScroll = getInfoMaxScroll(vpH);
+		if (maxScroll <= 0) {
+			this.infoScrollOffset = 0;
+			return;
+		}
+		int listY = vpY + 21;
+		int listH = getInfoVisibleRows(vpH) * INFO_LINE_HEIGHT;
+		double ratio = (mouseY - listY) / Math.max(1.0, listH);
+		ratio = Math.max(0.0, Math.min(1.0, ratio));
+		setInfoScrollOffset((int) Math.round(ratio * maxScroll), vpH);
+	}
+
+	private boolean handleInfoMouseClicked(double mouseX, double mouseY, int button, int vpX, int vpY, int vpW, int vpH) {
+		int boxX = vpX + 2;
+		int boxY = vpY + 2;
+		int boxW = vpW - 4;
+		int boxH = vpH - 4;
+		if (!isInsideRect(mouseX, mouseY, boxX, boxY, boxW, boxH)) {
+			return false;
+		}
+		if (button != 0) {
+			return true;
+		}
+
+		int closeX = boxX + boxW - 16;
+		int closeY = boxY + 3;
+		if (isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12)) {
+			this.showInfoOverlay = false;
+			this.infoScrollbarDragging = false;
+			updateWidgetVisibility();
+			return true;
+		}
+
+		int maxScroll = getInfoMaxScroll(vpH);
+		if (maxScroll > 0) {
+			int footY = boxY + boxH - 13;
+			int downX = boxX + boxW - 16;
+			int upX = downX - 15;
+			if (isInsideRect(mouseX, mouseY, upX, footY, 13, 11)) {
+				setInfoScrollOffset(this.infoScrollOffset - 1, vpH);
+				return true;
+			}
+			if (isInsideRect(mouseX, mouseY, downX, footY, 13, 11)) {
+				setInfoScrollOffset(this.infoScrollOffset + 1, vpH);
+				return true;
+			}
+
+			int trackX = boxX + boxW - 9;
+			int listY = boxY + 19;
+			int listH = getInfoVisibleRows(vpH) * INFO_LINE_HEIGHT;
+			if (isInsideRect(mouseX, mouseY, trackX - 2, listY, 10, listH)) {
+				this.infoScrollbarDragging = true;
+				updateInfoScrollFromMouseY(mouseY, vpY, vpH);
+				return true;
+			}
+		}
+
+		return true;
+	}
+
+	private void renderInfoOverlay(DrawContext context, int vpX, int vpY, int vpW, int vpH, int mouseX, int mouseY) {
+		context.getMatrices().push();
+		context.getMatrices().translate(0.0F, 0.0F, 120.0F);
+		int boxX = vpX + 2;
+		int boxY = vpY + 2;
+		int boxW = vpW - 4;
+		int boxH = vpH - 4;
+
+		context.fill(boxX, boxY, boxX + boxW, boxY + boxH, 0xF40B111A);
+		renderViewportOverlayHeaderChrome(context, boxX, boxY, boxW, boxH, 0xFF38BDF8, "§bℹ Blueprint Info", 0x38BDF8, mouseX, mouseY);
+
+		int listY = boxY + 19;
+		int visibleRows = getInfoVisibleRows(vpH);
+		int listH = visibleRows * INFO_LINE_HEIGHT;
+		int wrapWidth = boxW - 19;
+		ensureInfoLinesCached(wrapWidth);
+		int totalLines = this.cachedInfoLines.size();
+		int maxScroll = Math.max(0, totalLines - visibleRows);
+		if (this.infoScrollOffset > maxScroll) {
+			this.infoScrollOffset = maxScroll;
+		}
+		boolean scrollable = maxScroll > 0;
+		int contentRight = boxX + boxW - (scrollable ? 13 : 6);
+
+		context.enableScissor(boxX + 4, listY, contentRight + 1, listY + listH);
+		int visibleCount = Math.min(visibleRows, Math.max(0, totalLines - this.infoScrollOffset));
+		for (int row = 0; row < visibleCount; row++) {
+			InfoLine line = this.cachedInfoLines.get(this.infoScrollOffset + row);
+			if (line.text() != OrderedText.EMPTY) {
+				context.drawTextWithShadow(this.textRenderer, line.text(), boxX + 6, listY + row * INFO_LINE_HEIGHT + 1, line.color());
+			}
+		}
+		context.disableScissor();
+
+		String infoFooter = scrollable
+				? "§7Lines " + (this.infoScrollOffset + 1) + "–" + Math.min(totalLines, this.infoScrollOffset + visibleRows)
+						+ "/" + totalLines + " §8• Scroll or ▲/▼"
+				: "§7Full blueprint details";
+		renderViewportOverlayScrollbarAndFooter(
+				context, boxX, boxY, boxW, boxH, listY, listH,
+				this.infoScrollOffset, maxScroll, visibleRows, totalLines,
+				this.infoScrollbarDragging, infoFooter, mouseX, mouseY);
+		context.getMatrices().pop();
+	}
+
+	private void renderViewportOverlayHeaderChrome(
+			DrawContext context,
+			int boxX,
+			int boxY,
+			int boxW,
+			int boxH,
+			int borderColor,
+			String header,
+			int headerColor,
+			int mouseX,
+			int mouseY
+	) {
+		context.drawBorder(boxX, boxY, boxW, boxH, borderColor);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(header), boxX + 6, boxY + 5, headerColor);
+
+		int closeX = boxX + boxW - 16;
+		int closeY = boxY + 3;
+		boolean closeHov = isInsideRect(mouseX, mouseY, closeX, closeY, 13, 12);
+		context.fill(closeX, closeY, closeX + 13, closeY + 12, closeHov ? 0xAA882222 : 0x66222E3E);
+		context.drawBorder(closeX, closeY, 13, 12, closeHov ? 0xFFFF6666 : 0xFF4A607A);
+		context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(closeHov ? "§c✕" : "§7✕"), closeX + 7, closeY + 2, 0xFFFFFF);
+
+		int listY = boxY + 19;
+		context.fill(boxX + 4, listY - 2, boxX + boxW - 4, listY - 1, 0xFF2A3D54);
+	}
+
+	private void renderViewportOverlayScrollbarAndFooter(
+			DrawContext context,
+			int boxX,
+			int boxY,
+			int boxW,
+			int boxH,
+			int listY,
+			int listH,
+			int scrollOffset,
+			int maxScroll,
+			int visibleRows,
+			int totalCount,
+			boolean scrollbarDragging,
+			String footerText,
+			int mouseX,
+			int mouseY
+	) {
+		boolean scrollable = maxScroll > 0;
 		if (scrollable) {
 			int trackX = boxX + boxW - 9;
 			int trackW = 5;
 			context.fill(trackX, listY, trackX + trackW, listY + listH, 0xFF152030);
-			int thumbH = Math.max(14, (int) Math.round(listH * ((double) visibleRows / this.cachedBomEntries.size())));
+			int thumbH = Math.max(14, (int) Math.round(listH * ((double) visibleRows / Math.max(1, totalCount))));
 			int thumbRange = Math.max(1, listH - thumbH);
-			int thumbY = listY + (int) Math.round(((double) this.bomScrollOffset / maxScroll) * thumbRange);
-			boolean trackHov = this.bomScrollbarDragging || isInsideRect(mouseX, mouseY, trackX - 2, listY, 10, listH);
+			int thumbY = listY + (int) Math.round(((double) scrollOffset / maxScroll) * thumbRange);
+			boolean trackHov = scrollbarDragging || isInsideRect(mouseX, mouseY, trackX - 2, listY, 10, listH);
 			context.fill(trackX, thumbY, trackX + trackW, thumbY + thumbH, trackHov ? 0xFF55FFFF : 0xFF00B8D4);
 		}
 
-		// Footer bar
 		int footY = boxY + boxH - 13;
 		context.fill(boxX + 4, footY - 2, boxX + boxW - 4, footY - 1, 0xFF1E2D3E);
+		context.drawTextWithShadow(this.textRenderer, Text.literal(footerText), boxX + 6, footY + 2, scrollable ? 0xAAAAAA : 0x888888);
 		if (scrollable) {
-			int firstShown = this.bomScrollOffset + 1;
-			int lastShown = Math.min(totalTypes, this.bomScrollOffset + visibleRows);
-			String range = "§7" + firstShown + "–" + lastShown + " of " + totalTypes + " §8• Scroll wheel or ▲/▼";
-			context.drawTextWithShadow(this.textRenderer, Text.literal(range), boxX + 6, footY + 2, 0xAAAAAA);
-
 			int downX = boxX + boxW - 16;
 			int upX = downX - 15;
-			boolean canUp = this.bomScrollOffset > 0;
-			boolean canDown = this.bomScrollOffset < maxScroll;
+			boolean canUp = scrollOffset > 0;
+			boolean canDown = scrollOffset < maxScroll;
 			boolean upHov = canUp && isInsideRect(mouseX, mouseY, upX, footY, 13, 11);
 			boolean downHov = canDown && isInsideRect(mouseX, mouseY, downX, footY, 13, 11);
 
 			context.fill(upX, footY, upX + 13, footY + 11, upHov ? 0x882979FF : 0x55182434);
 			context.drawBorder(upX, footY, 13, 11, canUp ? 0xFF3E5A78 : 0xFF202C3C);
-			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canUp ? "§f▲" : "§8▲"), upX + 7, footY + 2,
-					0xFFFFFF);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canUp ? "§f▲" : "§8▲"), upX + 7, footY + 2, 0xFFFFFF);
 
 			context.fill(downX, footY, downX + 13, footY + 11, downHov ? 0x882979FF : 0x55182434);
 			context.drawBorder(downX, footY, 13, 11, canDown ? 0xFF3E5A78 : 0xFF202C3C);
-			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canDown ? "§f▼" : "§8▼"), downX + 7, footY + 2,
-					0xFFFFFF);
-		} else {
-			String footer = totalTypes == 1 ? "§7Showing 1 material" : "§7Showing all " + totalTypes + " materials";
-			context.drawTextWithShadow(this.textRenderer, Text.literal(footer), boxX + 6, footY + 2, 0x888888);
+			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(canDown ? "§f▼" : "§8▼"), downX + 7, footY + 2, 0xFFFFFF);
 		}
-		context.getMatrices().pop();
 	}
 
 	private static void drawWrappedCenteredText(
