@@ -212,7 +212,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		builder.add(PATROL_ROUTE_ID, -1);
 		builder.add(CURRENT_WAYPOINT_INDEX, 0);
 		builder.add(LEADER_MINION_UUID, Optional.empty());
-		builder.add(ADAPTIVE_ROLE_ID, MinionRole.WARRIOR.getId());
+		builder.add(ADAPTIVE_ROLE_ID, MinionRole.SENTINEL.getId());
 		builder.add(COMBAT_POLICY_ID, MinionCombatPolicy.GLOBAL.getId());
 		builder.add(INDIVIDUAL_DISABLED_TARGETS, "");
 		builder.add(INDIVIDUAL_TARGETED_PLAYERS, "");
@@ -669,7 +669,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	public void setAdaptiveRole(MinionRole role) {
-		this.dataTracker.set(ADAPTIVE_ROLE_ID, role != null ? role.getId() : MinionRole.WARRIOR.getId());
+		this.dataTracker.set(ADAPTIVE_ROLE_ID, role != null ? role.getId() : MinionRole.SENTINEL.getId());
 		if (role == MinionRole.BUILDER) {
 			this.setTarget(null);
 			this.clearAssaultTargets();
@@ -1869,8 +1869,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.isRangedWeapon(held) && !MinionEntity.isMeleeWeapon(held)) {
 					return false;
 				}
-				// Sentinels fight like warriors ONLY if neither nearby allies nor self need healing
-				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+				// Dedicated Sentinels fight like warriors ONLY if neither nearby allies nor self need healing
+				if (MinionEntity.this.getRole() == MinionRole.SENTINEL && MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
 					return false;
 				}
 				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
@@ -1898,7 +1898,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				if (MinionEntity.isRangedWeapon(held) && !MinionEntity.isMeleeWeapon(held)) {
 					return false;
 				}
-				if (MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
+				if (MinionEntity.this.getRole() == MinionRole.SENTINEL && MinionEntity.this.matchesRole(MinionRole.SENTINEL) && MinionEntity.this.hasNearbyAlliesNeedingHealing()) {
 					return false;
 				}
 				if (MinionEntity.this.shouldSuppressCombatForHealing()) {
@@ -2231,8 +2231,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				currentTarget = null;
 			}
 
-			// Sentinels fight like warriors ONLY if neither nearby allies nor self need urgent/medic healing
-			if (this.matchesRole(MinionRole.SENTINEL) && currentTarget != null && this.hasNearbyAlliesNeedingHealing()) {
+			// Dedicated Sentinels fight like warriors ONLY if neither nearby allies nor self need healing
+			if (this.getRole() == MinionRole.SENTINEL && this.matchesRole(MinionRole.SENTINEL) && currentTarget != null && this.hasNearbyAlliesNeedingHealing()) {
 				this.setTarget(null);
 				currentTarget = null;
 			} else if (currentTarget != null && this.shouldSuppressCombatForHealing()) {
@@ -2959,10 +2959,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
-	 * @return true if a SENTINEL-mode minion should pause combat targets to prioritize healing self or nearby allies.
+	 * @return true if a dedicated SENTINEL-role minion should pause combat targets to prioritize healing self or nearby allies.
+	 *         AUTO-mode minions never suppress combat while in Sentinel stance so new threats immediately re-engage WARRIOR.
 	 */
 	public boolean shouldSuppressCombatForHealing() {
-		if (!this.matchesRole(MinionRole.SENTINEL)) {
+		if (this.getRole() != MinionRole.SENTINEL || !this.matchesRole(MinionRole.SENTINEL)) {
 			return false;
 		}
 		return this.hasNearbyAlliesNeedingHealing() || this.isReadyOrChannelingMedicHeal();
@@ -3049,59 +3050,27 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	/**
 	 * Dynamically updates the adaptive role of minions operating under {@link MinionRole#AUTO}.
 	 * <p>
-	 * Priority order:
-	 * 0. Urgent Combat Medic ({@link MinionRole#SENTINEL}): If heal is ready/active and owner (<60% HP within 10m),
-	 *    self (<50% HP), or a same-owner ally minion within 10m (<50% HP) requires urgent triage.
-	 * 1. {@link MinionRole#WARRIOR} (Eliminate Danger First): If combat policy permits and minion has an active
-	 *    valid target, attacker, queued assault target, attacked commander, or line-of-sight visible hostile within 16m.
-	 * 2. {@link MinionRole#SENTINEL} (Combat Medic): If peaceful and heal is ready/active and self or an eligible
-	 *    {@link SentinelHealAllyGoal} recipient within 10m is below 70% max HP.
-	 * 3. {@link MinionRole#BUILDER} (Architect / Miner): If peaceful and not needing medic action, and an active
-	 *    construction or mining/dismantle session is nearby (<= 128m) or engaged.
-	 * 4. {@link MinionRole#SENTINEL}: If placed on hold position / stationed at a guard post.
-	 * 5. {@link MinionRole#WARRIOR}: Default peacetime vanguard escort role.
+	 * Strict Priority order:
+	 * 1. {@link MinionRole#WARRIOR} (Combat Only): Strictly stays WARRIOR until all active targets, recent attackers,
+	 *    assault queue targets, owner attackers, or line-of-sight visible hostiles within 16m are cleared.
+	 * 2. {@link MinionRole#SENTINEL} (Medical Recovery &lt; 70% HP): Once safe, stays SENTINEL (across Aegis cooldowns
+	 *    and even if a blueprint is placed) until self and all eligible allies/owner/golems/villagers within 10m are &gt;= 70% HP.
+	 * 3. {@link MinionRole#BUILDER} (Architect / Miner): Once threats are cleared and everyone is &gt;= 70% HP,
+	 *    builds or mines any nearby session (&lt;= 128m, or 112m if sitting).
+	 * 4. {@link MinionRole#SENTINEL} (Peacetime Standby): Default resting/guarding/escort stance when safe, healed, and idle.
 	 */
 	public void evaluateAutoRole() {
 		if (this.getRole() != MinionRole.AUTO || !(this.getWorld() instanceof ServerWorld serverWorld)) {
 			return;
 		}
 
-		MinionRole targetAdaptiveRole = null;
-		boolean healReadyOrActive = this.isMedicHealReadyOrActive();
-		boolean continuingHeal = this.isContinuingHealChannel();
-
-		// 0. URGENT COMBAT MEDIC OVERRIDE: Heal commander / critically wounded allies within heal reach even during combat
-		if (healReadyOrActive) {
-			if (continuingHeal) {
-				targetAdaptiveRole = MinionRole.SENTINEL;
-			} else if (this.getOwner() instanceof LivingEntity urgentOwner && urgentOwner.isAlive()
-					&& !urgentOwner.isSpectator()
-					&& this.squaredDistanceTo(urgentOwner) <= SentinelHealAllyGoal.HEAL_RANGE_SQ
-					&& urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F) {
-				targetAdaptiveRole = MinionRole.SENTINEL;
-			} else if (this.getHealth() < this.getMaxHealth() * 0.50F) {
-				targetAdaptiveRole = MinionRole.SENTINEL;
-			} else if (this.getOwnerUuid() != null) {
-				List<MinionEntity> critAllies = serverWorld.getEntitiesByClass(
-					MinionEntity.class,
-					this.getBoundingBox().expand(SentinelHealAllyGoal.HEAL_RANGE),
-					ally -> ally.isAlive() && ally != this && Objects.equals(ally.getOwnerUuid(), this.getOwnerUuid())
-						&& this.squaredDistanceTo(ally) <= SentinelHealAllyGoal.HEAL_RANGE_SQ
-						&& ally.getHealth() < ally.getMaxHealth() * 0.50F
-				);
-				if (!critAllies.isEmpty()) {
-					targetAdaptiveRole = MinionRole.SENTINEL;
-				}
-			}
-		}
-
+		MinionRole targetAdaptiveRole;
 		boolean combatAllowed = this.getCombatPolicy() != MinionCombatPolicy.PASSIVE;
 		boolean proactiveScanAllowed = combatAllowed && this.getCombatPolicy() != MinionCombatPolicy.DEFENSIVE;
 		boolean recentlyAttacked = (this.age - this.getLastAttackedTime()) <= 40;
 
-		if (targetAdaptiveRole != null) {
-			// Skip warrior override when urgent medic healing is actively executing or off cooldown
-		} else if (combatAllowed && isValidAutoWarriorTarget(serverWorld, this.getTarget())) {
+		// 1. COMBAT FIRST: AUTO strictly stays WARRIOR until threats are cleared
+		if (combatAllowed && isValidAutoWarriorTarget(serverWorld, this.getTarget())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
 		} else if (recentlyAttacked && combatAllowed && isValidAutoWarriorAttacker(serverWorld, this.getAttacker())) {
 			targetAdaptiveRole = MinionRole.WARRIOR;
@@ -3144,14 +3113,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					}
 				}
 			} else {
-				// 2. MEDIC HEALING: Check SentinelHealAllyGoal parity (70% threshold, 10m range, off cooldown / channeling)
-				boolean needsMedic = healReadyOrActive && (
-					continuingHeal
+				// 2. MEDIC RECOVERY (< 70% HP): Stay SENTINEL until self AND everyone around (<= 10m) is >= 70% HP
+				boolean needsMedic = this.isContinuingHealChannel()
 					|| this.getHealth() < this.getMaxHealth() * SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD
-					|| (this.sentinelHealGoal != null && this.sentinelHealGoal.findMostWoundedAlly() != null)
-				);
+					|| (this.sentinelHealGoal != null && this.sentinelHealGoal.findMostWoundedAlly() != null);
 
-				// 3. RESUME BUILDING / MINING: If all healed (or medic on cooldown) and no visible threat, build/mine
+				// 3. RESUME BUILDING / MINING: Only start/resume blueprints once everyone around is >= 70% HP
 				if (needsMedic) {
 					targetAdaptiveRole = MinionRole.SENTINEL;
 				} else if (this.isActivelyBuilding() || this.isPhasingBlocks()
@@ -3159,10 +3126,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					targetAdaptiveRole = MinionRole.BUILDER;
 				} else if (this.getOwnerUuid() != null && com.example.construction.ConstructionManager.getInstance().findNearestSessionForMinion(serverWorld, this.getBlockPos(), this.getOwnerUuid(), this.isSitting() ? 112.0D : 128.0D, MinionRole.BUILDER).isPresent()) {
 					targetAdaptiveRole = MinionRole.BUILDER;
-				} else if (this.isHoldingPosition()) {
-					targetAdaptiveRole = MinionRole.SENTINEL;
 				} else {
-					targetAdaptiveRole = MinionRole.WARRIOR;
+					// 4. PEACETIME STANDBY: WARRIOR is strictly for combat; rest in SENTINEL
+					targetAdaptiveRole = MinionRole.SENTINEL;
 				}
 			}
 		}

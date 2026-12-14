@@ -69,10 +69,10 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
 2. **🛡 Sentinel** — Your defensive bodyguard and field medic. Holds guard posts up to 128 blocks away, equips shields, detects hostile threats even through solid walls (alerting nearby allies to intercept), and channels healing beams to wounded commanders, minions, villagers, and friendly Iron Golems below 70% HP within 10 blocks. Fights alongside Warriors whenever nearby allies are at full health.
 3. **🔨 Builder** — Your dedicated architect, excavator, and non-combat logistics worker. Flies while constructing blueprints, fills volumes, or mines top-to-bottom quarries—never stopping to fight or agro-harvest inside protected villages. Automatically crafts missing blocks and tools, strips logs, tills farmland, scoops water/lava with buckets, shares items with teammates, pulls from nearby chests, and safely phases through structures without suffocating.
 4. **⚙ Auto _(Default)_** — Smart all-in-one minions that adapt automatically to what is happening around you:
-   - **Fights first** when a visible threat approaches within 16 blocks or when you or your minions are attacked (dropping out of construction cleanly and restoring gravity right away).
-   - **Gives up on unreachable enemies** after 5 seconds (for example, a skeleton on a tall pillar) so they go back to building or mining instead of freezing—and immediately jumps back into the fight if that target comes within 4 blocks.
-   - **Heals allies & self** via Sentinel's healing beam when someone nearby (or the minion itself) drops below 70% health—prioritizing critical self-healing without consuming backpack food.
-   - **Builds & mines** whenever things are peaceful and a construction or quarry project is active within 128 blocks, keeping mined blocks in their backpack until offloaded cleanly.
+   - **Fights strictly in `WARRIOR` during combat** whenever an active/visible threat approaches within 16 blocks or you/your minions are attacked (dropping out of healing or construction cleanly and restoring gravity right away until all threats are cleared).
+   - **Gives up on unreachable enemies** after 5 seconds (for example, a skeleton on a tall pillar) so they return to healing, building, or escorting instead of freezing—and immediately jump back into the fight if that target comes within 4 blocks.
+   - **Heals allies & self in `SENTINEL`** once threats clear: stays in Sentinel continuously (even through Aegis's 6s cooldowns and before starting any newly placed blueprint) until itself and every eligible player, minion, villager, and friendly Iron Golem within 10 blocks reaches `>= 70%` HP—without consuming backpack food.
+   - **Builds & mines in `BUILDER`** once safe and everyone nearby is `>= 70%` HP when a construction or quarry project is active within 128 blocks, and rests in **`SENTINEL`** standby (LOS-only scanning) when safe, healed, and idle.
 
 ---
 

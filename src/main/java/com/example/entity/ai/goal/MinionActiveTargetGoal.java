@@ -110,7 +110,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 
 	@Override
 	protected void findClosestTarget() {
-		boolean isSentinel = this.minion.matchesRole(MinionRole.SENTINEL);
+		boolean isSentinel = this.minion.getRole() == MinionRole.SENTINEL && this.minion.matchesRole(MinionRole.SENTINEL);
 		this.targetPredicate = isSentinel ? this.sentinelSentryPredicate : this.warriorPredicate;
 		super.findClosestTarget();
 	}
@@ -119,7 +119,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 	public void start() {
 		this.warriorUnseenTicks = 0;
 		super.start();
-		if (this.targetEntity != null && this.minion.matchesRole(MinionRole.SENTINEL)
+		if (this.targetEntity != null && this.minion.getRole() == MinionRole.SENTINEL
 				&& this.minion.getWorld() instanceof ServerWorld serverWorld) {
 			boolean behindWall = !this.minion.getVisibilityCache().canSee(this.targetEntity);
 			if (behindWall) {
@@ -130,7 +130,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 
 	@Override
 	public boolean shouldContinue() {
-		if (this.minion.matchesRole(MinionRole.SENTINEL) && this.minion.hasNearbyAlliesNeedingHealing()) {
+		if (this.minion.getRole() == MinionRole.SENTINEL && this.minion.matchesRole(MinionRole.SENTINEL) && this.minion.hasNearbyAlliesNeedingHealing()) {
 			return false;
 		}
 		if (this.minion.shouldSuppressCombatForHealing()) {
@@ -147,8 +147,8 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 		if (target.getWorld() != null && !target.getWorld().isChunkLoaded(target.getBlockX() >> 4, target.getBlockZ() >> 4)) {
 			return false;
 		}
-		if (!this.minion.matchesRole(MinionRole.SENTINEL)) {
-			// Warriors require direct line of sight; drop target if hidden behind walls for > 60 ticks (3s)
+		if (this.minion.getRole() != MinionRole.SENTINEL || !this.minion.matchesRole(MinionRole.SENTINEL)) {
+			// Warriors and AUTO minions require direct line of sight; drop target if hidden behind walls for > 60 ticks (3s)
 			if (this.minion.getVisibilityCache().canSee(target)) {
 				this.warriorUnseenTicks = 0;
 			} else if (++this.warriorUnseenTicks > 60) {
@@ -162,7 +162,7 @@ public class MinionActiveTargetGoal extends ActiveTargetGoal<LivingEntity> {
 	public void tick() {
 		super.tick();
 		LivingEntity target = this.minion.getTarget();
-		if (target != null && this.minion.matchesRole(MinionRole.SENTINEL)
+		if (target != null && this.minion.getRole() == MinionRole.SENTINEL && this.minion.matchesRole(MinionRole.SENTINEL)
 				&& this.minion.age % 20 == 0 && this.minion.getWorld() instanceof ServerWorld serverWorld) {
 			boolean behindWall = !this.minion.getVisibilityCache().canSee(target);
 			if (behindWall) {

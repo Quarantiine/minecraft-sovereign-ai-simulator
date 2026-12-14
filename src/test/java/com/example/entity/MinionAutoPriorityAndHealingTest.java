@@ -51,20 +51,19 @@ public class MinionAutoPriorityAndHealingTest {
 			"evaluateAutoRole must require line-of-sight and 16m spherical range before switching to WARRIOR for ambient hostiles"
 		);
 
-		// 2. Healing check: Aligned with SentinelHealAllyGoal (< 70% HP, 10m HEAL_RANGE_SQ, cooldown/channeling parity)
+		// 2. Healing check: Aligned with SentinelHealAllyGoal (< 70% HP, 10m range) and stays SENTINEL across cooldowns until everyone is >= 70% HP
 		Assertions.assertTrue(
 			minionContent.contains("this.getHealth() < this.getMaxHealth() * SentinelHealAllyGoal.ALLY_HEALTH_THRESHOLD")
 				&& minionContent.contains("this.sentinelHealGoal.findMostWoundedAlly() != null"),
 			"evaluateAutoRole must share SentinelHealAllyGoal threshold (70% HP), 10m range, and recipient rules"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("isMedicHealReadyOrActive()") && minionContent.contains("isOffCooldown("),
-			"evaluateAutoRole must skip switching to SENTINEL while SentinelHealAllyGoal is on cooldown"
-		);
-		Assertions.assertTrue(
-			minionContent.contains("this.squaredDistanceTo(urgentOwner) <= SentinelHealAllyGoal.HEAL_RANGE_SQ")
-				&& minionContent.contains("urgentOwner.getHealth() < urgentOwner.getMaxHealth() * 0.60F"),
-			"evaluateAutoRole must prioritize urgent commander healing (< 60% HP within 10m heal reach) when medic heal is ready"
+			minionContent.contains("isMedicHealReadyOrActive()")
+				&& minionContent.contains("isOffCooldown(")
+				&& minionContent.contains("// 1. COMBAT FIRST: AUTO strictly stays WARRIOR until threats are cleared")
+				&& minionContent.contains("// 2. MEDIC RECOVERY (< 70% HP): Stay SENTINEL until self AND everyone around (<= 10m) is >= 70% HP")
+				&& minionContent.contains("targetAdaptiveRole = MinionRole.SENTINEL;"),
+			"evaluateAutoRole must keep combat strictly WARRIOR, recover in SENTINEL across cooldowns until >= 70% HP, and rest in SENTINEL"
 		);
 		Assertions.assertTrue(
 			minionContent.contains("VillagerEntity.class"),
@@ -175,12 +174,8 @@ public class MinionAutoPriorityAndHealingTest {
 					return;
 				}
 
-				// Priority 4: Peacetime Standby
-				if (holdingPosition) {
-					this.adaptiveRole = MinionRole.SENTINEL;
-				} else {
-					this.adaptiveRole = MinionRole.WARRIOR;
-				}
+				// Priority 4: Peacetime Standby (WARRIOR is strictly for combat)
+				this.adaptiveRole = MinionRole.SENTINEL;
 			}
 		}
 
@@ -229,10 +224,10 @@ public class MinionAutoPriorityAndHealingTest {
 		Assertions.assertTrue(minion.matchesRole(MinionRole.BUILDER));
 
 		// Step 7: Construction session finished 100%! No more building tasks
-		// Minion transitions to peacetime vanguard escort (WARRIOR)
+		// Minion transitions to peacetime SENTINEL standby (WARRIOR is combat-only)
 		minion.evaluateAdaptiveRole(false, false, false, false, false, false, false);
-		Assertions.assertEquals(MinionRole.WARRIOR, minion.getEffectiveRole(),
-			"Step 7: When building finishes and peaceful, minion defaults to WARRIOR frontline vanguard");
+		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole(),
+			"Step 7: When building finishes and peaceful, minion defaults to SENTINEL standby");
 
 		// Step 8: Commander stations minion at a post (hold position)
 		minion.evaluateAdaptiveRole(false, false, false, false, false, false, true);
@@ -267,7 +262,7 @@ public class MinionAutoPriorityAndHealingTest {
 			"MinionEntity must check combat policy filters independently of temporary BUILDER state"
 		);
 
-		// 3. Edge-case state machine verification: hidden cave mobs, 75% HP, out-of-range ally (12m), heal cooldown, PASSIVE/DEFENSIVE
+		// 3. Edge-case state machine verification: hidden cave mobs, 80% HP, out-of-range ally (13m), heal cooldown, combat interruption, blueprint during heal
 		record EdgeEvaluator() {
 			MinionRole evaluate(
 				boolean combatAllowed,
@@ -279,39 +274,42 @@ public class MinionAutoPriorityAndHealingTest {
 				boolean healReadyOrActive,
 				boolean hasBuildSession
 			) {
-				boolean canHealNow = healReadyOrActive && (
+				boolean canHealNow = (
 					selfHealthRatio < 0.70F
 					|| (allyDistSq <= 100.0D && allyHealthRatio < 0.70F)
 				);
 				if (proactiveScanAllowed && hostileVisibleWithin16m) {
 					return MinionRole.WARRIOR;
 				}
-				if (combatAllowed && canHealNow) {
+				if (canHealNow) {
 					return MinionRole.SENTINEL;
 				}
-				if (!combatAllowed && canHealNow) {
-					return MinionRole.SENTINEL;
-				}
-				return hasBuildSession ? MinionRole.BUILDER : MinionRole.WARRIOR;
+				return hasBuildSession ? MinionRole.BUILDER : MinionRole.SENTINEL;
 			}
 		}
 
 		EdgeEvaluator eval = new EdgeEvaluator();
-		// Underground/walled cave mob (!visible): stays BUILDER
+		// Underground/walled cave mob (!visible): stays BUILDER when everyone >= 70% HP
 		Assertions.assertEquals(MinionRole.BUILDER,
 			eval.evaluate(true, true, false, 1.0F, 1.0F, 25.0D, true, true));
-		// Owner/minion at 80% HP (between 70% and 85%): stays BUILDER (no 70-85% dead zone)
+		// Owner/minion at 80% HP (between 70% and 100%): stays BUILDER
 		Assertions.assertEquals(MinionRole.BUILDER,
 			eval.evaluate(true, true, false, 0.80F, 0.80F, 16.0D, true, true));
 		// Ally wounded (50%) at 13m (169 sq > 100 sq HEAL_RANGE_SQ): stays BUILDER (no 10-16m dead zone)
 		Assertions.assertEquals(MinionRole.BUILDER,
 			eval.evaluate(true, true, false, 1.0F, 0.50F, 169.0D, true, true));
-		// Ally wounded (50%) within 10m (25 sq) while heal is on 6s cooldown: resumes BUILDER instead of pausing
-		Assertions.assertEquals(MinionRole.BUILDER,
-			eval.evaluate(true, true, false, 1.0F, 0.50F, 25.0D, false, true));
-		// Ally wounded (50%) within 10m once cooldown ready: switches to SENTINEL to heal
+		// Self/ally wounded (< 70%) within 10m even while heal is on 6s cooldown and blueprint is placed:
+		// stays SENTINEL until >= 70% HP, THEN builds!
 		Assertions.assertEquals(MinionRole.SENTINEL,
-			eval.evaluate(true, true, false, 1.0F, 0.50F, 25.0D, true, true));
+			eval.evaluate(true, true, false, 0.50F, 1.0F, 25.0D, false, true));
+		Assertions.assertEquals(MinionRole.SENTINEL,
+			eval.evaluate(true, true, false, 1.0F, 0.50F, 25.0D, false, true));
+		// If combat starts again mid-healing (< 70% HP): strictly switches back to WARRIOR until threats are cleared!
+		Assertions.assertEquals(MinionRole.WARRIOR,
+			eval.evaluate(true, true, true, 0.45F, 0.40F, 25.0D, true, true));
+		// Safe, healed (>= 70%), no blueprint: rests in SENTINEL (not WARRIOR)
+		Assertions.assertEquals(MinionRole.SENTINEL,
+			eval.evaluate(true, true, false, 0.85F, 0.90F, 25.0D, true, false));
 	}
 
 	@Test
@@ -468,6 +466,18 @@ public class MinionAutoPriorityAndHealingTest {
 				&& minionEntitySource.contains("if (MinionEntity.this.isSitting()) {\n\t\t\t\t\treturn false;\n\t\t\t\t}")
 				&& minionEntitySource.contains("MinionEntity.this.isSitting() || MinionEntity.this.isReadyOrChannelingMedicHeal()"),
 			"SitGoal must pause only during active/ready heal while keeping sitting melee/wander blocked"
+		);
+
+		// 5. Strict AUTO Combat-Only WARRIOR & Peacetime SENTINEL LOS isolation (dedicated SENTINEL retains sentry hearing + 100% healing suppression)
+		Assertions.assertTrue(
+			minionEntitySource.contains("builder.add(ADAPTIVE_ROLE_ID, MinionRole.SENTINEL.getId());")
+				&& minionEntitySource.contains("if (this.getRole() != MinionRole.SENTINEL || !this.matchesRole(MinionRole.SENTINEL)) {\n\t\t\treturn false;\n\t\t}"),
+			"AUTO must initialize resting stance to SENTINEL and only suppress SENTINEL combat on dedicated SENTINEL units"
+		);
+		Assertions.assertTrue(
+			activeTargetSource.contains("boolean isSentinel = this.minion.getRole() == MinionRole.SENTINEL && this.minion.matchesRole(MinionRole.SENTINEL);")
+				&& activeTargetSource.contains("if (this.minion.getRole() != MinionRole.SENTINEL || !this.minion.matchesRole(MinionRole.SENTINEL))"),
+			"AUTO standby SENTINEL must require direct LOS (no wall-penetrating sentry alerts on underground mobs)"
 		);
 	}
 }

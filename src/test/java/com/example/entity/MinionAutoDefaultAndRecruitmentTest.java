@@ -50,14 +50,15 @@ public class MinionAutoDefaultAndRecruitmentTest {
 			"MinionEntity.startEgressFromStructure must check matchesRole(MinionRole.BUILDER)"
 		);
 
-		// evaluateAutoRole checks ConstructionManager and defaults peaceful roaming to WARRIOR
+		// evaluateAutoRole checks ConstructionManager and reserves WARRIOR strictly for combat
 		Assertions.assertTrue(
 			content.contains("ConstructionManager.getInstance().findNearestSessionForMinion"),
 			"MinionEntity.evaluateAutoRole must check for active ConstructionManager sessions"
 		);
 		Assertions.assertTrue(
-			content.contains("targetAdaptiveRole = MinionRole.WARRIOR;"),
-			"MinionEntity.evaluateAutoRole must assign WARRIOR for peacetime roaming / frontline formation"
+			content.contains("targetAdaptiveRole = MinionRole.WARRIOR;")
+				&& content.contains("builder.add(ADAPTIVE_ROLE_ID, MinionRole.SENTINEL.getId());"),
+			"MinionEntity.evaluateAutoRole must use WARRIOR for combat and rest in SENTINEL by default"
 		);
 	}
 
@@ -122,7 +123,7 @@ public class MinionAutoDefaultAndRecruitmentTest {
 	void testAutoRoleEnvironmentalAdaptationSimulation() {
 		class MockMinion {
 			MinionRole role = MinionRole.AUTO;
-			MinionRole adaptiveRole = MinionRole.WARRIOR;
+			MinionRole adaptiveRole = MinionRole.SENTINEL;
 
 			boolean matchesRole(MinionRole expected) {
 				if (this.role == expected) return true;
@@ -136,16 +137,14 @@ public class MinionAutoDefaultAndRecruitmentTest {
 			void evaluateAdaptiveRole(boolean allyWounded, boolean hasTarget, boolean hostilesNearby, boolean hasBuildSession, boolean holdingPosition) {
 				if (this.role != MinionRole.AUTO) return;
 
-				if (allyWounded) {
-					this.adaptiveRole = MinionRole.SENTINEL;
-				} else if (hasTarget || hostilesNearby) {
+				if (hasTarget || hostilesNearby) {
 					this.adaptiveRole = MinionRole.WARRIOR;
+				} else if (allyWounded) {
+					this.adaptiveRole = MinionRole.SENTINEL;
 				} else if (hasBuildSession) {
 					this.adaptiveRole = MinionRole.BUILDER;
-				} else if (holdingPosition) {
-					this.adaptiveRole = MinionRole.SENTINEL;
 				} else {
-					this.adaptiveRole = MinionRole.WARRIOR;
+					this.adaptiveRole = MinionRole.SENTINEL;
 				}
 			}
 		}
@@ -153,10 +152,10 @@ public class MinionAutoDefaultAndRecruitmentTest {
 		MockMinion minion = new MockMinion();
 		Assertions.assertEquals(MinionRole.AUTO, minion.role, "Minions must start in AUTO role");
 
-		// 1. Initial peacetime following: adapts to WARRIOR (frontline escort)
+		// 1. Initial peacetime following: adapts to SENTINEL (WARRIOR is combat-only)
 		minion.evaluateAdaptiveRole(false, false, false, false, false);
-		Assertions.assertEquals(MinionRole.WARRIOR, minion.getEffectiveRole());
-		Assertions.assertTrue(minion.matchesRole(MinionRole.WARRIOR));
+		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole());
+		Assertions.assertTrue(minion.matchesRole(MinionRole.SENTINEL));
 		Assertions.assertFalse(minion.matchesRole(MinionRole.BUILDER));
 
 		// 2. Commander places blueprint / active build session nearby: adapts to BUILDER
@@ -165,13 +164,13 @@ public class MinionAutoDefaultAndRecruitmentTest {
 		Assertions.assertTrue(minion.matchesRole(MinionRole.BUILDER));
 		Assertions.assertFalse(minion.matchesRole(MinionRole.WARRIOR));
 
-		// 3. Combat breaks out: adapts to WARRIOR
-		minion.evaluateAdaptiveRole(false, true, true, true, false);
+		// 3. Combat breaks out (even with wounded ally): stays strictly WARRIOR until threats are cleared
+		minion.evaluateAdaptiveRole(true, true, true, true, false);
 		Assertions.assertEquals(MinionRole.WARRIOR, minion.getEffectiveRole());
 		Assertions.assertTrue(minion.matchesRole(MinionRole.WARRIOR));
 
-		// 4. Ally takes heavy damage (< 70% HP): adapts to SENTINEL medic
-		minion.evaluateAdaptiveRole(true, true, true, true, false);
+		// 4. Threats cleared, ally/self still wounded (< 70% HP): switches to SENTINEL and heals before building
+		minion.evaluateAdaptiveRole(true, false, false, true, false);
 		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole());
 		Assertions.assertTrue(minion.matchesRole(MinionRole.SENTINEL));
 
@@ -180,9 +179,9 @@ public class MinionAutoDefaultAndRecruitmentTest {
 		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole());
 		Assertions.assertTrue(minion.matchesRole(MinionRole.SENTINEL));
 
-		// 6. Return to peaceful following: smoothly returns to WARRIOR
+		// 6. Return to peaceful following: rests in SENTINEL
 		minion.evaluateAdaptiveRole(false, false, false, false, false);
-		Assertions.assertEquals(MinionRole.WARRIOR, minion.getEffectiveRole());
-		Assertions.assertTrue(minion.matchesRole(MinionRole.WARRIOR));
+		Assertions.assertEquals(MinionRole.SENTINEL, minion.getEffectiveRole());
+		Assertions.assertTrue(minion.matchesRole(MinionRole.SENTINEL));
 	}
 }

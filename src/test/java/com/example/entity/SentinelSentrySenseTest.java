@@ -38,10 +38,10 @@ public class SentinelSentrySenseTest {
 			"sentinelSentryPredicate must call ignoreVisibility() to detect hostiles through walls"
 		);
 
-		// 2. Dynamic predicate selection in findClosestTarget
+		// 2. Dynamic predicate selection in findClosestTarget (dedicated Sentinels use wall-penetrating sentry sense; AUTO uses LOS)
 		Assertions.assertTrue(
-			content.contains("boolean isSentinel = this.minion.matchesRole(MinionRole.SENTINEL);"),
-			"findClosestTarget must check if minion is a Sentinel"
+			content.contains("boolean isSentinel = this.minion.getRole() == MinionRole.SENTINEL && this.minion.matchesRole(MinionRole.SENTINEL);"),
+			"findClosestTarget must restrict wall-penetrating sentry sense to dedicated Sentinels"
 		);
 		Assertions.assertTrue(
 			content.contains("this.targetPredicate = isSentinel ? this.sentinelSentryPredicate : this.warriorPredicate;"),
