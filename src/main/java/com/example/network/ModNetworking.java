@@ -83,6 +83,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(SyncTargetFilterPayload.ID, SyncTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncBarrierZonesPayload.ID, SyncBarrierZonesPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncProtectedStoragePayload.ID, SyncProtectedStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncMatchedContainerItemsPayload.ID, SyncMatchedContainerItemsPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncOrganizeStatusPayload.ID, SyncOrganizeStatusPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncServerConfigPayload.ID, SyncServerConfigPayload.PACKET_CODEC);
 	}
@@ -223,20 +224,16 @@ public class ModNetworking {
 				com.example.barrier.ProtectedStorageManager manager = com.example.barrier.ProtectedStorageManager.getInstance();
 				com.example.barrier.ProtectedStorageManager.StorageAccessMode beforeMode = manager.getAccessMode(world, pos);
 				if (payload.matchContents()) {
-					List<net.minecraft.util.Identifier> matched = manager.matchContainerContents(world, player, pos);
+					List<net.minecraft.util.Identifier> matched = manager.readContainerContents(world, pos);
 					if (matched == null) {
 						player.sendMessage(Text.literal("§e⚠ Target is not a valid Chest, Barrel, Shulker Box, or modded storage block."), true);
-					} else if (matched.isEmpty()) {
-						player.sendMessage(Text.literal("§e⚠ Container is empty — put items inside first or select them manually."), true);
-						world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.7F);
 					} else {
-						com.example.barrier.ProtectedStorageManager.StorageAccessMode afterMode = manager.getAccessMode(world, pos);
-						String autoOpenSuffix = (beforeMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
-							&& afterMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN)
-							? " §a(Auto-Opened)"
-							: "";
-						player.sendMessage(Text.literal("§b⚙ Container Filter Matched: §f" + matched.size() + " §7item type(s)" + autoOpenSuffix + " §7[" + pos.toShortString() + "]"), true);
-						world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
+						ServerPlayNetworking.send(player, new SyncMatchedContainerItemsPayload(pos, matched));
+						if (matched.isEmpty()) {
+							world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.7F);
+						} else {
+							world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.PLAYERS, 0.75F, 1.35F);
+						}
 					}
 					return;
 				}

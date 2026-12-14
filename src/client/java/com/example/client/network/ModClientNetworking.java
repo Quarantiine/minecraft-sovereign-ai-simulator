@@ -141,6 +141,16 @@ public class ModClientNetworking {
 		);
 
 		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncMatchedContainerItemsPayload.ID,
+			(payload, context) -> context.client().execute(() -> {
+				net.minecraft.client.gui.screen.Screen current = context.client().currentScreen;
+				if (current instanceof com.example.client.gui.ChestItemFilterModalScreen filterScreen) {
+					filterScreen.onMatchedContentsPreview(payload.pos(), payload.matchedItems());
+				}
+			})
+		);
+
+		ClientPlayNetworking.registerGlobalReceiver(
 			com.example.network.SyncOrganizeStatusPayload.ID,
 			(payload, context) -> context.client().execute(() -> {
 				com.example.client.renderer.ClientProtectedStorageTracker.setOrganizeStatus(

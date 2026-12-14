@@ -259,6 +259,8 @@ public class BarrierHologramRenderer {
 			WorldRenderer.drawBox(matrices, lineBuffer, filterHalo, 0.20F, 0.88F, 1.0F, alpha * 0.88F);
 		}
 		java.util.Set<BlockPos> drainOpenContainers = new java.util.HashSet<>();
+		java.util.Set<BlockPos> drainIconRoots = new java.util.LinkedHashSet<>();
+		java.util.Set<BlockPos> seenDrainIcons = new java.util.HashSet<>();
 		for (BlockPos drainPos : ClientProtectedStorageTracker.getDrainPositions()) {
 			if (client.world == null || client.world.getChunkManager().getWorldChunk(drainPos.getX() >> 4, drainPos.getZ() >> 4, false) == null) {
 				continue;
@@ -267,6 +269,35 @@ public class BarrierHologramRenderer {
 				if (!lockedContainers.contains(resolved) && !takeOnlyContainers.contains(resolved) && !filteredContainers.contains(resolved)) {
 					drainOpenContainers.add(resolved);
 				}
+			}
+			if (!seenDrainIcons.contains(drainPos) && ClientProtectedStorageTracker.isDrainEnabled(client.world, drainPos)) {
+				java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, drainPos);
+				seenDrainIcons.addAll(group);
+				drainIconRoots.add(drainPos);
+			}
+		}
+		if (client.world != null) {
+			float drainAnimTicks = player.age;
+			for (BlockPos drainRoot : drainIconRoots) {
+				java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, drainRoot);
+				double sumX = 0.0D, sumZ = 0.0D, maxTopY = Double.NEGATIVE_INFINITY;
+				for (BlockPos p : group) {
+					sumX += p.getX() + 0.5D;
+					sumZ += p.getZ() + 0.5D;
+					net.minecraft.block.BlockState st = client.world.getBlockState(p);
+					double shapeTop = 1.0D;
+					try {
+						net.minecraft.util.shape.VoxelShape shape = st.getOutlineShape(client.world, p);
+						if (!shape.isEmpty()) {
+							shapeTop = MathHelper.clamp(shape.getMax(net.minecraft.util.math.Direction.Axis.Y), 0.5D, 1.0D);
+						}
+					} catch (Throwable ignored) {
+					}
+					maxTopY = Math.max(maxTopY, p.getY() + shapeTop);
+				}
+				int n = Math.max(1, group.size());
+				double topY = (maxTopY == Double.NEGATIVE_INFINITY ? (drainRoot.getY() + 1.0D) : maxTopY) + 0.03D;
+				renderDrainFunnelIcon(entry, lineBuffer, sumX / n, topY, sumZ / n, drainAnimTicks, alpha);
 			}
 		}
 		if (client.world != null) {
@@ -380,10 +411,22 @@ public class BarrierHologramRenderer {
 			String modKey = keys.modKey();
 			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
 			boolean hoveredHasDrain = ClientProtectedStorageTracker.isDrainEnabled(client.world, hoveredStoragePos);
+			boolean hoveredIsLocked = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED;
+			boolean hoveredIsShulker = client.world.getBlockEntity(hoveredStoragePos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity;
 			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
 				|| hoveredHasFilter
 				|| hoveredHasDrain;
-			String filterHintTag = "§b[" + modKey + "+" + keys.attackShort() + " → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
+			String filterHintAction;
+			if (hoveredHasFilter) {
+				filterHintAction = "Edit Filter";
+			} else if (hoveredIsLocked || hoveredIsShulker) {
+				filterHintAction = "Filter Items";
+			} else if (hoveredHasDrain) {
+				filterHintAction = "Filter / Edit Drain";
+			} else {
+				filterHintAction = "Filter / Drain";
+			}
+			String filterHintTag = "§b[" + modKey + "+" + keys.attackShort() + " → " + filterHintAction + "]";
 			if (lockChestsMode) {
 				ClientProtectedStorageTracker.ChestInteractMode brushMode = ClientProtectedStorageTracker.getChestInteractMode();
 				String actionTag;
@@ -568,5 +611,82 @@ public class BarrierHologramRenderer {
 			fullLabel += labelSuffix;
 			renderBillboardTag(matrices, camera, consumers, textRenderer, fullLabel, sumX / n, sumY / n, sumZ / n);
 		}
+	}
+
+	/**
+	 * Draws a compact, subtle 3D downward wireframe funnel icon directly above a Drain container's top lid.
+	 */
+	private static void renderDrainFunnelIcon(
+		MatrixStack.Entry entry,
+		VertexConsumer buffer,
+		double cx,
+		double baseY,
+		double cz,
+		float animAgeTicks,
+		float baseAlpha
+	) {
+		float r = 0.80F;
+		float g = 0.36F;
+		float b = 1.0F;
+		float frameAlpha = MathHelper.clamp(baseAlpha * 0.90F, 0.35F, 0.95F);
+
+		double rimY = baseY + 0.22D;
+		double neckY = baseY + 0.09D;
+		double spoutY = baseY + 0.02D;
+		double rimR = 0.19D;
+		double neckR = 0.055D;
+
+		// Top funnel rim square
+		drawSquareLoop(entry, buffer, cx, rimY, cz, rimR, r, g, b, frameAlpha);
+		// Narrow neck square
+		drawSquareLoop(entry, buffer, cx, neckY, cz, neckR, r, g, b, frameAlpha);
+		// Tapered funnel diagonals (rim corner -> neck corner) + short spout vertical tip
+		int[] sx = { -1, 1, 1, -1 };
+		int[] sz = { -1, -1, 1, 1 };
+		for (int i = 0; i < 4; i++) {
+			drawVectorLine(
+				entry, buffer,
+				new Vec3d(cx + sx[i] * rimR, rimY, cz + sz[i] * rimR),
+				new Vec3d(cx + sx[i] * neckR, neckY, cz + sz[i] * neckR),
+				r, g, b, frameAlpha
+			);
+			drawVectorLine(
+				entry, buffer,
+				new Vec3d(cx + sx[i] * neckR, neckY, cz + sz[i] * neckR),
+				new Vec3d(cx + sx[i] * neckR, spoutY, cz + sz[i] * neckR),
+				r, g, b, frameAlpha * 0.85F
+			);
+		}
+
+		// Subtle animated downward drain pulse ring moving top -> bottom inside funnel
+		float phase = (animAgeTicks % 28.0F) / 28.0F;
+		double pulseY = MathHelper.lerp(phase, rimY - 0.01D, spoutY);
+		double pulseR = MathHelper.lerp(phase, rimR * 0.78D, neckR * 0.75D);
+		float pulseAlpha = MathHelper.sin(phase * MathHelper.PI) * MathHelper.clamp(baseAlpha * 0.85F, 0.30F, 0.90F);
+		if (pulseAlpha > 0.05F) {
+			drawSquareLoop(entry, buffer, cx, pulseY, cz, pulseR, 0.95F, 0.62F, 1.0F, pulseAlpha);
+		}
+	}
+
+	private static void drawSquareLoop(
+		MatrixStack.Entry entry,
+		VertexConsumer buffer,
+		double cx,
+		double y,
+		double cz,
+		double halfSize,
+		float r,
+		float g,
+		float b,
+		float alpha
+	) {
+		Vec3d p1 = new Vec3d(cx - halfSize, y, cz - halfSize);
+		Vec3d p2 = new Vec3d(cx + halfSize, y, cz - halfSize);
+		Vec3d p3 = new Vec3d(cx + halfSize, y, cz + halfSize);
+		Vec3d p4 = new Vec3d(cx - halfSize, y, cz + halfSize);
+		drawVectorLine(entry, buffer, p1, p2, r, g, b, alpha);
+		drawVectorLine(entry, buffer, p2, p3, r, g, b, alpha);
+		drawVectorLine(entry, buffer, p3, p4, r, g, b, alpha);
+		drawVectorLine(entry, buffer, p4, p1, r, g, b, alpha);
 	}
 }

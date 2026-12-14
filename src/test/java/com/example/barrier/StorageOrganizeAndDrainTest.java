@@ -269,6 +269,8 @@ public class StorageOrganizeAndDrainTest {
 			"ChestItemFilterModalScreen must own the Drain toggle button");
 		Assertions.assertTrue(filterSrc.contains("ModClientNetworking.sendToggleDrainStorage(this.targetPos)"),
 			"ChestItemFilterModalScreen Drain button must send ToggleDrainStoragePayload");
+		Assertions.assertTrue(filterSrc.contains("public void onMatchedContentsPreview("),
+			"Match Chest must preview server-matched items without applying until Apply is clicked");
 		Assertions.assertTrue(filterSrc.contains("this.textRenderer.trimToWidth(Text.literal(hintLine), WINDOW_WIDTH - 24)"),
 			"ChestItemFilterModalScreen description must be trimmed strictly inside WINDOW_WIDTH - 24 so it never overflows the modal");
 		Assertions.assertTrue(filterSrc.contains("this.winX + 12, footerY, 104, 18"));
@@ -276,6 +278,17 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertTrue(filterSrc.contains("this.winX + 196, footerY, 76, 18"));
 		Assertions.assertTrue(filterSrc.contains("this.winX + 276, footerY, 62, 18"));
 		Assertions.assertTrue(filterSrc.contains("this.winX + 342, footerY, 54, 18"));
+
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netSrc.contains("manager.readContainerContents(world, pos)")
+			&& netSrc.contains("new SyncMatchedContainerItemsPayload(pos, matched)"),
+			"Match Chest handler must read container contents without saving/auto-opening until Apply");
+
+		String hologramSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/BarrierHologramRenderer.java"));
+		Assertions.assertTrue(hologramSrc.contains("renderDrainFunnelIcon("),
+			"BarrierHologramRenderer must render the subtle downward funnel icon above Drain chests");
+		Assertions.assertTrue(hologramSrc.contains("\"Filter / Drain\"") && hologramSrc.contains("\"Filter / Edit Drain\""),
+			"BarrierHologramRenderer hover hint must mention Drain on eligible chests");
 
 		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 		Assertions.assertTrue(cmSrc.contains("StorageOrganizeManager.getInstance().cancelForConstructionStart("));

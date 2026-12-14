@@ -494,14 +494,14 @@ public class ProtectedStorageManager {
 	}
 
 	/**
-	 * Reads the authoritative server-side contents of the container at {@code pos} (supporting both halves of
-	 * Double Chests and Fabric Transfer API modded storage) and saves those unique items as the container's allowlist.
-	 * If the container is currently empty, returns an empty list without overwriting any existing filter.
+	 * Reads the authoritative server-side unique item IDs currently inside the container at {@code pos}
+	 * (supporting both halves of Double Chests and Fabric Transfer API modded storage, even on {@code LOCKED} chests)
+	 * without modifying or saving any filter or access state.
 	 *
-	 * @return Matched item IDs, empty list if container is empty, or {@code null} if not a valid container.
+	 * @return Unique item IDs found, empty list if empty, or {@code null} if not a valid storage container.
 	 */
-	public synchronized List<Identifier> matchContainerContents(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
-		if (world == null || player == null || pos == null) return null;
+	public synchronized List<Identifier> readContainerContents(ServerWorld world, BlockPos pos) {
+		if (world == null || pos == null) return null;
 		BlockEntity be = world.getBlockEntity(pos);
 		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
 			return null;
@@ -530,10 +530,23 @@ public class ProtectedStorageManager {
 				}
 			}
 		}
+		return new ArrayList<>(found);
+	}
+
+	/**
+	 * Reads the authoritative server-side contents of the container at {@code pos} and immediately saves
+	 * them as the container's allowlist (unless empty).
+	 *
+	 * @return Matched item IDs, empty list if container is empty, or {@code null} if not a valid container.
+	 */
+	public synchronized List<Identifier> matchContainerContents(ServerWorld world, ServerPlayerEntity player, BlockPos pos) {
+		if (world == null || player == null || pos == null) return null;
+		List<Identifier> found = readContainerContents(world, pos);
+		if (found == null) return null;
 		if (found.isEmpty()) {
 			return List.of();
 		}
-		return setContainerItemFilter(world, player, pos, new ArrayList<>(found));
+		return setContainerItemFilter(world, player, pos, found);
 	}
 
 	/**

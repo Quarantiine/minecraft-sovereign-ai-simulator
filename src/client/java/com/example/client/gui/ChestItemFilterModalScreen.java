@@ -115,6 +115,31 @@ public class ChestItemFilterModalScreen extends Screen {
 	}
 
 	/**
+	 * Populates checkbox selections from a read-only server Match Chest query without saving or
+	 * applying changes until the player explicitly clicks Apply.
+	 */
+	public void onMatchedContentsPreview(BlockPos syncedPos, List<Identifier> matchedItems) {
+		if (syncedPos != null && !this.targetPos.equals(syncedPos)) {
+			return;
+		}
+		if (matchedItems == null || matchedItems.isEmpty()) {
+			this.transientNotice = "§e⚠ Container is empty — put items inside or pick manually";
+			this.transientNoticeUntilMs = System.currentTimeMillis() + 3500L;
+			return;
+		}
+		this.selectedItems.clear();
+		for (Identifier id : matchedItems) {
+			if (id != null && this.selectedItems.size() < ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER) {
+				this.selectedItems.add(id);
+			}
+		}
+		this.transientNotice = "§b📦 Matched " + this.selectedItems.size() + " item(s) — click ✔ Apply to save";
+		this.transientNoticeUntilMs = System.currentTimeMillis() + 4000L;
+		this.scrollOffset = 0.0D;
+		applyFilter();
+	}
+
+	/**
 	 * Called by {@link ChestPresetTitleModalScreen} right after saving/updating a custom preset
 	 * so it immediately appears at Slot 1 of the Custom Presets bar without losing selections.
 	 */
@@ -274,7 +299,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.matchContentsBtn = ButtonWidget.builder(Text.literal("§b📦 Match Chest"), b -> triggerMatchContents())
 			.dimensions(this.winX + 12, footerY, 104, 18)
 			.tooltip(Tooltip.of(Text.literal(
-				"§b📦 Match Chest Contents\n§7Reads what is currently inside this container on the server\n§7(including both halves of a double chest) and sets them as its filter.")))
+				"§b📦 Match Chest Contents\n§7Loads items currently inside this container into your\n§7selection preview (not saved until you click ✔ Apply).")))
 			.build();
 		this.addDrawableChild(this.matchContentsBtn);
 

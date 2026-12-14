@@ -16,7 +16,7 @@ import net.minecraft.util.math.BlockPos;
  *
  * @param pos           Target container position (auto-paired with any double-chest half on server).
  * @param allowedItems  Allowed item registry IDs (empty clears filter unless {@code matchContents} is true).
- * @param matchContents When true, server reads authoritative container contents and applies them as the filter.
+ * @param matchContents When true, server reads authoritative container contents for preview without applying until {@code Apply}.
  */
 public record SetStorageFilterPayload(
 	BlockPos pos,
