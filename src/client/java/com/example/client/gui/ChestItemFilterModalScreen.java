@@ -76,6 +76,7 @@ public class ChestItemFilterModalScreen extends Screen {
 	private long transientNoticeUntilMs = 0L;
 	private ButtonWidget matchContentsBtn;
 	private ButtonWidget clearFilterBtn;
+	private ButtonWidget drainBtn;
 	private ButtonWidget applyBtn;
 	private ButtonWidget cancelBtn;
 
@@ -110,6 +111,7 @@ public class ChestItemFilterModalScreen extends Screen {
 	public void onStorageSyncUpdated() {
 		loadInitialSelection();
 		applyFilter();
+		updateDrainButton();
 	}
 
 	/**
@@ -267,37 +269,43 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.gridW = COLUMNS * SLOT_SIZE;
 		this.gridH = VISIBLE_ROWS * SLOT_SIZE;
 
-		// Footer buttons
+		// Footer buttons (384px workspace: 104 + 4 + 72 + 4 + 76 + 4 + 62 + 4 + 54 = 384)
 		int footerY = this.winY + WINDOW_HEIGHT - 28;
-		this.matchContentsBtn = ButtonWidget.builder(Text.literal("§b📦 Match Contents"), b -> triggerMatchContents())
-			.dimensions(this.winX + 12, footerY, 118, 18)
+		this.matchContentsBtn = ButtonWidget.builder(Text.literal("§b📦 Match Chest"), b -> triggerMatchContents())
+			.dimensions(this.winX + 12, footerY, 104, 18)
 			.tooltip(Tooltip.of(Text.literal(
 				"§b📦 Match Chest Contents\n§7Reads what is currently inside this container on the server\n§7(including both halves of a double chest) and sets them as its filter.")))
 			.build();
 		this.addDrawableChild(this.matchContentsBtn);
 
-		this.clearFilterBtn = ButtonWidget.builder(Text.literal("§c✖ Clear Filter"), b -> {
+		this.clearFilterBtn = ButtonWidget.builder(Text.literal("§c✖ Clear"), b -> {
 			this.selectedItems.clear();
 			playClickSound(0.9F);
 			applyFilter();
 		})
-			.dimensions(this.winX + 134, footerY, 92, 18)
+			.dimensions(this.winX + 120, footerY, 72, 18)
 			.tooltip(Tooltip.of(Text.literal("§cClear Allowed Items\n§7Clears all selections so clicking Apply restores Allow Any.")))
 			.build();
 		this.addDrawableChild(this.clearFilterBtn);
 
+		this.drainBtn = ButtonWidget.builder(Text.literal("§7🪣 Drain"), b -> toggleDrain())
+			.dimensions(this.winX + 196, footerY, 76, 18)
+			.build();
+		this.addDrawableChild(this.drainBtn);
+
 		this.applyBtn = ButtonWidget.builder(Text.literal("§a✔ Apply"), b -> saveAndClose())
-			.dimensions(this.winX + WINDOW_WIDTH - 144, footerY, 68, 18)
+			.dimensions(this.winX + 276, footerY, 62, 18)
 			.build();
 		this.addDrawableChild(this.applyBtn);
 
 		this.cancelBtn = ButtonWidget.builder(Text.literal("Cancel"), b -> this.close())
-			.dimensions(this.winX + WINDOW_WIDTH - 72, footerY, 60, 18)
+			.dimensions(this.winX + 342, footerY, 54, 18)
 			.build();
 		this.addDrawableChild(this.cancelBtn);
 
 		applyFilter();
 		updateCustomPresetWidgets();
+		updateDrainButton();
 	}
 
 	private void openSavePresetModal() {
@@ -669,7 +677,69 @@ public class ChestItemFilterModalScreen extends Screen {
 		if (this.savePresetBtn != null) {
 			updateCustomPresetWidgets();
 		}
+		updateDrainButton();
 		clampScroll();
+	}
+
+	private void toggleDrain() {
+		if (this.client == null || this.client.world == null) return;
+		if (!this.selectedItems.isEmpty()
+			|| ClientProtectedStorageTracker.hasItemFilter(this.client.world, this.targetPos)
+			|| !ClientProtectedStorageTracker.isDrainEligible(this.client.world, this.targetPos)) {
+			updateDrainButton();
+			return;
+		}
+		List<BlockPos> targets = ProtectedStorageManager.resolveContainerPositions(this.client.world, this.targetPos);
+		boolean nextEnabled = ClientProtectedStorageTracker.toggleDrainOptimistic(this.client.world, targets);
+		ModClientNetworking.sendToggleDrainStorage(this.targetPos);
+		playClickSound(nextEnabled ? 1.2F : 0.9F);
+		this.transientNotice = nextEnabled
+			? "§e🪣 Drain ON — Organize will empty this chest into matching chests"
+			: "§7🪣 Drain OFF";
+		this.transientNoticeUntilMs = System.currentTimeMillis() + 3000L;
+		updateDrainButton();
+	}
+
+	private void updateDrainButton() {
+		if (this.drainBtn == null) return;
+		net.minecraft.world.World world = this.client != null ? this.client.world : null;
+		ProtectedStorageManager.StorageAccessMode mode = ClientProtectedStorageTracker.getAccessMode(world, this.targetPos);
+		boolean isShulker = world != null
+			&& world.getBlockEntity(this.targetPos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity;
+		if (isShulker) {
+			this.drainBtn.active = false;
+			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cShulker Boxes cannot be drained.")));
+			return;
+		}
+		if (mode == ProtectedStorageManager.StorageAccessMode.LOCKED) {
+			this.drainBtn.active = false;
+			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cLocked chests cannot be drained.\n§7Switch chest mode to Open or Take-Only first.")));
+			return;
+		}
+		if (!this.selectedItems.isEmpty()) {
+			this.drainBtn.active = false;
+			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cFiltered chests cannot be drained.\n§7Clear the filter (Allow Any) and click Apply to enable Drain.")));
+			return;
+		}
+		if (ClientProtectedStorageTracker.hasItemFilter(world, this.targetPos)) {
+			this.drainBtn.active = false;
+			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§eFilter Cleared Locally\n§7Click ✔ Apply first to save Allow Any, then toggle Drain.")));
+			return;
+		}
+		boolean enabled = ClientProtectedStorageTracker.isDrainEnabled(world, this.targetPos);
+		this.drainBtn.active = true;
+		this.drainBtn.setMessage(Text.literal(enabled ? "§e✔ Drain ON" : "§7🪣 Drain"));
+		if (enabled) {
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal(
+				"§e✔ Drain ON\n§7When you click Organize in Barrier Search, minions empty\n§7this chest into matching Filtered or non-Drain Open chests.\n§8Click to turn OFF.")));
+		} else {
+			this.drainBtn.setTooltip(Tooltip.of(Text.literal(
+				"§7Drain OFF\n§7Mark this Take-Only or unfiltered Open chest to be emptied\n§7into matching Filtered or Open chests during Organize.")));
+		}
 	}
 
 	private int getTotalRows() {
@@ -727,44 +797,57 @@ public class ChestItemFilterModalScreen extends Screen {
 		// Obsidian panel + cyan border
 		context.fill(this.winX, this.winY, this.winX + WINDOW_WIDTH, this.winY + WINDOW_HEIGHT, 0xF210141E);
 		context.drawBorder(this.winX, this.winY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFF00BCD4);
-		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 26, 0xFF172130);
+		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 29, 0xFF172130);
 
 		String containerName = resolveContainerHeader();
-		ProtectedStorageManager.StorageAccessMode accessMode = ClientProtectedStorageTracker.getAccessMode(
-			this.client != null ? this.client.world : null,
-			this.targetPos
-		);
+		net.minecraft.world.World world = this.client != null ? this.client.world : null;
+		ProtectedStorageManager.StorageAccessMode accessMode = ClientProtectedStorageTracker.getAccessMode(world, this.targetPos);
+		boolean drainOn = ClientProtectedStorageTracker.isDrainEnabled(world, this.targetPos)
+			&& this.selectedItems.isEmpty();
 		String modePill = switch (accessMode) {
 			case LOCKED -> "§c🔒 Locked";
 			case TAKE_ONLY -> "§6📥 Take-Only";
 			case OPEN -> "§a🔓 Open";
 		};
+		String countText = this.selectedItems.isEmpty()
+			? (drainOn ? "§e🪣 Drain" : "§aAllow Any")
+			: ("§b" + this.selectedItems.size() + " Allowed");
+		String rightStatus = modePill + " §8| " + countText;
+		int rightW = this.textRenderer.getWidth(rightStatus);
+		context.drawTextWithShadow(this.textRenderer, rightStatus, this.winX + WINDOW_WIDTH - rightW - 10, this.winY + 5, 0xFFFFFF);
+
 		String titleText = "§b⚙ Chest Filter: §f" + containerName + " §8[" + this.targetPos.toShortString() + "]";
-		int titleMaxW = WINDOW_WIDTH - 138;
+		int titleMaxW = Math.max(60, WINDOW_WIDTH - rightW - 26);
 		context.drawTextWithShadow(
 			this.textRenderer,
 			net.minecraft.util.Language.getInstance().reorder(this.textRenderer.trimToWidth(Text.literal(titleText), titleMaxW)),
 			this.winX + 10,
-			this.winY + 6,
+			this.winY + 5,
 			0xFFFFFF
 		);
 
-		String countText = this.selectedItems.isEmpty()
-			? "§aAllow Any"
-			: ("§b" + this.selectedItems.size() + " Allowed");
-		String rightStatus = modePill + " §8| " + countText;
-		int rightW = this.textRenderer.getWidth(rightStatus);
-		context.drawTextWithShadow(this.textRenderer, rightStatus, this.winX + WINDOW_WIDTH - rightW - 10, this.winY + 6, 0xFFFFFF);
-
-		String hintLine = (accessMode != ProtectedStorageManager.StorageAccessMode.OPEN && !this.selectedItems.isEmpty())
-			? "§aApplying specific items will automatically switch this chest to Open (Green)."
-			: "§7Click items to allow storing here (Applying items auto-opens Locked/Take-Only chests).";
-		context.drawTextWithShadow(this.textRenderer, hintLine, this.winX + 12, this.winY + 20, 0x99AAB8);
+		String hintLine;
+		if (accessMode != ProtectedStorageManager.StorageAccessMode.OPEN && !this.selectedItems.isEmpty()) {
+			hintLine = "§aApply auto-opens this chest (Open Green) and clears Drain.";
+		} else if (drainOn) {
+			hintLine = "§e🪣 Drain ON: Organize empties this chest into matching chests.";
+		} else {
+			hintLine = "§7Click items to allow storing here (Apply auto-opens chests).";
+		}
+		context.drawTextWithShadow(
+			this.textRenderer,
+			net.minecraft.util.Language.getInstance().reorder(this.textRenderer.trimToWidth(Text.literal(hintLine), WINDOW_WIDTH - 24)),
+			this.winX + 12,
+			this.winY + 17,
+			0x99AAB8
+		);
 
 		if (ClientChestPresetManager.getPresets().isEmpty()) {
 			context.drawTextWithShadow(
 				this.textRenderer,
-				"§8No custom presets yet — pick items & click Save Preset",
+				net.minecraft.util.Language.getInstance().reorder(
+					this.textRenderer.trimToWidth(Text.literal("§8No custom presets yet — pick items & click Save Preset"), WINDOW_WIDTH - 126)
+				),
 				this.winX + 114,
 				this.winY + 79,
 				0x8899AA
@@ -812,8 +895,11 @@ public class ChestItemFilterModalScreen extends Screen {
 			String emptyMsg = this.selectedOnly
 				? "§7No items selected yet (Allow Any). Click items or presets to filter."
 				: "§7No items match \"" + this.searchQuery + "\".";
-			int ew = this.textRenderer.getWidth(emptyMsg);
-			context.drawTextWithShadow(this.textRenderer, emptyMsg, this.gridX + (this.gridW - ew) / 2, this.gridY + this.gridH / 2 - 4, 0xAAAAAA);
+			net.minecraft.text.OrderedText clippedEmpty = net.minecraft.util.Language.getInstance().reorder(
+				this.textRenderer.trimToWidth(Text.literal(emptyMsg), this.gridW - 16)
+			);
+			int ew = this.textRenderer.getWidth(clippedEmpty);
+			context.drawTextWithShadow(this.textRenderer, clippedEmpty, this.gridX + (this.gridW - ew) / 2, this.gridY + this.gridH / 2 - 4, 0xAAAAAA);
 		}
 
 		// Scrollbar

@@ -67,10 +67,14 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(ModifyBarrierZonePayload.ID, ModifyBarrierZonePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ToggleProtectedStoragePayload.ID, ToggleProtectedStoragePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(SetStorageFilterPayload.ID, SetStorageFilterPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(ToggleDrainStoragePayload.ID, ToggleDrainStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(OrganizeStoragePayload.ID, OrganizeStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(ManageConstructionSessionPayload.ID, ManageConstructionSessionPayload.PACKET_CODEC);
 
 		// S2C Payloads for active blueprint wireframe and patrol route synchronization
 		PayloadTypeRegistry.playS2C().register(SyncConstructionSessionPayload.ID, SyncConstructionSessionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncConstructionMissingPayload.ID, SyncConstructionMissingPayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncConstructionSessionDetailPayload.ID, SyncConstructionSessionDetailPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(EndConstructionSessionPayload.ID, EndConstructionSessionPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncPatrolRoutesPayload.ID, SyncPatrolRoutesPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncCustomBlueprintsPayload.ID, SyncCustomBlueprintsPayload.PACKET_CODEC);
@@ -79,6 +83,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playS2C().register(SyncTargetFilterPayload.ID, SyncTargetFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncBarrierZonesPayload.ID, SyncBarrierZonesPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncProtectedStoragePayload.ID, SyncProtectedStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playS2C().register(SyncOrganizeStatusPayload.ID, SyncOrganizeStatusPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playS2C().register(SyncServerConfigPayload.ID, SyncServerConfigPayload.PACKET_CODEC);
 	}
 
@@ -250,6 +255,46 @@ public class ModNetworking {
 					player.sendMessage(Text.literal("§b⚙ Container Filter Saved: §f" + applied.size() + " §7allowed item(s)" + autoOpenSuffix + " §7[" + pos.toShortString() + "]"), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.9F, 1.35F);
 				}
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ToggleDrainStoragePayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null || payload.pos() == null || player.isSpectator()) return;
+				ServerWorld world = player.getServerWorld();
+				BlockPos pos = payload.pos();
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
+				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				com.example.barrier.ProtectedStorageManager.ToggleDrainResult res =
+					com.example.barrier.ProtectedStorageManager.getInstance().toggleContainerDrain(world, player, pos);
+				if (res == null) {
+					player.sendMessage(Text.literal("§e⚠ Target is not a valid Chest, Barrel, or modded storage block."), true);
+				} else if (!res.eligible()) {
+					player.sendMessage(Text.literal("§e⚠ Drain is only available on Take-Only or unfiltered Open chests."), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.8F);
+				} else if (res.enabled()) {
+					player.sendMessage(Text.literal("§e🪣 Container Drain ON — Will empty during Organize [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), SoundCategory.PLAYERS, 0.8F, 1.2F);
+				} else {
+					player.sendMessage(Text.literal("§7🪣 Container Drain OFF [" + pos.toShortString() + "]"), true);
+					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_PLING.value(), SoundCategory.PLAYERS, 0.7F, 0.9F);
+				}
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(OrganizeStoragePayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null) return;
+				com.example.barrier.StorageOrganizeManager.getInstance().startOrToggleOrganize(player, payload.cancelOnly());
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(ManageConstructionSessionPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null) return;
+				com.example.construction.ConstructionManager.getInstance().handleManageSession(player, payload);
 			});
 		});
 	}

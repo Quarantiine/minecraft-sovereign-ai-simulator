@@ -125,6 +125,19 @@ public class ConstructionTask {
 		}
 	}
 
+	public void clearAllDeficiencyCooldowns() {
+		this.deficiencyCooldowns.clear();
+	}
+
+	public boolean hasAnyDeficiencyCooldown(long currentTick) {
+		for (Long until : this.deficiencyCooldowns.values()) {
+			if (until != null && currentTick < until) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Releases this task only if it is still claimed by the given minion. Prevents a minion whose
 	 * task was reassigned (stolen by an on-site peer) from un-claiming the new owner's lease.

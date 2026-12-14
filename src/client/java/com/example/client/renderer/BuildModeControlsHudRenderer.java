@@ -120,7 +120,8 @@ public final class BuildModeControlsHudRenderer {
 						return List.of();
 					} else if (!hasBlueprintSelected) {
 						lines.add("§b✦ BUILD: UNSELECTED");
-						lines.add("§7" + rc + " passes through to vanilla");
+						lines.add("§7" + rc + " unfinished blueprint: Manage");
+						lines.add("§7" + rc + " elsewhere: Vanilla pass-through");
 						lines.add("§e" + hub + " / " + sneak + "+" + rc + " §7Pick Blueprint");
 					} else {
 						lines.add("§b✦ BUILD: BLUEPRINT");

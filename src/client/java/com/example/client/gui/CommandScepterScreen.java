@@ -233,7 +233,7 @@ public class CommandScepterScreen extends Screen {
 			com.example.client.renderer.ClientBlueprintGridConfig.ensureLoaded(this.client.runDirectory.toPath());
 		}
 
-		// Top-left Quick Guide link button opening the hosted /guide manual
+		// Top-left Quick Guide link button opening the hosted /guide/quick-start walkthrough
 		this.quickGuideBtn = ButtonWidget.builder(
 				Text.literal("§b▶ Quick Guide"),
 				b -> openQuickGuide())
@@ -530,7 +530,7 @@ public class CommandScepterScreen extends Screen {
 				b -> openBarrierOverviewModal())
 				.dimensions(startX + 274, workspaceFooterY, 62, 18)
 				.tooltip(Tooltip.of(Text.literal(
-						"§b🔍 Barriers & Chests Search\n§7Open searchable overview of all locked, take-only,\n§7filtered, and open chests, plus barriers and pending nodes.")))
+						"§b🔍 Barriers, Chests & Organize\n§7Open searchable overview of locked, take-only,\n§7filtered, drain, and open chests, plus Organize & barriers.")))
 				.build();
 		this.barrierSearchBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;

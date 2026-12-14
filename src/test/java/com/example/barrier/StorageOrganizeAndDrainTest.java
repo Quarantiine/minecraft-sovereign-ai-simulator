@@ -1,0 +1,294 @@
+package com.example.barrier;
+
+import com.example.ExampleMod;
+import com.example.barrier.ProtectedStorageManager.ProtectedStorageState;
+import com.example.barrier.ProtectedStorageManager.StorageAccessMode;
+import com.example.barrier.StorageOrganizeManager.VirtualContainer;
+import com.example.barrier.StorageOrganizeManager.VirtualSlot;
+import com.example.barrier.StorageOrganizeManager.VirtualTransfer;
+import com.example.client.gui.BarrierOverviewModalScreen;
+import com.example.client.renderer.ClientProtectedStorageTracker;
+import com.example.network.OrganizeStoragePayload;
+import com.example.network.SyncOrganizeStatusPayload;
+import com.example.network.SyncProtectedStoragePayload;
+import com.example.network.ToggleDrainStoragePayload;
+import io.netty.buffer.Unpooled;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import net.minecraft.nbt.NbtCompound;
+import net.minecraft.network.RegistryByteBuf;
+import net.minecraft.registry.DynamicRegistryManager;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.BlockPos;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests for Drain chest persistence/eligibility, Organize routing & edge cases,
+ * build/mine preemption contracts, payloads, and non-overlapping modal geometry.
+ */
+public class StorageOrganizeAndDrainTest {
+
+	private static List<VirtualSlot> emptySlots(int size) {
+		List<VirtualSlot> list = new ArrayList<>(size);
+		for (int i = 0; i < size; i++) {
+			list.add(new VirtualSlot(null, 0, 64));
+		}
+		return list;
+	}
+
+	@Test
+	@DisplayName("Organize and Drain payloads serialize and keep backward compatibility")
+	void testOrganizeAndDrainPayloads() {
+		BlockPos pos = new BlockPos(12, 64, -8);
+		ToggleDrainStoragePayload drainPayload = new ToggleDrainStoragePayload(pos);
+		Assertions.assertEquals(pos, drainPayload.pos());
+		Assertions.assertEquals(ExampleMod.MOD_ID, ToggleDrainStoragePayload.ID.id().getNamespace());
+
+		RegistryByteBuf buf1 = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+		ToggleDrainStoragePayload.PACKET_CODEC.encode(buf1, drainPayload);
+		Assertions.assertEquals(drainPayload, ToggleDrainStoragePayload.PACKET_CODEC.decode(buf1));
+
+		OrganizeStoragePayload orgPayload = new OrganizeStoragePayload(false);
+		RegistryByteBuf buf2 = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+		OrganizeStoragePayload.PACKET_CODEC.encode(buf2, orgPayload);
+		Assertions.assertEquals(orgPayload, OrganizeStoragePayload.PACKET_CODEC.decode(buf2));
+
+		SyncOrganizeStatusPayload statusPayload = new SyncOrganizeStatusPayload(true, false);
+		RegistryByteBuf buf3 = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+		SyncOrganizeStatusPayload.PACKET_CODEC.encode(buf3, statusPayload);
+		Assertions.assertEquals(statusPayload, SyncOrganizeStatusPayload.PACKET_CODEC.decode(buf3));
+
+		// Legacy 3-arg SyncProtectedStoragePayload defaults drainPositions to empty
+		SyncProtectedStoragePayload legacySync = new SyncProtectedStoragePayload(List.of(pos), List.of(), List.of());
+		Assertions.assertTrue(legacySync.drainPositions().isEmpty());
+
+		SyncProtectedStoragePayload fullSync = new SyncProtectedStoragePayload(List.of(), List.of(pos), List.of(), List.of(pos));
+		RegistryByteBuf buf4 = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+		SyncProtectedStoragePayload.PACKET_CODEC.encode(buf4, fullSync);
+		Assertions.assertEquals(fullSync, SyncProtectedStoragePayload.PACKET_CODEC.decode(buf4));
+	}
+
+	@Test
+	@DisplayName("ProtectedStorageState NBT round-trips Drains and ClientProtectedStorageTracker enforces eligibility")
+	void testDrainNbtAndClientTrackerEligibility() {
+		try {
+			ClientProtectedStorageTracker.clear();
+			UUID owner = UUID.randomUUID();
+			BlockPos drainPos = new BlockPos(10, 70, 20);
+			BlockPos lockedPos = new BlockPos(14, 70, 20);
+			BlockPos filteredPos = new BlockPos(18, 70, 20);
+
+			ProtectedStorageState state = new ProtectedStorageState();
+			state.drainData.computeIfAbsent("minecraft:overworld", k -> new HashMap<>())
+				.put(owner, Set.of(drainPos));
+			NbtCompound saved = state.writeNbt(new NbtCompound(), DynamicRegistryManager.EMPTY);
+			ProtectedStorageState loaded = ProtectedStorageState.fromNbt(saved, DynamicRegistryManager.EMPTY);
+			Assertions.assertTrue(loaded.drainData.get("minecraft:overworld").get(owner).contains(drainPos));
+
+			// Client tracker enforces LOCKED and filtered exclusions
+			ClientProtectedStorageTracker.setStorageState(
+				List.of(lockedPos),
+				List.of(drainPos),
+				List.of(new SyncProtectedStoragePayload.FilterEntry(filteredPos, List.of(Identifier.ofVanilla("oak_planks")))),
+				List.of(drainPos, lockedPos, filteredPos)
+			);
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEligible(null, drainPos));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, drainPos));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEligible(null, lockedPos));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, lockedPos));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEligible(null, filteredPos));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, filteredPos));
+
+			// Applying an item filter optimistically clears Drain
+			ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(drainPos), List.of(Identifier.ofVanilla("cobblestone")));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, drainPos));
+
+			// Cycling OPEN -> TAKE_ONLY -> LOCKED clears Drain on LOCKED
+			BlockPos openDrain = new BlockPos(25, 70, 20);
+			ClientProtectedStorageTracker.setStorageState(List.of(), List.of(), List.of(), List.of(openDrain));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, openDrain));
+			Assertions.assertEquals(StorageAccessMode.TAKE_ONLY, ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(openDrain)));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, openDrain));
+			Assertions.assertEquals(StorageAccessMode.LOCKED, ClientProtectedStorageTracker.cycleOptimisticPositions(List.of(openDrain)));
+			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, openDrain));
+		} finally {
+			ClientProtectedStorageTracker.clear();
+		}
+	}
+
+	@Test
+	@DisplayName("Organize routing: Drain, Filtered mismatch, Full-chest skip, Non-Drain Take-Only untouched, and concurrent claims")
+	void testOrganizeRoutingAndEdgeCases() {
+		Identifier oakId = Identifier.ofVanilla("oak_planks");
+		Identifier cobbleId = Identifier.ofVanilla("cobblestone");
+		Identifier dirtId = Identifier.ofVanilla("dirt");
+		Identifier ironId = Identifier.ofVanilla("iron_ingot");
+		Identifier stoneId = Identifier.ofVanilla("stone");
+
+		// 1. Drain TAKE_ONLY chest -> Filtered Oak chest, and Dirt fallback -> Free Open chest
+		List<VirtualSlot> drainTakeOnlySlots = emptySlots(27);
+		drainTakeOnlySlots.set(0, new VirtualSlot(oakId, 16, 64));
+		drainTakeOnlySlots.set(1, new VirtualSlot(dirtId, 12, 64));
+
+		List<VirtualSlot> oakFilteredSlots = emptySlots(27);
+		oakFilteredSlots.set(0, new VirtualSlot(cobbleId, 8, 64)); // Disallowed inside Oak chest!
+
+		List<VirtualSlot> freeOpenSlots = emptySlots(27);
+		List<VirtualSlot> nonDrainTakeOnlySlots = emptySlots(27);
+		nonDrainTakeOnlySlots.set(0, new VirtualSlot(oakId, 32, 64)); // Not marked Drain -> must stay put
+
+		List<VirtualSlot> cobbleFilteredSlots = emptySlots(1);
+		cobbleFilteredSlots.set(0, new VirtualSlot(cobbleId, 64, 64)); // Completely FULL!
+
+		VirtualContainer drainTakeOnly = new VirtualContainer(new BlockPos(0, 64, 0), StorageAccessMode.TAKE_ONLY, Set.of(), true, drainTakeOnlySlots, false, 1.0D);
+		VirtualContainer oakFiltered = new VirtualContainer(new BlockPos(2, 64, 0), StorageAccessMode.OPEN, Set.of(oakId), false, oakFilteredSlots, false, 4.0D);
+		VirtualContainer freeOpen = new VirtualContainer(new BlockPos(4, 64, 0), StorageAccessMode.OPEN, Set.of(), false, freeOpenSlots, false, 9.0D);
+		VirtualContainer nonDrainTakeOnly = new VirtualContainer(new BlockPos(6, 64, 0), StorageAccessMode.TAKE_ONLY, Set.of(), false, nonDrainTakeOnlySlots, false, 16.0D);
+		VirtualContainer cobbleFilteredFull = new VirtualContainer(new BlockPos(8, 64, 0), StorageAccessMode.OPEN, Set.of(cobbleId), false, cobbleFilteredSlots, false, 25.0D);
+
+		List<VirtualContainer> containers = List.of(drainTakeOnly, oakFiltered, freeOpen, nonDrainTakeOnly, cobbleFilteredFull);
+		Set<String> fullKeys = new HashSet<>();
+
+		// Step 1: Drain chest Oak Planks -> Oak Filtered chest
+		VirtualTransfer t1 = StorageOrganizeManager.planVirtualTransfer(containers, Map.of(), fullKeys, UUID.randomUUID(), 100L);
+		Assertions.assertNotNull(t1);
+		Assertions.assertEquals(drainTakeOnly.pos, t1.sourcePos());
+		Assertions.assertEquals(oakFiltered.pos, t1.destPos());
+		Assertions.assertEquals(oakId, t1.plannedSlot().itemId);
+
+		// Concurrent claim check: while builder 1 holds claim on drainTakeOnly slot 0, builder 2 claims slot 1 (Dirt -> freeOpen)
+		VirtualTransfer tConcurrent = StorageOrganizeManager.planVirtualTransfer(
+			containers, Map.of(t1.minionUuid(), t1), fullKeys, UUID.randomUUID(), 100L
+		);
+		Assertions.assertNotNull(tConcurrent);
+		Assertions.assertEquals(drainTakeOnly.pos, tConcurrent.sourcePos());
+		Assertions.assertEquals(freeOpen.pos, tConcurrent.destPos());
+		Assertions.assertEquals(dirtId, tConcurrent.plannedSlot().itemId);
+
+		// Execute t1 & tConcurrent
+		drainTakeOnlySlots.set(0, new VirtualSlot(null, 0, 64));
+		oakFilteredSlots.set(1, new VirtualSlot(oakId, 16, 64));
+		drainTakeOnlySlots.set(1, new VirtualSlot(null, 0, 64));
+		freeOpenSlots.set(0, new VirtualSlot(dirtId, 12, 64));
+
+		// Step 2: Disallowed Cobblestone inside Oak Filtered chest -> Cobble Filtered is FULL, so falls back to Free Open!
+		VirtualTransfer t2 = StorageOrganizeManager.planVirtualTransfer(containers, Map.of(), fullKeys, UUID.randomUUID(), 101L);
+		Assertions.assertNotNull(t2);
+		Assertions.assertEquals(oakFiltered.pos, t2.sourcePos());
+		Assertions.assertEquals(freeOpen.pos, t2.destPos());
+		Assertions.assertEquals(cobbleId, t2.plannedSlot().itemId);
+		oakFilteredSlots.set(0, new VirtualSlot(null, 0, 64));
+		freeOpenSlots.set(1, new VirtualSlot(cobbleId, 8, 64));
+
+		// Step 3: FreeOpen has Dirt + Cobble (whose filtered chest is FULL), nonDrainTakeOnly has Oak, oakFiltered has ONLY allowed Oak -> stops cleanly!
+		VirtualTransfer t3 = StorageOrganizeManager.planVirtualTransfer(containers, Map.of(), fullKeys, UUID.randomUUID(), 102L);
+		Assertions.assertNull(t3, "Full filtered destination and non-Drain Take-Only must stop cleanly with zero loops");
+
+		// 2. When a filtered chest is full for Item A in Free Open, Item B in Free Open whose filtered chest HAS room still moves!
+		List<VirtualSlot> ironFilteredSlots = emptySlots(27);
+		VirtualContainer ironFiltered = new VirtualContainer(new BlockPos(10, 64, 0), StorageAccessMode.OPEN, Set.of(ironId), false, ironFilteredSlots, false, 36.0D);
+		freeOpenSlots.set(2, new VirtualSlot(ironId, 10, 64));
+		List<VirtualContainer> withIron = List.of(drainTakeOnly, oakFiltered, freeOpen, nonDrainTakeOnly, cobbleFilteredFull, ironFiltered);
+		VirtualTransfer t4 = StorageOrganizeManager.planVirtualTransfer(withIron, Map.of(), fullKeys, UUID.randomUUID(), 103L);
+		Assertions.assertNotNull(t4);
+		Assertions.assertEquals(freeOpen.pos, t4.sourcePos());
+		Assertions.assertEquals(ironFiltered.pos, t4.destPos());
+		Assertions.assertEquals(ironId, t4.plannedSlot().itemId);
+
+		// 3. Multi-builder slot-reservation safety: destination has ONLY 1 empty slot; two builders must NOT both claim into it
+		List<VirtualSlot> singleSlotFiltered = emptySlots(1);
+		VirtualContainer tightFiltered = new VirtualContainer(new BlockPos(12, 64, 0), StorageAccessMode.OPEN, Set.of(oakId, ironId), false, singleSlotFiltered, false, 2.0D);
+		List<VirtualSlot> openTwoItems = emptySlots(2);
+		openTwoItems.set(0, new VirtualSlot(oakId, 16, 64));
+		openTwoItems.set(1, new VirtualSlot(ironId, 16, 64));
+		VirtualContainer openSrc = new VirtualContainer(new BlockPos(14, 64, 0), StorageAccessMode.OPEN, Set.of(), false, openTwoItems, false, 4.0D);
+		VirtualTransfer b1 = StorageOrganizeManager.planVirtualTransfer(List.of(tightFiltered, openSrc), Map.of(), new HashSet<>(), UUID.randomUUID(), 104L);
+		Assertions.assertNotNull(b1);
+		VirtualTransfer b2 = StorageOrganizeManager.planVirtualTransfer(List.of(tightFiltered, openSrc), Map.of(b1.minionUuid(), b1), new HashSet<>(), UUID.randomUUID(), 104L);
+		Assertions.assertNull(b2, "Second builder must see that the 1 remaining empty slot is already reserved by Builder 1");
+
+		// 4. When ALL destinations are full (including Free Open), Drain leaves item in place (never crashes or loops)
+		List<VirtualSlot> fullOpenSlots = emptySlots(1);
+		fullOpenSlots.set(0, new VirtualSlot(stoneId, 64, 64));
+		List<VirtualSlot> drainAllFullSlots = emptySlots(1);
+		drainAllFullSlots.set(0, new VirtualSlot(dirtId, 16, 64));
+		VirtualContainer drainAllFull = new VirtualContainer(new BlockPos(0, 65, 0), StorageAccessMode.OPEN, Set.of(), true, drainAllFullSlots, false, 1.0D);
+		VirtualContainer openFull = new VirtualContainer(new BlockPos(2, 65, 0), StorageAccessMode.OPEN, Set.of(), false, fullOpenSlots, false, 4.0D);
+		Assertions.assertNull(StorageOrganizeManager.planVirtualTransfer(List.of(drainAllFull, openFull), Map.of(), new HashSet<>(), UUID.randomUUID(), 105L));
+
+		// 5. Gear-safe backpack offload during Organize: routes to matching Filtered first, then non-Drain Open, skips Drain/Take-Only
+		List<VirtualSlot> bagSlots = emptySlots(9);
+		bagSlots.set(0, new VirtualSlot(oakId, 24, 64));
+		bagSlots.set(1, new VirtualSlot(dirtId, 10, 64));
+		List<VirtualSlot> filteredOakDestSlots = emptySlots(1);
+		List<VirtualSlot> drainOpenDestSlots = emptySlots(27);
+		List<VirtualSlot> nonDrainOpenDestSlots = emptySlots(27);
+		VirtualContainer filteredOakDest = new VirtualContainer(new BlockPos(20, 64, 0), StorageAccessMode.OPEN, Set.of(oakId), false, filteredOakDestSlots, false, 1.0D);
+		VirtualContainer drainOpenDest = new VirtualContainer(new BlockPos(22, 64, 0), StorageAccessMode.OPEN, Set.of(), true, drainOpenDestSlots, false, 2.0D);
+		VirtualContainer nonDrainOpenDest = new VirtualContainer(new BlockPos(24, 64, 0), StorageAccessMode.OPEN, Set.of(), false, nonDrainOpenDestSlots, false, 4.0D);
+		List<VirtualContainer> bagDests = List.of(filteredOakDest, drainOpenDest, nonDrainOpenDest);
+
+		VirtualTransfer bagT1 = StorageOrganizeManager.planVirtualBackpackOffload(bagSlots, bagDests, Map.of(), new HashSet<>(), UUID.randomUUID(), 106L, null);
+		Assertions.assertNotNull(bagT1);
+		Assertions.assertNull(bagT1.sourcePos(), "Backpack offload must have null sourcePos");
+		Assertions.assertEquals(filteredOakDest.pos, bagT1.destPos());
+		Assertions.assertEquals(oakId, bagT1.plannedSlot().itemId);
+
+		// Dirt falls back to non-Drain Open (never deposits into drainOpenDest)
+		bagSlots.set(0, new VirtualSlot(null, 0, 64));
+		VirtualTransfer bagT2 = StorageOrganizeManager.planVirtualBackpackOffload(bagSlots, bagDests, Map.of(), new HashSet<>(), UUID.randomUUID(), 107L, null);
+		Assertions.assertNotNull(bagT2);
+		Assertions.assertEquals(nonDrainOpenDest.pos, bagT2.destPos());
+		Assertions.assertEquals(dirtId, bagT2.plannedSlot().itemId);
+	}
+
+	@Test
+	@DisplayName("Drain lives only in ChestItemFilterModalScreen with zero text overflow, and BarrierOverviewModalScreen geometry/preemption/gear-protection contracts are wired")
+	void testModalLayoutGeometryAndContracts() throws Exception {
+		Assertions.assertEquals(448, BarrierOverviewModalScreen.WINDOW_WIDTH);
+		Assertions.assertEquals(256, BarrierOverviewModalScreen.WINDOW_HEIGHT);
+
+		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
+		Assertions.assertTrue(modalSrc.contains("organizeBtn"), "BarrierOverviewModalScreen must include dedicated Organize button");
+		Assertions.assertFalse(modalSrc.contains("drainBtn"), "Drain button must live only in ChestItemFilterModalScreen, not BarrierOverviewModalScreen");
+		Assertions.assertTrue(modalSrc.contains("startX + 218, startY + 4, 58, 16"));
+		Assertions.assertTrue(modalSrc.contains("startX + 196, footerY, 96, 18"));
+		Assertions.assertTrue(modalSrc.contains("startX + WINDOW_WIDTH - 148, footerY, 64, 18"));
+
+		String filterSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
+		Assertions.assertTrue(filterSrc.contains("this.drainBtn = ButtonWidget.builder("),
+			"ChestItemFilterModalScreen must own the Drain toggle button");
+		Assertions.assertTrue(filterSrc.contains("ModClientNetworking.sendToggleDrainStorage(this.targetPos)"),
+			"ChestItemFilterModalScreen Drain button must send ToggleDrainStoragePayload");
+		Assertions.assertTrue(filterSrc.contains("this.textRenderer.trimToWidth(Text.literal(hintLine), WINDOW_WIDTH - 24)"),
+			"ChestItemFilterModalScreen description must be trimmed strictly inside WINDOW_WIDTH - 24 so it never overflows the modal");
+		Assertions.assertTrue(filterSrc.contains("this.winX + 12, footerY, 104, 18"));
+		Assertions.assertTrue(filterSrc.contains("this.winX + 120, footerY, 72, 18"));
+		Assertions.assertTrue(filterSrc.contains("this.winX + 196, footerY, 76, 18"));
+		Assertions.assertTrue(filterSrc.contains("this.winX + 276, footerY, 62, 18"));
+		Assertions.assertTrue(filterSrc.contains("this.winX + 342, footerY, 54, 18"));
+
+		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		Assertions.assertTrue(cmSrc.contains("StorageOrganizeManager.getInstance().cancelForConstructionStart("));
+		Assertions.assertTrue(cmSrc.contains("public boolean hasActiveSessionForOwner("));
+		Assertions.assertTrue(cmSrc.contains("public boolean hasNonStalledActiveSessionForOwner("));
+
+		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionOrganizeGoal.java"));
+		Assertions.assertTrue(goalSrc.contains("ConstructionManager.getInstance().hasNonStalledActiveSessionForOwner("));
+		Assertions.assertFalse(goalSrc.contains("deployAutonomousChest"),
+			"Organize must never deploy/craft new chests when destinations are full");
+
+		String storageHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		Assertions.assertTrue(storageHelperSrc.contains("public static boolean isOrganizeOffloadableBackpackItem(ItemStack stack)"));
+		Assertions.assertTrue(storageHelperSrc.contains("Items.SHIELD") && storageHelperSrc.contains("Items.ARROW"));
+	}
+}

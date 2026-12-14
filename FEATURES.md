@@ -83,7 +83,7 @@ This document provides a comprehensive technical breakdown of all gameplay featu
     - [29.5 Barrier Dashboard, Dynamic Naming & Defunct Barrier Purging](#295-barrier-dashboard-dynamic-naming--defunct-barrier-purging)
     - [29.6 World Save Persistence & Network Synchronization](#296-world-save-persistence--network-synchronization)
 30. [Sequential Job Queueing, Overlapping Task Gating & Multiblock Sanitation](#30-sequential-job-queueing-overlapping-task-gating--multiblock-sanitation)
-    - [30.1 Strict Sequential FIFO Job Execution Across All Modes](#301-strict-sequential-fifo-job-execution-across-all-modes)
+    - [30.1 Non-Blocking Sequential FIFO Job Execution & 30-Second Stall Roaming](#301-non-blocking-sequential-fifo-job-execution--30-second-stall-roaming)
     - [30.2 Overlapping Job Gating & Whole-Job Completion Guarantees](#302-overlapping-job-gating--whole-job-completion-guarantees)
     - [30.3 Zero-Hitch Mid-Air Transition Between Blueprint & Mining](#303-zero-hitch-mid-air-transition-between-blueprint--mining)
     - [30.4 Multiblock Bed Sanitation & Paired Completion](#304-multiblock-bed-sanitation--paired-completion)
@@ -586,7 +586,7 @@ Opened via **Shift + Right-Click** with the scepter or pressing the **`V`** key.
   - `§c✖ Destroy All`: Decommissions all owned minions within range.
   - `Close`: Exits the GUI.
 - **Header Controls & Creative Readiness**:
-  - **Top-Left `▶ Quick Guide`**: Opens `https://sovereign-simulator.vercel.app/guide` via `ConfirmLinkScreen` (matching `modmenu.quick_guide`).
+  - **Top-Left `▶ Quick Guide`**: Opens `https://sovereign-simulator.vercel.app/guide/quick-start` via `ConfirmLinkScreen` (matching `modmenu.quick_guide`).
   - **Top-Right `▦ Grid: ON / OFF`**: Toggles Option B visibility strictly for active `BLUEPRINT` builds (`ClientBlueprintGridConfig`, synced with **`Cmd + G`** / **`Ctrl + G`**).
   - **Creative-Mode Blueprint Readiness**: When the player is in Creative mode, blueprint cards, `BUILD` info cards, and `BlueprintResourceEstimatorModalScreen` display **`∞ Creative`** / **`Unlimited Materials`** instead of Survival chest-readiness percentages.
 - **Shift-to-Close Architecture**: Tap Shift to dismiss the GUI immediately once opened. Latching open-state guard prevents accidental closing when opened via sneak-right-click.
@@ -664,7 +664,7 @@ The **`BUILD`** operational mode features three complementary sub-modes supporti
       • Persistent blueprint chaining      • Dedicated Confirmation Modal    • 100% clean, open interior
 ```
 
-- **Seamless Sub-Mode Tabs & Quick Guide**: Commanders switch cleanly between **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs directly inside the upgraded `436 × 288` Command Hub Context Workspace (`CommandScepterScreen`, with scissored/wrapped copy preventing Barrier text overlap) or cycle building sub-modes on the Command Scepter (`CommandScepterItem.cycleBuildingMode()`). The Command Hub header and Mod Menu metadata also expose a direct **`▶ Quick Guide`** link (`MarketplaceConfig.getQuickGuideUrl()` -> `https://sovereign-simulator.vercel.app/guide`) via Minecraft's `ConfirmLinkScreen`.
+- **Seamless Sub-Mode Tabs & Quick Guide**: Commanders switch cleanly between **`Blueprint`**, **`Area Fill`**, and **`Barrier`** sub-tabs directly inside the upgraded `436 × 288` Command Hub Context Workspace (`CommandScepterScreen`, with scissored/wrapped copy preventing Barrier text overlap) or cycle building sub-modes on the Command Scepter (`CommandScepterItem.cycleBuildingMode()`). The Command Hub header and Mod Menu metadata also expose a direct **`▶ Quick Guide`** link (`MarketplaceConfig.getQuickGuideUrl()` -> `https://sovereign-simulator.vercel.app/guide/quick-start`) via Minecraft's `ConfirmLinkScreen`.
 - **NBT Component Backing**: Synchronized across client and server via the `BUILDING_MODE` item component (`ModDataComponents.BUILDING_MODE`), preserving active sub-mode state across weapon swaps, deaths, and world restarts.
 - **Complete Wall-Variant Block Item Mapping (`BlueprintBlock.getRequiredItem`)**:
   - Automatically translates wall-mounted variant blocks into their corresponding inventory item counterparts, preventing fallbacks to `Items.AIR`:
@@ -928,7 +928,7 @@ The deconstruction engine (`CommandMode.MINE`, `MiningMode`, `ConstructionManage
     • Unified bi-directional height & underground depth adjustment
     • Dedicated Confirmation Modal (`MiningConfirmModalScreen`)
     • Non-overlapping right-aligned stepper buttons: [-5] [-1] [+1] [+5]
-    • 100% strict FIFO minion job dispatch (finish first job before touching second)
+    • Non-blocking FIFO minion job dispatch (stalled Survival builds never block other workable non-overlapping jobs)
 ```
 
 ### 7.1 Exclusive Operational Mode: Custom Area Quarry Selection (`AREA`)
@@ -1322,13 +1322,17 @@ Type-safe, immutable components attached to items such as the Loki Command Scept
 11. **`ConfigurePatrolRoutePayload`**: Dispatches custom patrol route configuration updates (Action: `SAVE` / `DELETE`), route ID, custom display name, 24-bit RGB color, and `PatrolMode` (`LOOP` / `PING_PONG`).
 12. **`CreateCustomBlueprintPayload`**: Transmits player-authored blueprints (`id`, `name`, `description`, `List<BlueprintBlock> blocks` with relative offsets and block states) captured in **`DESIGN`** mode to the server for validation, dynamic registry injection, world persistence, and multi-client broadcast sync.
 13. **`DeleteCustomBlueprintPayload`**: Requests the deletion and unregistration of a custom blueprint by its unique identifier (`String blueprintId`), removing it from `CustomBlueprintManager`, `CustomBlueprintPersistentState`, and `BlueprintRegistry`, followed by immediate client synchronization.
+14. **`ToggleProtectedStoragePayload` / `SetStorageFilterPayload` / `ToggleDrainStoragePayload` / `OrganizeStoragePayload`**: Manages 3-mode container access (`OPEN`, `TAKE_ONLY`, `LOCKED`), per-container item deposit allowlists + `Match Contents`, eligible container `Drain` flags, and `[ ✦ Organize ]` / `[ ⏹ Stop Org ]` storage sorting passes via `ProtectedStorageManager` and `StorageOrganizeManager`.
+15. **`ManageConstructionSessionPayload`**: Dispatches C2S actions (`CONTINUE` / `CANCEL`) from `UnfinishedBlueprintModalScreen` against a specific stalled or active construction session ID, owned by the requesting player.
 
 ### Server-to-Client (S2C) Payloads
 
-1. **`SyncConstructionSessionPayload`**: Broadcasts the start, anchor coordinate, blueprint ID, rotation index, dismantle mode, and 3D bounding box dimensions (`sizeX`, `sizeY`, `sizeZ`) of an active construction session to tracking clients for persistent 3D holographic wireframe and ghost grid rendering.
-2. **`EndConstructionSessionPayload`**: Broadcasts the termination (completion or cancellation) of a construction session so client wireframe renderers clear holographic geometry.
-3. **`SyncPatrolRoutesPayload`**: Broadcasts the full synchronized set of world patrol routes across all dynamic color-coded channels to connecting and active players.
-4. **`SyncCustomBlueprintsPayload`**: Transmits the complete catalog of saved custom `StructureBlueprint` records (`List<StructureBlueprint>`) using `BLUEPRINT_CODEC` to clients on world join, blueprint creation, or blueprint deletion, ensuring all player Command Hubs display up-to-date custom blueprints.
+1. **`SyncConstructionSessionPayload` & `SyncConstructionMissingPayload`**: Broadcasts the start, anchor coordinate, blueprint ID, rotation index, dismantle mode, and 3D bounding box dimensions (`sizeX`, `sizeY`, `sizeZ`) of active construction sessions plus live per-block missing-resource coordinates and remaining item counts.
+2. **`SyncConstructionSessionDetailPayload`**: Streams live progress (`completedBlocks`, `totalBlocks`, `awaitingResources`, `stallTicksRemaining`) and per-item chest inventory breakdown on demand for `UnfinishedBlueprintModalScreen`.
+3. **`EndConstructionSessionPayload`**: Broadcasts the termination (completion or cancellation) of a construction session so client wireframe renderers clear holographic geometry.
+4. **`SyncPatrolRoutesPayload`**: Broadcasts the full synchronized set of world patrol routes across all dynamic color-coded channels to connecting and active players.
+5. **`SyncCustomBlueprintsPayload` & `SyncCustomBlueprintsChunkPayload`**: Transmits saved custom `StructureBlueprint` catalogs (`List<StructureBlueprint>`) using `BLUEPRINT_CODEC` (or `<= 200 KB` GZIP chunks above `30,000` blocks) to clients on world join, blueprint creation, or blueprint deletion.
+6. **`SyncProtectedStoragePayload` & `SyncOrganizeStatusPayload`**: Synchronizes 3-mode storage access, item deposit filters, `Drain` states (`ProtectedStorageManager`), and live `[ ✦ Organize ]` / `[ ⏹ Stop Org ]` execution status (`StorageOrganizeManager`) to clients for HUDs, holograms, and `BarrierOverviewModalScreen`.
 
 ---
 
@@ -2455,7 +2459,15 @@ The **Sovereign Barrier Mode** (`BuildingMode.BARRIER`) is a defensive territory
 - **Barrier Dashboard in Command Hub (`CommandScepterScreen`)**:
   - In `BUILD (BARRIER)` mode, the GUI displays a paginated list of all confirmed barriers with their names, waypoint counts, and coverage specs.
   - **One-Click Deletion (`[ ✕ ]`)**: Permanently removes the entire barrier and all its nodes in one click.
-  - **Rename, Seal & Search Overview Modals (`BarrierEditModalScreen`, `BarrierConfirmModalScreen`, `BarrierOverviewModalScreen`)**: Crisp unblurred (`renderBackground` override) modals with visible-glyph-trimmed/wrapped text (`trimStyledText`) strictly inside card margins; **`[ ✎ ]`** opens `BarrierEditModalScreen` to rename or delete any existing barrier and inspect its bounds, while **`[ 🔍 Search ]`** (button label preserved intact) opens `BarrierOverviewModalScreen` with a live search bar (`name`, container type, filtered item names/IDs, or either half's `x y z` coordinates) and `All | Zones | Locked | Take-Only | Open | Draft` tabs to inspect and manage sealed barriers, pending nodes, deduplicated locked/take-only/filtered containers (showing `Protected Storage (Unloaded)` / `Filtered Storage (Unloaded)` when outside client chunk radius), nearby open chests (`Within 32m`), and per-row **`[ ⚙ ]`** item-filter edit buttons synced live from in-world changes.
+  - **Rename, Seal & Search Overview Modals (`BarrierEditModalScreen`, `BarrierConfirmModalScreen`, `BarrierOverviewModalScreen`)**: Crisp unblurred (`renderBackground` override) modals with visible-glyph-trimmed/wrapped text (`trimStyledText`) strictly inside card margins; **`[ ✎ ]`** opens `BarrierEditModalScreen` to rename or delete any existing barrier and inspect its bounds, while **`[ 🔍 Search ]`** (button label preserved intact) opens `BarrierOverviewModalScreen` (`448×256`) with a live search bar (`name`, container type, filtered item names/IDs, `drain`, or either half's `x y z` coordinates) and `All | Zones | Locked | Take-Only | Open | Draft` tabs to inspect and manage sealed barriers, pending nodes, deduplicated locked/take-only/filtered/drain containers (showing `Protected Storage (Unloaded)` / `Filtered Storage (Unloaded)` when outside client chunk radius), nearby open chests (`Within 32m`), per-row **`[ ⚙ ]`** Chest Filter buttons (where the **`[ 🪣 Drain ]`** toggle lives in `ChestItemFilterModalScreen`), and the dedicated **`[ ✦ Organize ]`** footer button synced live from server state.
+  - **Chest Drain & Builder/Auto Storage Organization (`StorageOrganizeManager`, `MinionOrganizeGoal`, `ToggleDrainStoragePayload`, `OrganizeStoragePayload`, `SyncOrganizeStatusPayload`)**:
+    - **Per-Chest Drain Toggle (Chest Filter Modal Only)**: Eligible `TAKE_ONLY` and unfiltered `OPEN` containers (excluding Shulker Boxes, `LOCKED` containers, and item-filtered chests) can be marked **Drain** via the **`[ 🪣 Drain ]`** button inside `ChestItemFilterModalScreen` (`ProtectedStorageManager.toggleContainerDrain`, persisted under `"Drains"` in `sovereign_protected_storage.dat` and shown with `• 🪣 Drain` badges in-world). Marking a chest `LOCKED` or applying a non-empty item filter automatically clears Drain.
+    - **Dedicated Organize Button & Routing Matrix**: Clicking **`[ ✦ Organize ]`** inside `BarrierOverviewModalScreen` dispatches idle `BUILDER` and non-patrolling/non-combat `AUTO` minions within `96m` to first offload any non-gear items from their own 9-slot backpacks (`MinionInventoryStorageHelper.isOrganizeOffloadableBackpackItem`, strictly preserving weapons, armor, tools, shields, ammo, rations, torches, buckets, and scepter/grenades) and then sort nearby containers (`32m` horizontal / `16m` vertical, excluding Shulker Boxes & `LOCKED` containers):
+      1. **Drain containers** empty all items into matching filtered `OPEN` chests first, falling back to non-Drain unfiltered `OPEN` chests.
+      2. **Filtered `OPEN` containers** retain allowed items and eject any disallowed items into matching filtered `OPEN` chests or non-Drain unfiltered `OPEN` chests.
+      3. **Unfiltered non-Drain `OPEN` containers** export items matching a filtered `OPEN` chest whenever that destination has room.
+      4. **Full-Destination & No-Chest-Spawn Safety**: Destination capacity (including concurrent multi-minion slot reservations) is verified before moving; if a filtered chest is full, builders skip it and continue sorting items that do have room, leaving unplaceable items in place without deploying or crafting new chests.
+    - **Strict Build/Mine Gate & Instant Preemption**: **`[ ✦ Organize ]`** is disabled while any active build or mining session is actively running (`ConstructionManager.hasNonStalledActiveSessionForOwner`), while remaining usable if placed blueprints are parked in `awaitingResources` with builders roaming. If a build or mining session starts (or wakes up) mid-Organize, `StorageOrganizeManager.cancelForConstructionStart` immediately cancels the Organize pass so minions switch straight to building/mining, requiring the player to click **Organize** again later.
 - **Defunct Barrier Automatic Cleanup**:
   - If a barrier's waypoint count drops below 2 after removing nodes, it is automatically purged from `BarrierManager` and `ClientBarrierTracker`, preventing ghost 1-node barriers from persisting in the world or GUI.
 
@@ -2472,12 +2484,14 @@ The **Sovereign Barrier Mode** (`BuildingMode.BARRIER`) is a defensive territory
 
 ## 30. Sequential Job Queueing, Overlapping Task Gating & Multiblock Sanitation
 
-### 30.1 Strict Sequential FIFO Job Execution Across All Modes
+### 30.1 Non-Blocking Sequential FIFO Job Execution & 30-Second Stall Roaming
 
-- **Universal FIFO Dispatcher**:
-  - Across all modes (`BLUEPRINT` construction, `AREA` volumetric fill, and `AREA` quarry mining), builder minions evaluate available jobs using `ConstructionManager.findNearestSessionForMinion()`.
-  - Minions select the active job with the earliest creation timestamp (`session.getCreatedTick()`), strictly committing 100% of their labor to the oldest active job until all of its blocks are placed or excavated.
-  - Minions never abandon an active session to jump ahead to a newer job, even if the newer job is physically closer to their current position.
+- **Non-Blocking FIFO Dispatcher (`ConstructionManager.findNearestSessionForMinion`)**:
+  - Across all modes (`BLUEPRINT` construction, `AREA` volumetric fill, and `AREA` quarry mining), builders prioritize active non-overlapping sessions in earliest-created FIFO order whenever work is possible.
+  - **Missing-Material Fallback**: If an older Survival blueprint runs out of required materials (all remaining ready tasks hit `deficiencyCooldown`), builders automatically advance to the next oldest **non-overlapping** blueprint/job that *does* have workable blocks instead of deadlocking the queue.
+  - **30-Second Wait-Then-Roam & Automatic Wake-Up (`ConstructionSession.RESOURCE_WAIT_BEFORE_ROAM_TICKS = 600L`)**: When no other blueprint has workable blocks, builders wait up to **30 seconds** at the stalled site for materials; if none arrive, the session enters `awaitingResources` (preserving its red missing-resource wireframe and HUD card) while builders gently descend to solid ground and roam freely. Every `40` ticks (`2s`), `ConstructionManager.tickStalledBuildSessions` checks nearby chests (`48m`) and minion backpacks (`64m`) and automatically wakes builders back up as soon as required blocks (or newly arrived crafting ingredients) appear.
+- **Unfinished Blueprint Modal (`UnfinishedBlueprintModalScreen`, `ManageConstructionSessionPayload`, `SyncConstructionSessionDetailPayload`)**:
+  - In `BUILD -> BLUEPRINT` with **`[ ✖ Unselect ]`** (no blueprint armed), right-clicking an active unfinished blueprint's red missing-resource cell or bounding box (while keeping vanilla chests, doors, and interactive blocks passing through normally) opens the unblurred **`UnfinishedBlueprintModalScreen`** (`348×232`) showing live progress, stall countdown, and per-item chest availability alongside **`[ ▶ Continue ]`** (resumes immediately), **`[ ✕ Cancel Build ]`** (removes the hologram while preserving all already-placed blocks), and **`[ Back (Esc) ]`** (leaves everything untouched).
 - **3D Bounding Box Proximity (`getSquaredDistanceToSession`)**:
   - Proximity is computed against the full 3D bounding box rather than just the anchor point, ensuring subterranean mining quarries extending deep underground ($\le 128$ blocks from surface) remain cleanly accessible.
 
@@ -2616,10 +2630,10 @@ Vanilla Minecraft contains numerous block states that do not possess a direct it
 
 ### 32.3 Smart Task Queueing & Deficiency Cooldown
 
-- **Non-Blocking Deficiency Queueing**:
+- **Non-Blocking Deficiency Queueing & Multi-Blueprint Fallback**:
   - When a builder minion evaluates a task for which required resources cannot be obtained immediately, that specific task is tagged with a 200-tick deficiency cooldown (`deficiencyCooldowns.put(minionUuid, tick + 200)`).
   - In `ConstructionSession.claimNextTask()`, candidate tasks with an active deficiency cooldown for the requesting minion are skipped.
-  - The minion's failure cooldown is set to a brief 10 ticks, allowing the worker to immediately claim and construct other ready tasks in the queue rather than stalling the entire workforce or freezing the build session.
+  - The minion's failure cooldown is set to a brief 10 ticks, allowing the worker to immediately claim and construct other ready tasks in the queue rather than stalling the entire workforce or freezing the build session. If every ready task in an older Survival session is temporarily deficient, `ConstructionManager.findNearestSessionForMinion` automatically advances to the next oldest non-overlapping workable session, or—when no other session has workable blocks—waits up to `30` seconds (`600` ticks) before gently descending to roam while periodically re-checking nearby chests (`48m`) and minion backpacks (`64m`) every `40` ticks (`2s`).
 - **Automatic Cooldown Clearing & Live Red-Wireframe Sync**:
   - `ConstructionSession` tracks deficient items via `recordMissingResource` (`MISSING_RESOURCE_EXPIRY_TICKS = 400L`), computes exact remaining unplaced quantities (accounting for double slabs and stackable counts), and clears each item via `clearMissingResource` the instant a block is placed—broadcasting `SyncConstructionMissingPayload` to keep the in-world pulsing red wireframes and `MissingResourceHudRenderer` look-at counts accurate in real time.
 

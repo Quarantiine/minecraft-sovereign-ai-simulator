@@ -593,6 +593,13 @@ public class ExampleModClient implements ClientModInitializer {
 				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
 				String bpId = CommandScepterItem.getBlueprintId(stack);
 				if ((bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+					if (hitResult != null && isInteractiveVanillaBlock(world, hitResult.getBlockPos())) {
+						return ActionResult.PASS;
+					}
+					if (!player.getItemCooldownManager().isCoolingDown(stack.getItem())
+						&& tryOpenUnfinishedBlueprintModal(client, player, stack)) {
+						return ActionResult.SUCCESS;
+					}
 					return ActionResult.PASS;
 				}
 				if (player.getItemCooldownManager().isCoolingDown(stack.getItem())) {
@@ -733,6 +740,12 @@ public class ExampleModClient implements ClientModInitializer {
 				} else {
 					String bpId = CommandScepterItem.getBlueprintId(stack);
 					if ((bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
+						MinecraftClient client = MinecraftClient.getInstance();
+						if (!player.isSneaking()
+							&& !player.getItemCooldownManager().isCoolingDown(stack.getItem())
+							&& tryOpenUnfinishedBlueprintModal(client, player, stack)) {
+							return TypedActionResult.success(stack);
+						}
 						return TypedActionResult.pass(stack);
 					}
 					// Strictly BLUEPRINT mode: two-step staging then confirm
@@ -1327,6 +1340,47 @@ public class ExampleModClient implements ClientModInitializer {
 	 *   <li><b>Right-Click #2 (already staged):</b> Dispatches {@code AnchorConstructionPayload} with {@code exactAnchor = true} to start minion construction at the nudged coordinate.</li>
 	 * </ol>
 	 */
+	private static boolean tryOpenUnfinishedBlueprintModal(MinecraftClient client, PlayerEntity player, ItemStack stack) {
+		com.example.client.renderer.ClientConstructionTracker.ActiveSessionClientData targetSession =
+			BlueprintHologramRenderer.resolveTargetedActiveBuildSession(client);
+		if (targetSession == null || client == null) {
+			return false;
+		}
+		if (player != null && stack != null) {
+			player.getItemCooldownManager().set(stack.getItem(), 6);
+		}
+		client.setScreen(new com.example.client.gui.UnfinishedBlueprintModalScreen(targetSession));
+		return true;
+	}
+
+	private static boolean isInteractiveVanillaBlock(net.minecraft.world.World world, BlockPos pos) {
+		if (world == null || pos == null) return false;
+		net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(pos);
+		if (be instanceof net.minecraft.inventory.Inventory
+			|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+			return true;
+		}
+		net.minecraft.block.Block block = world.getBlockState(pos).getBlock();
+		return block instanceof net.minecraft.block.DoorBlock
+			|| block instanceof net.minecraft.block.TrapdoorBlock
+			|| block instanceof net.minecraft.block.FenceGateBlock
+			|| block instanceof net.minecraft.block.ButtonBlock
+			|| block instanceof net.minecraft.block.LeverBlock
+			|| block instanceof net.minecraft.block.CraftingTableBlock
+			|| block instanceof net.minecraft.block.AnvilBlock
+			|| block instanceof net.minecraft.block.BedBlock
+			|| block instanceof net.minecraft.block.AbstractFurnaceBlock
+			|| block instanceof net.minecraft.block.EnchantingTableBlock
+			|| block instanceof net.minecraft.block.StonecutterBlock
+			|| block instanceof net.minecraft.block.LoomBlock
+			|| block instanceof net.minecraft.block.CartographyTableBlock
+			|| block instanceof net.minecraft.block.SmithingTableBlock
+			|| block instanceof net.minecraft.block.GrindstoneBlock
+			|| block instanceof net.minecraft.block.LecternBlock
+			|| block instanceof net.minecraft.block.BellBlock
+			|| block instanceof net.minecraft.block.NoteBlock;
+	}
+
 	private static void handleClientBlueprintRightClick(
 		MinecraftClient client,
 		PlayerEntity player,

@@ -79,6 +79,8 @@ public class ProtectedStorageManager {
 		}
 	}
 
+	public record ToggleDrainResult(boolean eligible, boolean enabled) {}
+
 	private static final ProtectedStorageManager INSTANCE = new ProtectedStorageManager();
 	public static final int MAX_FILTER_ITEMS_PER_CONTAINER = 256;
 
@@ -86,6 +88,8 @@ public class ProtectedStorageManager {
 	private final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> modesByDim = new ConcurrentHashMap<>();
 	/** Map of dimensionId -> (ownerUuid -> Map<BlockPos, Set<Identifier>>) */
 	private final Map<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> filtersByDim = new ConcurrentHashMap<>();
+	/** Map of dimensionId -> (ownerUuid -> Set<BlockPos>) for containers marked Drain on Organize */
+	private final Map<String, Map<UUID, Set<BlockPos>>> drainByDim = new ConcurrentHashMap<>();
 	private ProtectedStorageState persistentState = null;
 
 	private ProtectedStorageManager() {}
@@ -106,6 +110,7 @@ public class ProtectedStorageManager {
 	private void loadFromState(ProtectedStorageState state) {
 		this.modesByDim.clear();
 		this.filtersByDim.clear();
+		this.drainByDim.clear();
 		if (state == null) return;
 		for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : state.data.entrySet()) {
 			Map<UUID, Map<BlockPos, StorageAccessMode>> owners = new ConcurrentHashMap<>();
@@ -129,6 +134,23 @@ public class ProtectedStorageManager {
 			}
 			if (!owners.isEmpty()) {
 				this.filtersByDim.put(dimEntry.getKey(), owners);
+			}
+		}
+		for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : state.drainData.entrySet()) {
+			Map<UUID, Set<BlockPos>> owners = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
+				if (ownerEntry.getValue() != null && !ownerEntry.getValue().isEmpty()) {
+					Set<BlockPos> posSet = Collections.synchronizedSet(new LinkedHashSet<>());
+					for (BlockPos p : ownerEntry.getValue()) {
+						if (p != null) posSet.add(p.toImmutable());
+					}
+					if (!posSet.isEmpty()) {
+						owners.put(ownerEntry.getKey(), posSet);
+					}
+				}
+			}
+			if (!owners.isEmpty()) {
+				this.drainByDim.put(dimEntry.getKey(), owners);
 			}
 		}
 	}
@@ -163,6 +185,20 @@ public class ProtectedStorageManager {
 			}
 			if (!ownersCopy.isEmpty()) {
 				this.persistentState.filterData.put(dimEntry.getKey(), ownersCopy);
+			}
+		}
+		this.persistentState.drainData.clear();
+		for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : this.drainByDim.entrySet()) {
+			Map<UUID, Set<BlockPos>> ownersCopy = new ConcurrentHashMap<>();
+			for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
+				synchronized (ownerEntry.getValue()) {
+					if (!ownerEntry.getValue().isEmpty()) {
+						ownersCopy.put(ownerEntry.getKey(), new LinkedHashSet<>(ownerEntry.getValue()));
+					}
+				}
+			}
+			if (!ownersCopy.isEmpty()) {
+				this.persistentState.drainData.put(dimEntry.getKey(), ownersCopy);
 			}
 		}
 		this.persistentState.markDirty();
@@ -285,9 +321,88 @@ public class ProtectedStorageManager {
 					ownerMap.put(p, next);
 				}
 			}
+			if (next == StorageAccessMode.LOCKED) {
+				clearDrainPositionsForOwner(dim, owner, targets);
+			}
 			markDirty();
 			syncToPlayer(player);
 			return next;
+		}
+	}
+
+	private void clearDrainPositionsForOwner(String dim, UUID owner, List<BlockPos> targets) {
+		if (dim == null || owner == null || targets == null || targets.isEmpty()) return;
+		Map<UUID, Set<BlockPos>> drainDimMap = this.drainByDim.get(dim);
+		Set<BlockPos> drainSet = drainDimMap != null ? drainDimMap.get(owner) : null;
+		if (drainSet != null) {
+			synchronized (drainSet) {
+				for (BlockPos p : targets) {
+					drainSet.remove(p);
+				}
+			}
+		}
+	}
+
+	/**
+	 * Toggles the per-container Organize Drain flag on {@code pos} (and paired double-chest half).
+	 * Drain is strictly allowed only on {@link StorageAccessMode#TAKE_ONLY} or unfiltered {@link StorageAccessMode#OPEN}
+	 * containers. Returns {@code null} if {@code pos} is not a valid storage container.
+	 */
+	public synchronized ToggleDrainResult toggleContainerDrain(
+		ServerWorld world,
+		ServerPlayerEntity player,
+		BlockPos pos
+	) {
+		if (world == null || player == null || pos == null) return null;
+		String dim = dimKey(world);
+		UUID owner = player.getUuid();
+		BlockEntity be = world.getBlockEntity(pos);
+		if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, pos, be)) {
+			Map<UUID, Set<BlockPos>> dimMap = this.drainByDim.get(dim);
+			Set<BlockPos> existingSet = dimMap != null ? dimMap.get(owner) : null;
+			if (existingSet != null) {
+				boolean removed;
+				synchronized (existingSet) {
+					removed = existingSet.remove(pos.toImmutable());
+				}
+				if (removed) {
+					markDirty();
+					syncToPlayer(player);
+				}
+			}
+			return null;
+		}
+		List<BlockPos> targets = resolveContainerPositions(world, pos);
+		if (!isDrainEligible(world, pos)) {
+			clearDrainPositionsForOwner(dim, owner, targets);
+			markDirty();
+			syncToPlayer(player);
+			return new ToggleDrainResult(false, false);
+		}
+
+		Map<UUID, Set<BlockPos>> dimMap = this.drainByDim.computeIfAbsent(dim, k -> new ConcurrentHashMap<>());
+		Set<BlockPos> ownerSet = dimMap.computeIfAbsent(owner, k -> Collections.synchronizedSet(new LinkedHashSet<>()));
+		boolean currentlyEnabled = false;
+		synchronized (ownerSet) {
+			for (BlockPos p : targets) {
+				if (ownerSet.contains(p)) {
+					currentlyEnabled = true;
+					break;
+				}
+			}
+			boolean nextEnabled = !currentlyEnabled;
+			if (nextEnabled) {
+				for (BlockPos p : targets) {
+					ownerSet.add(p.toImmutable());
+				}
+			} else {
+				for (BlockPos p : targets) {
+					ownerSet.remove(p);
+				}
+			}
+			markDirty();
+			syncToPlayer(player);
+			return new ToggleDrainResult(true, nextEnabled);
 		}
 	}
 
@@ -370,6 +485,7 @@ public class ProtectedStorageManager {
 					}
 				}
 			}
+			clearDrainPositionsForOwner(dim, owner, targets);
 		}
 
 		markDirty();
@@ -447,6 +563,18 @@ public class ProtectedStorageManager {
 			for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> entry : filterDimMap.entrySet()) {
 				synchronized (entry.getValue()) {
 					if (entry.getValue().remove(imm) != null) {
+						changed = true;
+						notifyOwners.add(entry.getKey());
+					}
+				}
+			}
+		}
+
+		Map<UUID, Set<BlockPos>> drainDimMap = this.drainByDim.get(dim);
+		if (drainDimMap != null && !drainDimMap.isEmpty()) {
+			for (Map.Entry<UUID, Set<BlockPos>> entry : drainDimMap.entrySet()) {
+				synchronized (entry.getValue()) {
+					if (entry.getValue().remove(imm)) {
 						changed = true;
 						notifyOwners.add(entry.getKey());
 					}
@@ -562,6 +690,96 @@ public class ProtectedStorageManager {
 		return !canStore(world, pos) || hasItemFilter(world, pos);
 	}
 
+	/**
+	 * Returns true if {@code pos} may be marked as Drain during Organize
+	 * (strictly {@link StorageAccessMode#TAKE_ONLY} or unfiltered {@link StorageAccessMode#OPEN}).
+	 */
+	public boolean isDrainEligible(World world, BlockPos pos) {
+		if (world == null || pos == null) return false;
+		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
+		if (hasItemFilter(world, pos)) return false;
+		if (world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+			BlockEntity be = world.getBlockEntity(pos);
+			if (be instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Returns true if {@code pos} (or its paired double-chest half) has Drain enabled and is currently eligible.
+	 */
+	public synchronized boolean isDrainEnabled(World world, BlockPos pos) {
+		if (!isDrainEligible(world, pos)) return false;
+		String dim = dimKey(world);
+		Map<UUID, Set<BlockPos>> dimMap = this.drainByDim.get(dim);
+		if (dimMap == null || dimMap.isEmpty()) return false;
+		List<BlockPos> candidates = resolveContainerPositions(world, pos);
+		for (Set<BlockPos> ownerSet : dimMap.values()) {
+			synchronized (ownerSet) {
+				for (BlockPos candidate : candidates) {
+					if (ownerSet.contains(candidate)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns all Drain-enabled positions configured by {@code ownerUuid} in {@code world},
+	 * pruning stale entries in loaded chunks or entries that became ineligible (locked/filtered).
+	 */
+	public synchronized List<BlockPos> getDrainPositionsForPlayer(World world, UUID ownerUuid) {
+		if (world == null || ownerUuid == null) return List.of();
+		String dim = dimKey(world);
+		Map<UUID, Set<BlockPos>> dimMap = this.drainByDim.get(dim);
+		if (dimMap == null) return List.of();
+		Set<BlockPos> ownerSet = dimMap.get(ownerUuid);
+		if (ownerSet == null || ownerSet.isEmpty()) return List.of();
+
+		if (world instanceof ServerWorld serverWorld) {
+			boolean pruned = false;
+			synchronized (ownerSet) {
+				var it = ownerSet.iterator();
+				while (it.hasNext()) {
+					BlockPos p = it.next();
+					if (p == null) {
+						it.remove();
+						pruned = true;
+						continue;
+					}
+					if (!isDrainEligible(serverWorld, p)) {
+						it.remove();
+						pruned = true;
+						continue;
+					}
+					if (serverWorld.isChunkLoaded(p.getX() >> 4, p.getZ() >> 4)) {
+						BlockEntity be = serverWorld.getBlockEntity(p);
+						if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(serverWorld, p, be)) {
+							it.remove();
+							pruned = true;
+						}
+					}
+				}
+			}
+			if (pruned) {
+				markDirty();
+			}
+		}
+		List<BlockPos> result = new ArrayList<>();
+		synchronized (ownerSet) {
+			for (BlockPos p : ownerSet) {
+				if (p != null && isDrainEligible(world, p)) {
+					result.add(p);
+				}
+			}
+		}
+		return result;
+	}
+
 	public synchronized List<SyncProtectedStoragePayload.FilterEntry> getItemFiltersForPlayer(World world, UUID ownerUuid) {
 		if (world == null || ownerUuid == null) return List.of();
 		String dim = dimKey(world);
@@ -659,13 +877,15 @@ public class ProtectedStorageManager {
 		List<BlockPos> lockedPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.LOCKED);
 		List<BlockPos> takeOnlyPositions = getPositionsForPlayerByMode(player.getWorld(), player.getUuid(), StorageAccessMode.TAKE_ONLY);
 		List<SyncProtectedStoragePayload.FilterEntry> itemFilters = getItemFiltersForPlayer(player.getWorld(), player.getUuid());
-		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(lockedPositions, takeOnlyPositions, itemFilters));
+		List<BlockPos> drainPositions = getDrainPositionsForPlayer(player.getWorld(), player.getUuid());
+		ServerPlayNetworking.send(player, new SyncProtectedStoragePayload(lockedPositions, takeOnlyPositions, itemFilters, drainPositions));
 	}
 
 	public static class ProtectedStorageState extends PersistentState {
 		public static final String KEY = "sovereign_protected_storage";
 		final Map<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> data = new ConcurrentHashMap<>();
 		final Map<String, Map<UUID, Map<BlockPos, Set<Identifier>>>> filterData = new ConcurrentHashMap<>();
+		final Map<String, Map<UUID, Set<BlockPos>>> drainData = new ConcurrentHashMap<>();
 
 		public static final Type<ProtectedStorageState> TYPE = new Type<>(
 			ProtectedStorageState::new,
@@ -737,6 +957,30 @@ public class ProtectedStorageManager {
 					state.filterData.put(dim, ownerMap);
 				}
 			}
+			if (nbt.contains("Drains", NbtElement.COMPOUND_TYPE)) {
+				NbtCompound drainDims = nbt.getCompound("Drains");
+				for (String dim : drainDims.getKeys()) {
+					NbtCompound players = drainDims.getCompound(dim);
+					Map<UUID, Set<BlockPos>> ownerMap = new ConcurrentHashMap<>();
+					for (String uuidStr : players.getKeys()) {
+						try {
+							UUID uuid = UUID.fromString(uuidStr);
+							NbtList list = players.getList(uuidStr, NbtElement.COMPOUND_TYPE);
+							Set<BlockPos> posSet = Collections.synchronizedSet(new LinkedHashSet<>());
+							for (int i = 0; i < list.size(); i++) {
+								NbtCompound c = list.getCompound(i);
+								posSet.add(new BlockPos(c.getInt("x"), c.getInt("y"), c.getInt("z")));
+							}
+							if (!posSet.isEmpty()) {
+								ownerMap.put(uuid, posSet);
+							}
+						} catch (Exception ignored) {}
+					}
+					if (!ownerMap.isEmpty()) {
+						state.drainData.put(dim, ownerMap);
+					}
+				}
+			}
 			return state;
 		}
 
@@ -795,6 +1039,31 @@ public class ProtectedStorageManager {
 				}
 			}
 			nbt.put("Filters", filterDims);
+
+			NbtCompound drainDims = new NbtCompound();
+			for (Map.Entry<String, Map<UUID, Set<BlockPos>>> dimEntry : this.drainData.entrySet()) {
+				NbtCompound players = new NbtCompound();
+				for (Map.Entry<UUID, Set<BlockPos>> ownerEntry : dimEntry.getValue().entrySet()) {
+					NbtList list = new NbtList();
+					synchronized (ownerEntry.getValue()) {
+						for (BlockPos p : ownerEntry.getValue()) {
+							if (p == null) continue;
+							NbtCompound c = new NbtCompound();
+							c.putInt("x", p.getX());
+							c.putInt("y", p.getY());
+							c.putInt("z", p.getZ());
+							list.add(c);
+						}
+					}
+					if (!list.isEmpty()) {
+						players.put(ownerEntry.getKey().toString(), list);
+					}
+				}
+				if (!players.isEmpty()) {
+					drainDims.put(dimEntry.getKey(), players);
+				}
+			}
+			nbt.put("Drains", drainDims);
 			return nbt;
 		}
 	}

@@ -43,8 +43,8 @@ import java.util.Set;
  */
 public class BarrierOverviewModalScreen extends Screen {
 
-	public static final int WINDOW_WIDTH = 392;
-	public static final int WINDOW_HEIGHT = 248;
+	public static final int WINDOW_WIDTH = 448;
+	public static final int WINDOW_HEIGHT = 256;
 	public static final int PAGE_SIZE = 5;
 	private static final int ROW_HEIGHT = 26;
 	private static final int SCAN_HORIZONTAL_RADIUS = 32;
@@ -119,6 +119,7 @@ public class BarrierOverviewModalScreen extends Screen {
 	private ButtonWidget modeLockBtn;
 	private ButtonWidget prevPageBtn;
 	private ButtonWidget nextPageBtn;
+	private ButtonWidget organizeBtn;
 	private ButtonWidget refreshBtn;
 	private ButtonWidget closeBtn;
 
@@ -128,6 +129,7 @@ public class BarrierOverviewModalScreen extends Screen {
 	private int countTakeOnly;
 	private int countUnlocked;
 	private int countFiltered;
+	private int countDrain;
 	private int countDraft;
 
 	public BarrierOverviewModalScreen(ItemStack scepterStack, Screen parentScreen) {
@@ -143,6 +145,16 @@ public class BarrierOverviewModalScreen extends Screen {
 	public void onStorageSyncUpdated() {
 		if (this.client != null) {
 			rebuildEntries();
+		}
+	}
+
+	/**
+	 * Called by {@link com.example.client.network.ModClientNetworking} when server-synced
+	 * Organize status changes so the Organize button immediately updates live.
+	 */
+	public void onOrganizeStatusUpdated() {
+		if (this.client != null) {
+			refreshOrganizeButton();
 		}
 	}
 
@@ -181,7 +193,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.modeOffBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.OFF))
-				.dimensions(startX + 172, startY + 3, 56, 16)
+				.dimensions(startX + 218, startY + 4, 58, 16)
 				.tooltip(Tooltip.of(Text.literal("§6✦ Barrier Mode (Off)\n§7Re-enable Barrier waypoint placement and editing.")))
 				.build();
 		this.addDrawableChild(this.modeOffBtn);
@@ -190,7 +202,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.modeTakeOnlyBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY))
-				.dimensions(startX + 231, startY + 3, 84, 16)
+				.dimensions(startX + 279, startY + 4, 86, 16)
 				.tooltip(Tooltip.of(Text.literal("§6📥 Take-Only Mode\n§7" + atk + " containers in-world to toggle §6Take-Only §7↔ §aOpen§7.")))
 				.build();
 		this.addDrawableChild(this.modeTakeOnlyBtn);
@@ -198,7 +210,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.modeLockBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.LOCKED))
-				.dimensions(startX + 318, startY + 3, 66, 16)
+				.dimensions(startX + 368, startY + 4, 68, 16)
 				.tooltip(Tooltip.of(Text.literal("§c🔒 Lock Chests Mode\n§7" + atk + " containers in-world to toggle §cLocked §7↔ §aOpen§7.")))
 				.build();
 		this.addDrawableChild(this.modeLockBtn);
@@ -207,12 +219,12 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.searchField = new TextFieldWidget(
 				this.textRenderer,
 				startX + 12,
-				startY + 26,
+				startY + 27,
 				WINDOW_WIDTH - 46,
 				18,
 				Text.literal("Search barriers & chests"));
 		this.searchField.setMaxLength(64);
-		this.searchField.setPlaceholder(Text.literal("§8Search barriers, chests, filtered items, or x y z..."));
+		this.searchField.setPlaceholder(Text.literal("§8Search barriers, chests, filtered items, drain, or x y z..."));
 		this.searchField.setText(this.searchQuery);
 		this.searchField.setChangedListener(q -> {
 			this.searchQuery = q != null ? q : "";
@@ -231,16 +243,16 @@ public class BarrierOverviewModalScreen extends Screen {
 				applyFilterAndUpdateRows();
 			}
 		})
-				.dimensions(startX + WINDOW_WIDTH - 30, startY + 26, 18, 18)
+				.dimensions(startX + WINDOW_WIDTH - 30, startY + 27, 18, 18)
 				.tooltip(Tooltip.of(Text.literal("Clear Search")))
 				.build();
 		this.addDrawableChild(this.clearSearchBtn);
 
 		// Category Filter Tabs
 		FilterMode[] modes = FilterMode.values();
-		int[] tabWidths = { 42, 56, 64, 74, 56, 58 };
+		int[] tabWidths = { 46, 60, 68, 78, 60, 60 };
 		int tabX = startX + 12;
-		int tabY = startY + 48;
+		int tabY = startY + 49;
 		for (int i = 0; i < modes.length; i++) {
 			final FilterMode mode = modes[i];
 			int w = tabWidths[i];
@@ -258,7 +270,7 @@ public class BarrierOverviewModalScreen extends Screen {
 
 		// Paginated Result Row Widgets
 		int listX = startX + 12;
-		int listY = startY + 79;
+		int listY = startY + 81;
 		int listRight = listX + WINDOW_WIDTH - 24;
 		for (int i = 0; i < PAGE_SIZE; i++) {
 			final int slot = i;
@@ -300,7 +312,7 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.rowWidgets.add(rw);
 		}
 
-		int footerY = startY + WINDOW_HEIGHT - 26;
+		int footerY = startY + WINDOW_HEIGHT - 28;
 		this.prevPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
 			if (this.page > 0) {
 				this.page--;
@@ -324,8 +336,14 @@ public class BarrierOverviewModalScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.nextPageBtn);
 
+		this.organizeBtn = ButtonWidget.builder(Text.literal("§b✦ Organize"), b -> handleOrganizeButton())
+				.dimensions(startX + 196, footerY, 96, 18)
+				.build();
+		this.addDrawableChild(this.organizeBtn);
+		refreshOrganizeButton();
+
 		this.refreshBtn = ButtonWidget.builder(Text.literal("§b↻ Scan"), b -> rebuildEntries())
-				.dimensions(startX + WINDOW_WIDTH - 146, footerY, 62, 18)
+				.dimensions(startX + WINDOW_WIDTH - 148, footerY, 64, 18)
 				.tooltip(Tooltip.of(Text.literal("Rescan nearby containers, locks, and barriers")))
 				.build();
 		this.addDrawableChild(this.refreshBtn);
@@ -451,9 +469,12 @@ public class BarrierOverviewModalScreen extends Screen {
 			boolean isDouble = hasLoadedContainer && isDoubleChestAt(pos);
 			String label = formatContainerLabel(blockName, isDouble);
 			String filterSummary = formatFilterSummary(pos);
-			String title = "§a🔓 " + label + (filterSummary.isEmpty() ? "" : " §b⚙");
+			boolean drainOn = hasLoadedContainer && ClientProtectedStorageTracker.isDrainEnabled(this.client.world, pos);
+			String drainTag = drainOn ? " §e🪣" : "";
+			String drainSub = drainOn ? " §8• §eDrain ON" : "";
+			String title = "§a🔓 " + label + (filterSummary.isEmpty() ? "" : " §b⚙") + drainTag;
 			String statusText = hasLoadedContainer
-					? (filterSummary.isEmpty() ? " §8• §aOpen: take + store (32m)" : " §8• §aOpen" + filterSummary)
+					? (filterSummary.isEmpty() ? (" §8• §aOpen: take + store (32m)" + drainSub) : (" §8• §aOpen" + filterSummary))
 					: (" §8• §7Chunk unloaded" + filterSummary);
 			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText;
 			StringBuilder groupCoords = new StringBuilder();
@@ -464,11 +485,13 @@ public class BarrierOverviewModalScreen extends Screen {
 			} else {
 				groupCoords.append(' ').append(pos.getX()).append(' ').append(pos.getY()).append(' ').append(pos.getZ());
 			}
-			String searchBlob = "open unlocked nearby take store storage " + label + groupCoords + buildFilterSearchTokens(pos);
+			String searchBlob = "open unlocked nearby take store storage " + (drainOn ? "drain " : "") + label + groupCoords + buildFilterSearchTokens(pos);
 			this.allEntries.add(new OverviewEntry(EntryType.UNLOCKED_CHEST, i, null, pos, -1, title, subtitle, searchBlob, hasLoadedContainer, isDouble));
 		}
 
 		this.countFiltered = ClientProtectedStorageTracker.countUniqueFilteredContainers(
+				this.client != null ? this.client.world : null);
+		this.countDrain = ClientProtectedStorageTracker.countUniqueDrainContainers(
 				this.client != null ? this.client.world : null);
 
 		// 4. Pending Draft Barrier Waypoints
@@ -527,6 +550,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		}
 
 		refreshModeOptionButtons();
+		refreshOrganizeButton();
 
 		boolean lockChestsActive = ClientProtectedStorageTracker.isLockChestsMode();
 		int pendingCount = ClientBarrierTracker.getPendingNodeCount();
@@ -612,20 +636,25 @@ public class BarrierOverviewModalScreen extends Screen {
 	private void configureFilterButton(RowWidgets rw, OverviewEntry entry) {
 		rw.filterBtn.visible = true;
 		rw.filterBtn.active = entry.chunkLoaded();
+		net.minecraft.world.World world = this.client != null ? this.client.world : null;
 		Set<Identifier> allowed = entry.pos() != null
-				? ClientProtectedStorageTracker.getAllowedItems(this.client != null ? this.client.world : null, entry.pos())
+				? ClientProtectedStorageTracker.getAllowedItems(world, entry.pos())
 				: Set.of();
 		boolean hasFilter = !allowed.isEmpty();
-		rw.filterBtn.setMessage(Text.literal(hasFilter ? "§b⚙" : "§7⚙"));
+		boolean drainOn = entry.pos() != null && !hasFilter && ClientProtectedStorageTracker.isDrainEnabled(world, entry.pos());
+		rw.filterBtn.setMessage(Text.literal(hasFilter ? "§b⚙" : (drainOn ? "§e⚙" : "§7⚙")));
 		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		if (!entry.chunkLoaded()) {
-			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit item filter.")));
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit chest filter & Drain.")));
 		} else if (hasFilter) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§b⚙ Item Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
+					"§b⚙ Chest Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items or Drain setting.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
+		} else if (drainOn) {
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
+					"§e🪣 Drain ON (No Item Filter)\n§7Click to toggle Drain or restrict deposit items.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
 		} else {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
-					"§7⚙ Item Filter (Any item)\n§7Click to restrict which items minions may store here.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
+					"§7⚙ Chest Filter (Any item)\n§7Click to set deposit allowlist or toggle Drain.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
 		}
 	}
 
@@ -759,6 +788,40 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.client.setScreen(new ChestItemFilterModalScreen(canonical, this));
 	}
 
+	private void handleOrganizeButton() {
+		if (ClientProtectedStorageTracker.isOrganizeBlockedByConstruction()) {
+			refreshOrganizeButton();
+			return;
+		}
+		boolean currentlyOrganizing = ClientProtectedStorageTracker.isOrganizingActive();
+		ModClientNetworking.sendOrganizeStorage(currentlyOrganizing);
+		if (!currentlyOrganizing && this.client != null) {
+			this.client.setScreen(null);
+		}
+	}
+
+	private void refreshOrganizeButton() {
+		if (this.organizeBtn == null) return;
+		boolean organizing = ClientProtectedStorageTracker.isOrganizingActive();
+		boolean blocked = ClientProtectedStorageTracker.isOrganizeBlockedByConstruction();
+		if (organizing) {
+			this.organizeBtn.active = true;
+			this.organizeBtn.setMessage(Text.literal("§c⏹ Stop Org"));
+			this.organizeBtn.setTooltip(Tooltip.of(Text.literal(
+					"§c⏹ Stop Chest Organization\n§7Cancels the current Organize pass.")));
+		} else if (blocked) {
+			this.organizeBtn.active = false;
+			this.organizeBtn.setMessage(Text.literal("§8✦ Organize"));
+			this.organizeBtn.setTooltip(Tooltip.of(Text.literal(
+					"§e⚠ Unavailable While Building or Mining\n§7Wait for active Builder/Auto build or mine sessions to finish.")));
+		} else {
+			this.organizeBtn.active = true;
+			this.organizeBtn.setMessage(Text.literal("§b✦ Organize"));
+			this.organizeBtn.setTooltip(Tooltip.of(Text.literal(
+					"§b✦ Organize Nearby Chests\n§7Idle Builder & Auto minions sort Drain, Open, and\n§7misplaced items into matching Filtered or Open chests.\n§8Locked chests are untouched; full destinations are skipped.")));
+		}
+	}
+
 	private String formatFilterSummary(BlockPos pos) {
 		if (pos == null) return "";
 		Set<Identifier> allowed = ClientProtectedStorageTracker.getAllowedItems(
@@ -823,16 +886,20 @@ public class BarrierOverviewModalScreen extends Screen {
 			boolean isDouble = hasLoadedContainer && isDoubleChestAt(pos);
 			String label = formatContainerLabel(blockName, isDouble);
 			String filterSummary = formatFilterSummary(pos);
-			String title = (isLocked ? "§c🔒 " : "§6📥 ") + label + (filterSummary.isEmpty() ? "" : " §b⚙");
+			boolean drainOn = hasLoadedContainer && !isLocked && ClientProtectedStorageTracker.isDrainEnabled(this.client.world, pos);
+			String drainTag = drainOn ? " §e🪣" : "";
+			String drainSub = drainOn ? " §8• §eDrain ON" : "";
+			String title = (isLocked ? "§c🔒 " : "§6📥 ") + label + (filterSummary.isEmpty() ? "" : " §b⚙") + drainTag;
 			String statusText = hasLoadedContainer
-				? (isLocked ? " §8• §cLocked (no access)" : " §8• §6Take-Only (no store)")
+				? (isLocked ? " §8• §cLocked (no access)" : (" §8• §6Take-Only (no store)" + drainSub))
 				: " §8• §7Chunk unloaded";
 			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText + filterSummary;
 			StringBuilder groupCoords = new StringBuilder();
 			for (BlockPos gp : group) {
 				groupCoords.append(' ').append(gp.getX()).append(' ').append(gp.getY()).append(' ').append(gp.getZ());
 			}
-			String keywords = isLocked ? "locked protected lock chest storage " : "take only take-only nostore chest storage ";
+			String keywords = (isLocked ? "locked protected lock chest storage " : "take only take-only nostore chest storage ")
+					+ (drainOn ? "drain " : "");
 			entries.add(new OverviewEntry(entryType, entries.size(), null, pos, -1, title, subtitle, keywords + label + groupCoords + buildFilterSearchTokens(pos), hasLoadedContainer, isDouble));
 		}
 		return entries;
@@ -898,13 +965,13 @@ public class BarrierOverviewModalScreen extends Screen {
 		context.drawBorder(startX, startY, WINDOW_WIDTH, WINDOW_HEIGHT, 0xFFFFAA00);
 
 		// Header bar
-		context.fill(startX + 1, startY + 1, startX + WINDOW_WIDTH - 1, startY + 22, 0x40FFA500);
-		context.drawBorder(startX + 1, startY + 1, WINDOW_WIDTH - 2, 21, 0x80FFA500);
+		context.fill(startX + 1, startY + 1, startX + WINDOW_WIDTH - 1, startY + 23, 0x40FFA500);
+		context.drawBorder(startX + 1, startY + 1, WINDOW_WIDTH - 2, 22, 0x80FFA500);
 		context.drawTextWithShadow(
 				this.textRenderer,
 				Text.literal("§6✦ Barriers & Storage Search ✦"),
 				startX + 12,
-				startY + 7,
+				startY + 8,
 				0xFFD700);
 
 		// Search field
@@ -919,12 +986,13 @@ public class BarrierOverviewModalScreen extends Screen {
 				+ " §6📥§f" + this.countTakeOnly
 				+ " §a🔓§f" + this.countUnlocked
 				+ " §b⚙§f" + this.countFiltered
+				+ " §e🪣§f" + this.countDrain
 				+ " §eD:§f" + this.countDraft;
-		context.drawTextWithShadow(this.textRenderer, trimStyledText(summaryRaw, WINDOW_WIDTH - 24), startX + 12, startY + 68, 0xCCCCCC);
+		context.drawTextWithShadow(this.textRenderer, trimStyledText(summaryRaw, WINDOW_WIDTH - 24), startX + 12, startY + 69, 0xCCCCCC);
 
 		// List panel
 		int listX = startX + 12;
-		int listY = startY + 79;
+		int listY = startY + 81;
 		int listW = WINDOW_WIDTH - 24;
 		int listH = PAGE_SIZE * ROW_HEIGHT;
 		context.fill(listX, listY, listX + listW, listY + listH, 0x880B0D11);
@@ -936,7 +1004,7 @@ public class BarrierOverviewModalScreen extends Screen {
 					: "§eNo results matching \"" + this.textRenderer.trimToWidth(this.searchQuery, 120) + "\".";
 			context.drawCenteredTextWithShadow(
 					this.textRenderer,
-					Text.literal(emptyMsg),
+					trimStyledText(emptyMsg, listW - 16),
 					startX + WINDOW_WIDTH / 2,
 					listY + (listH / 2) - 4,
 					0xAAAAAA);
@@ -978,7 +1046,7 @@ public class BarrierOverviewModalScreen extends Screen {
 				this.textRenderer,
 				Text.literal("§7Page §f" + (this.page + 1) + "§7/§f" + totalPages),
 				startX + 64,
-				startY + WINDOW_HEIGHT - 21,
+				startY + WINDOW_HEIGHT - 23,
 				0xCCCCCC);
 
 		super.render(context, mouseX, mouseY, delta);

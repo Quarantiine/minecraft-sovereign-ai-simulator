@@ -128,7 +128,8 @@ public class MinionBuildGoal extends Goal {
 			this.minion.getBlockPos(),
 			this.minion.getOwnerUuid(),
 			searchRadius,
-			this.minion.getEffectiveRole()
+			this.minion.getEffectiveRole(),
+			this.minion.getUuid()
 		);
 
 		if (sessionOpt.isEmpty()) {
@@ -197,7 +198,8 @@ public class MinionBuildGoal extends Goal {
 					this.minion.getBlockPos(),
 					this.minion.getOwnerUuid(),
 					128.0D,
-					this.minion.getEffectiveRole()
+					this.minion.getEffectiveRole(),
+					this.minion.getUuid()
 				);
 				if (nearby.isPresent() && nearby.get().isActive()) {
 					this.minion.setSitting(false);
@@ -217,12 +219,16 @@ public class MinionBuildGoal extends Goal {
 					this.minion.getBlockPos(),
 					this.minion.getOwnerUuid(),
 					128.0D,
-					this.minion.getEffectiveRole()
+					this.minion.getEffectiveRole(),
+					this.minion.getUuid()
 				);
-				if (chained.isPresent() && chained.get().isActive()) {
+				if (chained.isPresent() && chained.get().isActive() && !chained.get().isAwaitingResources()) {
 					return true;
 				}
 			}
+			return false;
+		}
+		if (this.currentSession.isAwaitingResources()) {
 			return false;
 		}
 
@@ -356,9 +362,13 @@ public class MinionBuildGoal extends Goal {
 				return;
 			}
 
-			// If current session is still active, stay committed!
+			// If current session is still active (and not awaiting resources past 30s), stay committed!
 			// Other workers may have claimed current available tasks or dependencies are being resolved.
 			// Maintain activelyBuilding state and hover steadily in place rather than dropping state or flying off.
+			if (this.currentSession != null && this.currentSession.isAwaitingResources()) {
+				this.currentSession = null;
+				this.currentTask = null;
+			}
 			if (this.currentSession != null && this.currentSession.isActive()) {
 				this.minion.setActivelyBuilding(true);
 				this.minion.setVelocity(0.0D, 0.0D, 0.0D);
@@ -1712,6 +1722,9 @@ public class MinionBuildGoal extends Goal {
 			this.currentSession.releaseTask(this.currentTask, this.minion.getUuid());
 			this.currentTask = null;
 		}
+		if (this.currentSession != null) {
+			this.currentSession.noteResourceStallIfIdle(world, world.getTime());
+		}
 
 		this.ticksNavigating = 0;
 		this.workTicks = 0;
@@ -2908,10 +2921,41 @@ public class MinionBuildGoal extends Goal {
 				this.currentSession = null;
 				this.currentTask = null;
 			} else {
-				// Current session is active but all remaining tasks are either:
-				// - claimed by other minions, or waiting on block-placement dependencies.
-				// Stay committed to this session — do NOT abandon it for a nearer one.
-				return false;
+				long nowTick = serverWorld.getTime();
+				boolean peerWorking = this.currentSession.hasAnyClaimedTask();
+				boolean hasWorkableHere = this.currentSession.hasWorkableTaskForMinion(serverWorld, this.minion.getUuid(), nowTick);
+				if (!peerWorking && !hasWorkableHere && this.currentSession.hasUnfinishedTasks()) {
+					boolean awaiting = this.currentSession.noteResourceStallIfIdle(serverWorld, nowTick);
+					// Non-blocking multi-blueprint fallback: check if another non-overlapping session has workable tasks!
+					if (this.minion.getOwnerUuid() != null) {
+						Optional<ConstructionSession> altOpt = ConstructionManager.getInstance().findNearestSessionForMinion(
+							serverWorld,
+							this.minion.getBlockPos(),
+							this.minion.getOwnerUuid(),
+							128.0D,
+							this.minion.getEffectiveRole(),
+							this.minion.getUuid()
+						);
+						if (altOpt.isPresent()
+							&& !altOpt.get().getId().equals(this.currentSession.getId())
+							&& altOpt.get().hasWorkableTaskForMinion(serverWorld, this.minion.getUuid(), nowTick)) {
+							this.currentSession = null;
+							this.currentTask = null;
+						} else if (awaiting) {
+							// 30s elapsed with no other workable blueprints: release goal so minion descends and roams
+							this.currentSession = null;
+							this.currentTask = null;
+							return false;
+						} else {
+							return false;
+						}
+					} else {
+						return false;
+					}
+				} else {
+					// Current session is active and either peers are building or dependencies are resolving.
+					return false;
+				}
 			}
 		} else if (this.currentSession != null && (!this.currentSession.isActive()
 				|| ConstructionManager.getInstance().getSession(this.currentSession.getId()).isEmpty())) {
@@ -2927,7 +2971,8 @@ public class MinionBuildGoal extends Goal {
 				this.minion.getBlockPos(),
 				this.minion.getOwnerUuid(),
 				128.0D,
-				this.minion.getEffectiveRole()
+				this.minion.getEffectiveRole(),
+				this.minion.getUuid()
 			);
 
 			if (chainedOpt.isPresent() && chainedOpt.get().isActive()) {

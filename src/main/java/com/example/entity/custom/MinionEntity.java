@@ -155,6 +155,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private final List<LivingEntity> assaultTargets = new ArrayList<>();
 	private Vec3d activeTraversalDestination = null;
 	private boolean activelyBuilding = false;
+	private boolean activelyOrganizing = false;
 	private boolean activelyHealing = false;
 	private SentinelHealAllyGoal sentinelHealGoal = null;
 	private boolean exitingBuilding = false;
@@ -822,6 +823,17 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	public boolean isActivelyBuilding() {
 		return this.activelyBuilding;
+	}
+
+	/**
+	 * @return true if this minion is actively organizing storage containers via MinionOrganizeGoal.
+	 */
+	public boolean isActivelyOrganizing() {
+		return this.activelyOrganizing;
+	}
+
+	public void setActivelyOrganizing(boolean activelyOrganizing) {
+		this.activelyOrganizing = activelyOrganizing;
 	}
 
 	private long lastConstructionActivityTick = 0L;
@@ -1810,6 +1822,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.goalSelector.add(3, this.sentinelHealGoal);
 		this.goalSelector.add(3, new SentinelGuardGoal(this));
 		this.goalSelector.add(3, new MinionBuildGoal(this));
+		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionOrganizeGoal(this));
 		this.goalSelector.add(3, new WaypointHoldGoal(this));
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionPatrolGoal(this));
 		this.goalSelector.add(4, new MinionRangedAttackGoal(this, 1.25D, 20));
@@ -1976,7 +1989,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			public boolean canStart() {
 				if (MinionEntity.this.isSitting() || MinionEntity.this.isReadyOrChannelingMedicHeal()
 						|| MinionEntity.this.getGuardAnchorPos() != null || MinionEntity.this.isSelected() || MinionEntity.this.hasLeader()
-						|| MinionEntity.this.isActivelyBuilding()
+						|| MinionEntity.this.isActivelyBuilding() || MinionEntity.this.isActivelyOrganizing()
 						|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(MinionEntity.this)) {
 					return false;
 				}
@@ -3126,6 +3139,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					targetAdaptiveRole = MinionRole.BUILDER;
 				} else if (this.getOwnerUuid() != null && com.example.construction.ConstructionManager.getInstance().findNearestSessionForMinion(serverWorld, this.getBlockPos(), this.getOwnerUuid(), this.isSitting() ? 112.0D : 128.0D, MinionRole.BUILDER).isPresent()) {
 					targetAdaptiveRole = MinionRole.BUILDER;
+				} else if (this.isActivelyOrganizing() || (this.getOwnerUuid() != null
+						&& this.getPatrolRouteId() < 0
+						&& com.example.barrier.StorageOrganizeManager.getInstance().hasEligibleSessionForMinion(serverWorld, this.getBlockPos(), this.getOwnerUuid()))) {
+					targetAdaptiveRole = MinionRole.BUILDER;
 				} else {
 					// 4. PEACETIME STANDBY: WARRIOR is strictly for combat; rest in SENTINEL
 					targetAdaptiveRole = MinionRole.SENTINEL;
@@ -3234,6 +3251,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.setArcaneLevitating(false);
 		this.clearActiveTraversalDestination();
 		this.setActivelyBuilding(false);
+		this.setActivelyOrganizing(false);
 		if (sitting) {
 			this.clearAssaultTargets();
 			this.clearProcurement();
@@ -4008,8 +4026,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 		MinionRole role = this.getRole() == MinionRole.AUTO ? this.getAdaptiveRole() : this.getRole();
 
-		// 0. Active role enforcement: disarm any weapon that violates the minion's active role (Auto minions and actively building minions never disarm)
-		if (this.getRole() != MinionRole.AUTO && !this.isActivelyBuilding()) {
+		// 0. Active role enforcement: disarm any weapon that violates the minion's active role (Auto minions and actively building/organizing minions never disarm)
+		if (this.getRole() != MinionRole.AUTO && !this.isActivelyBuilding() && !this.isActivelyOrganizing()) {
 			ItemStack heldMainhand = this.getEquippedStack(EquipmentSlot.MAINHAND);
 			if (!heldMainhand.isEmpty() && !canRoleAutoEquipMainhand(role, heldMainhand)) {
 				ItemStack remainder = this.inventory.addStack(heldMainhand);

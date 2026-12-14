@@ -103,8 +103,9 @@ public class MinionFormationFollowGoal extends Goal {
 			return false;
 		}
 
-		// Minions actively building or engaged in construction work never follow formation
-		if (this.minion.isActivelyBuilding() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
+		// Minions actively building, organizing, or engaged in construction work never follow formation
+		if (this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing()
+				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			return false;
 		}
 
@@ -153,8 +154,9 @@ public class MinionFormationFollowGoal extends Goal {
 			return false;
 		}
 
-		// Minions actively building or engaged in construction work never follow formation
-		if (this.minion.isActivelyBuilding() || com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
+		// Minions actively building, organizing, or engaged in construction work never follow formation
+		if (this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing()
+				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			return false;
 		}
 

@@ -434,6 +434,7 @@ public class ConstructionManager {
 		this.activeSessions.put(session.getId(), session);
 		this.sessionsByAnchor.put(immutableAnchor, session);
 		this.sessionsByOwner.computeIfAbsent(owner.getUuid(), k -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(session);
+		com.example.barrier.StorageOrganizeManager.getInstance().cancelForConstructionStart(owner.getUuid(), world);
 
 		if (session.isDismantle() && isBlockedByOverlappingOlderSession(session)) {
 			session.markPendingRescanWhileBlocked();
@@ -1047,6 +1048,83 @@ public class ConstructionManager {
 		}
 	}
 
+	public synchronized void handleManageSession(
+		ServerPlayerEntity player,
+		com.example.network.ManageConstructionSessionPayload payload
+	) {
+		if (player == null || payload == null || payload.sessionId() == null) return;
+		ServerWorld world = player.getServerWorld();
+		ConstructionSession session = this.activeSessions.get(payload.sessionId());
+		if (session == null || !session.isActive() || !Objects.equals(session.getOwnerUuid(), player.getUuid())) {
+			return;
+		}
+		String bpName = session.getBlueprint() != null ? session.getBlueprint().getName() : "Blueprint";
+		switch (payload.action()) {
+			case QUERY_STATUS -> {
+				long now = world.getTime();
+				int waitRemSec = 0;
+				long stallStart = session.getStallWaitStartTick();
+				if (!session.isAwaitingResources() && stallStart >= 0L) {
+					long remTicks = Math.max(0L, ConstructionSession.RESOURCE_WAIT_BEFORE_ROAM_TICKS - (now - stallStart));
+					waitRemSec = (int) ((remTicks + 19L) / 20L);
+				}
+				Map<net.minecraft.item.Item, Integer> remaining = session.computeAllRemainingItemCounts(world);
+				Map<net.minecraft.item.Item, Integer> available = session.collectNearbyAvailableResourceCounts(world);
+				List<com.example.network.SyncConstructionSessionDetailPayload.MissingDetailEntry> entries = new ArrayList<>();
+				for (Map.Entry<net.minecraft.item.Item, Integer> e : remaining.entrySet()) {
+					if (e.getKey() == null || e.getValue() == null || e.getValue() <= 0) continue;
+					Identifier id = net.minecraft.registry.Registries.ITEM.getId(e.getKey());
+					int avail = available.getOrDefault(e.getKey(), 0);
+					entries.add(new com.example.network.SyncConstructionSessionDetailPayload.MissingDetailEntry(
+						id,
+						e.getValue(),
+						avail
+					));
+				}
+				entries.sort((a, b) -> {
+					boolean aShort = a.availableCount() < a.missingCount();
+					boolean bShort = b.availableCount() < b.missingCount();
+					if (aShort != bShort) return aShort ? -1 : 1;
+					return Integer.compare(b.missingCount(), a.missingCount());
+				});
+				ServerPlayNetworking.send(player, new com.example.network.SyncConstructionSessionDetailPayload(
+					session.getId(),
+					bpName,
+					session.getCompletedBlocks(),
+					session.getTotalBlocks(),
+					session.isAwaitingResources(),
+					waitRemSec,
+					entries
+				));
+			}
+			case CONTINUE -> {
+				session.resumeFromResourceWait(world.getTime());
+				com.example.barrier.StorageOrganizeManager.getInstance().cancelForConstructionStart(player.getUuid(), world);
+				BlockPos anchor = session.getAnchorPos();
+				Box wakeBox = new Box(
+					anchor.getX() - 128.0D, anchor.getY() - 128.0D, anchor.getZ() - 128.0D,
+					anchor.getX() + 128.0D, anchor.getY() + 128.0D, anchor.getZ() + 128.0D
+				);
+				for (com.example.entity.custom.MinionEntity b : world.getEntitiesByClass(
+					com.example.entity.custom.MinionEntity.class,
+					wakeBox,
+					m -> m.isAlive() && m.isTamed() && player.getUuid().equals(m.getOwnerUuid())
+						&& m.matchesRole(MinionRole.BUILDER)
+				)) {
+					b.clearBuildingEgress();
+					b.setSitting(false);
+					b.setGuardAnchorPos(null);
+				}
+				player.sendMessage(Text.literal("§a✦ Resuming §f" + bpName + " §a— Builders dispatched!"), true);
+				world.playSound(null, player.getBlockPos(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.85F, 1.2F);
+			}
+			case CANCEL -> {
+				cancelSession(session.getId(), world);
+				player.sendMessage(Text.literal("§e✦ Cancelled §f" + bpName + " §e(placed blocks kept in world)."), true);
+			}
+		}
+	}
+
 	/**
 	 * Cancels an active construction session by session ID.
 	 *
@@ -1106,6 +1184,7 @@ public class ConstructionManager {
 				0.8F,
 				0.9F
 			);
+			com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), session.getOwnerUuid());
 		}
 	}
 
@@ -1173,6 +1252,37 @@ public class ConstructionManager {
 			}
 		}
 		return Optional.ofNullable(direct);
+	}
+
+	/**
+	 * Returns true if {@code ownerUuid} currently has at least one active build or mining session.
+	 */
+	public boolean hasActiveSessionForOwner(UUID ownerUuid) {
+		if (ownerUuid == null) return false;
+		List<ConstructionSession> list = this.sessionsByOwner.get(ownerUuid);
+		if (list == null || list.isEmpty()) return false;
+		for (ConstructionSession session : list) {
+			if (session != null && session.isActive()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns true if {@code ownerUuid} has at least one active build or mining session that is NOT
+	 * parked in {@code awaitingResources} (i.e. builders are still actively working or waiting out the 30s grace window).
+	 */
+	public boolean hasNonStalledActiveSessionForOwner(UUID ownerUuid) {
+		if (ownerUuid == null) return false;
+		List<ConstructionSession> list = this.sessionsByOwner.get(ownerUuid);
+		if (list == null || list.isEmpty()) return false;
+		for (ConstructionSession session : list) {
+			if (session != null && session.isActive() && !session.isAwaitingResources()) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1396,6 +1506,27 @@ public class ConstructionManager {
 		double maxDistance,
 		com.example.entity.custom.MinionRole role
 	) {
+		return findNearestSessionForMinion(world, minionPos, ownerUuid, maxDistance, role, null);
+	}
+
+	/**
+	 * Finds the highest-priority active construction or deconstruction session owned by the minion's master
+	 * within the specified range.
+	 * <p>
+	 * Uses non-blocking FIFO ordering: prioritizes the oldest non-overlapping session that currently has
+	 * workable tasks for {@code minionUuid}; if older sessions are resource-stalled, builders advance to
+	 * newer non-overlapping sessions rather than deadlocking. If no other session has workable tasks, falls
+	 * back to any session still within its 30s resource wait window, returning empty once all sessions are
+	 * parked in {@code awaitingResources} so builders can roam.
+	 */
+	public Optional<ConstructionSession> findNearestSessionForMinion(
+		ServerWorld world,
+		BlockPos minionPos,
+		UUID ownerUuid,
+		double maxDistance,
+		com.example.entity.custom.MinionRole role,
+		UUID minionUuid
+	) {
 		if (ownerUuid == null) {
 			return Optional.empty();
 		}
@@ -1405,44 +1536,61 @@ public class ConstructionManager {
 			return Optional.empty();
 		}
 
+		if (role != null && role != MinionRole.BUILDER) {
+			return Optional.empty();
+		}
+
 		// Strict FIFO Task Ordering:
-		// Minions must finish the first placed job 100% before anyone touches subsequent jobs,
-		// whether building blueprints, volumetric area filling, or area quarry mining.
+		// Minions prioritize the oldest non-overlapping active session that currently has workable tasks;
+		// if an older session is resource-stalled, advance to the next oldest workable non-overlapping session,
+		// or wait at a session still inside its 30s grace window when no other job has workable blocks.
 		double maxDistSq = maxDistance * maxDistance;
-		ConstructionSession primarySession = null;
+		long now = world.getTime();
+		ConstructionSession primaryWorkable = null;
 		long earliestTick = Long.MAX_VALUE;
 		double bestDistSq = Double.MAX_VALUE;
+
+		ConstructionSession graceSession = null;
+		long earliestGraceTick = Long.MAX_VALUE;
+		double bestGraceDistSq = Double.MAX_VALUE;
 
 		for (ConstructionSession session : ownerSessions) {
 			if (!session.isActive() || !session.getDimension().equals(world.getRegistryKey())) {
 				continue;
 			}
-			// Builder role participates in both BUILD and DISMANTLE sessions
-			if (role != null && role != MinionRole.BUILDER) {
-				continue;
-			}
-			// Guarantees overlapping jobs finish as a whole: skip if blocked by an older active overlapping job
-			if (isBlockedByOverlappingOlderSession(session)) {
+			if (isBlockedByOverlappingOlderSession(session) || session.isAwaitingResources()) {
 				continue;
 			}
 			double distSq = getSquaredDistanceToSession(minionPos, session);
 			if (distSq <= maxDistSq) {
 				long sessionCreated = session.getCreatedTick();
-				if (sessionCreated < earliestTick) {
-					earliestTick = sessionCreated;
-					bestDistSq = distSq;
-					primarySession = session;
-				} else if (sessionCreated == earliestTick && distSq < bestDistSq) {
-					bestDistSq = distSq;
-					primarySession = session;
+				if (minionUuid == null || session.hasWorkableTaskForMinion(world, minionUuid, now)) {
+					if (sessionCreated < earliestTick) {
+						earliestTick = sessionCreated;
+						bestDistSq = distSq;
+						primaryWorkable = session;
+					} else if (sessionCreated == earliestTick && distSq < bestDistSq) {
+						bestDistSq = distSq;
+						primaryWorkable = session;
+					}
+				} else {
+					if (sessionCreated < earliestGraceTick) {
+						earliestGraceTick = sessionCreated;
+						bestGraceDistSq = distSq;
+						graceSession = session;
+					} else if (sessionCreated == earliestGraceTick && distSq < bestGraceDistSq) {
+						bestGraceDistSq = distSq;
+						graceSession = session;
+					}
 				}
 			}
 		}
 
-		if (primarySession != null && primarySession.isDismantle()) {
-			primarySession.rescanDismantleTasksIfNeeded(world);
+		ConstructionSession chosen = primaryWorkable != null ? primaryWorkable : graceSession;
+		if (chosen != null && chosen.isDismantle()) {
+			chosen.rescanDismantleTasksIfNeeded(world);
 		}
-		return Optional.ofNullable(primarySession);
+		return Optional.ofNullable(chosen);
 	}
 
 	/**
@@ -1561,7 +1709,7 @@ public class ConstructionManager {
 		// 2. Every 20 ticks (1 second): mobilize stationed builders within 128 blocks of active sessions, check active dismantle sessions for full clearance, and render particles
 		if (currentTick % 20L == 0L) {
 			for (ConstructionSession activeSession : this.activeSessions.values()) {
-				if (activeSession.isActive() && activeSession.getDimension().equals(world.getRegistryKey()) && activeSession.getOwnerUuid() != null) {
+				if (activeSession.isActive() && !activeSession.isAwaitingResources() && activeSession.getDimension().equals(world.getRegistryKey()) && activeSession.getOwnerUuid() != null) {
 					BlockPos anchor = activeSession.getAnchorPos();
 					Box mobilizationBox = new Box(
 						anchor.getX() - 128.0D, anchor.getY() - 128.0D, anchor.getZ() - 128.0D,
@@ -1598,6 +1746,11 @@ public class ConstructionManager {
 			for (ConstructionSession session : finishedDismantle) {
 				completeSession(session, world);
 			}
+
+			// Every 40 ticks (2 seconds): update 30s resource wait -> roam transitions and wake stalled builds when items appear
+			if (currentTick % 40L == 0L) {
+				tickStalledBuildSessions(world, currentTick);
+			}
 			broadcastMissingResourceUpdates(world, currentTick);
 			renderHologramParticles(world);
 		} else {
@@ -1606,6 +1759,48 @@ public class ConstructionManager {
 
 		// 3. Prune dead or cancelled sessions
 		pruneInactiveSessions(world);
+	}
+
+	private void tickStalledBuildSessions(ServerWorld world, long currentTick) {
+		for (ConstructionSession session : new ArrayList<>(this.activeSessions.values())) {
+			if (!session.isActive() || session.isDismantle() || session.isCreative()
+				|| !session.getDimension().equals(world.getRegistryKey())) {
+				continue;
+			}
+			if (session.isAwaitingResources() || session.getStallWaitStartTick() >= 0L) {
+				if (session.hasAvailableMaterialForAnyReadyTask(world)) {
+					boolean wasAwaiting = session.isAwaitingResources();
+					session.resumeFromResourceWait(currentTick);
+					if (session.getOwnerUuid() != null) {
+						com.example.barrier.StorageOrganizeManager.getInstance().cancelForConstructionStart(session.getOwnerUuid(), world);
+						if (wasAwaiting && world.getServer() != null) {
+							ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(session.getOwnerUuid());
+							if (owner != null) {
+								owner.sendMessage(
+									Text.literal("§a✦ Materials detected for §f" + session.getBlueprint().getName() + " §a— Builders resuming construction!"),
+									true
+								);
+							}
+						}
+					}
+					continue;
+				}
+			}
+			if (!session.isAwaitingResources() && session.getStallWaitStartTick() >= 0L) {
+				if (session.noteResourceStallIfIdle(world, currentTick) && session.consumeAwaitingNoticeSent()) {
+					if (session.getOwnerUuid() != null && world.getServer() != null) {
+						ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(session.getOwnerUuid());
+						if (owner != null) {
+							owner.sendMessage(
+								Text.literal("§e⏳ Builders waited 30s for missing blocks on §f" + session.getBlueprint().getName() + " §e— roaming until blocks are supplied."),
+								true
+							);
+						}
+						com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), session.getOwnerUuid());
+					}
+				}
+			}
+		}
 	}
 
 	private void broadcastMissingResourceUpdates(ServerWorld world, long currentTick) {
@@ -1746,6 +1941,7 @@ public class ConstructionManager {
 	}
 
 	private void pruneInactiveSessions(ServerWorld world) {
+		java.util.Set<UUID> notifyOwners = new java.util.HashSet<>();
 		Iterator<Map.Entry<UUID, ConstructionSession>> iter = this.activeSessions.entrySet().iterator();
 		while (iter.hasNext()) {
 			Map.Entry<UUID, ConstructionSession> entry = iter.next();
@@ -1759,7 +1955,15 @@ public class ConstructionManager {
 						this.sessionsByOwner.remove(session.getOwnerUuid());
 					}
 				}
+				if (session.getOwnerUuid() != null) {
+					notifyOwners.add(session.getOwnerUuid());
+				}
 				iter.remove();
+			}
+		}
+		if (world != null && world.getServer() != null && !notifyOwners.isEmpty()) {
+			for (UUID ownerUuid : notifyOwners) {
+				com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), ownerUuid);
 			}
 		}
 	}

@@ -27,7 +27,10 @@ public final class ClientProtectedStorageTracker {
 	private static final Set<BlockPos> lockedPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static final Set<BlockPos> takeOnlyPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static final Map<BlockPos, Set<Identifier>> itemFilters = Collections.synchronizedMap(new LinkedHashMap<>());
+	private static final Set<BlockPos> drainPositions = Collections.synchronizedSet(new LinkedHashSet<>());
 	private static volatile ChestInteractMode chestInteractMode = ChestInteractMode.OFF;
+	private static volatile boolean organizingActive = false;
+	private static volatile boolean organizeBlockedByConstruction = false;
 
 	private ClientProtectedStorageTracker() {}
 
@@ -60,10 +63,19 @@ public final class ClientProtectedStorageTracker {
 		setStorageState(locked, takeOnly, null);
 	}
 
-	public static synchronized void setStorageState(
+	public static void setStorageState(
 		List<BlockPos> locked,
 		List<BlockPos> takeOnly,
 		List<SyncProtectedStoragePayload.FilterEntry> filters
+	) {
+		setStorageState(locked, takeOnly, filters, null);
+	}
+
+	public static synchronized void setStorageState(
+		List<BlockPos> locked,
+		List<BlockPos> takeOnly,
+		List<SyncProtectedStoragePayload.FilterEntry> filters,
+		List<BlockPos> drains
 	) {
 		lockedPositions.clear();
 		if (locked != null) {
@@ -86,6 +98,29 @@ public final class ClientProtectedStorageTracker {
 				itemFilters.put(entry.pos().toImmutable(), new LinkedHashSet<>(entry.allowedItems()));
 			}
 		}
+		if (drains != null) {
+			drainPositions.clear();
+			for (BlockPos p : drains) {
+				if (p != null && !lockedPositions.contains(p) && !itemFilters.containsKey(p)) {
+					drainPositions.add(p.toImmutable());
+				}
+			}
+		} else {
+			drainPositions.removeIf(p -> lockedPositions.contains(p) || itemFilters.containsKey(p));
+		}
+	}
+
+	public static boolean isOrganizingActive() {
+		return organizingActive;
+	}
+
+	public static boolean isOrganizeBlockedByConstruction() {
+		return organizeBlockedByConstruction;
+	}
+
+	public static void setOrganizeStatus(boolean active, boolean blockedByConstruction) {
+		organizingActive = active;
+		organizeBlockedByConstruction = blockedByConstruction;
 	}
 
 	public static synchronized Set<BlockPos> getLockedPositions() {
@@ -98,6 +133,10 @@ public final class ClientProtectedStorageTracker {
 
 	public static synchronized Set<BlockPos> getFilteredPositions() {
 		return new LinkedHashSet<>(itemFilters.keySet());
+	}
+
+	public static synchronized Set<BlockPos> getDrainPositions() {
+		return new LinkedHashSet<>(drainPositions);
 	}
 
 	public static synchronized Set<Identifier> getAllowedItems(net.minecraft.world.World world, BlockPos pos) {
@@ -132,6 +171,7 @@ public final class ClientProtectedStorageTracker {
 					itemFilters.put(imm, new LinkedHashSet<>(allowedItems));
 					lockedPositions.remove(imm);
 					takeOnlyPositions.remove(imm);
+					drainPositions.remove(imm);
 				}
 			}
 		}
@@ -168,6 +208,65 @@ public final class ClientProtectedStorageTracker {
 
 	public static synchronized boolean isTakeOnly(BlockPos pos) {
 		return pos != null && takeOnlyPositions.contains(pos) && !lockedPositions.contains(pos);
+	}
+
+	public static synchronized boolean isDrainEligible(net.minecraft.world.World world, BlockPos pos) {
+		if (pos == null) return false;
+		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
+		if (hasItemFilter(world, pos)) return false;
+		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
+			if (world.getBlockEntity(pos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	public static synchronized boolean isDrainEnabled(net.minecraft.world.World world, BlockPos pos) {
+		if (!isDrainEligible(world, pos)) return false;
+		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos)) {
+				if (drainPositions.contains(resolved)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		return drainPositions.contains(pos);
+	}
+
+	public static synchronized boolean toggleDrainOptimistic(net.minecraft.world.World world, List<BlockPos> positions) {
+		if (positions == null || positions.isEmpty()) return false;
+		for (BlockPos p : positions) {
+			if (p != null && !isDrainEligible(world, p)) {
+				for (BlockPos rm : positions) {
+					if (rm != null) drainPositions.remove(rm);
+				}
+				return false;
+			}
+		}
+		boolean current = false;
+		for (BlockPos p : positions) {
+			if (p != null && drainPositions.contains(p)) {
+				current = true;
+				break;
+			}
+		}
+		boolean next = !current;
+		for (BlockPos p : positions) {
+			if (p == null) continue;
+			if (next) {
+				drainPositions.add(p.toImmutable());
+			} else {
+				drainPositions.remove(p);
+			}
+		}
+		return next;
+	}
+
+	/** Counts unique Drain-enabled containers, collapsing loaded double-chest halves into 1. */
+	public static synchronized int countUniqueDrainContainers(net.minecraft.world.World world) {
+		return countUniqueBySet(world, drainPositions);
 	}
 
 	/** Counts unique fully-locked containers, collapsing loaded double-chest halves into 1. */
@@ -233,7 +332,10 @@ public final class ClientProtectedStorageTracker {
 			}
 		} else if (next == StorageAccessMode.LOCKED) {
 			for (BlockPos p : positions) {
-				if (p != null) lockedPositions.add(p.toImmutable());
+				if (p != null) {
+					lockedPositions.add(p.toImmutable());
+					drainPositions.remove(p);
+				}
 			}
 		}
 		return next;
@@ -273,7 +375,10 @@ public final class ClientProtectedStorageTracker {
 			}
 		} else if (next == StorageAccessMode.LOCKED) {
 			for (BlockPos p : positions) {
-				if (p != null) lockedPositions.add(p.toImmutable());
+				if (p != null) {
+					lockedPositions.add(p.toImmutable());
+					drainPositions.remove(p);
+				}
 			}
 		}
 		return next;
@@ -287,6 +392,9 @@ public final class ClientProtectedStorageTracker {
 		lockedPositions.clear();
 		takeOnlyPositions.clear();
 		itemFilters.clear();
+		drainPositions.clear();
 		chestInteractMode = ChestInteractMode.OFF;
+		organizingActive = false;
+		organizeBlockedByConstruction = false;
 	}
 }

@@ -103,6 +103,7 @@ public class ExampleMod implements ModInitializer {
 			com.example.targeting.MinionTargetFilterManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.barrier.BarrierManager.getInstance().syncToPlayer(joinedPlayer);
 			com.example.barrier.ProtectedStorageManager.getInstance().syncToPlayer(joinedPlayer);
+			com.example.barrier.StorageOrganizeManager.syncStatusToPlayer(joinedPlayer);
 			com.example.construction.ConstructionManager.getInstance().syncToPlayer(handler.getPlayer());
 			net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking.send(
 				joinedPlayer,
@@ -115,6 +116,7 @@ public class ExampleMod implements ModInitializer {
 			java.util.UUID playerUuid = handler.getPlayer().getUuid();
 			ModNetworking.onPlayerDisconnect(playerUuid);
 			MinionDimensionFollowHelper.clearPendingForPlayer(playerUuid);
+			com.example.barrier.StorageOrganizeManager.getInstance().clearForPlayerDisconnect(playerUuid);
 		});
 
 		// Cross-dimension minion following across all dimensions (Overworld, Nether, End, modded)
@@ -129,6 +131,9 @@ public class ExampleMod implements ModInitializer {
 		// Register server tick event to update construction sessions and holograms
 		ServerTickEvents.END_WORLD_TICK.register(world -> {
 			ConstructionManager.getInstance().tick(world);
+			if (world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
+				com.example.barrier.StorageOrganizeManager.getInstance().tick(serverWorld);
+			}
 		});
 
 		net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {

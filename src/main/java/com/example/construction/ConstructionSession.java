@@ -94,6 +94,12 @@ public class ConstructionSession {
 	private volatile boolean lastBroadcastHadMissingResources = false;
 	/** How long a recorded item deficiency remains active before auto-expiring if no worker hits it again. */
 	public static final long MISSING_RESOURCE_EXPIRY_TICKS = 400L;
+	/** How long builders wait at a resource-stalled blueprint before giving up to roam (30 seconds). */
+	public static final long RESOURCE_WAIT_BEFORE_ROAM_TICKS = 600L;
+	private volatile boolean awaitingResources = false;
+	private volatile long stallWaitStartTick = -1L;
+	private volatile boolean awaitingNoticeSent = false;
+	private volatile int lastStallProbeSignature = 0;
 
 	public record MissingResourceSummary(net.minecraft.item.Item item, int remainingCount) {}
 
@@ -1401,6 +1407,9 @@ public class ConstructionSession {
 			task.complete();
 			this.completedCount++;
 			this.lastActivityTick = world.getTime();
+			this.awaitingResources = false;
+			this.stallWaitStartTick = -1L;
+			this.awaitingNoticeSent = false;
 
 			// If completing the lower half of a door, auto-complete the corresponding upper half task
 			BlockState state = task.getBlueprintBlock().state();
@@ -1475,6 +1484,9 @@ public class ConstructionSession {
 	 */
 	public synchronized void cancel() {
 		this.status = SessionStatus.CANCELLED;
+		this.awaitingResources = false;
+		this.stallWaitStartTick = -1L;
+		this.awaitingNoticeSent = false;
 		this.missingResourceExpiryTicks.clear();
 		this.missingResourcesSyncDirty = false;
 		for (ConstructionTask task : this.tasks) {
@@ -1482,6 +1494,256 @@ public class ConstructionSession {
 				task.release();
 			}
 		}
+	}
+
+	public boolean isAwaitingResources() {
+		return this.awaitingResources;
+	}
+
+	public long getStallWaitStartTick() {
+		return this.stallWaitStartTick;
+	}
+
+	public boolean consumeAwaitingNoticeSent() {
+		if (this.awaitingNoticeSent) {
+			return false;
+		}
+		this.awaitingNoticeSent = true;
+		return true;
+	}
+
+	public boolean hasAnyClaimedTask() {
+		for (ConstructionTask task : this.tasks) {
+			if (task.isClaimed()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns true if this session has active work for {@code minionUuid} right now:
+	 * Creative/Dismantle sessions, peer claimed tasks, or at least one ready task not on deficiency cooldown.
+	 */
+	public synchronized boolean hasWorkableTaskForMinion(World world, UUID minionUuid, long currentTick) {
+		if (this.status != SessionStatus.ACTIVE) {
+			return false;
+		}
+		if (this.creative || this.mode == SessionMode.DISMANTLE) {
+			return true;
+		}
+		if (this.awaitingResources) {
+			return false;
+		}
+		boolean anyClaimed = false;
+		for (ConstructionTask task : this.tasks) {
+			if (task.isClaimed()) {
+				anyClaimed = true;
+				if (Objects.equals(task.getClaimedBy(), minionUuid)) {
+					return true;
+				}
+			} else if (task.isPending() && isTaskReady(task, world)) {
+				if (minionUuid == null || !task.hasDeficiencyCooldown(minionUuid, currentTick)) {
+					return true;
+				}
+			}
+		}
+		return anyClaimed;
+	}
+
+	/**
+	 * Advances the 30-second stall wait timer when a Survival BUILD session has unfinished tasks
+	 * but no currently workable tasks (all ready tasks are on deficiency cooldown and no peer holds a task).
+	 *
+	 * @return true if the session is now in {@code awaitingResources} mode (30s elapsed).
+	 */
+	public synchronized boolean noteResourceStallIfIdle(World world, long currentTick) {
+		if (this.creative || this.mode != SessionMode.BUILD || this.status != SessionStatus.ACTIVE) {
+			return false;
+		}
+		if (this.awaitingResources) {
+			return true;
+		}
+		if (!hasUnfinishedTasks() || hasAnyClaimedTask()) {
+			return false;
+		}
+		boolean anyReadyWithoutCooldown = false;
+		boolean anyReadyOnCooldown = false;
+		for (ConstructionTask task : this.tasks) {
+			if (task.isPending() && isTaskReady(task, world)) {
+				if (task.hasAnyDeficiencyCooldown(currentTick)) {
+					anyReadyOnCooldown = true;
+				} else {
+					anyReadyWithoutCooldown = true;
+					break;
+				}
+			}
+		}
+		if (anyReadyWithoutCooldown) {
+			this.stallWaitStartTick = -1L;
+			return false;
+		}
+		if (!anyReadyOnCooldown && !hasTrackedMissingResources()) {
+			return false;
+		}
+		if (this.stallWaitStartTick < 0L) {
+			this.stallWaitStartTick = currentTick;
+		}
+		if (currentTick - this.stallWaitStartTick >= RESOURCE_WAIT_BEFORE_ROAM_TICKS) {
+			this.awaitingResources = true;
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Wakes this session out of {@code awaitingResources} / deficiency cooldowns so builders immediately retry.
+	 */
+	public synchronized void resumeFromResourceWait(long currentTick) {
+		this.awaitingResources = false;
+		this.stallWaitStartTick = -1L;
+		this.awaitingNoticeSent = false;
+		this.lastStallProbeSignature = 0;
+		this.lastActivityTick = currentTick;
+		for (ConstructionTask task : this.tasks) {
+			if (!task.isCompleted()) {
+				task.clearAllDeficiencyCooldowns();
+			}
+		}
+	}
+
+	/**
+	 * Checks whether at least one ready pending task in this Survival BUILD session has its required item
+	 * (or a newly arrived crafting/transformation ingredient) available in nearby chests or owner minion backpacks.
+	 */
+	public synchronized boolean hasAvailableMaterialForAnyReadyTask(ServerWorld world) {
+		if (world == null || this.creative || this.mode != SessionMode.BUILD || this.status != SessionStatus.ACTIVE) {
+			return false;
+		}
+		Map<net.minecraft.item.Item, Integer> available = new java.util.HashMap<>(
+			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainers(world, this.anchorPos, 48, 32)
+		);
+		net.minecraft.util.math.Box minionBox = new net.minecraft.util.math.Box(this.anchorPos).expand(64.0D);
+		for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(
+			com.example.entity.custom.MinionEntity.class,
+			minionBox,
+			m -> m != null && m.isAlive() && m.isTamed() && Objects.equals(this.ownerUuid, m.getOwnerUuid())
+		)) {
+			net.minecraft.inventory.SimpleInventory inv = m.getInventory();
+			if (inv == null) continue;
+			for (int i = 0; i < inv.size(); i++) {
+				net.minecraft.item.ItemStack st = inv.getStack(i);
+				if (st != null && !st.isEmpty()) {
+					available.merge(st.getItem(), st.getCount(), Integer::sum);
+				}
+			}
+		}
+		Set<net.minecraft.item.Item> readyRequired = new java.util.LinkedHashSet<>();
+		for (ConstructionTask task : this.tasks) {
+			if (task.isPending() && isTaskReady(task, world)) {
+				net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+				if (req != null && req != net.minecraft.item.Items.AIR) {
+					readyRequired.add(req);
+				} else {
+					return true;
+				}
+			}
+		}
+		if (hasAnyAvailableItemInPool(readyRequired, available)) {
+			return true;
+		}
+		int sig = available.hashCode() ^ readyRequired.hashCode();
+		if (sig != this.lastStallProbeSignature) {
+			this.lastStallProbeSignature = sig;
+			for (net.minecraft.item.Item req : readyRequired) {
+				for (net.minecraft.item.Item ing : com.example.entity.ai.logistics.MinionBlockTransformHelper.getCraftingIngredients(req)) {
+					if (ing != null && available.getOrDefault(ing, 0) > 0) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	/** Pure testable check: returns true if any required item is directly present in {@code available}. */
+	public static boolean hasAnyAvailableItemInPool(
+		Set<net.minecraft.item.Item> readyRequired,
+		Map<net.minecraft.item.Item, Integer> available
+	) {
+		if (readyRequired == null || readyRequired.isEmpty() || available == null || available.isEmpty()) {
+			return false;
+		}
+		for (net.minecraft.item.Item req : readyRequired) {
+			if (req != null && available.getOrDefault(req, 0) > 0) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Aggregates all remaining unplaced item counts across unfinished tasks in this session.
+	 */
+	public synchronized Map<net.minecraft.item.Item, Integer> computeAllRemainingItemCounts(World world) {
+		if (this.status != SessionStatus.ACTIVE) {
+			return Collections.emptyMap();
+		}
+		Map<net.minecraft.item.Item, Integer> remainingByItem = new java.util.LinkedHashMap<>();
+		for (ConstructionTask task : this.tasks) {
+			if (task.isCompleted()) {
+				continue;
+			}
+			BlueprintBlock bpBlock = task.getBlueprintBlock();
+			net.minecraft.item.Item req = bpBlock.getRequiredItem();
+			if (req == null || req == net.minecraft.item.Items.AIR) {
+				continue;
+			}
+			BlockPos pos = task.getWorldPos();
+			BlockState targetState = bpBlock.state();
+			BlockState worldState = null;
+			if (world != null && world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+				worldState = world.getBlockState(pos);
+				if (targetState != null && isSatisfiedBlockState(worldState, targetState)) {
+					continue;
+				}
+				if (targetState != null && ((targetState.isOf(Blocks.WATER) && worldState.isOf(Blocks.WATER) && world.getFluidState(pos).isStill())
+					|| (targetState.isOf(Blocks.LAVA) && worldState.isOf(Blocks.LAVA) && world.getFluidState(pos).isStill()))) {
+					continue;
+				}
+			}
+			int units = computeRemainingItemUnitsForTask(worldState, targetState);
+			if (units > 0) {
+				remainingByItem.merge(req, units, Integer::sum);
+			}
+		}
+		return remainingByItem;
+	}
+
+	/**
+	 * Aggregates live nearby container and owner minion backpack counts for {@code anchorPos}.
+	 */
+	public synchronized Map<net.minecraft.item.Item, Integer> collectNearbyAvailableResourceCounts(ServerWorld world) {
+		if (world == null) return Collections.emptyMap();
+		Map<net.minecraft.item.Item, Integer> available = new java.util.HashMap<>(
+			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainers(world, this.anchorPos, 48, 32)
+		);
+		net.minecraft.util.math.Box minionBox = new net.minecraft.util.math.Box(this.anchorPos).expand(64.0D);
+		for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(
+			com.example.entity.custom.MinionEntity.class,
+			minionBox,
+			m -> m != null && m.isAlive() && m.isTamed() && Objects.equals(this.ownerUuid, m.getOwnerUuid())
+		)) {
+			net.minecraft.inventory.SimpleInventory inv = m.getInventory();
+			if (inv == null) continue;
+			for (int i = 0; i < inv.size(); i++) {
+				net.minecraft.item.ItemStack st = inv.getStack(i);
+				if (st != null && !st.isEmpty()) {
+					available.merge(st.getItem(), st.getCount(), Integer::sum);
+				}
+			}
+		}
+		return available;
 	}
 
 	/**
@@ -1537,9 +1799,12 @@ public class ConstructionSession {
 			return Collections.emptyList();
 		}
 		java.util.Iterator<Map.Entry<net.minecraft.item.Item, Long>> expiryIt = this.missingResourceExpiryTicks.entrySet().iterator();
+		boolean preserveWhileStalled = this.awaitingResources || this.stallWaitStartTick >= 0L;
 		while (expiryIt.hasNext()) {
-			if (currentTick > expiryIt.next().getValue()) {
+			if (!preserveWhileStalled && currentTick > expiryIt.next().getValue()) {
 				expiryIt.remove();
+			} else {
+				expiryIt.next();
 			}
 		}
 		if (this.missingResourceExpiryTicks.isEmpty()) {

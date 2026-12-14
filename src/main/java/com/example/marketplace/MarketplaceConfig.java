@@ -91,10 +91,10 @@ public final class MarketplaceConfig {
 	}
 
 	/**
-	 * Returns the interactive full-mod Quick Guide URL hosted by the Vercel web app.
+	 * Returns the interactive Quick Start guide URL hosted by the Vercel web app.
 	 */
 	public static String getQuickGuideUrl() {
-		return getApiBaseUrl() + "/guide";
+		return getApiBaseUrl() + "/guide/quick-start";
 	}
 
 	/**

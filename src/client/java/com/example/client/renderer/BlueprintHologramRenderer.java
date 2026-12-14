@@ -1509,6 +1509,89 @@ public class BlueprintHologramRenderer {
 	}
 
 	/**
+	 * Resolves the active non-dismantle construction session currently under the player's crosshair
+	 * (checking targeted red missing-resource cells first, then active blueprint/area bounding boxes up to 96m).
+	 */
+	public static ClientConstructionTracker.ActiveSessionClientData resolveTargetedActiveBuildSession(MinecraftClient client) {
+		if (client == null || client.world == null || client.player == null) {
+			return null;
+		}
+		ClientConstructionTracker.TargetedMissingBlock targetedMissing = ClientConstructionTracker.getTargetedMissingBlock();
+		if (targetedMissing != null) {
+			ClientConstructionTracker.ActiveSessionClientData s = ClientConstructionTracker.getSession(targetedMissing.sessionId());
+			if (s != null && !s.isDismantle()) {
+				return s;
+			}
+		}
+
+		Collection<ClientConstructionTracker.ActiveSessionClientData> sessions = ClientConstructionTracker.getActiveSessions();
+		if (sessions.isEmpty()) {
+			return null;
+		}
+		Camera camera = client.gameRenderer != null ? client.gameRenderer.getCamera() : null;
+		if (camera == null) {
+			return null;
+		}
+		Vec3d start = camera.getPos();
+		float pitch = camera.getPitch();
+		float yaw = camera.getYaw();
+		double f = pitch * 0.017453292D;
+		double g = -yaw * 0.017453292D;
+		double cosYaw = Math.cos(g);
+		double sinYaw = Math.sin(g);
+		double cosPitch = Math.cos(f);
+		double sinPitch = Math.sin(f);
+		double dx = sinYaw * cosPitch;
+		double dy = -sinPitch;
+		double dz = cosYaw * cosPitch;
+
+		double maxRange = 96.0D;
+		Vec3d end = start.add(dx * maxRange, dy * maxRange, dz * maxRange);
+		BlockHitResult worldHit = client.world.raycast(new net.minecraft.world.RaycastContext(
+			start,
+			end,
+			net.minecraft.world.RaycastContext.ShapeType.OUTLINE,
+			net.minecraft.world.RaycastContext.FluidHandling.NONE,
+			net.minecraft.block.ShapeContext.of(client.player)
+		));
+		double worldHitDist = (worldHit != null && worldHit.getType() == HitResult.Type.BLOCK)
+			? Math.sqrt(worldHit.getPos().squaredDistanceTo(start))
+			: maxRange;
+
+		ClientConstructionTracker.ActiveSessionClientData best = null;
+		double bestDist = maxRange + 1.0D;
+		for (ClientConstructionTracker.ActiveSessionClientData s : sessions) {
+			if (s == null || s.isDismantle() || s.anchorPos() == null) continue;
+			double minX, minY, minZ, maxX, maxY, maxZ;
+			StructureBlueprint bp = BlueprintRegistry.get(s.blueprintId()).orElse(null);
+			if (bp != null && bp.getBlockCount() > 0) {
+				BlockBox localBox = bp.rotate(s.rotation()).getBoundingBox();
+				minX = s.anchorPos().getX() + localBox.getMinX();
+				minY = s.anchorPos().getY() + localBox.getMinY();
+				minZ = s.anchorPos().getZ() + localBox.getMinZ();
+				maxX = s.anchorPos().getX() + localBox.getMaxX() + 1.0D;
+				maxY = s.anchorPos().getY() + localBox.getMaxY() + 1.0D;
+				maxZ = s.anchorPos().getZ() + localBox.getMaxZ() + 1.0D;
+			} else if (s.sizeX() > 0 && s.sizeY() > 0 && s.sizeZ() > 0) {
+				minX = s.anchorPos().getX();
+				minY = s.anchorPos().getY();
+				minZ = s.anchorPos().getZ();
+				maxX = minX + s.sizeX();
+				maxY = minY + s.sizeY();
+				maxZ = minZ + s.sizeZ();
+			} else {
+				continue;
+			}
+			double hitT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, minX, minY, minZ, maxX, maxY, maxZ, bestDist);
+			if (hitT >= 0.0D && hitT <= worldHitDist + 0.55D && hitT < bestDist) {
+				bestDist = hitT;
+				best = s;
+			}
+		}
+		return best;
+	}
+
+	/**
 	 * Pure slab ray-AABB intersection helper returning non-negative entry distance along normalized ray {@code (dx, dy, dz)},
 	 * or {@code -1.0D} if there is no intersection within {@code [0, maxDist]}.
 	 */

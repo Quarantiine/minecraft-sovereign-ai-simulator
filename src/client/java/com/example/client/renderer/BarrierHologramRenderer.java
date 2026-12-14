@@ -258,6 +258,17 @@ public class BarrierHologramRenderer {
 			Box filterHalo = new Box(filteredPos).expand(0.048D);
 			WorldRenderer.drawBox(matrices, lineBuffer, filterHalo, 0.20F, 0.88F, 1.0F, alpha * 0.88F);
 		}
+		java.util.Set<BlockPos> drainOpenContainers = new java.util.HashSet<>();
+		for (BlockPos drainPos : ClientProtectedStorageTracker.getDrainPositions()) {
+			if (client.world == null || client.world.getChunkManager().getWorldChunk(drainPos.getX() >> 4, drainPos.getZ() >> 4, false) == null) {
+				continue;
+			}
+			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, drainPos)) {
+				if (!lockedContainers.contains(resolved) && !takeOnlyContainers.contains(resolved) && !filteredContainers.contains(resolved)) {
+					drainOpenContainers.add(resolved);
+				}
+			}
+		}
 		if (client.world != null) {
 			BlockPos camCenter = BlockPos.ofFloored(cameraPos);
 			int centerChunkX = camCenter.getX() >> 4;
@@ -360,14 +371,18 @@ public class BarrierHologramRenderer {
 			}
 		}
 
-		// 3. Locked / Take-Only / Filtered-Open / hovered storage container badges (only in loaded chunks, once per double chest)
+		// 3. Locked / Take-Only / Filtered-Open / Drain-Open / hovered storage container badges (only in loaded chunks, once per double chest)
 		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, lockedContainers, "§c[🔒 Locked", "§c]");
 		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, takeOnlyContainers, "§6[📥 Take Only", "§6]");
 		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, filteredOpenContainers, "§a[🔓 Open", "§a]");
+		renderContainerStatusBadges(matrices, camera, consumers, textRenderer, client.world, drainOpenContainers, "§a[🔓 Open", "§a]");
 		if (hoveredStoragePos != null) {
 			String modKey = keys.modKey();
 			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
-			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN || hoveredHasFilter;
+			boolean hoveredHasDrain = ClientProtectedStorageTracker.isDrainEnabled(client.world, hoveredStoragePos);
+			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
+				|| hoveredHasFilter
+				|| hoveredHasDrain;
 			String filterHintTag = "§b[" + modKey + "+" + keys.attackShort() + " → " + (hoveredHasFilter ? "Edit Filter" : "Filter Items") + "]";
 			if (lockChestsMode) {
 				ClientProtectedStorageTracker.ChestInteractMode brushMode = ClientProtectedStorageTracker.getChestInteractMode();
@@ -542,9 +557,15 @@ public class BarrierHologramRenderer {
 			}
 			int n = Math.max(1, group.size());
 			int filterCount = ClientProtectedStorageTracker.getAllowedItems(world, pos).size();
-			String fullLabel = filterCount > 0
-				? (labelPrefix + " §b• ⚙ " + filterCount + labelSuffix)
-				: (labelPrefix + labelSuffix);
+			boolean drainOn = ClientProtectedStorageTracker.isDrainEnabled(world, pos);
+			String fullLabel = labelPrefix;
+			if (filterCount > 0) {
+				fullLabel += " §b• ⚙ " + filterCount;
+			}
+			if (drainOn) {
+				fullLabel += " §e• 🪣 Drain";
+			}
+			fullLabel += labelSuffix;
 			renderBillboardTag(matrices, camera, consumers, textRenderer, fullLabel, sumX / n, sumY / n, sumZ / n);
 		}
 	}

@@ -31,7 +31,7 @@
 	"custom": {
 		"modmenu": {
 			"links": {
-				"modmenu.quick_guide": "https://sovereign-simulator.vercel.app/guide"
+				"modmenu.quick_guide": "https://sovereign-simulator.vercel.app/guide/quick-start"
 			}
 		}
 	}

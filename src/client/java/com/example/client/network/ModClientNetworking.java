@@ -128,13 +128,36 @@ public class ModClientNetworking {
 				com.example.client.renderer.ClientProtectedStorageTracker.setStorageState(
 					payload.positions(),
 					payload.takeOnlyPositions(),
-					payload.itemFilters()
+					payload.itemFilters(),
+					payload.drainPositions()
 				);
 				net.minecraft.client.gui.screen.Screen current = context.client().currentScreen;
 				if (current instanceof com.example.client.gui.ChestItemFilterModalScreen filterScreen) {
 					filterScreen.onStorageSyncUpdated();
 				} else if (current instanceof com.example.client.gui.BarrierOverviewModalScreen overviewScreen) {
 					overviewScreen.onStorageSyncUpdated();
+				}
+			})
+		);
+
+		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncOrganizeStatusPayload.ID,
+			(payload, context) -> context.client().execute(() -> {
+				com.example.client.renderer.ClientProtectedStorageTracker.setOrganizeStatus(
+					payload.organizingActive(),
+					payload.blockedByConstruction()
+				);
+				if (context.client().currentScreen instanceof com.example.client.gui.BarrierOverviewModalScreen overviewScreen) {
+					overviewScreen.onOrganizeStatusUpdated();
+				}
+			})
+		);
+
+		ClientPlayNetworking.registerGlobalReceiver(
+			com.example.network.SyncConstructionSessionDetailPayload.ID,
+			(payload, context) -> context.client().execute(() -> {
+				if (context.client().currentScreen instanceof com.example.client.gui.UnfinishedBlueprintModalScreen modalScreen) {
+					modalScreen.onDetailSynced(payload);
 				}
 			})
 		);
@@ -667,6 +690,25 @@ public class ModClientNetworking {
 				allowedItems != null ? allowedItems : java.util.List.of(),
 				matchContents
 			));
+		}
+	}
+
+	public static void sendToggleDrainStorage(net.minecraft.util.math.BlockPos pos) {
+		if (pos != null) {
+			ClientPlayNetworking.send(new com.example.network.ToggleDrainStoragePayload(pos));
+		}
+	}
+
+	public static void sendOrganizeStorage(boolean cancelOnly) {
+		ClientPlayNetworking.send(new com.example.network.OrganizeStoragePayload(cancelOnly));
+	}
+
+	public static void sendManageConstructionSession(
+		java.util.UUID sessionId,
+		com.example.network.ManageConstructionSessionPayload.Action action
+	) {
+		if (sessionId != null && action != null) {
+			ClientPlayNetworking.send(new com.example.network.ManageConstructionSessionPayload(sessionId, action));
 		}
 	}
 

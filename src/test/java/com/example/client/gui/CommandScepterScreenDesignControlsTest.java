@@ -88,9 +88,9 @@ public class CommandScepterScreenDesignControlsTest {
 	@DisplayName("Quick Guide link & BUILD sub-tab Command Hub layout contracts")
 	void testQuickGuideAndCommandHubUpgradeContracts() throws java.io.IOException {
 		Assertions.assertEquals(
-			"https://sovereign-simulator.vercel.app/guide",
+			"https://sovereign-simulator.vercel.app/guide/quick-start",
 			com.example.marketplace.MarketplaceConfig.getQuickGuideUrl(),
-			"Quick Guide URL must target /guide on the hosted Sovereign website"
+			"Quick Guide URL must target /guide/quick-start on the hosted Sovereign website"
 		);
 
 		java.nio.file.Path screenPath = java.nio.file.Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java");
@@ -118,7 +118,7 @@ public class CommandScepterScreenDesignControlsTest {
 		java.nio.file.Path modJsonPath = java.nio.file.Path.of("src/main/resources/fabric.mod.json");
 		String modJson = java.nio.file.Files.readString(modJsonPath);
 		Assertions.assertTrue(
-			modJson.contains("https://sovereign-simulator.vercel.app/guide"),
+			modJson.contains("https://sovereign-simulator.vercel.app/guide/quick-start"),
 			"fabric.mod.json must expose the web Quick Guide URL"
 		);
 

@@ -8,15 +8,16 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 
 /**
- * S2C payload synchronizing a player's configured storage container access modes and per-container
- * allowed-item filters in the current dimension:
+ * S2C payload synchronizing a player's configured storage container access modes, per-container
+ * allowed-item filters, and Drain flags in the current dimension:
  * locked containers (red: no take, no store), take-only containers (amber: take allowed, no storing),
- * and item allowlists (independent of access mode; empty = Allow Any).
+ * item allowlists (independent of access mode; empty = Allow Any), and Drain containers (emptied during Organize).
  */
 public record SyncProtectedStoragePayload(
 	List<BlockPos> positions,
 	List<BlockPos> takeOnlyPositions,
-	List<FilterEntry> itemFilters
+	List<FilterEntry> itemFilters,
+	List<BlockPos> drainPositions
 ) implements CustomPayload {
 
 	public record FilterEntry(
@@ -37,11 +38,15 @@ public record SyncProtectedStoragePayload(
 	}
 
 	public SyncProtectedStoragePayload(List<BlockPos> positions) {
-		this(positions, List.of(), List.of());
+		this(positions, List.of(), List.of(), List.of());
 	}
 
 	public SyncProtectedStoragePayload(List<BlockPos> positions, List<BlockPos> takeOnlyPositions) {
-		this(positions, takeOnlyPositions, List.of());
+		this(positions, takeOnlyPositions, List.of(), List.of());
+	}
+
+	public SyncProtectedStoragePayload(List<BlockPos> positions, List<BlockPos> takeOnlyPositions, List<FilterEntry> itemFilters) {
+		this(positions, takeOnlyPositions, itemFilters, List.of());
 	}
 
 	public static final CustomPayload.Id<SyncProtectedStoragePayload> ID = new CustomPayload.Id<>(
@@ -55,6 +60,8 @@ public record SyncProtectedStoragePayload(
 		SyncProtectedStoragePayload::takeOnlyPositions,
 		FilterEntry.PACKET_CODEC.collect(PacketCodecsListCompat.toList()),
 		SyncProtectedStoragePayload::itemFilters,
+		BlockPos.PACKET_CODEC.collect(PacketCodecsListCompat.toList()),
+		SyncProtectedStoragePayload::drainPositions,
 		SyncProtectedStoragePayload::new
 	);
 
@@ -62,6 +69,7 @@ public record SyncProtectedStoragePayload(
 		positions = positions != null ? List.copyOf(positions) : List.of();
 		takeOnlyPositions = takeOnlyPositions != null ? List.copyOf(takeOnlyPositions) : List.of();
 		itemFilters = itemFilters != null ? List.copyOf(itemFilters) : List.of();
+		drainPositions = drainPositions != null ? List.copyOf(drainPositions) : List.of();
 	}
 
 	@Override

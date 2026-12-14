@@ -689,10 +689,23 @@ public final class MinionInventoryStorageHelper {
 		if (item instanceof ArmorItem) return false;
 		if (item instanceof SwordItem || item instanceof BowItem || item instanceof CrossbowItem || item instanceof TridentItem || item instanceof MaceItem) return false;
 		if (item.getComponents().contains(DataComponentTypes.FOOD)) return false;
-		if (item == Items.TORCH || item == Items.SOUL_TORCH || item == Items.LANTERN || item == Items.SOUL_LANTERN) return false;
+		if (item == Items.TORCH || item.getComponents().contains(DataComponentTypes.FOOD) || item == Items.SOUL_TORCH || item == Items.LANTERN || item == Items.SOUL_LANTERN) return false;
 		if (item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET || item == Items.BUCKET) return false;
 		if (item == com.example.item.ModItems.COMMAND_SCEPTER || item == com.example.item.ModItems.FROST_GRENADE_STICK || item == com.example.item.ModItems.TNT_STICK) return false;
 		if (com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)) return false;
+		return true;
+	}
+
+	/**
+	 * Returns true if {@code stack} in a minion's backpack should be offloaded into chests during
+	 * an Organize pass (preserves all gear, tools, weapons, shields, ammo, rations, torches, and buckets).
+	 */
+	public static boolean isOrganizeOffloadableBackpackItem(ItemStack stack) {
+		if (!isMinedMaterial(stack)) return false;
+		Item item = stack.getItem();
+		if (item == Items.SHIELD || item == Items.ARROW || item == Items.SPECTRAL_ARROW || item == Items.TIPPED_ARROW || item == Items.FIREWORK_ROCKET) {
+			return false;
+		}
 		return true;
 	}
 

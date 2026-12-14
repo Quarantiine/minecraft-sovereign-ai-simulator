@@ -4,7 +4,7 @@
 [![Mod Loader](https://img.shields.io/badge/Loader-Fabric-blue.svg)](https://fabricmc.net/)
 [![Java Version](https://img.shields.io/badge/Java-21%2B-orange.svg)](https://adoptium.net/)
 [![License](https://img.shields.io/badge/License-Visible%20Source%20%26%20ARR-red.svg)](LICENSE)
-[![Unit Tests](https://img.shields.io/badge/Tests-979%20Passing-success.svg)](src/test/java)
+[![Unit Tests](https://img.shields.io/badge/Tests-986%20Passing-success.svg)](src/test/java)
 
 A tactical real-time strategy (RTS) and multiblock engineering mod for **Minecraft 1.21**, built on the **Fabric Loader**, **Fabric API**, and **Gradle Loom** toolchain.
 
@@ -88,10 +88,10 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
   - **Browse, 3D Preview & 1-Click Import**: Explore local `.blueprint.json` files offline or browse cloud community builds across 51 categories and **All / Vanilla / Modded** filters. Builds using other mods automatically check your installed mods locally and link missing dependencies safely on Modrinth/CurseForge.
   - **Profiles, Folders, Notifications & Privacy**: Create unlimited creator folders, archive or permanently delete published builds, track standing and in-game `🔔` notifications, and upload builds without creating extra accounts or passwords (uses Mojang session verification only when you open online features—zero background network calls on startup).
 - **Squads, Patrols, Stealth & Base Protection**:
-  - **Command Hub & Live Dynamic Keybind Labels Across HUDs**: Press **`V`** (or **`Shift + Right-Click`**) to open the Command Hub, inspect the **▶ Quick Guide** website, switch between 8 scepter modes and 5 color-coded squads (`ALL`, `ALPHA`, `BRAVO`, `CHARLIE`, `DELTA` shown alongside your active scepter mode above your hotbar—with Arcane Build Flight lifted cleanly above it), hide active blueprint grids (`Cmd/Ctrl + G`), or aim directly at any **pulsing red missing block** inside an active placed blueprint (even up to 96 blocks away) to inspect its exact item icon, missing count, and blueprint name in a tiny top-left look-at card. All HUDs, hologram prompts, tooltips, screens, and `Cmd/Ctrl + <Attack>` interactions automatically adapt to live rebound Attack, Use, Sneak, Jump, and mod controls (`ClientKeybindLabels` / `ScepterKeybindLabels`).
+  - **Command Hub & Live Dynamic Keybind Labels Across HUDs**: Press **`V`** (or **`Shift + Right-Click`**) to open the Command Hub, inspect the **▶ Quick Guide** website (`/guide/quick-start`), switch between 8 scepter modes and 5 color-coded squads (`ALL`, `ALPHA`, `BRAVO`, `CHARLIE`, `DELTA` shown alongside your active scepter mode above your hotbar—with Arcane Build Flight lifted cleanly above it), hide active blueprint grids (`Cmd/Ctrl + G`), aim directly at any **pulsing red missing block** inside an active placed blueprint (even up to 96 blocks away) to inspect its exact item icon, missing count, and blueprint name in a tiny top-left look-at card, or **Right-Click** an unfinished blueprint while **`[ ✖ Unselect ]`** is active (preserving vanilla chest/door pass-through) to open the **Unfinished Blueprint** modal (`Continue` / `Cancel Build` / `Back`). Builders also automatically advance past resource-stalled blueprints to other workable non-overlapping jobs, or wait **30 seconds** before descending to roam and waking automatically when supplies arrive. All HUDs, hologram prompts, tooltips, screens, and `Cmd/Ctrl + <Attack>` interactions automatically adapt to live rebound Attack, Use, Sneak, Jump, and mod controls (`ClientKeybindLabels` / `ScepterKeybindLabels`).
   - **Formations, Escorts & Squad Stealth**: Following minions march in 4-unit battle ranks behind your vanguard and automatically crouch in unison when you sneak, hiding nametags and overhead badges for stealth raids. `Shift + Left-Click` a minion to assign bodyguard escorts around a Squad Leader.
   - **Visual Pathway Patrols**: Left-click waypoints to lay out `Loop` or `Ping-Pong` patrol routes, relocate existing nodes in-place, splice new segments together, or sweep-assign squads across routes.
-  - **Sovereign Barriers, 3-Mode Storage Access & In-World Chest Item Filtering (`BUILD -> Barrier`)**: Draw polygonal defense perimeters around villages and bases so builders never chop decorative trees or quarry protected land inside; switch between **3 explicit Barrier UI mode options** (**`🔓 Off`** for barrier editing, **`📥 Take-Only`** to toggle chests between **Take-Only (Amber)** `↔` **Open (Green)**, or **`🔒 Lock`** to toggle chests between **Locked (Red)** `↔` **Open (Green)**) on Left-Click while Right-Click keeps opening chests normally; and **`Cmd/Ctrl + Left-Click`** any storage container in `BUILD -> BARRIER` (regardless of which of the 3 options is active, while Barrier draft reset stays disabled in `Take-Only` / `Lock` modes) to set an **item deposit allowlist** (searchable item grid, 5 accurate built-in presets `Ores / Stone / Wood / Tools / Food`, **saved custom presets** titled by you in `[ 💾 Save Preset ]`, and server-authoritative **`Match Contents`**). Applying a non-empty item filter (or `Match Contents`) automatically opens `Locked` / `Take-Only` chests to `Open` (Green) while clearing back to allow-any keeps locks and toggling `Locked`/`Take-Only` later keeps saved filters, minions sort deposits with **2-pass priority** (matching filtered `Open` chests first, then unfiltered `Open` chests), changes sync live to **`[ 🔍 Search ]`** (`BarrierOverviewModalScreen`) and cyan hologram halos, and furnaces/hoppers remain untouched.
+  - **Sovereign Barriers, 3-Mode Storage Access, Chest Filtering, Drain & Organize (`BUILD -> Barrier`)**: Draw polygonal defense perimeters around villages and bases so builders never chop decorative trees or quarry protected land inside; switch between **3 explicit Barrier UI mode options** (**`🔓 Off`** for barrier editing, **`📥 Take-Only`** to toggle chests between **Take-Only (Amber)** `↔` **Open (Green)**, or **`🔒 Lock`** to toggle chests between **Locked (Red)** `↔` **Open (Green)**) on Left-Click while Right-Click keeps opening chests normally; **`Cmd/Ctrl + Left-Click`** any storage container in `BUILD -> BARRIER` (regardless of which of the 3 options is active, while Barrier draft reset stays disabled in `Take-Only` / `Lock` modes) to set an **item deposit allowlist** (searchable item grid, 5 accurate built-in presets `Ores / Stone / Wood / Tools / Food`, **saved custom presets** titled by you in `[ 💾 Save Preset ]`, and server-authoritative **`Match Contents`**); and open **`[ 🔍 Search ]`** (`BarrierOverviewModalScreen`) to mark eligible `Take-Only` / unfiltered `Open` chests as **Drain** and click **`[ ✦ Organize ]`** so idle Builder & Auto minions sort chests cleanly (without creating new chests, touching `Locked` chests, or interrupting active builds/mines). Applying a non-empty item filter (or `Match Contents`) automatically opens `Locked` / `Take-Only` chests to `Open` (Green) while clearing back to allow-any keeps locks and toggling `Locked`/`Take-Only` later keeps saved filters, minions sort deposits with **2-pass priority** (matching filtered `Open` chests first, then unfiltered `Open` chests), changes sync live to **`[ 🔍 Search ]`** and cyan hologram halos, and furnaces/hoppers remain untouched.
 - **Tactical Combat, Optional PvP & Modpack Support**:
   - **Smart Target Filters & Optional Player PvP**: Open `[ 🎯 Targets ]` to choose which mobs your army engages on sight—grouped into clickable world sections (**Overworld**, **The Nether**, **The End**, and **Modded / Other**) with instant mob/world search and saved presets like _Creeper Safe_ or _Undead Only_—or opt into rival player PvP targeting in the **Players** tab (off by default, honors server PvP, scoreboard teams, and land claims).
   - **Dual-Tier Retreats, Melee/Projectile Pass-Through & Siege Ordnance**: Arm Warriors with craftable **TNT Sticks** and **Frost Grenades**, sweep-command enemies in a 90° cone, fight right beside your squad with Left-Click melee swings, held mining, and player/minion shots passing harmlessly through friendly minions (keeping Right-Click gear equipping intact), or call a local **Squad Retreat (`R`)** / fortress-wide **Emergency Citadel Call (`Cmd/Ctrl + R`)**.
@@ -139,6 +139,7 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
 | Key / Action                                 | Context                                | What It Does                                                                                                |
 | :------------------------------------------- | :------------------------------------- | :---------------------------------------------------------------------------------------------------------- |
 | **Right-Click #1 → Arrows → Right-Click #2** | `BUILD (BLUEPRINT)`                    | Locks gold preview → nudges horizontally (`↑↓←→`) & vertically (`Cmd/Ctrl + ↑↓`) → confirms exact spot.     |
+| **Right-Click Unfinished Blueprint**         | `BUILD (BLUEPRINT)` + `[ ✖ Unselect ]` | Opens the **Unfinished Blueprint** modal (`Continue` / `Cancel Build` / `Back`), while vanilla chests/doors pass through. |
 | **`R`**                                      | `BUILD (BLUEPRINT)`                    | Rotates staged or held blueprint 90° clockwise in place.                                                    |
 | **`Esc`**                                    | Staged Blueprint / Moving Node         | Cancels staging or Barrier/Pathway node move cleanly without opening the pause menu.                        |
 | **Left-Click #1 / #2**                       | `AREA` / `MINE` / `DESIGN`             | Sets `Pos1` and `Pos2` corners; **Right-Click** opens the confirmation / curation / 3D Editor modal.        |
@@ -147,6 +148,7 @@ Minions are tameable, persistent companions with their own backpacks, armor/weap
 | **Left-Click / Right-Click**                 | `BARRIER` / `PATHWAY`                  | Left-click adds waypoints, moves nodes, or splices bridges; Right-click removes a node or opens seal modal. |
 | **Left-Click Container**                     | `📥 Take-Only` / `🔒 Lock` (in `BARRIER`) | Toggles a Chest, Barrel, Shulker, or modded storage block (`Take-Only ↔ Open` or `Locked ↔ Open`); `Right-Click` opens chests normally. |
 | **`Cmd/Ctrl + Left-Click` Container**        | `BARRIER` (`Off`, `Take-Only`, or `Lock`) | Opens the **Chest Item Filter** modal to restrict which items minions may store there (`Match Contents`, 5 built-in presets, custom saved presets, live sync to `[ 🔍 Search ]`). |
+| **`[ 🪣 Drain ]` / `[ ✦ Organize ]`**        | Chest Filter (`⚙`) / `BARRIER` → `Search` | Toggles **Drain** inside the **Chest Filter** modal (`Cmd/Ctrl + LC` chest or row `⚙`) on eligible `Take-Only` / unfiltered `Open` chests, and runs **`[ ✦ Organize ]`** in `[ 🔍 Search ]` when idle. |
 | **`Cmd/Ctrl + Left-Click`**                  | Non-Container / Anywhere               | Clears `Pos1`/`Pos2` corners, resets unsealed Barrier drafts (disabled when `Take-Only` or `Lock` is active) / Pathway drafts, or deselects all minions. |
 
 #### 📐 3D Blueprint Explorer & Marketplace
@@ -186,14 +188,14 @@ The mod follows an event-driven, server-authoritative architecture built on Fabr
 ```
 src/main/java/com/example/
 ├── ExampleMod.java                   # Mod initialization, lifecycle events, item registration
-├── barrier/                          # Sovereign barrier manager, polygon raycasting & persistence
+├── barrier/                          # Sovereign barrier zones, 3-mode/filtered/drain storage (`ProtectedStorageManager`) & chest organizer (`StorageOrganizeManager`)
 ├── block/                            # Custom blocks and interactive multiblock stations
 ├── blueprint/                        # Spatial blueprint capture, enclosed interior detection, CustomBlueprintManager & StructureBlueprint
 ├── command/                          # `/sovereign` admin command tree & audit logging (`SovereignAdminCommands`)
 ├── config/                           # Server governance config, Fabric Permissions reflection & land-claim guards
 ├── construction/
-│   ├── ConstructionManager.java      # Server-authoritative build/dismantle/interior-clear FIFO manager
-│   ├── ConstructionSession.java      # Active blueprint/mining session state machine & curation filter
+│   ├── ConstructionManager.java      # Server-authoritative non-blocking build/dismantle/interior-clear FIFO & wait-then-roam manager
+│   ├── ConstructionSession.java      # Active blueprint/mining session state machine, stall tracking & curation filter
 │   └── BlueprintManager.java         # NBT serialization and world-save persistence (.dat)
 ├── entity/
 │   ├── custom/
@@ -202,8 +204,8 @@ src/main/java/com/example/
 │   │   ├── MinionRole.java           # Archetype roles (WARRIOR, SENTINEL, BUILDER, AUTO)
 │   │   └── FrostGrenadeEntity.java   # Cryogenic projectile entity & terrain freeze logic
 │   └── ai/
-│       ├── goal/                     # Dedicated AI goals (Aegis healing, formations, patrols, sappers)
-│       └── logistics/                # Modular harvesting facade (`MinionHarvestingHelper`), storage/hygiene, world gathering, crafting & mob procurement helpers
+│       ├── goal/                     # Dedicated AI goals (Aegis healing, construction, chest organize, formations, patrols)
+│       └── logistics/                # Modular harvesting facade (`MinionHarvestingHelper`), storage/hygiene/backpack protection (`MinionInventoryStorageHelper`), world gathering, crafting & mob procurement helpers
 ├── item/custom/
 │   ├── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
 │   └── ScepterKeybindLabels.java     # Common-safe live keybind snapshot & fallback contract for tooltips & actionbars
@@ -218,7 +220,7 @@ src/client/java/com/example/
 └── client/
     ├── ExampleModClient.java         # Client entrypoint, UseBlockCallback/UseItemCallback routing, keybinds & tick validation
     ├── ClientKeybindLabels.java      # Live Minecraft & mod keybind formatter (`LC`/`RC`/`MB4`/keyboard/unbound) for HUDs, holograms & screens
-    ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, Curation/Pathway/Barrier Search/Archive/Folder Search modals, Marketplace & Profiles)
+    ├── gui/                          # Screens (`436x288` Command Hub, 3D Area Editor, `448x256` Barrier Overview w/ Drain & Organize, `348x232` Unfinished Blueprint modal, Curation/Pathway/Chest Filter/Archive/Folder Search modals, Marketplace & Profiles)
     ├── marketplace/                  # On-demand API client, Mojang joinServer auth & bounded hybrid session cache
     └── renderer/                     # 3D renderers, HUDs (`BuildModeControlsHudRenderer`, `SquadCommandHudRenderer`, `StagedBlueprintHudRenderer`), protected storage & capture trackers
 ```
@@ -303,9 +305,9 @@ We maintain an extensive automated unit and invariant test suite located in `src
 
 - **Entity & AI Goals**: `SentinelHealGoalTest`, `SentinelSentrySenseTest`, `BuilderNoCombatTest`, `MinionFormationAndEquipTest`, `MinionSquadAndRoleTest`, `MinionAutoPriorityAndHealingTest`, `MinionAssaultTargetChainingTest`, `MinionCrossDimensionFollowTest`
 - **Logistics & Harvesting**: `MinionLogisticsAndHarvestingTest`, `MinionHarvestingModularizationTest`, `MinionAntiJitterAndLevitationSafetyTest`
-- **Construction, Curation & Dismantling**: `StructureDismantlingTest`, `MiningChainingEgressTest`, `MiningCurationTest`, `MiningCurationModalScreenTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`, `StagedBlueprintPlacementTest`, `ClientBlueprintGridConfigTest`, `UndergroundSupportDependencyTest`, `DynamicKeybindLabelsTest`
+- **Construction, Curation & Dismantling**: `MinionStrictFifoJobQueueTest`, `NonBlockingConstructionAndModalTest`, `StructureDismantlingTest`, `MiningChainingEgressTest`, `MiningCurationTest`, `MiningCurationModalScreenTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`, `StagedBlueprintPlacementTest`, `ClientBlueprintGridConfigTest`, `UndergroundSupportDependencyTest`, `DynamicKeybindLabelsTest`
 - **3D Voxel Viewers**: `VoxelPreviewRenderHelperTest` (`[-0.5, +0.5]` slabs/stairs, `BakedQuad` & `FabricBakedModel` non-full extraction, `isFullCubeOutline` shape-aware opacity, neutral Overworld biome tinting, AO, and idle projection caching)
-- **Sovereign Barriers & Pathways**: `BarrierZoneTest`, `PatrolRouteAndHierarchyTest`
+- **Sovereign Barriers & Pathways**: `BarrierZoneTest`, `StorageOrganizeAndDrainTest`, `PatrolRouteAndHierarchyTest`
 - **Targeting, Config & Admin Governance**: `MinionPlayerTargetingTest`, `MinionTargetFilterManagerTest`, `SovereignServerConfigAndAdminTest`, `RoadmapUpgradesAndFixesTest`
 - **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `BlueprintResourceEstimatorModalScreenTest`, `GuiBlurRemovalTest`
 - **Ordnance & Physics**: `FrostGrenadeTest`
