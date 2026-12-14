@@ -369,21 +369,26 @@ public class Blueprint3DPreviewWidget {
 				if (face.blockY > currentSlice) continue;
 				if (face.occludedUnlessSliced && face.blockY + 1 <= currentSlice) continue;
 
-				int[] norm = NORMALS[face.faceIndex];
-				int nx = norm[0], ny = norm[1], nz = norm[2];
-				double rnz1 = nx * sinYaw + nz * cosYaw;
-				double rnz2 = ny * sinPitch + rnz1 * cosPitch;
-				if (rnz2 <= 0.001) continue;
+				int bv = survivorCount * 4;
+				double rnz1 = face.nx * sinYaw + face.nz * cosYaw;
+				double rnz2 = face.ny * sinPitch + rnz1 * cosPitch;
+				if (face.doubleSided) {
+					if (Math.abs(rnz2) <= 0.001) continue;
+				} else if (rnz2 <= 0.001) {
+					continue;
+				}
 
 				float brightness;
 				if (face.emissive) {
 					brightness = 1.12F;
 				} else {
-					double dot = nx * sunX + ny * sunY + nz * sunZ;
+					double dot = face.nx * sunX + face.ny * sunY + face.nz * sunZ;
+					if (face.doubleSided && rnz2 < 0.0) {
+						dot = -dot;
+					}
 					brightness = (float) MathHelper.clamp(0.58 + 0.42 * Math.max(0.0, dot), 0.46, 1.15);
 				}
 
-				int bv = survivorCount * 4;
 				projectVertex(bv, face.c0x, face.c0y, face.c0z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
 				projectVertex(bv + 1, face.c1x, face.c1y, face.c1z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
 				projectVertex(bv + 2, face.c2x, face.c2y, face.c2z, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
@@ -551,7 +556,9 @@ public class Blueprint3DPreviewWidget {
 		final int blockY;
 		final boolean occludedUnlessSliced;
 		final boolean emissive;
+		final boolean doubleSided;
 		final int baseColor;
+		final float nx, ny, nz;
 		final float fcX, fcY, fcZ;
 		final float c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z, c3x, c3y, c3z;
 		final float u0, v0, u1, v1, u2, v2, u3, v3;
@@ -559,7 +566,8 @@ public class Blueprint3DPreviewWidget {
 
 		CachedFace(
 			BlockState state,
-			byte faceIndex, int blockY, boolean occludedUnlessSliced, boolean emissive, int baseColor,
+			byte faceIndex, int blockY, boolean occludedUnlessSliced, boolean emissive, boolean doubleSided, int baseColor,
+			float nx, float ny, float nz,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z, float c1x, float c1y, float c1z,
 			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z,
@@ -571,7 +579,9 @@ public class Blueprint3DPreviewWidget {
 			this.blockY = blockY;
 			this.occludedUnlessSliced = occludedUnlessSliced;
 			this.emissive = emissive;
+			this.doubleSided = doubleSided;
 			this.baseColor = baseColor;
+			this.nx = nx; this.ny = ny; this.nz = nz;
 			this.fcX = fcX; this.fcY = fcY; this.fcZ = fcZ;
 			this.c0x = c0x; this.c0y = c0y; this.c0z = c0z;
 			this.c1x = c1x; this.c1y = c1y; this.c1z = c1z;
@@ -629,19 +639,21 @@ public class Blueprint3DPreviewWidget {
 			List<CachedFace> faceList = new ArrayList<>(blocks.size() * 3);
 			for (BlueprintBlock b : blocks) {
 				BlockPos p = b.offset();
-				BlockState state = b.state();
+				BlockState rawState = b.state();
+				VoxelPreviewRenderHelper.NeighborStateLookup neighborLookup = (dx, dy, dz) ->
+					stateByPos.get(BlockPos.asLong(p.getX() + dx, p.getY() + dy, p.getZ() + dz));
+				BlockState state = VoxelPreviewRenderHelper.resolveConnectedPreviewState(rawState, neighborLookup, false);
 				double relX = p.getX() - cx, relY = p.getY() - cy, relZ = p.getZ() - cz;
-
-				VoxelPreviewRenderHelper.FaceVisual[] visuals = visualCache.computeIfAbsent(state, st -> {
-					VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
-					for (int f = 0; f < 6; f++) {
-						arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, BlockPos.ORIGIN, getBlockColor(st, f));
-					}
-					return arr;
-				});
 
 				List<VoxelPreviewRenderHelper.SubBox> subBoxes = VoxelPreviewRenderHelper.resolveNonFullSubBoxes(state);
 				if (!subBoxes.isEmpty()) {
+					VoxelPreviewRenderHelper.FaceVisual[] visuals = visualCache.computeIfAbsent(state, st -> {
+						VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
+						for (int f = 0; f < 6; f++) {
+							arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, BlockPos.ORIGIN, true, getBlockColor(st, f));
+						}
+						return arr;
+					});
 					boolean isSlab = VoxelPreviewRenderHelper.isSlabBottom(state) || VoxelPreviewRenderHelper.isSlabTop(state);
 					for (VoxelPreviewRenderHelper.SubBox box : subBoxes) {
 						float fcx = (box.x0() + box.x1()) * 0.5F;
@@ -674,8 +686,9 @@ public class Blueprint3DPreviewWidget {
 							int col = fv.hasSprite() ? fv.tintArgb() : getBlockColor(state, f);
 
 							faceList.add(new CachedFace(
-								state,
-								(byte) f, p.getY(), occludedUnlessSliced, fv.emissive(), col,
+								rawState,
+								(byte) f, p.getY(), occludedUnlessSliced, fv.emissive(), false, col,
+								norm[0], norm[1], norm[2],
 								(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
 								(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 								(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
@@ -686,7 +699,36 @@ public class Blueprint3DPreviewWidget {
 							));
 						}
 					}
+				} else if (VoxelPreviewRenderHelper.usesBakedNonFullMesh(state)) {
+					List<VoxelPreviewRenderHelper.PreviewQuad> baked = VoxelPreviewRenderHelper.extractNonFullPreviewQuads(
+						state, BlockPos.ORIGIN, true, p.getX(), p.getY(), p.getZ(), occluder, whiteUv, Blueprint3DPreviewWidget::getBlockColor
+					);
+					float[] noAo = { 1.0F, 1.0F, 1.0F, 1.0F };
+					for (VoxelPreviewRenderHelper.PreviewQuad q : baked) {
+						boolean occludedUnlessSliced = q.cullFaceIndex() == 0;
+						float[] ao = q.applyAo() ? computeNonFullQuadAo(q, p.getX(), p.getY(), p.getZ(), occluder) : noAo;
+						faceList.add(new CachedFace(
+							rawState,
+							q.cullFaceIndex() >= 0 ? q.cullFaceIndex() : (byte) 0,
+							p.getY(), occludedUnlessSliced, q.emissive(), q.doubleSided(), q.tintArgb(),
+							q.nx(), q.ny(), q.nz(),
+							(float) (relX + q.cx()), (float) (relY + q.cy()), (float) (relZ + q.cz()),
+							(float) (relX + q.x0()), (float) (relY + q.y0()), (float) (relZ + q.z0()),
+							(float) (relX + q.x1()), (float) (relY + q.y1()), (float) (relZ + q.z1()),
+							(float) (relX + q.x2()), (float) (relY + q.y2()), (float) (relZ + q.z2()),
+							(float) (relX + q.x3()), (float) (relY + q.y3()), (float) (relZ + q.z3()),
+							new float[] { q.u0(), q.v0(), q.u1(), q.v1(), q.u2(), q.v2(), q.u3(), q.v3() },
+							ao
+						));
+					}
 				} else {
+					VoxelPreviewRenderHelper.FaceVisual[] visuals = visualCache.computeIfAbsent(state, st -> {
+						VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
+						for (int f = 0; f < 6; f++) {
+							arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, BlockPos.ORIGIN, true, getBlockColor(st, f));
+						}
+						return arr;
+					});
 					for (int f = 0; f < 6; f++) {
 						int[] norm = NORMALS[f];
 						boolean occludedUnlessSliced = false;
@@ -702,8 +744,9 @@ public class Blueprint3DPreviewWidget {
 						int col = fv.hasSprite() ? fv.tintArgb() : getBlockColor(state, f);
 						double[][] c = getFaceCorners(f);
 						faceList.add(new CachedFace(
-							state,
-							(byte) f, p.getY(), occludedUnlessSliced, fv.emissive(), col,
+							rawState,
+							(byte) f, p.getY(), occludedUnlessSliced, fv.emissive(), false, col,
+							norm[0], norm[1], norm[2],
 							(float) (relX + norm[0] * 0.02), (float) (relY + norm[1] * 0.02), (float) (relZ + norm[2] * 0.02),
 							(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 							(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
@@ -716,6 +759,24 @@ public class Blueprint3DPreviewWidget {
 				}
 			}
 			return new MeshCache(bp, minX, maxX, minY, maxY, minZ, maxZ, cx, cy, cz, maxDim, useTexturedAtlas, faceList.toArray(new CachedFace[0]));
+		}
+
+		private static float[] computeNonFullQuadAo(
+			VoxelPreviewRenderHelper.PreviewQuad q,
+			int x, int y, int z,
+			VoxelPreviewRenderHelper.OccluderLookup occluder
+		) {
+			if (q.cullFaceIndex() == 0) {
+				return VoxelPreviewRenderHelper.computeFaceCornerAo(0, x, y, z, occluder);
+			}
+			if (q.cullFaceIndex() == 1 || (q.ny() < -0.7F && q.cy() <= -0.45F)) {
+				return VoxelPreviewRenderHelper.computeFaceCornerAo(1, x, y, z, occluder);
+			}
+			if (q.cullFaceIndex() >= 2 && q.cullFaceIndex() <= 5) {
+				return VoxelPreviewRenderHelper.computeFaceCornerAo(q.cullFaceIndex(), x, y, z, occluder);
+			}
+			float s = (q.ny() >= 0.35F) ? 0.96F : (q.ny() <= -0.35F ? 0.84F : 0.92F);
+			return new float[] { s, s, s, s };
 		}
 
 		private static boolean isBoxFaceFlushOnCellBoundary(int f, VoxelPreviewRenderHelper.SubBox box) {

@@ -79,6 +79,7 @@ public class ConstructionSession {
 	private final boolean creative;
 	private final SessionMode mode;
 	private volatile List<ConstructionTask> tasks;
+	private volatile Map<BlockPos, List<ConstructionTask>> tasksByWorldPos = Collections.emptyMap();
 	private final BlockBox worldBoundingBox;
 	private final Set<Identifier> curatedBlockIds;
 
@@ -234,6 +235,7 @@ public class ConstructionSession {
 		}
 
 		this.tasks = Collections.unmodifiableList(taskList);
+		this.tasksByWorldPos = buildTasksByWorldPos(this.tasks);
 
 		if (this.tasks.isEmpty() && this.mode == SessionMode.DISMANTLE) {
 			this.status = SessionStatus.COMPLETED;
@@ -269,6 +271,7 @@ public class ConstructionSession {
 		this.pendingRescanOnUnblock = false;
 		List<ConstructionTask> freshTasks = scanDismantleTasksFromWorld(world);
 		this.tasks = Collections.unmodifiableList(freshTasks);
+		this.tasksByWorldPos = buildTasksByWorldPos(this.tasks);
 		this.completedCount = 0;
 		this.status = freshTasks.isEmpty() ? SessionStatus.COMPLETED : SessionStatus.ACTIVE;
 		return true;
@@ -628,7 +631,7 @@ public class ConstructionSession {
 					|| (isConnectableBlock(task.getBlueprintBlock().state()) && isConnectableMatching(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state()))
 					|| isSatisfiedBlockState(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state())
 				);
-				boolean isMatchingFluid = isChunkLoaded && (
+				boolean isMatchingFluid = isChunkLoaded && task.getBlueprintBlock().isFluid() && (
 					(task.getBlueprintBlock().state().isOf(Blocks.WATER) && world.getBlockState(task.getWorldPos()).isOf(Blocks.WATER) && world.getFluidState(task.getWorldPos()).isStill())
 					|| (task.getBlueprintBlock().state().isOf(Blocks.LAVA) && world.getBlockState(task.getWorldPos()).isOf(Blocks.LAVA) && world.getFluidState(task.getWorldPos()).isStill())
 				);
@@ -636,6 +639,9 @@ public class ConstructionSession {
 					task.complete();
 					this.completedCount++;
 					if (this.completedCount >= this.tasks.size()) {
+						if (reopenBrokenSupportDependentTasks(world) > 0) {
+							return claimNextTask(minionUuid, currentTick, world);
+						}
 						this.status = SessionStatus.COMPLETED;
 						if (world instanceof ServerWorld serverWorld) {
 							ConstructionManager.getInstance().completeSession(this, serverWorld);
@@ -922,6 +928,14 @@ public class ConstructionSession {
 		BlueprintBlock bpBlock = task.getBlueprintBlock();
 		BlockState targetState = bpBlock.state();
 
+		// 0. Blueprint support-task dependency check (handles levers, buttons, pressure plates, torches,
+		// redstone, rails, signs, banners, ladders, hanging lanterns, etc. both above ground and underground):
+		// Never allow an attached block to place onto natural underground dirt/stone while the blueprint's
+		// own supporting wall/floor/ceiling task at that neighbor offset is still uncompleted.
+		if (hasMissingRequiredBlueprintSupport(task, targetState, world)) {
+			return false;
+		}
+
 		// 1. Hanging blocks MUST have overhead solid support already in the world
 		if (bpBlock.isHanging()) {
 			BlockPos overhead = targetPos.up();
@@ -977,7 +991,7 @@ public class ConstructionSession {
 			}
 
 			// Nether wart must have Soul Sand directly underneath
-			if (targetState.isOf(net.minecraft.block.Blocks.NETHER_WART)) {
+			if (targetState.getBlock() instanceof net.minecraft.block.NetherWartBlock && targetState.isOf(net.minecraft.block.Blocks.NETHER_WART)) {
 				BlockPos underneath = targetPos.down();
 				if (!world.getBlockState(underneath).isOf(net.minecraft.block.Blocks.SOUL_SAND)) {
 					return false;
@@ -1003,10 +1017,13 @@ public class ConstructionSession {
 			return true;
 		}
 
-		// 3. Elevated non-hanging blocks: either the block below is not air, or all tasks on lower effective layers are completed
-		if (!bpBlock.isHanging()) {
+		// 3. Elevated non-hanging blocks: either a real (non-unbuilt-blueprint) block below is solid,
+		// or all structural tasks on strictly lower effective layers are completed.
+		// Never let un-replaced underground dirt at an uncompleted floor/wall task bypass lower layers,
+		// and never let support-dependent detail blocks skip structural layer ordering.
+		if (!bpBlock.isHanging() && !com.example.blueprint.BlockJoiningHelper.isSupportDependentDetailBlock(targetState)) {
 			BlockPos underneath = targetPos.down();
-			if (!world.getBlockState(underneath).isAir()) {
+			if (!world.getBlockState(underneath).isAir() && !hasUncompletedTaskAt(underneath)) {
 				return true;
 			}
 		}
@@ -1015,7 +1032,7 @@ public class ConstructionSession {
 		int targetEffectiveY = bpBlock.getEffectiveY();
 		for (ConstructionTask other : this.tasks) {
 			if (other.getBlueprintBlock().getEffectiveY() < targetEffectiveY && !other.isCompleted()) {
-				// Non-structural interior furniture/decorations (e.g. Anvil, Grindstone, Chest) do not block structural layers
+				// Non-structural interior furniture/decorations and attached details do not block structural layers
 				if (isNonStructuralDetail(other.getBlueprintBlock().state())) {
 					continue;
 				}
@@ -1026,8 +1043,134 @@ public class ConstructionSession {
 		return true;
 	}
 
+	private static Map<BlockPos, List<ConstructionTask>> buildTasksByWorldPos(List<ConstructionTask> taskList) {
+		if (taskList == null || taskList.isEmpty()) {
+			return Collections.emptyMap();
+		}
+		Map<BlockPos, List<ConstructionTask>> map = new java.util.HashMap<>(taskList.size() * 2);
+		for (ConstructionTask t : taskList) {
+			map.computeIfAbsent(t.getWorldPos(), k -> new ArrayList<>(1)).add(t);
+		}
+		return Collections.unmodifiableMap(map);
+	}
+
+	/**
+	 * Returns true if this session contains any task at {@code pos}.
+	 */
+	public boolean hasBlueprintTaskAt(BlockPos pos) {
+		return pos != null && this.tasksByWorldPos.containsKey(pos);
+	}
+
+	/**
+	 * Returns true if this session has at least one uncompleted task at {@code pos}.
+	 */
+	public boolean hasUncompletedTaskAt(BlockPos pos) {
+		if (pos == null) {
+			return false;
+		}
+		List<ConstructionTask> atPos = this.tasksByWorldPos.get(pos);
+		if (atPos == null || atPos.isEmpty()) {
+			return false;
+		}
+		for (ConstructionTask t : atPos) {
+			if (!t.isCompleted()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean hasTaskDependingDirectlyOn(ConstructionTask candidateSupport, BlockPos pos) {
+		if (candidateSupport == null || candidateSupport.getBlueprintBlock() == null) {
+			return false;
+		}
+		BlockState supportState = candidateSupport.getBlueprintBlock().state();
+		List<Direction> backDirs = com.example.blueprint.BlockJoiningHelper.getRequiredSupportDirections(supportState);
+		if (backDirs.isEmpty()) {
+			return false;
+		}
+		BlockPos supportPos = candidateSupport.getWorldPos();
+		for (Direction backDir : backDirs) {
+			if (supportPos.offset(backDir).equals(pos)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean hasMissingRequiredBlueprintSupport(ConstructionTask task, BlockState targetState, World world) {
+		List<Direction> supportDirs = com.example.blueprint.BlockJoiningHelper.getRequiredSupportDirections(targetState);
+		if (supportDirs.isEmpty()) {
+			return false;
+		}
+		BlockPos targetPos = task.getWorldPos();
+		if (com.example.blueprint.BlockJoiningHelper.requiresAnySupportDirection(targetState)) {
+			boolean anyBlueprintFace = false;
+			for (Direction dir : supportDirs) {
+				BlockPos supportPos = targetPos.offset(dir);
+				List<ConstructionTask> supportTasks = this.tasksByWorldPos.get(supportPos);
+				if (supportTasks != null && !supportTasks.isEmpty()) {
+					anyBlueprintFace = true;
+					for (ConstructionTask st : supportTasks) {
+						if (st.isCompleted() || hasTaskDependingDirectlyOn(st, targetPos)) {
+							return false;
+						}
+					}
+				} else if (world != null && !world.getBlockState(supportPos).isAir()) {
+					return false;
+				}
+			}
+			return anyBlueprintFace;
+		}
+
+		for (Direction dir : supportDirs) {
+			BlockPos supportPos = targetPos.offset(dir);
+			List<ConstructionTask> supportTasks = this.tasksByWorldPos.get(supportPos);
+			if (supportTasks != null && !supportTasks.isEmpty()) {
+				for (ConstructionTask st : supportTasks) {
+					if (!st.isCompleted() && !hasTaskDependingDirectlyOn(st, targetPos)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private synchronized int reopenBrokenSupportDependentTasks(World world) {
+		if (this.mode != SessionMode.BUILD || world == null) {
+			return 0;
+		}
+		int reopened = 0;
+		for (ConstructionTask task : this.tasks) {
+			if (!task.isCompleted() || task.getBlueprintBlock() == null) {
+				continue;
+			}
+			BlockState targetState = task.getBlueprintBlock().state();
+			if (targetState == null || targetState.isAir()
+					|| !com.example.blueprint.BlockJoiningHelper.isSupportDependentDetailBlock(targetState)) {
+				continue;
+			}
+			BlockPos pos = task.getWorldPos();
+			if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+				continue;
+			}
+			BlockState worldState = world.getBlockState(pos);
+			if ((worldState.isAir() || worldState.isLiquid()) && targetState.canPlaceAt(world, pos)) {
+				if (task.reopenIfBroken(2)) {
+					this.completedCount = Math.max(0, this.completedCount - 1);
+					reopened++;
+				}
+			}
+		}
+		return reopened;
+	}
+
 	private static boolean isNonStructuralDetail(BlockState state) {
 		if (state == null) return false;
+		if (com.example.blueprint.BlockJoiningHelper.isSupportDependentDetailBlock(state)) {
+			return true;
+		}
 		net.minecraft.block.Block b = state.getBlock();
 		return b instanceof net.minecraft.block.AnvilBlock
 			|| b instanceof net.minecraft.block.CropBlock
@@ -1295,6 +1438,10 @@ public class ConstructionSession {
 			boolean allDone = this.completedCount >= this.tasks.size();
 			if (!allDone && this.mode == SessionMode.DISMANTLE) {
 				allDone = !hasRemainingBlocksInWorld(world);
+			} else if (allDone && this.mode == SessionMode.BUILD) {
+				if (reopenBrokenSupportDependentTasks(world) > 0) {
+					allDone = false;
+				}
 			}
 
 			if (allDone) {
@@ -1621,13 +1768,16 @@ public class ConstructionSession {
 		if (worldState.equals(blueprintState)) {
 			return true;
 		}
-		if (blueprintState.isOf(Blocks.WATER)) {
-			return (worldState.isOf(Blocks.WATER) && worldState.getFluidState().isStill())
-				|| (worldState.contains(Properties.WATERLOGGED) && worldState.get(Properties.WATERLOGGED));
-		}
-		if (blueprintState.isOf(Blocks.LAVA)) {
-			return worldState.isOf(Blocks.LAVA) && worldState.getFluidState().isStill();
-		}
+		Block bpBlock = blueprintState.getBlock();
+		try {
+			if (bpBlock instanceof net.minecraft.block.FluidBlock && blueprintState.isOf(Blocks.WATER)) {
+				return (worldState.isOf(Blocks.WATER) && worldState.getFluidState().isStill())
+					|| (worldState.contains(Properties.WATERLOGGED) && worldState.get(Properties.WATERLOGGED));
+			}
+			if (bpBlock instanceof net.minecraft.block.FluidBlock && blueprintState.isOf(Blocks.LAVA)) {
+				return worldState.isOf(Blocks.LAVA) && worldState.getFluidState().isStill();
+			}
+		} catch (LinkageError ignored) {}
 		if (isConnectableBlock(blueprintState)) {
 			return isConnectableMatching(worldState, blueprintState);
 		}
@@ -1664,31 +1814,38 @@ public class ConstructionSession {
 		}
 
 		// Living / Organic Substrates: DIRT satisfies GRASS_BLOCK and MYCELIUM (seeded precursor)
-		if (blueprintState.isOf(Blocks.GRASS_BLOCK)) {
-			return worldState.isOf(Blocks.GRASS_BLOCK) || worldState.isOf(Blocks.DIRT);
-		}
-		if (blueprintState.isOf(Blocks.MYCELIUM)) {
-			return worldState.isOf(Blocks.MYCELIUM) || worldState.isOf(Blocks.DIRT);
-		}
-		if (blueprintState.isOf(Blocks.CRIMSON_NYLIUM)) {
-			return worldState.isOf(Blocks.CRIMSON_NYLIUM) || worldState.isOf(Blocks.NETHERRACK);
-		}
-		if (blueprintState.isOf(Blocks.WARPED_NYLIUM)) {
-			return worldState.isOf(Blocks.WARPED_NYLIUM) || worldState.isOf(Blocks.NETHERRACK);
-		}
+		try {
+			if (bpBlock instanceof net.minecraft.block.GrassBlock && blueprintState.isOf(Blocks.GRASS_BLOCK)) {
+				return worldState.isOf(Blocks.GRASS_BLOCK) || worldState.isOf(Blocks.DIRT);
+			}
+			if (bpBlock instanceof net.minecraft.block.MyceliumBlock && blueprintState.isOf(Blocks.MYCELIUM)) {
+				return worldState.isOf(Blocks.MYCELIUM) || worldState.isOf(Blocks.DIRT);
+			}
+			if (bpBlock instanceof net.minecraft.block.NyliumBlock && blueprintState.isOf(Blocks.CRIMSON_NYLIUM)) {
+				return worldState.isOf(Blocks.CRIMSON_NYLIUM) || worldState.isOf(Blocks.NETHERRACK);
+			}
+			if (bpBlock instanceof net.minecraft.block.NyliumBlock && blueprintState.isOf(Blocks.WARPED_NYLIUM)) {
+				return worldState.isOf(Blocks.WARPED_NYLIUM) || worldState.isOf(Blocks.NETHERRACK);
+			}
+		} catch (LinkageError ignored) {}
 
 		// Leaves: dynamic distance from logs does not invalidate placement
 		if (blueprintState.getBlock() instanceof LeavesBlock && worldState.isOf(blueprintState.getBlock())) {
 			return true;
 		}
 		// Redstone wire: dynamic power level does not invalidate placement
-		if (blueprintState.isOf(Blocks.REDSTONE_WIRE) && worldState.isOf(Blocks.REDSTONE_WIRE)) {
+		if (bpBlock instanceof RedstoneWireBlock && worldState.getBlock() instanceof RedstoneWireBlock) {
 			return true;
 		}
-		// Composter: compost level does not invalidate placement
-		if (blueprintState.isOf(Blocks.COMPOSTER) && worldState.isOf(Blocks.COMPOSTER)) {
-			return true;
-		}
+		try {
+			if (blueprintState.isOf(Blocks.REDSTONE_WIRE) && worldState.isOf(Blocks.REDSTONE_WIRE)) {
+				return true;
+			}
+			// Composter: compost level does not invalidate placement
+			if (bpBlock instanceof net.minecraft.block.ComposterBlock && blueprintState.isOf(Blocks.COMPOSTER) && worldState.isOf(Blocks.COMPOSTER)) {
+				return true;
+			}
+		} catch (LinkageError ignored) {}
 		// Chests: dynamic left/right double linkage does not invalidate placement
 		if (blueprintState.getBlock() instanceof ChestBlock && worldState.isOf(blueprintState.getBlock())) {
 			if (blueprintState.contains(ChestBlock.FACING) && worldState.contains(ChestBlock.FACING)) {
@@ -1709,9 +1866,11 @@ public class ConstructionSession {
 			return worldState.get(BedBlock.PART) == blueprintState.get(BedBlock.PART);
 		}
 		// Piston head: satisfied if piston head or extended
-		if (blueprintState.isOf(Blocks.PISTON_HEAD) && (worldState.isOf(Blocks.PISTON_HEAD) || worldState.isOf(Blocks.MOVING_PISTON))) {
-			return true;
-		}
+		try {
+			if (bpBlock instanceof net.minecraft.block.PistonHeadBlock && blueprintState.isOf(Blocks.PISTON_HEAD) && (worldState.isOf(Blocks.PISTON_HEAD) || worldState.isOf(Blocks.MOVING_PISTON))) {
+				return true;
+			}
+		} catch (LinkageError ignored) {}
 		// Potted plants: satisfied if flower pot block is in place
 		if (blueprintState.getBlock() instanceof FlowerPotBlock && worldState.getBlock() instanceof FlowerPotBlock) {
 			return true;

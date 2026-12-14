@@ -282,6 +282,14 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 	}
 
 	/**
+	 * Returns true if this block relies on a neighboring wall, floor, or ceiling surface
+	 * (including hanging blocks, levers, buttons, pressure plates, torches, redstone, rails, signs, etc.).
+	 */
+	public boolean isSupportDependentDetail() {
+		return isHanging() || BlockJoiningHelper.isSupportDependentDetailBlock(this.state);
+	}
+
+	/**
 	 * Calculates the effective vertical construction layer.
 	 * Hanging blocks are shifted up one layer so their overhead ceiling support is guaranteed
 	 * to be placed first during topological bottom-up execution.
@@ -483,8 +491,9 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 			return layerComp;
 		}
 
-		// 2. Hanging dependency guard: non-hanging blocks precede hanging blocks on the same effective layer
-		int hangingComp = Boolean.compare(this.isHanging(), other.isHanging());
+		// 2. Support-dependent detail guard: structural blocks precede attached/hanging detail blocks
+		// (levers, buttons, pressure plates, torches, redstone, rails, signs, hanging lanterns, etc.) on the same layer
+		int hangingComp = Boolean.compare(this.isSupportDependentDetail(), other.isSupportDependentDetail());
 		if (hangingComp != 0) {
 			return hangingComp;
 		}

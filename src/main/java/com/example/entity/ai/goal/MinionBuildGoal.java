@@ -1167,11 +1167,17 @@ public class MinionBuildGoal extends Goal {
 				}
 				serverWorld.setBlockState(targetPos, targetState, Block.NOTIFY_ALL);
 			} else {
+				String bpId = (this.currentSession != null && this.currentSession.getBlueprint() != null)
+					? this.currentSession.getBlueprint().getId()
+					: null;
+				boolean allowReorientAttachment = bpId != null
+					&& (bpId.startsWith("build_area_") || bpId.startsWith("custom_area_"));
 				targetState = com.example.blueprint.BlockJoiningHelper.resolvePlacementState(
 					serverWorld,
 					targetPos,
 					targetState,
-					currentWorldState
+					currentWorldState,
+					allowReorientAttachment
 				);
 				if (ConstructionSession.isConnectableBlock(targetState)) {
 					targetState = Block.postProcessState(targetState, serverWorld, targetPos);
@@ -1778,6 +1784,8 @@ public class MinionBuildGoal extends Goal {
 			Direction facing = state.get(BedBlock.FACING);
 			net.minecraft.block.enums.BedPart part = state.get(BedBlock.PART);
 			BlockPos otherPart = (part == net.minecraft.block.enums.BedPart.FOOT) ? pos.offset(facing) : pos.offset(facing.getOpposite());
+			world.removeBlockEntity(otherPart);
+			world.removeBlockEntity(pos);
 			world.setBlockState(otherPart, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 			world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 		} else if (state.getBlock() instanceof DoorBlock) {
@@ -1786,13 +1794,18 @@ public class MinionBuildGoal extends Goal {
 			world.setBlockState(otherHalf, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 			world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 		} else {
-			world.breakBlock(pos, false, this.minion);
+			// Clear silently with NOTIFY_LISTENERS so neighbor-attached blocks (levers, buttons,
+			// pressure plates, torches, redstone, rails, signs) never pop off before the new block is set.
+			world.removeBlockEntity(pos);
+			world.setBlockState(pos, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 		}
 
-		// Also check if block directly above is a supported plant/torch/carpet that would break and drop
+		// Also check if block directly above is an external wild plant/torch/carpet (never delete blueprint tasks)
 		BlockPos abovePos = pos.up();
 		BlockState aboveState = world.getBlockState(abovePos);
-		if (!aboveState.isAir() && (aboveState.getBlock() instanceof PlantBlock || aboveState.getBlock() instanceof TorchBlock || aboveState.getBlock() instanceof CarpetBlock)) {
+		boolean hasBlueprintBlockAbove = this.currentSession != null && this.currentSession.hasBlueprintTaskAt(abovePos);
+		if (!hasBlueprintBlockAbove && !aboveState.isAir()
+				&& (aboveState.getBlock() instanceof PlantBlock || aboveState.getBlock() instanceof TorchBlock || aboveState.getBlock() instanceof CarpetBlock)) {
 			world.setBlockState(abovePos, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
 		}
 

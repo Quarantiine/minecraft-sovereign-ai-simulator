@@ -875,17 +875,22 @@ public class Area3DEditorWidget {
 			survivorCount = 0;
 
 			for (Face face : this.cachedFaces) {
-				int[] norm = NORMALS[face.faceIndex];
-				int nx = norm[0], ny = norm[1], nz = norm[2];
-				double rnz1 = nx * sinYaw + nz * cosYaw;
-				double rnz2 = ny * sinPitch + rnz1 * cosPitch;
-				if (rnz2 <= 0.001) continue;
+				double rnz1 = face.nx * sinYaw + face.nz * cosYaw;
+				double rnz2 = face.ny * sinPitch + rnz1 * cosPitch;
+				if (face.doubleSided) {
+					if (Math.abs(rnz2) <= 0.001) continue;
+				} else if (rnz2 <= 0.001) {
+					continue;
+				}
 
 				float brightness;
 				if (face.emissive) {
 					brightness = 1.12F;
 				} else {
-					double dot = nx * sunX + ny * sunY + nz * sunZ;
+					double dot = face.nx * sunX + face.ny * sunY + face.nz * sunZ;
+					if (face.doubleSided && rnz2 < 0.0) {
+						dot = -dot;
+					}
 					brightness = (float) MathHelper.clamp(0.72 + 0.28 * Math.max(0.0, dot), 0.65, 1.12);
 				}
 				int baseCol = applyHoverAndSelectionTint(face.baseColor, face.cellIndex, hoveredCell);
@@ -1173,14 +1178,36 @@ public class Area3DEditorWidget {
 					int idx = cellIndex(x, y, z);
 					if (!visible[idx]) continue;
 
-					BlockState selfState = renderedStateForCell(idx);
+					BlockState rawSelfState = renderedStateForCell(idx);
+					final int cellX = x, cellY = y, cellZ = z;
+					VoxelPreviewRenderHelper.NeighborStateLookup neighborLookup = (dx, dy, dz) -> {
+						int nx = cellX + dx, ny = cellY + dy, nz = cellZ + dz;
+						if (nx < 0 || nx >= this.sizeX || ny < 0 || ny > this.sliceY || ny >= this.sizeY || nz < 0 || nz >= this.sizeZ) {
+							return null;
+						}
+						int nIdx = cellIndex(nx, ny, nz);
+						return (visible[nIdx] && this.actions[nIdx] != ACTION_REMOVE) ? renderedStateForCell(nIdx) : Blocks.AIR.getDefaultState();
+					};
+					boolean hasEditedNeighbor = this.actions[idx] != ACTION_UNTOUCHED;
+					if (!hasEditedNeighbor) {
+						for (int[] d : NORMALS) {
+							int nx = x + d[0], ny = y + d[1], nz = z + d[2];
+							if (nx >= 0 && nx < this.sizeX && ny >= 0 && ny <= this.sliceY && ny < this.sizeY && nz >= 0 && nz < this.sizeZ) {
+								if (this.actions[cellIndex(nx, ny, nz)] != ACTION_UNTOUCHED) {
+									hasEditedNeighbor = true;
+									break;
+								}
+							}
+						}
+					}
+					BlockState selfState = VoxelPreviewRenderHelper.resolveConnectedPreviewState(rawSelfState, neighborLookup, hasEditedNeighbor);
 					worldMut.set(this.minX + x, this.minY + y, this.minZ + z);
 					double relX = x - cx;
 					double relY = y - cy;
 					double relZ = z - cz;
 
 					boolean needsPosTint = selfState != null && (selfState.isOf(Blocks.GRASS_BLOCK) || selfState.isOf(Blocks.WATER) || isTranslucentMaterial(selfState));
-					VoxelPreviewRenderHelper.FaceVisual[] visuals = needsPosTint
+					VoxelPreviewRenderHelper.FaceVisual[] visuals = (needsPosTint || VoxelPreviewRenderHelper.usesBakedNonFullMesh(selfState))
 						? null
 						: visualCache.computeIfAbsent(selfState, st -> {
 							VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
@@ -1229,7 +1256,8 @@ public class Area3DEditorWidget {
 										: new float[] { 0.94F, 0.94F, 0.94F, 0.94F });
 								float[][] c = VoxelPreviewRenderHelper.getSubBoxFaceCorners(f, box.x0(), box.y0(), box.z0(), box.x1(), box.y1(), box.z1());
 								list.add(new Face(
-									idx, (byte) f, fv.emissive(), col,
+									idx, (byte) f, fv.emissive(), false, col,
+									norm[0], norm[1], norm[2],
 									(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
 									(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 									(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
@@ -1238,6 +1266,33 @@ public class Area3DEditorWidget {
 									uvs, ao
 								));
 							}
+						}
+						continue;
+					}
+
+					if (VoxelPreviewRenderHelper.usesBakedNonFullMesh(selfState)) {
+						List<VoxelPreviewRenderHelper.PreviewQuad> baked = VoxelPreviewRenderHelper.extractNonFullPreviewQuads(
+							selfState, worldMut, false, x, y, z, occluder, whiteUv, (st, f) -> resolveRealBlockColor(st, f, worldMut)
+						);
+						float[] noAo = { 1.0F, 1.0F, 1.0F, 1.0F };
+						for (VoxelPreviewRenderHelper.PreviewQuad q : baked) {
+							int col = this.actions[idx] == ACTION_REMOVE
+								? blendColor(q.tintArgb(), 0xFFE53935, 0.62F)
+								: (this.useTexturedAtlas ? q.tintArgb() : resolveCellFaceColor(idx, 0, worldMut));
+							float[] ao = q.applyAo()
+								? ((q.cullFaceIndex() >= 0) ? VoxelPreviewRenderHelper.computeFaceCornerAo(q.cullFaceIndex(), x, y, z, occluder) : new float[] { 0.94F, 0.94F, 0.94F, 0.94F })
+								: noAo;
+							list.add(new Face(
+								idx, q.cullFaceIndex() >= 0 ? q.cullFaceIndex() : (byte) 0, q.emissive(), q.doubleSided(), col,
+								q.nx(), q.ny(), q.nz(),
+								(float) (relX + q.cx()), (float) (relY + q.cy()), (float) (relZ + q.cz()),
+								(float) (relX + q.x0()), (float) (relY + q.y0()), (float) (relZ + q.z0()),
+								(float) (relX + q.x1()), (float) (relY + q.y1()), (float) (relZ + q.z1()),
+								(float) (relX + q.x2()), (float) (relY + q.y2()), (float) (relZ + q.z2()),
+								(float) (relX + q.x3()), (float) (relY + q.y3()), (float) (relZ + q.z3()),
+								new float[] { q.u0(), q.v0(), q.u1(), q.v1(), q.u2(), q.v2(), q.u3(), q.v3() },
+								ao
+							));
 						}
 						continue;
 					}
@@ -1263,7 +1318,8 @@ public class Area3DEditorWidget {
 							: VoxelPreviewRenderHelper.computeFaceCornerAo(f, x, y, z, occluder);
 						double[][] c = getFaceCorners(f);
 						list.add(new Face(
-							idx, (byte) f, fv.emissive(), col,
+							idx, (byte) f, fv.emissive(), false, col,
+							norm[0], norm[1], norm[2],
 							(float) (relX + norm[0] * 0.02), (float) (relY + norm[1] * 0.02), (float) (relZ + norm[2] * 0.02),
 							(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 							(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
@@ -1345,27 +1401,26 @@ public class Area3DEditorWidget {
 				BakedModel model = brm.getModel(state);
 				if (model != null) {
 					Direction dir = FACE_DIRS[MathHelper.clamp(face, 0, FACE_DIRS.length - 1)];
-					Random rnd = Random.create(42L);
-					List<BakedQuad> quads = model.getQuads(state, dir, rnd);
-					if (quads.isEmpty()) {
-						quads = model.getQuads(state, null, rnd);
-					}
-					BakedQuad quad = !quads.isEmpty() ? quads.get(0) : null;
-					Sprite sprite = quad != null ? quad.getSprite() : model.getParticleSprite();
+					VoxelPreviewRenderHelper.SampledModelFace sampled =
+						VoxelPreviewRenderHelper.sampleModelFace(model, state, dir, worldPos, client);
+					Sprite sprite = sampled != null ? sampled.sprite() : model.getParticleSprite();
 					if (sprite != null && sprite.getContents() != null) {
 						Identifier spriteId = sprite.getContents().getId();
 						int argb = sampleSpriteArgb(client, spriteId);
 						if (argb != 0) {
-							if (state.isOf(Blocks.WATER)) {
+							if (sampled != null && (sampled.vertexRgb() & 0xFFFFFF) != 0xFFFFFF) {
+								argb = multiplyColor(argb, 0xFF000000 | sampled.vertexRgb());
+							}
+							if (state.getFluidState() != null && state.getFluidState().isIn(net.minecraft.registry.tag.FluidTags.WATER)) {
 								int waterTint = this.world != null ? BiomeColors.getWaterColor(this.world, worldPos) : 0x3F76E4;
 								argb = (0xAA << 24) | (multiplyColor(argb, waterTint) & 0xFFFFFF);
-							} else if (quad != null && quad.hasColor() && client.getBlockColors() != null) {
-								int tint = client.getBlockColors().getColor(state, this.world, worldPos, quad.getColorIndex());
+							} else if (sampled != null && sampled.colorIndex() >= 0 && client.getBlockColors() != null) {
+								int tint = client.getBlockColors().getColor(state, this.world, worldPos, sampled.colorIndex());
 								if (tint != -1) {
 									argb = multiplyColor(argb, tint);
 								}
 							}
-							if (isTranslucentMaterial(state)) {
+							if ((sampled != null && sampled.translucentBlend()) || isTranslucentMaterial(state)) {
 								int alpha = state.isOf(Blocks.WATER) ? 0xAA : 0xBB;
 								argb = (alpha << 24) | (argb & 0xFFFFFF);
 							} else {
@@ -1497,28 +1552,11 @@ public class Area3DEditorWidget {
 	}
 
 	private static boolean isNonOpaqueOrNonFull(BlockState state) {
-		if (state == null) return false;
-		if (isTranslucentMaterial(state)) return true;
-		try {
-			return !state.isOpaque();
-		} catch (Throwable ignored) {
-			return false;
-		}
+		return state != null && !VoxelPreviewRenderHelper.isFullOpaqueBlock(state);
 	}
 
 	private static boolean isTranslucentMaterial(BlockState state) {
-		if (state == null) return false;
-		try {
-			Block b = state.getBlock();
-			return b instanceof TranslucentBlock
-				|| b instanceof StainedGlassPaneBlock
-				|| (b instanceof FluidBlock && !state.isOf(Blocks.LAVA))
-				|| state.isOf(Blocks.WATER)
-				|| state.isOf(Blocks.ICE)
-				|| state.isOf(Blocks.FROSTED_ICE);
-		} catch (Throwable ignored) {
-			return false;
-		}
+		return VoxelPreviewRenderHelper.isTranslucentMaterial(state);
 	}
 
 	private static BlockState safeDefaultAirState() {
@@ -1579,13 +1617,16 @@ public class Area3DEditorWidget {
 		final int cellIndex;
 		final byte faceIndex;
 		final boolean emissive;
+		final boolean doubleSided;
 		final int baseColor;
+		final float nx, ny, nz;
 		final float fcX, fcY, fcZ;
 		final float c0x, c0y, c0z, c1x, c1y, c1z, c2x, c2y, c2z, c3x, c3y, c3z;
 		final float u0, v0, u1, v1, u2, v2, u3, v3;
 		final float ao0, ao1, ao2, ao3;
 
-		Face(int cellIndex, byte faceIndex, boolean emissive, int baseColor,
+		Face(int cellIndex, byte faceIndex, boolean emissive, boolean doubleSided, int baseColor,
+			float nx, float ny, float nz,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z, float c1x, float c1y, float c1z,
 			float c2x, float c2y, float c2z, float c3x, float c3y, float c3z,
@@ -1593,7 +1634,9 @@ public class Area3DEditorWidget {
 			this.cellIndex = cellIndex;
 			this.faceIndex = faceIndex;
 			this.emissive = emissive;
+			this.doubleSided = doubleSided;
 			this.baseColor = baseColor;
+			this.nx = nx; this.ny = ny; this.nz = nz;
 			this.fcX = fcX; this.fcY = fcY; this.fcZ = fcZ;
 			this.c0x = c0x; this.c0y = c0y; this.c0z = c0z;
 			this.c1x = c1x; this.c1y = c1y; this.c1z = c1z;

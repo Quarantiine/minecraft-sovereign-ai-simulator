@@ -1,5 +1,8 @@
 package com.example.blueprint;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import net.minecraft.block.AbstractBannerBlock;
 import net.minecraft.block.AbstractFireBlock;
 import net.minecraft.block.AbstractPlantStemBlock;
@@ -10,6 +13,9 @@ import net.minecraft.block.AbstractSignBlock;
 import net.minecraft.block.AbstractSkullBlock;
 import net.minecraft.block.AbstractTorchBlock;
 import net.minecraft.block.AmethystClusterBlock;
+import net.minecraft.block.AttachedStemBlock;
+import net.minecraft.block.BambooBlock;
+import net.minecraft.block.BambooShootBlock;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.BellBlock;
 import net.minecraft.block.BigDripleafBlock;
@@ -27,12 +33,16 @@ import net.minecraft.block.CarpetBlock;
 import net.minecraft.block.CocoaBlock;
 import net.minecraft.block.CoralParentBlock;
 import net.minecraft.block.CoralWallFanBlock;
+import net.minecraft.block.CropBlock;
+import net.minecraft.block.DeadCoralWallFanBlock;
 import net.minecraft.block.DirtPathBlock;
 import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FallingBlock;
 import net.minecraft.block.FarmlandBlock;
 import net.minecraft.block.FlowerPotBlock;
 import net.minecraft.block.FlowerbedBlock;
 import net.minecraft.block.FrogspawnBlock;
+import net.minecraft.block.GrindstoneBlock;
 import net.minecraft.block.HangingRootsBlock;
 import net.minecraft.block.HangingSignBlock;
 import net.minecraft.block.KelpBlock;
@@ -54,6 +64,8 @@ import net.minecraft.block.SlabBlock;
 import net.minecraft.block.SnowBlock;
 import net.minecraft.block.SnowyBlock;
 import net.minecraft.block.SporeBlossomBlock;
+import net.minecraft.block.StemBlock;
+import net.minecraft.block.SugarCaneBlock;
 import net.minecraft.block.TallPlantBlock;
 import net.minecraft.block.TallSeagrassBlock;
 import net.minecraft.block.TripwireBlock;
@@ -68,7 +80,9 @@ import net.minecraft.block.WallSignBlock;
 import net.minecraft.block.WallSkullBlock;
 import net.minecraft.block.WallTorchBlock;
 import net.minecraft.block.enums.Attachment;
+import net.minecraft.block.enums.BedPart;
 import net.minecraft.block.enums.BlockFace;
+import net.minecraft.block.enums.DoubleBlockHalf;
 import net.minecraft.block.enums.SlabType;
 import net.minecraft.fluid.Fluids;
 import net.minecraft.server.world.ServerWorld;
@@ -472,9 +486,234 @@ public final class BlockJoiningHelper {
 			|| block instanceof WallHangingSignBlock
 			|| block instanceof WallBannerBlock
 			|| block instanceof WallSkullBlock
+			|| block instanceof DeadCoralWallFanBlock
 			|| block instanceof CocoaBlock
 			|| block instanceof CoralWallFanBlock
 			|| block instanceof TripwireHookBlock;
+	}
+
+	/**
+	 * Returns true if {@code state} is a fragile or surface-attached detail block (such as levers,
+	 * buttons, pressure plates, torches, redstone, rails, carpets, signs, banners, ladders, vines,
+	 * plants, dripstone, etc.) that relies on an adjacent supporting block and should be ordered after
+	 * structural blocks on the same layer.
+	 */
+	public static boolean isSupportDependentDetailBlock(BlockState state) {
+		if (state == null) {
+			return false;
+		}
+		try {
+			Block block = state.getBlock();
+			if (block == null) {
+				return false;
+			}
+			if (block instanceof WallMountedBlock && !(block instanceof GrindstoneBlock)) {
+				return true;
+			}
+			if (block instanceof WallSkullBlock) {
+				return true;
+			}
+			if (block instanceof MultifaceGrowthBlock || block instanceof VineBlock) {
+				return true;
+			}
+			return block instanceof AbstractPressurePlateBlock
+				|| block instanceof AbstractTorchBlock
+				|| block instanceof LanternBlock
+				|| block instanceof BellBlock
+				|| block instanceof RedstoneWireBlock
+				|| block instanceof AbstractRedstoneGateBlock
+				|| block instanceof TripwireHookBlock
+				|| block instanceof TripwireBlock
+				|| block instanceof AbstractRailBlock
+				|| block instanceof CarpetBlock
+				|| block instanceof AbstractSignBlock
+				|| block instanceof AbstractBannerBlock
+				|| block instanceof LadderBlock
+				|| block instanceof FlowerPotBlock
+				|| block instanceof AmethystClusterBlock
+				|| block instanceof CoralParentBlock
+				|| block instanceof CocoaBlock
+				|| block instanceof PlantBlock
+				|| block instanceof TallPlantBlock
+				|| block instanceof SugarCaneBlock
+				|| block instanceof BambooBlock
+				|| block instanceof BambooShootBlock
+				|| block instanceof CandleBlock
+				|| block instanceof CakeBlock
+				|| block instanceof CandleCakeBlock
+				|| block instanceof SeaPickleBlock
+				|| block instanceof TurtleEggBlock
+				|| block instanceof SporeBlossomBlock
+				|| block instanceof HangingRootsBlock
+				|| block instanceof PointedDripstoneBlock;
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	/**
+	 * Returns true when any one of {@link #getRequiredSupportDirections(BlockState)} having completed/solid
+	 * support is sufficient (e.g., vines, glow lichen/sculk veins, double-wall bells, wall hanging signs),
+	 * rather than requiring all returned directions.
+	 */
+	public static boolean requiresAnySupportDirection(BlockState state) {
+		if (state == null) {
+			return false;
+		}
+		try {
+			Block block = state.getBlock();
+			if (block == null) {
+				return false;
+			}
+			if (block instanceof VineBlock || block instanceof MultifaceGrowthBlock || block instanceof WallHangingSignBlock) {
+				return true;
+			}
+			return block instanceof BellBlock
+				&& state.contains(BellBlock.ATTACHMENT)
+				&& state.get(BellBlock.ATTACHMENT) == Attachment.DOUBLE_WALL;
+		} catch (Throwable ignored) {
+			return false;
+		}
+	}
+
+	/**
+	 * Computes the relative {@link Direction}(s) from a block's position to the supporting block(s)
+	 * it physically attaches to or rests on. Returns an empty list for self-supporting blocks.
+	 */
+	public static List<Direction> getRequiredSupportDirections(BlockState state) {
+		if (state == null) {
+			return Collections.emptyList();
+		}
+		try {
+			Block block = state.getBlock();
+			if (block == null) {
+				return Collections.emptyList();
+			}
+			if (block instanceof FallingBlock) {
+				return List.of(Direction.DOWN);
+			}
+			if (state.contains(Properties.DOUBLE_BLOCK_HALF)) {
+				if (state.get(Properties.DOUBLE_BLOCK_HALF) == DoubleBlockHalf.UPPER
+					|| block instanceof DoorBlock) {
+					return List.of(Direction.DOWN);
+				}
+			}
+			if (state.contains(BedBlock.PART) && state.get(BedBlock.PART) == BedPart.HEAD && state.contains(BedBlock.FACING)) {
+				return List.of(state.get(BedBlock.FACING).getOpposite());
+			}
+			if (block instanceof WallMountedBlock && !(block instanceof GrindstoneBlock) && state.contains(WallMountedBlock.FACE)) {
+				BlockFace face = state.get(WallMountedBlock.FACE);
+				if (face == BlockFace.FLOOR) {
+					return List.of(Direction.DOWN);
+				}
+				if (face == BlockFace.CEILING) {
+					return List.of(Direction.UP);
+				}
+				if (state.contains(WallMountedBlock.FACING)) {
+					return List.of(state.get(WallMountedBlock.FACING).getOpposite());
+				}
+			}
+			if (block instanceof BellBlock && state.contains(BellBlock.ATTACHMENT)) {
+				Attachment att = state.get(BellBlock.ATTACHMENT);
+				if (att == Attachment.FLOOR) {
+					return List.of(Direction.DOWN);
+				}
+				if (att == Attachment.CEILING) {
+					return List.of(Direction.UP);
+				}
+				if (state.contains(BellBlock.FACING)) {
+					Direction facing = state.get(BellBlock.FACING);
+					if (att == Attachment.SINGLE_WALL) {
+						return List.of(facing);
+					}
+					if (att == Attachment.DOUBLE_WALL) {
+						return List.of(facing, facing.getOpposite());
+					}
+				}
+			}
+			if (block instanceof LanternBlock && state.contains(LanternBlock.HANGING)) {
+				return List.of(state.get(LanternBlock.HANGING) ? Direction.UP : Direction.DOWN);
+			}
+			if (block instanceof PropaguleBlock && state.contains(PropaguleBlock.HANGING)) {
+				return List.of(state.get(PropaguleBlock.HANGING) ? Direction.UP : Direction.DOWN);
+			}
+			if (block instanceof HangingSignBlock || block instanceof SporeBlossomBlock || block instanceof HangingRootsBlock) {
+				return List.of(Direction.UP);
+			}
+			if (block instanceof WallHangingSignBlock && state.contains(WallHangingSignBlock.FACING)) {
+				Direction facing = state.get(WallHangingSignBlock.FACING);
+				return List.of(facing.rotateYClockwise(), facing.rotateYCounterclockwise());
+			}
+			if (block instanceof CocoaBlock && state.contains(CocoaBlock.FACING)) {
+				return List.of(state.get(CocoaBlock.FACING));
+			}
+			if (block instanceof AmethystClusterBlock && state.contains(AmethystClusterBlock.FACING)) {
+				return List.of(state.get(AmethystClusterBlock.FACING).getOpposite());
+			}
+			if ((block instanceof WallTorchBlock
+				|| block instanceof WallRedstoneTorchBlock
+				|| block instanceof LadderBlock
+				|| block instanceof TripwireHookBlock
+				|| block instanceof WallSignBlock
+				|| block instanceof WallBannerBlock
+				|| block instanceof DeadCoralWallFanBlock
+				|| block instanceof WallSkullBlock)
+				&& state.contains(Properties.HORIZONTAL_FACING)) {
+				return List.of(state.get(Properties.HORIZONTAL_FACING).getOpposite());
+			}
+			if (block instanceof PointedDripstoneBlock && state.contains(PointedDripstoneBlock.VERTICAL_DIRECTION)) {
+				return List.of(state.get(PointedDripstoneBlock.VERTICAL_DIRECTION).getOpposite());
+			}
+			if (block instanceof VineBlock) {
+				List<Direction> dirs = new ArrayList<>();
+				for (Direction dir : Direction.values()) {
+					if (dir == Direction.DOWN) {
+						continue;
+					}
+					BooleanProperty prop = VineBlock.getFacingProperty(dir);
+					if (prop != null && state.contains(prop) && state.get(prop)) {
+						dirs.add(dir);
+					}
+				}
+				if (!dirs.contains(Direction.UP)) {
+					dirs.add(Direction.UP);
+				}
+				return dirs;
+			}
+			if (block instanceof MultifaceGrowthBlock) {
+				return new ArrayList<>(MultifaceGrowthBlock.collectDirections(state));
+			}
+			if (block instanceof AbstractPressurePlateBlock
+				|| block instanceof AbstractTorchBlock
+				|| block instanceof RedstoneWireBlock
+				|| block instanceof AbstractRedstoneGateBlock
+				|| block instanceof TripwireBlock
+				|| block instanceof AbstractRailBlock
+				|| block instanceof CarpetBlock
+				|| block instanceof AbstractSignBlock
+				|| block instanceof AbstractBannerBlock
+				|| block instanceof FlowerPotBlock
+				|| block instanceof CropBlock
+				|| block instanceof StemBlock
+				|| block instanceof AttachedStemBlock
+				|| block instanceof CoralParentBlock
+				|| block instanceof PlantBlock
+				|| block instanceof TallPlantBlock
+				|| block instanceof SugarCaneBlock
+				|| block instanceof BambooBlock
+				|| block instanceof BambooShootBlock
+				|| block instanceof CandleBlock
+				|| block instanceof CakeBlock
+				|| block instanceof CandleCakeBlock
+				|| block instanceof SeaPickleBlock
+				|| block instanceof TurtleEggBlock
+				|| block instanceof net.minecraft.block.NetherWartBlock
+				|| (block instanceof SnowBlock && state.contains(SnowBlock.LAYERS) && state.get(SnowBlock.LAYERS) < 8)) {
+				return List.of(Direction.DOWN);
+			}
+		} catch (Throwable ignored) {
+		}
+		return Collections.emptyList();
 	}
 
 	/**
@@ -881,6 +1120,20 @@ public final class BlockJoiningHelper {
 		BlockState targetState,
 		BlockState currentWorldState
 	) {
+		return resolvePlacementState(world, pos, targetState, currentWorldState, true);
+	}
+
+	/**
+	 * Overload of {@link #resolvePlacementState(ServerWorld, BlockPos, BlockState, BlockState)} allowing
+	 * callers to disable {@link #attachDirectionalBlockToValidSurface} when preserving exact blueprint orientations.
+	 */
+	public static BlockState resolvePlacementState(
+		ServerWorld world,
+		BlockPos pos,
+		BlockState targetState,
+		BlockState currentWorldState,
+		boolean allowReorientAttachment
+	) {
 		if (world == null || pos == null || targetState == null) {
 			return targetState;
 		}
@@ -920,7 +1173,10 @@ public final class BlockJoiningHelper {
 		}
 
 		// Auto-attach directional wall/surface blocks if their default orientation lacks support
-		result = attachDirectionalBlockToValidSurface(world, pos, result);
+		// (skipped for captured/structured blueprints so levers/buttons keep their exact designed facing).
+		if (allowReorientAttachment) {
+			result = attachDirectionalBlockToValidSurface(world, pos, result);
+		}
 
 		// Preserve existing water in waterloggable blocks (and extinguish waterlogged campfires)
 		if (result.contains(Properties.WATERLOGGED)
@@ -1131,11 +1387,15 @@ public final class BlockJoiningHelper {
 		}
 		Block wb = worldState.getBlock();
 		Block tb = targetState.getBlock();
-		return (isKelp(wb) && isKelp(tb))
-			|| (isTwistingVine(wb) && isTwistingVine(tb))
-			|| (isWeepingVine(wb) && isWeepingVine(tb))
-			|| (isCaveVine(wb) && isCaveVine(tb))
-			|| (isBigDripleaf(wb) && isBigDripleaf(tb));
+		try {
+			return (isKelp(wb) && isKelp(tb))
+				|| (isTwistingVine(wb) && isTwistingVine(tb))
+				|| (isWeepingVine(wb) && isWeepingVine(tb))
+				|| (isCaveVine(wb) && isCaveVine(tb))
+				|| (isBigDripleaf(wb) && isBigDripleaf(tb));
+		} catch (LinkageError ignored) {
+			return false;
+		}
 	}
 
 	private static boolean isKelp(Block block) {

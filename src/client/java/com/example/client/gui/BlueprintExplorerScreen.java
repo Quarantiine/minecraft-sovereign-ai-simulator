@@ -6,13 +6,17 @@ import com.example.blueprint.StructureBlueprint;
 import com.example.client.marketplace.MarketplaceSessionCache;
 import com.example.client.network.ModClientNetworking;
 import com.example.item.custom.CommandScepterItem;
+import com.mojang.blaze3d.systems.RenderSystem;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -101,7 +105,13 @@ public class BlueprintExplorerScreen extends Screen {
 	private long[] sortBuffer = new long[2048];
 	private float[] projQuadX = new float[2048 * 4];
 	private float[] projQuadY = new float[2048 * 4];
+	private float[] projU = new float[2048 * 4];
+	private float[] projV = new float[2048 * 4];
 	private int[] projColor = new int[2048];
+	private int[] projColorV0 = new int[2048];
+	private int[] projColorV1 = new int[2048];
+	private int[] projColorV2 = new int[2048];
+	private int[] projColorV3 = new int[2048];
 	private BlockState[] survivorStates = new BlockState[2048];
 	private int lastSurvivorCount = 0;
 	private int lastVpX = 0;
@@ -1367,32 +1377,47 @@ public class BlueprintExplorerScreen extends Screen {
 		final byte faceIndex;
 		final int blockY;
 		final boolean occludedUnlessSliced;
+		final boolean emissive;
+		final boolean doubleSided;
 		final int baseColor;
+		final float nx, ny, nz;
 		final float fcX, fcY, fcZ;
 		final float c0x, c0y, c0z;
 		final float c1x, c1y, c1z;
 		final float c2x, c2y, c2z;
 		final float c3x, c3y, c3z;
+		final float u0, v0, u1, v1, u2, v2, u3, v3;
+		final float ao0, ao1, ao2, ao3;
 
 		CachedFace(
 			BlockState state,
-			byte faceIndex, int blockY, boolean occludedUnlessSliced, int baseColor,
+			byte faceIndex, int blockY, boolean occludedUnlessSliced, boolean emissive, boolean doubleSided, int baseColor,
+			float nx, float ny, float nz,
 			float fcX, float fcY, float fcZ,
 			float c0x, float c0y, float c0z,
 			float c1x, float c1y, float c1z,
 			float c2x, float c2y, float c2z,
-			float c3x, float c3y, float c3z
+			float c3x, float c3y, float c3z,
+			float[] uvs, float[] ao
 		) {
 			this.state = state;
 			this.faceIndex = faceIndex;
 			this.blockY = blockY;
 			this.occludedUnlessSliced = occludedUnlessSliced;
+			this.emissive = emissive;
+			this.doubleSided = doubleSided;
 			this.baseColor = baseColor;
+			this.nx = nx; this.ny = ny; this.nz = nz;
 			this.fcX = fcX; this.fcY = fcY; this.fcZ = fcZ;
 			this.c0x = c0x; this.c0y = c0y; this.c0z = c0z;
 			this.c1x = c1x; this.c1y = c1y; this.c1z = c1z;
 			this.c2x = c2x; this.c2y = c2y; this.c2z = c2z;
 			this.c3x = c3x; this.c3y = c3y; this.c3z = c3z;
+			this.u0 = uvs[0]; this.v0 = uvs[1];
+			this.u1 = uvs[2]; this.v1 = uvs[3];
+			this.u2 = uvs[4]; this.v2 = uvs[5];
+			this.u3 = uvs[6]; this.v3 = uvs[7];
+			this.ao0 = ao[0]; this.ao1 = ao[1]; this.ao2 = ao[2]; this.ao3 = ao[3];
 		}
 	}
 
@@ -1404,12 +1429,14 @@ public class BlueprintExplorerScreen extends Screen {
 		final int minX, maxX, minY, maxY, minZ, maxZ;
 		final double cx, cy, cz;
 		final double maxDim;
+		final boolean useTexturedAtlas;
 		final CachedFace[] faces;
 
 		BlueprintMeshCache(
 			StructureBlueprint blueprint,
 			int minX, int maxX, int minY, int maxY, int minZ, int maxZ,
 			double cx, double cy, double cz, double maxDim,
+			boolean useTexturedAtlas,
 			CachedFace[] faces
 		) {
 			this.blueprint = blueprint;
@@ -1418,6 +1445,7 @@ public class BlueprintExplorerScreen extends Screen {
 			this.minZ = minZ; this.maxZ = maxZ;
 			this.cx = cx; this.cy = cy; this.cz = cz;
 			this.maxDim = maxDim;
+			this.useTexturedAtlas = useTexturedAtlas;
 			this.faces = faces;
 		}
 
@@ -1430,7 +1458,8 @@ public class BlueprintExplorerScreen extends Screen {
 			int minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
 			int minZ = Integer.MAX_VALUE, maxZ = Integer.MIN_VALUE;
 
-			Set<BlockPos> occupied = new HashSet<>(blocks.size());
+			Map<Long, BlockState> stateByPos = new HashMap<>(blocks.size() * 2);
+			Set<Long> occupied = new HashSet<>(blocks.size() * 2);
 			for (BlueprintBlock b : blocks) {
 				BlockPos pos = b.offset();
 				int bx = pos.getX(), by = pos.getY(), bz = pos.getZ();
@@ -1441,8 +1470,10 @@ public class BlueprintExplorerScreen extends Screen {
 				if (bz < minZ) minZ = bz;
 				if (bz > maxZ) maxZ = bz;
 
+				long key = pos.asLong();
+				stateByPos.put(key, b.state());
 				if (isOpaque(b.state())) {
-					occupied.add(pos);
+					occupied.add(key);
 				}
 			}
 
@@ -1454,6 +1485,11 @@ public class BlueprintExplorerScreen extends Screen {
 			int spanY = Math.max(1, maxY - minY + 1);
 			int spanZ = Math.max(1, maxZ - minZ + 1);
 			double maxDim = Math.max(spanX, Math.max(spanY, spanZ));
+
+			float[] whiteUv = VoxelPreviewRenderHelper.resolveFallbackWhiteUv();
+			boolean useTexturedAtlas = whiteUv != null;
+			Map<BlockState, VoxelPreviewRenderHelper.FaceVisual[]> visualCache = new IdentityHashMap<>();
+			VoxelPreviewRenderHelper.OccluderLookup occluder = (ox, oy, oz) -> occupied.contains(BlockPos.asLong(ox, oy, oz));
 
 			List<CachedFace> faceList = new ArrayList<>(blocks.size() * 3);
 
@@ -1467,6 +1503,102 @@ public class BlueprintExplorerScreen extends Screen {
 				double relY = by - cy;
 				double relZ = bz - cz;
 
+				BlockState rawState = b.state();
+				VoxelPreviewRenderHelper.NeighborStateLookup neighborLookup = (dx, dy, dz) ->
+					stateByPos.get(BlockPos.asLong(bx + dx, by + dy, bz + dz));
+				BlockState state = VoxelPreviewRenderHelper.resolveConnectedPreviewState(rawState, neighborLookup, false);
+
+				List<VoxelPreviewRenderHelper.SubBox> subBoxes = VoxelPreviewRenderHelper.resolveNonFullSubBoxes(state);
+				if (!subBoxes.isEmpty()) {
+					VoxelPreviewRenderHelper.FaceVisual[] visuals = visualCache.computeIfAbsent(state, st -> {
+						VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
+						for (int f = 0; f < 6; f++) {
+							arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, BlockPos.ORIGIN, true, getBlockColor(st, f));
+						}
+						return arr;
+					});
+					boolean isSlab = VoxelPreviewRenderHelper.isSlabBottom(state) || VoxelPreviewRenderHelper.isSlabTop(state);
+					for (VoxelPreviewRenderHelper.SubBox box : subBoxes) {
+						float fcx = (box.x0() + box.x1()) * 0.5F;
+						float fcy = (box.y0() + box.y1()) * 0.5F;
+						float fcz = (box.z0() + box.z1()) * 0.5F;
+						for (int f = 0; f < 6; f++) {
+							if ((box.hiddenFaceMask() & (1 << f)) != 0) continue;
+							int[] norm = NORMALS[f];
+							long nKey = BlockPos.asLong(bx + norm[0], by + norm[1], bz + norm[2]);
+							boolean nOpaque = occupied.contains(nKey);
+							boolean occludedUnlessSliced = false;
+
+							if (isSlab) {
+								BlockState nState = stateByPos.get(nKey);
+								if (VoxelPreviewRenderHelper.shouldCullSlabFace(f, state, nState, nOpaque)) {
+									if (f == 0) occludedUnlessSliced = true;
+									else continue;
+								}
+							} else if (isBoxFaceFlushOnCellBoundary(f, box) && nOpaque) {
+								if (f == 0) occludedUnlessSliced = true;
+								else continue;
+							}
+
+							VoxelPreviewRenderHelper.FaceVisual fv = visuals[f];
+							float[] uvs = resolveExplorerFaceUvs(fv, whiteUv, f, box.x0(), box.y0(), box.z0(), box.x1(), box.y1(), box.z1());
+							float[] ao = fv.emissive()
+								? new float[] { 1.0F, 1.0F, 1.0F, 1.0F }
+								: computeExplorerSubBoxCornerAo(f, bx, by, bz, box, occluder);
+							float[][] c = VoxelPreviewRenderHelper.getSubBoxFaceCorners(f, box.x0(), box.y0(), box.z0(), box.x1(), box.y1(), box.z1());
+							int col = fv.hasSprite() ? fv.tintArgb() : getBlockColor(state, f);
+
+							faceList.add(new CachedFace(
+								rawState,
+								(byte) f, by, occludedUnlessSliced, fv.emissive(), false, col,
+								norm[0], norm[1], norm[2],
+								(float) (relX + fcx + norm[0] * 0.02), (float) (relY + fcy + norm[1] * 0.02), (float) (relZ + fcz + norm[2] * 0.02),
+								(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
+								(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
+								(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
+								(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2]),
+								uvs, ao
+							));
+						}
+					}
+					continue;
+				}
+
+				if (VoxelPreviewRenderHelper.usesBakedNonFullMesh(state)) {
+					List<VoxelPreviewRenderHelper.PreviewQuad> baked = VoxelPreviewRenderHelper.extractNonFullPreviewQuads(
+						state, BlockPos.ORIGIN, true, bx, by, bz, occluder, whiteUv, BlueprintExplorerScreen::getBlockColor
+					);
+					float[] noAo = { 1.0F, 1.0F, 1.0F, 1.0F };
+					for (VoxelPreviewRenderHelper.PreviewQuad q : baked) {
+						boolean occludedUnlessSliced = q.cullFaceIndex() == 0;
+						float[] ao = q.applyAo()
+							? (q.cullFaceIndex() >= 0 ? VoxelPreviewRenderHelper.computeFaceCornerAo(q.cullFaceIndex(), bx, by, bz, occluder) : new float[] { 0.94F, 0.94F, 0.94F, 0.94F })
+							: noAo;
+						faceList.add(new CachedFace(
+							rawState,
+							q.cullFaceIndex() >= 0 ? q.cullFaceIndex() : (byte) 0,
+							by, occludedUnlessSliced, q.emissive(), q.doubleSided(), q.tintArgb(),
+							q.nx(), q.ny(), q.nz(),
+							(float) (relX + q.cx()), (float) (relY + q.cy()), (float) (relZ + q.cz()),
+							(float) (relX + q.x0()), (float) (relY + q.y0()), (float) (relZ + q.z0()),
+							(float) (relX + q.x1()), (float) (relY + q.y1()), (float) (relZ + q.z1()),
+							(float) (relX + q.x2()), (float) (relY + q.y2()), (float) (relZ + q.z2()),
+							(float) (relX + q.x3()), (float) (relY + q.y3()), (float) (relZ + q.z3()),
+							new float[] { q.u0(), q.v0(), q.u1(), q.v1(), q.u2(), q.v2(), q.u3(), q.v3() },
+							ao
+						));
+					}
+					continue;
+				}
+
+				VoxelPreviewRenderHelper.FaceVisual[] visuals = visualCache.computeIfAbsent(state, st -> {
+					VoxelPreviewRenderHelper.FaceVisual[] arr = new VoxelPreviewRenderHelper.FaceVisual[6];
+					for (int f = 0; f < 6; f++) {
+						arr[f] = VoxelPreviewRenderHelper.resolveFaceVisual(st, f, BlockPos.ORIGIN, true, getBlockColor(st, f));
+					}
+					return arr;
+				});
+
 				double[] bnd = getBlockBounds(b.state());
 				double xMin = bnd[0], xMax = bnd[1];
 				double yMin = bnd[2], yMax = bnd[3];
@@ -1478,21 +1610,20 @@ public class BlueprintExplorerScreen extends Screen {
 					int nx = norm[0], ny = norm[1], nz = norm[2];
 
 					boolean occludedUnlessSliced = false;
-					if (isFullCube) {
-						BlockPos neighborPos = pos.add(nx, ny, nz);
-						if (occupied.contains(neighborPos)) {
-							if (f == 0) { // Top face (+Y)
-								// Occluded in full view, but exposed if sliced at by
-								occludedUnlessSliced = true;
-							} else {
-								// Bottom, East, West, South, North: neighbor is at or below this layer,
-								// so if occupied, this face is never exposed under slicing!
-								continue;
-							}
+					if (isFullCube && occupied.contains(BlockPos.asLong(bx + nx, by + ny, bz + nz))) {
+						if (f == 0) {
+							occludedUnlessSliced = true;
+						} else {
+							continue;
 						}
 					}
 
-					int baseColor = getBlockColor(b.state(), f);
+					VoxelPreviewRenderHelper.FaceVisual fv = visuals[f];
+					float[] uvs = resolveExplorerFaceUvs(fv, whiteUv, f, (float) xMin, (float) yMin, (float) zMin, (float) xMax, (float) yMax, (float) zMax);
+					float[] ao = fv.emissive()
+						? new float[] { 1.0F, 1.0F, 1.0F, 1.0F }
+						: VoxelPreviewRenderHelper.computeFaceCornerAo(f, bx, by, bz, occluder);
+					int baseColor = fv.hasSprite() ? fv.tintArgb() : getBlockColor(state, f);
 					double[][] c = getFaceCorners(f, xMin, xMax, yMin, yMax, zMin, zMax);
 
 					float fcX = (float) (relX + (xMin + xMax) * 0.5 + nx * 0.02);
@@ -1500,13 +1631,15 @@ public class BlueprintExplorerScreen extends Screen {
 					float fcZ = (float) (relZ + (zMin + zMax) * 0.5 + nz * 0.02);
 
 					faceList.add(new CachedFace(
-						b.state(),
-						(byte) f, by, occludedUnlessSliced, baseColor,
+						rawState,
+						(byte) f, by, occludedUnlessSliced, fv.emissive(), false, baseColor,
+						nx, ny, nz,
 						fcX, fcY, fcZ,
 						(float) (relX + c[0][0]), (float) (relY + c[0][1]), (float) (relZ + c[0][2]),
 						(float) (relX + c[1][0]), (float) (relY + c[1][1]), (float) (relZ + c[1][2]),
 						(float) (relX + c[2][0]), (float) (relY + c[2][1]), (float) (relZ + c[2][2]),
-						(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2])
+						(float) (relX + c[3][0]), (float) (relY + c[3][1]), (float) (relZ + c[3][2]),
+						uvs, ao
 					));
 				}
 			}
@@ -1515,8 +1648,47 @@ public class BlueprintExplorerScreen extends Screen {
 				bp,
 				minX, maxX, minY, maxY, minZ, maxZ,
 				cx, cy, cz, maxDim,
+				useTexturedAtlas,
 				faceList.toArray(new CachedFace[0])
 			);
+		}
+
+		private static boolean isBoxFaceFlushOnCellBoundary(int f, VoxelPreviewRenderHelper.SubBox box) {
+			return switch (f) {
+				case 0 -> box.y1() >= 0.499F;
+				case 1 -> box.y0() <= -0.499F;
+				case 2 -> box.x1() >= 0.499F;
+				case 3 -> box.x0() <= -0.499F;
+				case 4 -> box.z1() >= 0.499F;
+				default -> box.z0() <= -0.499F;
+			};
+		}
+
+		private static float[] computeExplorerSubBoxCornerAo(
+			int f, int x, int y, int z,
+			VoxelPreviewRenderHelper.SubBox box,
+			VoxelPreviewRenderHelper.OccluderLookup occluder
+		) {
+			if (isBoxFaceFlushOnCellBoundary(f, box)) {
+				return VoxelPreviewRenderHelper.computeFaceCornerAo(f, x, y, z, occluder);
+			}
+			return new float[] { 0.94F, 0.94F, 0.94F, 0.94F };
+		}
+
+		private static float[] resolveExplorerFaceUvs(
+			VoxelPreviewRenderHelper.FaceVisual fv,
+			float[] whiteUv,
+			int f,
+			float x0, float y0, float z0,
+			float x1, float y1, float z1
+		) {
+			if (fv.hasSprite()) {
+				return VoxelPreviewRenderHelper.mapSubBoxUvs(f, fv.u0(), fv.v0(), fv.u1(), fv.v1(), x0, y0, z0, x1, y1, z1);
+			}
+			if (whiteUv != null) {
+				return new float[] { whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1], whiteUv[0], whiteUv[1] };
+			}
+			return new float[] { 0, 0, 0, 0, 0, 0, 0, 0 };
 		}
 	}
 
@@ -1526,7 +1698,13 @@ public class BlueprintExplorerScreen extends Screen {
 			this.sortBuffer = new long[newCap];
 			this.projQuadX = new float[newCap * 4];
 			this.projQuadY = new float[newCap * 4];
+			this.projU = new float[newCap * 4];
+			this.projV = new float[newCap * 4];
 			this.projColor = new int[newCap];
+			this.projColorV0 = new int[newCap];
+			this.projColorV1 = new int[newCap];
+			this.projColorV2 = new int[newCap];
+			this.projColorV3 = new int[newCap];
 			this.survivorStates = new BlockState[newCap];
 		}
 	}
@@ -1595,23 +1773,29 @@ public class BlueprintExplorerScreen extends Screen {
 				continue;
 			}
 
-			int[] norm = NORMALS[face.faceIndex];
-			int nx = norm[0], ny = norm[1], nz = norm[2];
+			double rnz1 = face.nx * sinYaw + face.nz * cosYaw;
+			double rnz2 = face.ny * sinPitch + rnz1 * cosPitch;
 
-			// Backface culling: rotate face normal by (yaw, pitch)
-			double rnx1 = nx * cosYaw - nz * sinYaw;
-			double rnz1 = nx * sinYaw + nz * cosYaw;
-			double rny1 = ny * cosPitch - rnz1 * sinPitch;
-			double rnz2 = ny * sinPitch + rnz1 * cosPitch;
-
-			if (rnz2 <= 0.001) {
+			if (face.doubleSided) {
+				if (Math.abs(rnz2) <= 0.001) {
+					continue;
+				}
+			} else if (rnz2 <= 0.001) {
 				continue;
 			}
 
 			// Directional Sunlight intensity: Dot product (Normal · Sun)
-			double dot = nx * sunX + ny * sunY + nz * sunZ;
-			float brightness = (float) MathHelper.clamp(0.55 + 0.45 * Math.max(0.0, dot), 0.42, 1.25);
-			int shadedColor = shadeColor(face.baseColor, brightness);
+			float brightness;
+			if (face.emissive) {
+				brightness = 1.12F;
+			} else {
+				double dot = face.nx * sunX + face.ny * sunY + face.nz * sunZ;
+				if (face.doubleSided && rnz2 < 0.0) {
+					dot = -dot;
+				}
+				brightness = (float) MathHelper.clamp(0.58 + 0.42 * Math.max(0.0, dot), 0.46, 1.15);
+			}
+			int shadedColor = shadeColor(face.baseColor, brightness * face.ao0);
 
 			int baseVertex = survivorCount * 4;
 
@@ -1642,8 +1826,18 @@ public class BlueprintExplorerScreen extends Screen {
 			double y1_3 = face.c3y * cosPitch - z1_3 * sinPitch;
 			projQuadX[baseVertex + 3] = (float) (centerX + x1_3 * baseScale);
 			projQuadY[baseVertex + 3] = (float) (centerY - y1_3 * baseScale);
+			VoxelPreviewRenderHelper.applyTaperedSeamPad(this.projQuadX, this.projQuadY, baseVertex, rnz2);
+
+			this.projU[baseVertex] = face.u0; this.projV[baseVertex] = face.v0;
+			this.projU[baseVertex + 1] = face.u1; this.projV[baseVertex + 1] = face.v1;
+			this.projU[baseVertex + 2] = face.u2; this.projV[baseVertex + 2] = face.v2;
+			this.projU[baseVertex + 3] = face.u3; this.projV[baseVertex + 3] = face.v3;
 
 			projColor[survivorCount] = shadedColor;
+			projColorV0[survivorCount] = shadedColor;
+			projColorV1[survivorCount] = shadeColor(face.baseColor, brightness * face.ao1);
+			projColorV2[survivorCount] = shadeColor(face.baseColor, brightness * face.ao2);
+			projColorV3[survivorCount] = shadeColor(face.baseColor, brightness * face.ao3);
 			survivorStates[survivorCount] = face.state;
 
 			// Face center depth for Painter's algorithm
@@ -1668,21 +1862,39 @@ public class BlueprintExplorerScreen extends Screen {
 		// Ground Foundation Pedestal Grid (Rendered beneath the structure)
 		renderGroundPedestal(context, minX, maxX, minY, minZ, maxZ, cx, cy, cz, cosYaw, sinYaw, cosPitch, sinPitch, centerX, centerY, baseScale);
 
-		// Render all sorted 3D quads via batched VertexConsumer
-		VertexConsumer buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
-		Matrix4f matrix = context.getMatrices().peek().getPositionMatrix();
+		if (mesh.useTexturedAtlas) {
+			context.draw();
+			VoxelPreviewRenderHelper.drawTexturedBlockQuadBatch(
+				context.getMatrices().peek().getPositionMatrix(),
+				survivorCount,
+				this.sortBuffer,
+				this.projQuadX,
+				this.projQuadY,
+				this.projU,
+				this.projV,
+				this.projColorV0,
+				this.projColorV1,
+				this.projColorV2,
+				this.projColorV3
+			);
+			RenderSystem.disableBlend();
+		} else {
+			// Render all sorted 3D quads via batched VertexConsumer
+			VertexConsumer buffer = context.getVertexConsumers().getBuffer(RenderLayer.getGui());
+			Matrix4f matrix = context.getMatrices().peek().getPositionMatrix();
 
-		for (int i = 0; i < survivorCount; i++) {
-			int sIdx = (int) (sortBuffer[i] & 0xFFFFFFFFL);
-			int baseV = sIdx * 4;
-			int col = projColor[sIdx];
-			buffer.vertex(matrix, projQuadX[baseV], projQuadY[baseV], 0.0F).color(col);
-			buffer.vertex(matrix, projQuadX[baseV + 1], projQuadY[baseV + 1], 0.0F).color(col);
-			buffer.vertex(matrix, projQuadX[baseV + 2], projQuadY[baseV + 2], 0.0F).color(col);
-			buffer.vertex(matrix, projQuadX[baseV + 3], projQuadY[baseV + 3], 0.0F).color(col);
+			for (int i = 0; i < survivorCount; i++) {
+				int sIdx = (int) (sortBuffer[i] & 0xFFFFFFFFL);
+				int baseV = sIdx * 4;
+				int col = projColor[sIdx];
+				buffer.vertex(matrix, projQuadX[baseV], projQuadY[baseV], 0.0F).color(col);
+				buffer.vertex(matrix, projQuadX[baseV + 1], projQuadY[baseV + 1], 0.0F).color(col);
+				buffer.vertex(matrix, projQuadX[baseV + 2], projQuadY[baseV + 2], 0.0F).color(col);
+				buffer.vertex(matrix, projQuadX[baseV + 3], projQuadY[baseV + 3], 0.0F).color(col);
+			}
+
+			context.draw();
 		}
-
-		context.draw();
 
 		// Viewport HUD Overlays (Compass, Cutaway status, controls guide)
 		renderViewportHud(context, vpX, vpY, vpW, vpH, currentSlice, minY, maxY);
@@ -1779,22 +1991,7 @@ public class BlueprintExplorerScreen extends Screen {
 	 * Determines whether a block state is solid and opaque for 6-directional face culling.
 	 */
 	private static boolean isOpaque(BlockState state) {
-		if (state == null || state.isAir()) return false;
-		Block block = state.getBlock();
-		String id = Registries.BLOCK.getId(block).getPath().toLowerCase(Locale.ROOT);
-		if (id.contains("glass") || id.contains("pane") || id.contains("door") || id.contains("trapdoor")
-			|| id.contains("stair") || id.contains("slab") || id.contains("fence") || id.contains("wall")
-			|| id.contains("gate") || id.contains("torch") || id.contains("lantern") || id.contains("chain")
-			|| id.contains("iron_bars") || id.contains("carpet") || id.contains("flower") || id.contains("sapling")
-			|| id.contains("leaf") || id.contains("leaves") || id.contains("water") || id.contains("ice")
-			|| id.contains("wheat") || id.contains("carrot") || id.contains("potato") || id.contains("beetroot")
-			|| id.contains("candle") || id.contains("rod") || id.contains("mushroom") || id.contains("fungus")
-			|| id.contains("grass") || id.contains("fern") || id.contains("vine") || id.contains("lichen")
-			|| id.contains("sugar_cane") || id.contains("bamboo") || id.contains("sprouts") || id.contains("roots")
-			|| id.contains("kelp") || id.contains("seagrass")) {
-			return false;
-		}
-		return state.isOpaque();
+		return VoxelPreviewRenderHelper.isFullOpaqueBlock(state);
 	}
 
 	/**

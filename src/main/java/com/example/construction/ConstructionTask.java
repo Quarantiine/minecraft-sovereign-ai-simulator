@@ -27,6 +27,7 @@ public class ConstructionTask {
 	private Status status = Status.PENDING;
 	private UUID claimedBy = null;
 	private long claimTick = 0L;
+	private int reopenCount = 0;
 	private final java.util.Map<UUID, Long> deficiencyCooldowns = new java.util.concurrent.ConcurrentHashMap<>();
 
 	/**
@@ -171,6 +172,21 @@ public class ConstructionTask {
 		this.status = Status.COMPLETED;
 		this.claimedBy = null;
 		this.claimTick = 0L;
+	}
+
+	/**
+	 * Re-opens a previously completed task if its placed block broke before the session finished
+	 * (e.g., an attached detail block knocked off by a neighbor update), up to {@code maxReopens}.
+	 */
+	public synchronized boolean reopenIfBroken(int maxReopens) {
+		if (this.status == Status.COMPLETED && this.reopenCount < maxReopens) {
+			this.status = Status.PENDING;
+			this.claimedBy = null;
+			this.claimTick = 0L;
+			this.reopenCount++;
+			return true;
+		}
+		return false;
 	}
 
 	@Override

@@ -2,6 +2,7 @@ package com.example.client.gui;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.example.client.gui.VoxelPreviewRenderHelper.NonFullFallbackKind;
 import com.example.client.gui.VoxelPreviewRenderHelper.PreviewShapeKind;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -171,8 +172,166 @@ public class VoxelPreviewRenderHelperTest {
 			assertTrue(src.contains("VoxelPreviewRenderHelper.computeFaceCornerAo"), "Must compute baked 4-corner AO");
 			assertTrue(src.contains("VoxelPreviewRenderHelper.applyTaperedSeamPad"), "Must apply tapered screen-space seam pad");
 			assertTrue(src.contains("VoxelPreviewRenderHelper.drawTexturedBlockQuadBatch"), "Must draw cached textured quad batch");
+			assertTrue(src.contains("VoxelPreviewRenderHelper.usesBakedNonFullMesh"), "Must route non-full blocks to baked quad extraction");
+			assertTrue(src.contains("VoxelPreviewRenderHelper.extractNonFullPreviewQuads"), "Must extract baked/fallback quads for non-full blocks");
+			assertTrue(src.contains("VoxelPreviewRenderHelper.resolveConnectedPreviewState"), "Must infer default fence/wall/pane connections cleanly");
 		}
 		assertTrue(blueprintViewer.contains("cachedProjMesh"), "Blueprint3DPreviewWidget must cache idle-frame projections");
+		assertTrue(blueprintViewer.contains("resolveFaceVisual(st, f, BlockPos.ORIGIN, true"), "Marketplace 3D preview must use neutral biome tinting");
 		assertTrue(areaEditor.contains("cachedProjMeshVersion"), "Area3DEditorWidget must cache idle-frame projections");
+
+		String explorer = Files.readString(
+			Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"),
+			StandardCharsets.UTF_8
+		);
+		assertTrue(explorer.contains("VoxelPreviewRenderHelper.resolveNonFullSubBoxes"), "BlueprintExplorerScreen must support seamless slab/stair geometry");
+		assertTrue(explorer.contains("VoxelPreviewRenderHelper.usesBakedNonFullMesh"), "BlueprintExplorerScreen must extract baked non-full geometry");
+		assertTrue(explorer.contains("VoxelPreviewRenderHelper.drawTexturedBlockQuadBatch"), "BlueprintExplorerScreen must support textured atlas quad batching");
+	}
+
+	@Test
+	@DisplayName("Fallback silhouettes for torches, wall torches, connected fences, chests, beds, signs, and carpets")
+	void testNonFullFallbackSilhouettesAndContracts() throws IOException {
+		List<VoxelPreviewRenderHelper.SubBox> torchBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.TORCH, Direction.NORTH, false, false, false, false
+		);
+		assertEquals(1, torchBoxes.size());
+		assertEquals(-0.0625F, torchBoxes.get(0).x0(), 1e-5F);
+		assertEquals(0.125F, torchBoxes.get(0).y1(), 1e-5F);
+
+		List<VoxelPreviewRenderHelper.SubBox> wallTorchBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.WALL_TORCH, Direction.EAST, false, false, false, false
+		);
+		assertEquals(1, wallTorchBoxes.size());
+		assertTrue(wallTorchBoxes.get(0).x1() <= -0.18F, "East-facing wall torch must attach against west wall");
+
+		assertEquals(1, VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.FENCE, Direction.NORTH, false, false, false, false
+		).size());
+		assertEquals(5, VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.FENCE, Direction.NORTH, true, false, true, false
+		).size());
+		assertEquals(9, VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.FENCE, Direction.NORTH, true, true, true, true
+		).size());
+
+		List<VoxelPreviewRenderHelper.SubBox> chestBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.CHEST, Direction.NORTH, false, false, false, false
+		);
+		assertEquals(1, chestBoxes.size());
+		assertEquals(-0.4375F, chestBoxes.get(0).x0(), 1e-5F);
+
+		List<VoxelPreviewRenderHelper.SubBox> bedBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.BED, Direction.NORTH, false, false, false, false
+		);
+		assertEquals(5, bedBoxes.size());
+
+		List<VoxelPreviewRenderHelper.SubBox> signBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.WALL_SIGN, Direction.SOUTH, false, false, false, false
+		);
+		assertEquals(1, signBoxes.size());
+		assertTrue(signBoxes.get(0).z1() <= -0.37F);
+
+		List<VoxelPreviewRenderHelper.SubBox> carpetBoxes = VoxelPreviewRenderHelper.resolveBuiltinFallbackBoxes(
+			NonFullFallbackKind.CARPET, Direction.NORTH, false, false, false, false
+		);
+		assertEquals(1, carpetBoxes.size());
+		assertEquals(-0.4375F, carpetBoxes.get(0).y1(), 1e-5F);
+
+		String helperSrc = Files.readString(
+			Path.of("src/client/java/com/example/client/gui/VoxelPreviewRenderHelper.java"),
+			StandardCharsets.UTF_8
+		);
+		assertTrue(helperSrc.contains("BAKED_POS_INT_OFFSET") && helperSrc.contains("BAKED_UV_INT_OFFSET"));
+		assertTrue(helperSrc.contains("isDiagonalCross"));
+		assertTrue(helperSrc.contains("RenderSystem.disableCull()"));
+		assertTrue(helperSrc.contains("resolveConnectedPreviewState"));
+		assertTrue(helperSrc.contains("isFullCubeOutline"));
+		assertTrue(helperSrc.contains("FabricBakedModel"));
+		assertTrue(helperSrc.contains("sampleModelFace"));
+		assertTrue(helperSrc.contains("RenderLayers.getBlockLayer"));
+		assertTrue(helperSrc.contains("FluidTags.WATER"));
+
+		String explorerSrc = Files.readString(
+			Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"),
+			StandardCharsets.UTF_8
+		);
+		assertTrue(explorerSrc.contains("VoxelPreviewRenderHelper.isFullOpaqueBlock"));
+
+		String areaSrc = Files.readString(
+			Path.of("src/client/java/com/example/client/gui/Area3DEditorWidget.java"),
+			StandardCharsets.UTF_8
+		);
+		assertTrue(areaSrc.contains("VoxelPreviewRenderHelper.sampleModelFace"));
+		assertTrue(areaSrc.contains("VoxelPreviewRenderHelper.isFullOpaqueBlock"));
+	}
+
+	@Test
+	@DisplayName("Non-full VoxelShape blocks remain non-opaque and extract baked meshes even when opaque flag is true")
+	void testModdedShapeAwareOpacityAndBakedMeshRouting() throws Exception {
+		java.lang.reflect.Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+		unsafeField.setAccessible(true);
+		sun.misc.Unsafe u = (sun.misc.Unsafe) unsafeField.get(null);
+
+		Class<?> stateCls = Class.forName("net.minecraft.state.State");
+		java.lang.reflect.Field ownerField = stateCls.getDeclaredField("owner");
+		ownerField.setAccessible(true);
+		java.lang.reflect.Field propField = stateCls.getDeclaredField("propertyMap");
+		propField.setAccessible(true);
+
+		net.minecraft.block.Block dummyBlock = (net.minecraft.block.Block) u.allocateInstance(net.minecraft.block.Block.class);
+		net.minecraft.util.shape.VoxelShape pillarShape = net.minecraft.util.shape.VoxelShapes.cuboid(0.25D, 0.0D, 0.25D, 0.75D, 1.0D, 0.75D);
+
+		class TestShapeState extends net.minecraft.block.BlockState {
+			private static final java.util.Map<Integer, net.minecraft.util.shape.VoxelShape> SHAPES = new java.util.concurrent.ConcurrentHashMap<>();
+
+			TestShapeState() {
+				super(null, new it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap<>(), null);
+			}
+
+			@Override
+			public boolean isAir() {
+				return false;
+			}
+
+			@Override
+			public boolean isLiquid() {
+				return false;
+			}
+
+			@Override
+			public boolean isOpaque() {
+				return true;
+			}
+
+			@Override
+			public net.minecraft.util.shape.VoxelShape getOutlineShape(net.minecraft.world.BlockView world, net.minecraft.util.math.BlockPos pos) {
+				return SHAPES.get(System.identityHashCode(this));
+			}
+		}
+
+		TestShapeState opaquePartialShapeState = (TestShapeState) u.allocateInstance(TestShapeState.class);
+		ownerField.set(opaquePartialShapeState, dummyBlock);
+		propField.set(opaquePartialShapeState, new it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap<>());
+		TestShapeState.SHAPES.put(System.identityHashCode(opaquePartialShapeState), pillarShape);
+
+		assertFalse(VoxelPreviewRenderHelper.isFullCubeOutline(opaquePartialShapeState),
+			"Partial VoxelShape must not be treated as a full cube outline");
+		assertFalse(VoxelPreviewRenderHelper.isFullOpaqueBlock(opaquePartialShapeState),
+			"Modded partial-shape block omitting .nonOpaque() must not cull neighbor faces as a full cube");
+		assertTrue(VoxelPreviewRenderHelper.usesBakedNonFullMesh(opaquePartialShapeState),
+			"Modded partial-shape block omitting .nonOpaque() must extract baked/fallback non-full 3D geometry");
+
+		TestShapeState fullOpaqueShapeState = (TestShapeState) u.allocateInstance(TestShapeState.class);
+		ownerField.set(fullOpaqueShapeState, dummyBlock);
+		propField.set(fullOpaqueShapeState, new it.unimi.dsi.fastutil.objects.Reference2ObjectArrayMap<>());
+		TestShapeState.SHAPES.put(System.identityHashCode(fullOpaqueShapeState), net.minecraft.util.shape.VoxelShapes.fullCube());
+
+		assertTrue(VoxelPreviewRenderHelper.isFullCubeOutline(fullOpaqueShapeState),
+			"Full 1x1x1 VoxelShape must report full cube outline");
+		assertTrue(VoxelPreviewRenderHelper.isFullOpaqueBlock(fullOpaqueShapeState),
+			"Full 1x1x1 opaque block must report full opaque");
+		assertFalse(VoxelPreviewRenderHelper.usesBakedNonFullMesh(fullOpaqueShapeState),
+			"Full 1x1x1 opaque block must use standard culled cube path");
 	}
 }
