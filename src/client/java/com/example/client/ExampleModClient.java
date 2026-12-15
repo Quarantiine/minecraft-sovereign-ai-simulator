@@ -292,7 +292,8 @@ public class ExampleModClient implements ClientModInitializer {
 			if (clickedPos == null) return false;
 			com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode brushMode =
 				com.example.client.renderer.ClientProtectedStorageTracker.getChestInteractMode();
-			if (brushMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.OFF) {
+			if (brushMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.OFF
+					&& com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
 				return false;
 			}
 			MinecraftClient client = MinecraftClient.getInstance();
@@ -304,9 +305,11 @@ public class ExampleModClient implements ClientModInitializer {
 			java.util.List<BlockPos> targets = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, clickedPos);
 			com.example.barrier.ProtectedStorageManager.StorageAccessMode nextMode =
 				com.example.client.renderer.ClientProtectedStorageTracker.applyBrushOptimistic(targets, brushMode);
-			int targetOrdinal = (brushMode == com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
-				? com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.ordinal()
-				: com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.ordinal();
+			int targetOrdinal = switch (brushMode) {
+				case OFF -> com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN.ordinal();
+				case TAKE_ONLY -> com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY.ordinal();
+				case LOCKED -> com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED.ordinal();
+			};
 			ModClientNetworking.sendToggleProtectedStorage(clickedPos, targetOrdinal);
 			if (client.player != null) {
 				String feedback = switch (nextMode) {
@@ -1188,6 +1191,12 @@ public class ExampleModClient implements ClientModInitializer {
 				BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 				lastBuildClickTick = currentTick;
 				lastBuildClickTime = currentTime;
+				if (hit != null && hit.getType() == HitResult.Type.BLOCK
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(hit.getBlockPos())) {
+					CommandScepterItem.recordBuildClick();
+					return true;
+				}
 				if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 					BlockPos clicked = hit.getBlockPos();
 					BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()
@@ -1221,6 +1230,12 @@ public class ExampleModClient implements ClientModInitializer {
 				BlockHitResult hit = TacticalBuildCameraController.getCameraTargetedBlock(client, 96.0F);
 				lastBuildClickTick = currentTick;
 				lastBuildClickTime = currentTime;
+				if (hit != null && hit.getType() == HitResult.Type.BLOCK
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null
+						&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(hit.getBlockPos())) {
+					CommandScepterItem.recordBuildClick();
+					return true;
+				}
 				if (hit != null && hit.getType() == HitResult.Type.BLOCK) {
 					BlockPos clicked = hit.getBlockPos();
 					BlockPos effectiveClicked = client.world.getBlockState(clicked).isReplaceable()

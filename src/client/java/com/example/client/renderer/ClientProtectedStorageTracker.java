@@ -342,13 +342,23 @@ public final class ClientProtectedStorageTracker {
 	}
 
 	/**
-	 * Optimistically applies the active Barrier UI mode ({@code TAKE_ONLY} or {@code LOCKED}) to all resolved positions
-	 * of a container, toggling that mode with {@code OPEN}.
+	 * Optimistically applies the active Barrier UI mode ({@code OFF}, {@code TAKE_ONLY}, or {@code LOCKED})
+	 * to all resolved positions of a container. {@code OFF} sets {@code OPEN}; {@code TAKE_ONLY} and
+	 * {@code LOCKED} toggle their mode with {@code OPEN}.
 	 */
 	public static synchronized StorageAccessMode applyBrushOptimistic(List<BlockPos> positions, ChestInteractMode brushMode) {
 		if (positions == null || positions.isEmpty()) return StorageAccessMode.OPEN;
-		if (brushMode == null || brushMode == ChestInteractMode.OFF) {
+		if (brushMode == null) {
 			return cycleOptimisticPositions(positions);
+		}
+		if (brushMode == ChestInteractMode.OFF) {
+			for (BlockPos p : positions) {
+				if (p != null) {
+					lockedPositions.remove(p);
+					takeOnlyPositions.remove(p);
+				}
+			}
+			return StorageAccessMode.OPEN;
 		}
 		StorageAccessMode current = StorageAccessMode.OPEN;
 		for (BlockPos p : positions) {

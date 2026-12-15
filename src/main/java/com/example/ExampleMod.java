@@ -225,6 +225,13 @@ public class ExampleMod implements ModInitializer {
 					if (world.isClient()) {
 						boolean resetModifier = com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER != null
 							&& com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER.getAsBoolean();
+						if (isBarrier && !resetModifier
+								&& !com.example.item.custom.ScepterAreaSelectionHelper.isBuildClickDebounced()
+								&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER != null
+								&& com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_HANDLER.test(pos)) {
+							com.example.item.custom.ScepterAreaSelectionHelper.recordBuildClick();
+							return ActionResult.FAIL;
+						}
 						BlockPos effectivePos = com.example.item.custom.ScepterAreaSelectionHelper.resolveBuildAreaClickPos(world, pos, direction);
 						int buildStep = CommandScepterItem.handleBuildClick(player, world, stack, effectivePos, pos, resetModifier);
 						if (!isBarrier && !resetModifier && buildStep > 0 && CommandScepterItem.BUILD_CORNER_ORIGIN_RECORDER != null) {

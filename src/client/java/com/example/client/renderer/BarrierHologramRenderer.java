@@ -445,12 +445,20 @@ public class BarrierHologramRenderer {
 				renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
 					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY + 0.30D, hoveredStoragePos.getZ() + 0.5D);
 			} else {
-				if (!hoveredHasStaticBadge) {
-					renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Open]",
-						hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
+				if (hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN) {
+					double actionY = hoveredHasStaticBadge ? 1.55D : 1.25D;
+					renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[" + keys.attackFull() + " → Open]",
+						hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY, hoveredStoragePos.getZ() + 0.5D);
+					renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
+						hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + actionY + 0.30D, hoveredStoragePos.getZ() + 0.5D);
+				} else {
+					if (!hoveredHasStaticBadge) {
+						renderBillboardTag(matrices, camera, consumers, textRenderer, "§a[🔓 Open]",
+							hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.25D, hoveredStoragePos.getZ() + 0.5D);
+					}
+					renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
+						hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.55D, hoveredStoragePos.getZ() + 0.5D);
 				}
-				renderBillboardTag(matrices, camera, consumers, textRenderer, filterHintTag,
-					hoveredStoragePos.getX() + 0.5D, hoveredStoragePos.getY() + 1.55D, hoveredStoragePos.getZ() + 0.5D);
 			}
 		}
 

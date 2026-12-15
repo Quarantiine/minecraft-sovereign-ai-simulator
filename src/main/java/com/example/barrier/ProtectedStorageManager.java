@@ -305,7 +305,9 @@ public class ProtectedStorageManager {
 				}
 			}
 			StorageAccessMode next;
-			if (targetModeOrdinal == StorageAccessMode.TAKE_ONLY.ordinal()) {
+			if (targetModeOrdinal == StorageAccessMode.OPEN.ordinal()) {
+				next = StorageAccessMode.OPEN;
+			} else if (targetModeOrdinal == StorageAccessMode.TAKE_ONLY.ordinal()) {
 				next = (current == StorageAccessMode.TAKE_ONLY) ? StorageAccessMode.OPEN : StorageAccessMode.TAKE_ONLY;
 			} else if (targetModeOrdinal == StorageAccessMode.LOCKED.ordinal()) {
 				next = (current == StorageAccessMode.LOCKED) ? StorageAccessMode.OPEN : StorageAccessMode.LOCKED;

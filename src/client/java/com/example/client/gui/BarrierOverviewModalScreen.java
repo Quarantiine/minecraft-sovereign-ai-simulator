@@ -190,15 +190,15 @@ public class BarrierOverviewModalScreen extends Screen {
 		int startX = (this.width - WINDOW_WIDTH) / 2;
 		int startY = (this.height - WINDOW_HEIGHT) / 2;
 
+		String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 		this.modeOffBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.OFF))
 				.dimensions(startX + 218, startY + 4, 58, 16)
-				.tooltip(Tooltip.of(Text.literal("§6✦ Barrier Mode (Off)\n§7Re-enable Barrier waypoint placement and editing.")))
+				.tooltip(Tooltip.of(Text.literal("§a🔓 Off (Barriers + Open Chests)\n§7" + atk + " chests to turn §aOpen (Green)§7.\n§7Click elsewhere to edit Barrier waypoints.")))
 				.build();
 		this.addDrawableChild(this.modeOffBtn);
 
-		String atk = com.example.client.ClientKeybindLabels.get().attackFull();
 		this.modeTakeOnlyBtn = ButtonWidget.builder(
 				Text.empty(),
 				b -> selectChestInteractMode(ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY))

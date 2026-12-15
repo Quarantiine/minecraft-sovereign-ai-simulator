@@ -552,7 +552,7 @@ public class CommandScepterScreen extends Screen {
 				b -> selectBarrierChestMode(com.example.client.renderer.ClientProtectedStorageTracker.ChestInteractMode.OFF))
 				.dimensions(startX + 178, modeBarY, 78, 15)
 				.tooltip(Tooltip.of(Text.literal(
-						"§6✦ Barriers (Unlock Edit Mode)\n§7Enable placing, moving, removing, and sealing\n§7Barrier perimeter waypoints normally.")))
+						"§a🔓 Off (Barriers + Open Chests)\n§7" + keys.attackFull() + " a chest turns it §aOpen (Green)§7.\n§7Click anywhere else to place, move, or seal Barriers.")))
 				.build();
 		this.barrierEditModeBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
@@ -2262,7 +2262,7 @@ public class CommandScepterScreen extends Screen {
 			String msg = switch (mode) {
 				case TAKE_ONLY -> "§6📥 Take-Only Mode ON: §7" + keys.attackFull() + " chests, barrels, or shulkers to toggle Take-Only ↔ Open. §8(Barrier controls paused; " + keys.useFull() + " opens chests.)";
 				case LOCKED -> "§c🔒 Lock Chests Mode ON: §7" + keys.attackFull() + " chests, barrels, or shulkers to toggle Locked ↔ Open. §8(Barrier controls paused; " + keys.useFull() + " opens chests.)";
-				case OFF -> "§a✔ Barrier Mode ON: §7Barrier waypoint placement and editing controls re-enabled.";
+				case OFF -> "§a✔ Off (Barrier + Open Chests): §7" + keys.attackFull() + " chests → §aOpen (Green)§7; elsewhere → §7place/edit Barriers.";
 			};
 			this.client.player.sendMessage(Text.literal(msg), true);
 		}
@@ -2650,11 +2650,11 @@ public class CommandScepterScreen extends Screen {
 									wsW - 4, 0xAAAAAA);
 							nextY = drawWrappedLines(context, Text.literal("§6Pending Nodes: §f" + pendingCount + pendingStatus),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFA500);
-							nextY = drawWrappedLines(context, Text.literal("§7• " + hubKeys.attackFull() + " points to place; §c" + hubKeys.useFull() + " §7to remove/seal."),
+							nextY = drawWrappedLines(context, Text.literal("§7• " + hubKeys.attackFull() + " ground/nodes: §7Place/move.  §aChest: → Open."),
 									wsX + 2, nextY + 3, wsW - 4, 0xAAAAAA);
-							nextY = drawWrappedLines(context, Text.literal("§e• Snap Point 1 or click [✦ Seal] to enclose."),
+							nextY = drawWrappedLines(context, Text.literal("§e• " + hubKeys.useFull() + ": §7Remove/Seal (≥2) or snap Point 1."),
 									wsX + 2, nextY + 3, wsW - 4, 0xFFD700);
-							drawWrappedLines(context, Text.literal("§b• " + hubKeys.modKey() + "+" + hubKeys.attackShort() + " container: §7Set allowed deposit items."), wsX + 2, nextY + 3,
+							drawWrappedLines(context, Text.literal("§b• " + hubKeys.modKey() + "+" + hubKeys.attackShort() + " container: §7Filter / Drain chests."), wsX + 2, nextY + 3,
 									wsW - 4, 0x55FFFF);
 						}
 					} else {

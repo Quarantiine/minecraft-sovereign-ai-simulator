@@ -10,7 +10,8 @@ import net.minecraft.util.math.BlockPos;
 /**
  * C2S payload toggling or setting protected storage access mode on a container in {@code BUILD -> BARRIER} mode.
  * {@code targetModeOrdinal < 0} performs the 3-step cycle ({@code OPEN -> TAKE_ONLY -> LOCKED -> OPEN});
- * {@code targetModeOrdinal == 1} ({@code TAKE_ONLY}) or {@code 2} ({@code LOCKED}) toggles between that mode and {@code OPEN}.
+ * {@code targetModeOrdinal == 0} ({@code OPEN}) sets the container directly to {@code OPEN} (Green);
+ * {@code targetModeOrdinal == 1} ({@code TAKE_ONLY}) or {@code 2} ({@code LOCKED}) toggles that mode with {@code OPEN}.
  */
 public record ToggleProtectedStoragePayload(BlockPos pos, int targetModeOrdinal) implements CustomPayload {
 

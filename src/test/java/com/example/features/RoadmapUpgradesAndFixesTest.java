@@ -1130,6 +1130,20 @@ public class RoadmapUpgradesAndFixesTest {
 			com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED,
 			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.LOCKED)
 		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.OFF),
+			"Applying OFF brush on a LOCKED chest must turn it OPEN (Green)"
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.TAKE_ONLY,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.TAKE_ONLY)
+		);
+		Assertions.assertEquals(
+			com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN,
+			ClientProtectedStorageTracker.applyBrushOptimistic(List.of(oreChestPos), ClientProtectedStorageTracker.ChestInteractMode.OFF),
+			"Applying OFF brush on a TAKE_ONLY chest must turn it OPEN (Green)"
+		);
 		ClientProtectedStorageTracker.clear();
 
 		String filterModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
