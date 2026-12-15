@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- Renamed the `BUILD -> BARRIER` footer overview button label in `CommandScepterScreen` from **`[ 🔍 Search ]`** to **`[ ⚙ Manage ]`** (updating button tooltip, `RoadmapUpgradesAndFixesTest`, and project/website docs).
 - Updated `MarketplaceConfig.getQuickGuideUrl()` and `fabric.mod.json`'s `modmenu.quick_guide` link to `https://sovereign-simulator.vercel.app/guide/quick-start` (`CommandScepterScreenDesignControlsTest`, `COMMANDS.md`, `FEATURES.md`, `MARKETPLACE_ARCHITECTURE.md`).
 
 #### Fixed

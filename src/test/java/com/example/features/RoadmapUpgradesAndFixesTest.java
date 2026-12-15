@@ -1181,8 +1181,8 @@ public class RoadmapUpgradesAndFixesTest {
 			"BarrierOverviewModalScreen must include all 3 Barrier UI mode option buttons (Off / Take-Only / Lock)");
 
 		String scepterScreenSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
-		Assertions.assertTrue(scepterScreenSrc.contains("Text.literal(\"§b🔍 Search\")"),
-			"Search button label in CommandScepterScreen must remain unchanged");
+		Assertions.assertTrue(scepterScreenSrc.contains("Text.literal(\"§b⚙ Manage\")"),
+			"Manage button label in CommandScepterScreen Barrier footer must be updated");
 		Assertions.assertTrue(scepterScreenSrc.contains("barrierEditModeBtn") && scepterScreenSrc.contains("takeOnlyChestsBtn") && scepterScreenSrc.contains("lockChestsBtn"),
 			"CommandScepterScreen Barrier tab must show all 3 mode options (Off, Take-Only, Lock)");
 		Assertions.assertTrue(scepterScreenSrc.contains("countUniqueFilteredContainers("));

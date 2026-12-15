@@ -526,11 +526,11 @@ public class CommandScepterScreen extends Screen {
 		this.addDrawableChild(this.sealBarrierBtn);
 
 		this.barrierSearchBtn = ButtonWidget.builder(
-				Text.literal("§b🔍 Search"),
+				Text.literal("§b⚙ Manage"),
 				b -> openBarrierOverviewModal())
 				.dimensions(startX + 274, workspaceFooterY, 62, 18)
 				.tooltip(Tooltip.of(Text.literal(
-						"§b🔍 Barriers, Chests & Organize\n§7Open searchable overview of locked, take-only,\n§7filtered, drain, and open chests, plus Organize & barriers.")))
+						"§b⚙ Manage Barriers, Chests & Organize\n§7Open searchable overview of locked, take-only,\n§7filtered, drain, and open chests, plus Organize & barriers.")))
 				.build();
 		this.barrierSearchBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;
