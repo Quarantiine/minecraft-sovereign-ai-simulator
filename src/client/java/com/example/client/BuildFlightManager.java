@@ -39,7 +39,107 @@ public class BuildFlightManager {
 	private static String lastBlueprintId = "";
 	private static int lastSize = -1;
 	private static boolean descending = false;
-	private static int statusMessageCooldown = 0;
+	private static final FlightBannerState BANNER_STATE = new FlightBannerState();
+	private static net.minecraft.registry.RegistryKey<World> lastWorldKey = null;
+	private static int lastPlayerId = -1;
+
+	/**
+	 * Tracks one-shot flight status banner visibility so it displays once when entering flight
+	 * mode (or taking off again after touching the ground) without periodic blinking or false
+	 * retriggers when releasing Sneak while still resting at ground level.
+	 */
+	public static final class FlightBannerState {
+		private boolean shownForEpisode = false;
+		private boolean leftGroundSinceShown = false;
+		private boolean rearmOnTakeoff = false;
+		private double groundTouchY = Double.NaN;
+		private CommandMode lastBannerMode = null;
+		private boolean wasInFlightMode = false;
+
+		public void reset() {
+			this.shownForEpisode = false;
+			this.leftGroundSinceShown = false;
+			this.rearmOnTakeoff = false;
+			this.groundTouchY = Double.NaN;
+			this.lastBannerMode = null;
+			this.wasInFlightMode = false;
+		}
+
+		public boolean updateAndShouldShow(
+			boolean inFlightMode,
+			CommandMode flightMode,
+			boolean onGround,
+			boolean isSneakDescending,
+			boolean isJumpAscending,
+			double playerY,
+			double groundGap,
+			boolean isScreenOpen
+		) {
+			if (!inFlightMode || flightMode == null) {
+				if (onGround && (this.leftGroundSinceShown || !this.wasInFlightMode)) {
+					this.shownForEpisode = false;
+					this.leftGroundSinceShown = false;
+					this.rearmOnTakeoff = false;
+					this.groundTouchY = Double.NaN;
+					this.lastBannerMode = null;
+				}
+				this.wasInFlightMode = false;
+				return false;
+			}
+
+			boolean switchedFlightMode = !this.wasInFlightMode || this.lastBannerMode != flightMode;
+			this.wasInFlightMode = true;
+
+			if (this.shownForEpisode && !onGround) {
+				this.leftGroundSinceShown = true;
+			}
+
+			if (this.shownForEpisode && onGround && this.leftGroundSinceShown) {
+				this.shownForEpisode = false;
+				this.leftGroundSinceShown = false;
+				this.rearmOnTakeoff = true;
+				this.groundTouchY = playerY;
+				this.lastBannerMode = null;
+			}
+
+			if (this.rearmOnTakeoff) {
+				if (onGround) {
+					this.groundTouchY = Double.isNaN(this.groundTouchY) ? playerY : Math.min(this.groundTouchY, playerY);
+					return false;
+				}
+				boolean clearedGroundTakeoff = isJumpAscending
+					|| (!Double.isNaN(this.groundTouchY) && playerY >= this.groundTouchY + 0.45D)
+					|| groundGap >= 0.9D;
+				if (!clearedGroundTakeoff || isSneakDescending || isScreenOpen) {
+					return false;
+				}
+				this.shownForEpisode = true;
+				this.leftGroundSinceShown = true;
+				this.rearmOnTakeoff = false;
+				this.groundTouchY = Double.NaN;
+				this.lastBannerMode = flightMode;
+				return true;
+			}
+
+			if (!this.shownForEpisode || (switchedFlightMode && this.lastBannerMode != flightMode)) {
+				if (isScreenOpen) {
+					return false;
+				}
+				this.shownForEpisode = true;
+				this.leftGroundSinceShown = !onGround;
+				this.rearmOnTakeoff = false;
+				this.groundTouchY = Double.NaN;
+				this.lastBannerMode = flightMode;
+				return true;
+			}
+
+			return false;
+		}
+	}
+
+	public static void resetBannerStateForTesting() {
+		BANNER_STATE.reset();
+	}
 
 	public static boolean isFlightActive() {
 		return flightActive;
@@ -56,11 +156,19 @@ public class BuildFlightManager {
 		if (client == null || client.player == null || client.world == null) {
 			flightActive = false;
 			descending = false;
+			lastWorldKey = null;
+			lastPlayerId = -1;
+			BANNER_STATE.reset();
 			return;
 		}
 
 		ClientPlayerEntity player = client.player;
 		World world = client.world;
+		if (world.getRegistryKey() != lastWorldKey || player.getId() != lastPlayerId) {
+			lastWorldKey = world.getRegistryKey();
+			lastPlayerId = player.getId();
+			BANNER_STATE.reset();
+		}
 
 		ItemStack heldStack = ItemStack.EMPTY;
 		if (player.getMainHandStack().isOf(ModItems.COMMAND_SCEPTER)) {
@@ -69,14 +177,16 @@ public class BuildFlightManager {
 			heldStack = player.getOffHandStack();
 		}
 
+		CommandMode currentMode = !heldStack.isEmpty() ? CommandScepterItem.getMode(heldStack) : CommandMode.DEFAULT;
 		boolean shouldFly = !heldStack.isEmpty()
 			&& (CommandScepterItem.getMode(heldStack) == CommandMode.BUILD || CommandScepterItem.getMode(heldStack) == CommandMode.MINE || CommandScepterItem.getMode(heldStack) == CommandMode.DESIGN)
-			&& com.example.client.config.ClientServerConfigTracker.isFlightAllowed(CommandScepterItem.getMode(heldStack));
+			&& com.example.client.config.ClientServerConfigTracker.isFlightAllowed(currentMode);
 
 		boolean overWater = CommandScepterItem.isPlayerOverWater(world, player);
 		if (overWater && shouldFly) {
 			flightActive = false;
 			descending = false;
+			BANNER_STATE.reset();
 			if (!player.isCreative() && !player.isSpectator()) {
 				player.getAbilities().flying = false;
 				player.getAbilities().allowFlying = false;
@@ -86,9 +196,15 @@ public class BuildFlightManager {
 			return;
 		}
 
+		boolean onGround = player.isOnGround();
+		boolean sneakDescending = client.options.sneakKey.isPressed();
+		boolean jumpAscending = client.options.jumpKey.isPressed();
+		boolean screenOpen = client.currentScreen != null;
+		double groundGap = Math.max(0.0D, player.getY() - findGroundBelow(world, player.getBlockPos()));
+
 		if (shouldFly) {
-			boolean isMineMode = CommandScepterItem.getMode(heldStack) == CommandMode.MINE;
-			boolean isDesignMode = CommandScepterItem.getMode(heldStack) == CommandMode.DESIGN;
+			boolean isMineMode = currentMode == CommandMode.MINE;
+			boolean isDesignMode = currentMode == CommandMode.DESIGN;
 			String bpId = (isMineMode || isDesignMode) ? "" : CommandScepterItem.getBlueprintId(heldStack);
 
 			if (!flightActive) {
@@ -111,16 +227,6 @@ public class BuildFlightManager {
 
 				player.getAbilities().allowFlying = true;
 				player.getAbilities().flying = true;
-
-				com.example.item.custom.ScepterKeybindLabels.Snapshot keys = ClientKeybindLabels.captureCurrent(client);
-				String altKeys = keys.jump() + "/" + keys.sneak();
-				Text welcomeMsg = isMineMode
-					? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt")
-					: (isDesignMode
-						? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[Pos1/Pos2] Capture")
-						: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[" + keys.retreat() + "/" + keys.attackFull() + "] Rotate"));
-				player.sendMessage(welcomeMsg, true);
-				statusMessageCooldown = 40;
 			} else {
 				if (!bpId.equalsIgnoreCase(lastBlueprintId)) {
 					lastBlueprintId = bpId;
@@ -138,22 +244,39 @@ public class BuildFlightManager {
 				} else if (options.sneakKey.isPressed()) {
 					lockedHoverY = player.getY();
 				}
+			}
 
-				// Periodic Action Bar status feedback
-				statusMessageCooldown--;
-				if (statusMessageCooldown <= 0) {
-					statusMessageCooldown = 50;
-					com.example.item.custom.ScepterKeybindLabels.Snapshot keys = ClientKeybindLabels.captureCurrent(client);
-					String altKeys = keys.jump() + "/" + keys.sneak();
-					Text statusMsg = isMineMode
-						? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt")
-						: (isDesignMode
-							? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[Pos1/Pos2] Capture")
-							: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[" + keys.retreat() + "] Rotate"));
-					player.sendMessage(statusMsg, true);
-				}
+			if (BANNER_STATE.updateAndShouldShow(
+				true,
+				currentMode,
+				onGround,
+				sneakDescending,
+				jumpAscending,
+				player.getY(),
+				groundGap,
+				screenOpen
+			)) {
+				com.example.item.custom.ScepterKeybindLabels.Snapshot keys = ClientKeybindLabels.captureCurrent(client);
+				String altKeys = keys.jump() + "/" + keys.sneak();
+				Text flightMsg = isMineMode
+					? Text.literal("§6✦ Quarry Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt")
+					: (isDesignMode
+						? Text.literal("§d✦ Architect Aerial Surveyor §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[Pos1/Pos2] Capture")
+						: Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight §8| §7[" + altKeys + "] Alt §8| §7[" + keys.retreat() + "] Rotate"));
+				player.sendMessage(flightMsg, true);
 			}
 		} else {
+			BANNER_STATE.updateAndShouldShow(
+				false,
+				currentMode,
+				onGround,
+				sneakDescending,
+				jumpAscending,
+				player.getY(),
+				groundGap,
+				screenOpen
+			);
+
 			// Scepter stowed, mode changed, or item switched
 			if (flightActive) {
 				flightActive = false;
@@ -170,7 +293,7 @@ public class BuildFlightManager {
 			// Safe descent glide with zero fall damage until touching ground
 			if (descending) {
 				player.fallDistance = 0.0F;
-				if (player.isOnGround()) {
+				if (onGround) {
 					descending = false;
 				} else {
 					// Gentle descent glide

@@ -53,6 +53,15 @@ public final class ActionBarHudRenderer {
 	}
 
 	/**
+	 * Returns true when {@code msg} is a benign flight-exit transition notice ("Safe Descent Engaged")
+	 * that should display without blocking a subsequent re-entry flight banner if the player lands and flies again quickly.
+	 */
+	public static boolean isFlightTransitionNotice(Text msg) {
+		if (msg == null) return false;
+		return msg.getString().contains("Safe Descent Engaged");
+	}
+
+	/**
 	 * Called before {@code InGameHud.setOverlayMessage} applies a new message.
 	 * Real alerts temporarily pause ambient flight banners so confirmations and warnings stay visible.
 	 *
@@ -68,6 +77,9 @@ public final class ActionBarHudRenderer {
 		}
 		if (isFlightStatusMessage(message)) {
 			return nowMs >= suppressFlightStatusUntilMs;
+		}
+		if (isFlightTransitionNotice(message)) {
+			return true;
 		}
 		suppressFlightStatusUntilMs = nowMs + FLIGHT_SUPPRESS_DURATION_MS;
 		return true;

@@ -28,8 +28,7 @@ import net.minecraft.util.math.Vec3d;
 public class MinionOrganizeGoal extends Goal {
 
 	private static final double INTERACT_REACH_SQ = 12.25D; // 3.5 blocks
-	private static final int MAX_NAV_TICKS = 160;
-	private static final double MOVE_SPEED = 1.15D;
+	private static final int MAX_NAV_TICKS = 100;
 
 	private final MinionEntity minion;
 	private StorageOrganizeManager.OrganizeSession currentSession = null;
@@ -39,6 +38,7 @@ public class MinionOrganizeGoal extends Goal {
 	private ItemStack carryingStack = ItemStack.EMPTY;
 	private ItemStack savedHeldWeapon = ItemStack.EMPTY;
 	private int navTicks = 0;
+	private double lastProgressDistSq = Double.MAX_VALUE;
 
 	public MinionOrganizeGoal(MinionEntity minion) {
 		this.minion = minion;
@@ -59,7 +59,8 @@ public class MinionOrganizeGoal extends Goal {
 		if (!isEligibleRoleForOrganize()) {
 			return false;
 		}
-		if (this.minion.isActivelyBuilding() || this.minion.isPhasingBlocks() || this.minion.isArcaneLevitating()) {
+		if (this.minion.isActivelyBuilding() || this.minion.isExitingBuilding()
+				|| ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			return false;
 		}
 		StorageOrganizeManager orgMgr = StorageOrganizeManager.getInstance();
@@ -118,9 +119,14 @@ public class MinionOrganizeGoal extends Goal {
 	@Override
 	public void start() {
 		this.navTicks = 0;
+		this.lastProgressDistSq = Double.MAX_VALUE;
 		this.carryingStack = ItemStack.EMPTY;
 		this.returningRemainderToSource = false;
 		this.savedHeldWeapon = this.minion.getEquippedStack(EquipmentSlot.MAINHAND).copy();
+		if (this.minion.getRole() == MinionRole.AUTO && this.minion.getAdaptiveRole() != MinionRole.BUILDER) {
+			this.minion.setAdaptiveRole(MinionRole.BUILDER);
+			this.minion.autoEquipFromInventory();
+		}
 		if (this.currentTransfer != null && this.currentTransfer.sourcePos() == null && this.minion.getWorld() instanceof ServerWorld sw) {
 			if (!extractFromOwnBackpack(sw, this.currentTransfer)) {
 				this.currentTransfer = null;
@@ -129,6 +135,7 @@ public class MinionOrganizeGoal extends Goal {
 			}
 		}
 		this.minion.setActivelyOrganizing(true);
+		this.minion.getNavigation().stop();
 		if (this.activeTargetPos != null) {
 			navigateTo(this.activeTargetPos);
 		}
@@ -170,6 +177,7 @@ public class MinionOrganizeGoal extends Goal {
 			this.currentTransfer = next;
 			this.returningRemainderToSource = false;
 			this.navTicks = 0;
+			this.lastProgressDistSq = Double.MAX_VALUE;
 			if (next.sourcePos() == null) {
 				if (extractFromOwnBackpack(serverWorld, next)) {
 					navigateTo(this.activeTargetPos);
@@ -188,17 +196,27 @@ public class MinionOrganizeGoal extends Goal {
 			return;
 		}
 
+		this.minion.getNavigation().stop();
+		this.minion.setArcaneLevitating(true);
+		this.minion.setNoGravity(true);
+		this.minion.fallDistance = 0.0F;
+
 		Vec3d targetCenter = Vec3d.ofCenter(this.activeTargetPos);
 		this.minion.getLookControl().lookAt(targetCenter.x, targetCenter.y, targetCenter.z);
 		double distSq = this.minion.squaredDistanceTo(targetCenter);
 
 		if (distSq > INTERACT_REACH_SQ) {
-			this.navTicks++;
-			if (this.navTicks % 15 == 1 || this.minion.getNavigation().isIdle()) {
-				navigateTo(this.activeTargetPos);
+			steerThroughAirAndWalls(targetCenter, distSq);
+			if (distSq < this.lastProgressDistSq - 0.05D) {
+				this.lastProgressDistSq = distSq;
+				this.navTicks = 0;
+			} else {
+				this.navTicks++;
 			}
-			if (this.navTicks > MAX_NAV_TICKS) {
-				// Mark unreachable source or deliver remotely if carrying items and pathing stalled
+			int movePct = com.example.config.SovereignServerConfig.getInstance().getMinionMoveSpeedPercent();
+			int scaledTimeout = com.example.config.SovereignServerConfig.scaleTimeoutTicks(MAX_NAV_TICKS, movePct, 4);
+			if (this.navTicks > scaledTimeout) {
+				// Mark unreachable source or deliver remotely if carrying items and flight stalled
 				if (this.carryingStack.isEmpty()) {
 					BlockPos unreachableSrc = this.currentTransfer != null ? this.currentTransfer.sourcePos() : null;
 					StorageOrganizeManager.getInstance().markSourceUnreachable(
@@ -210,8 +228,9 @@ public class MinionOrganizeGoal extends Goal {
 					this.currentTransfer = null;
 					this.activeTargetPos = null;
 					this.navTicks = 0;
+					this.lastProgressDistSq = Double.MAX_VALUE;
 				} else {
-					// Perform remote handoff cleanly if pathing around dense chests stalled while carrying
+					// Perform remote handoff cleanly if carrying
 					handleArriveAtDestination(serverWorld);
 				}
 			}
@@ -219,7 +238,10 @@ public class MinionOrganizeGoal extends Goal {
 		}
 
 		this.minion.getNavigation().stop();
+		this.minion.setVelocity(0.0D, 0.0D, 0.0D);
+		this.minion.velocityModified = true;
 		this.navTicks = 0;
+		this.lastProgressDistSq = Double.MAX_VALUE;
 
 		if (this.carryingStack.isEmpty()) {
 			handleArriveAtSource(serverWorld);
@@ -379,7 +401,7 @@ public class MinionOrganizeGoal extends Goal {
 		this.minion.setActivelyOrganizing(false);
 		if (this.minion.getWorld() instanceof ServerWorld serverWorld) {
 			if (!this.carryingStack.isEmpty()) {
-				// Preempted mid-trip (e.g., build/mine started): return to unlocked source first, else nearby open chest, backpack, or world drop
+				// Preempted mid-trip (e.g., build/mine/retreat started): return to unlocked source first, else nearby open chest, backpack, or world drop
 				ItemStack rem = this.carryingStack.copy();
 				if (this.currentTransfer != null && this.currentTransfer.sourcePos() != null) {
 					BlockPos srcPos = this.currentTransfer.sourcePos();
@@ -411,6 +433,23 @@ public class MinionOrganizeGoal extends Goal {
 					serverWorld
 				);
 			}
+			this.minion.ensureClearOfSolidWall(serverWorld);
+			if (this.minion.isSitting() || !this.minion.matchesRole(MinionRole.BUILDER) || this.minion.isSelected()) {
+				this.minion.setArcaneLevitating(false);
+				this.minion.setNoGravity(false);
+			} else if (this.minion.isOnGround() && !ConstructionManager.getInstance().hasNonStalledActiveSessionForOwner(this.minion.getOwnerUuid())) {
+				this.minion.setArcaneLevitating(false);
+				this.minion.setNoGravity(false);
+			} else if (!this.minion.isOnGround()) {
+				// Remain levitating gently if airborne so tickGentleDescent() floats them cleanly onto dry solid ground
+				this.minion.setArcaneLevitating(true);
+				this.minion.setNoGravity(true);
+				this.minion.setVelocity(0.0D, 0.0D, 0.0D);
+				this.minion.velocityModified = true;
+			}
+		} else {
+			this.minion.setArcaneLevitating(false);
+			this.minion.setNoGravity(false);
 		}
 		restoreHeldItem();
 		this.savedHeldWeapon = ItemStack.EMPTY;
@@ -419,6 +458,7 @@ public class MinionOrganizeGoal extends Goal {
 		this.activeTargetPos = null;
 		this.returningRemainderToSource = false;
 		this.navTicks = 0;
+		this.lastProgressDistSq = Double.MAX_VALUE;
 	}
 
 	private boolean isEligibleRoleForOrganize() {
@@ -436,7 +476,23 @@ public class MinionOrganizeGoal extends Goal {
 
 	private void navigateTo(BlockPos pos) {
 		if (pos == null) return;
-		this.minion.getNavigation().startMovingTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D, MOVE_SPEED);
+		this.navTicks = 0;
+		this.lastProgressDistSq = Double.MAX_VALUE;
+		this.minion.getNavigation().stop();
+		Vec3d center = Vec3d.ofCenter(pos);
+		steerThroughAirAndWalls(center, this.minion.squaredDistanceTo(center));
+	}
+
+	private void steerThroughAirAndWalls(Vec3d targetCenter, double distSq) {
+		if (targetCenter == null) return;
+		Vec3d delta = targetCenter.subtract(this.minion.getPos());
+		double dist = Math.sqrt(Math.max(0.0001D, distSq));
+		double moveMult = com.example.config.SovereignServerConfig.getInstance().getMoveSpeedMultiplier();
+		double maxHoverSpeed = Math.min(1.05D, 0.35D * moveMult);
+		double speed = Math.min(maxHoverSpeed, Math.max(0.08D, dist * 0.5D * moveMult));
+		Vec3d vel = delta.normalize().multiply(speed);
+		this.minion.setVelocity(vel);
+		this.minion.velocityModified = true;
 	}
 
 	private void restoreHeldItem() {

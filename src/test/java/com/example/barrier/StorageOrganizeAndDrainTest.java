@@ -332,9 +332,59 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertFalse(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(flight, 2000L));
 		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(flight, 5000L));
 
+		// Safe Descent Engaged notice must display without blocking an immediate re-flight banner after landing
+		net.minecraft.text.Text safeDescent = net.minecraft.text.Text.literal("§a✦ Safe Descent Engaged");
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.isFlightTransitionNotice(safeDescent));
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(safeDescent, 6000L));
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(flight, 6500L));
+
+		// BuildFlightManager.FlightBannerState: show once on entering flight (waiting if menu open), never blink mid-air,
+		// avoid false triggers when releasing Sneak at ground level, and reappear only after touching ground & flying again
+		com.example.client.BuildFlightManager.FlightBannerState tracker = new com.example.client.BuildFlightManager.FlightBannerState();
+		com.example.component.CommandMode buildMode = com.example.component.CommandMode.BUILD;
+		com.example.component.CommandMode mineMode = com.example.component.CommandMode.MINE;
+		com.example.component.CommandMode followMode = com.example.component.CommandMode.FOLLOW;
+		// Clicking BUILD inside CommandScepterScreen defers banner until screen closes
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, buildMode, true, false, false, 64.0D, 0.0D, true));
+		Assertions.assertTrue(tracker.updateAndShouldShow(true, buildMode, true, false, false, 64.0D, 0.0D, false));
+		// Lifting off right afterward must not double-show
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, buildMode, false, false, true, 64.6D, 0.6D, false));
+		for (int i = 0; i < 200; i++) {
+			Assertions.assertFalse(tracker.updateAndShouldShow(true, buildMode, false, false, false, 70.0D, 6.0D, false));
+		}
+		// Briefly exiting to FOLLOW in mid-air without touching ground and re-entering BUILD does not re-spam
+		Assertions.assertFalse(tracker.updateAndShouldShow(false, followMode, false, false, false, 70.0D, 6.0D, false));
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, buildMode, false, false, false, 69.5D, 5.5D, false));
+		// Switching into a distinct flight mode (MINE) while airborne shows Quarry banner once
+		Assertions.assertTrue(tracker.updateAndShouldShow(true, mineMode, false, false, false, 69.5D, 5.5D, false));
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, mineMode, false, false, false, 69.5D, 5.5D, false));
+		// Touching down with Sneak onto ground arms takeoff, and merely releasing Sneak at ground height must NOT trigger
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, mineMode, true, true, false, 64.0D, 0.0D, false));
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, mineMode, false, false, false, 64.02D, 0.02D, false));
+		// Flying upward again (Space / >=0.45m or >=0.9m clearance) re-shows once and then stays silent
+		Assertions.assertTrue(tracker.updateAndShouldShow(true, mineMode, false, false, true, 64.5D, 0.5D, false));
+		Assertions.assertFalse(tracker.updateAndShouldShow(true, mineMode, false, false, false, 66.0D, 2.0D, false));
+		// Touching ground outside flight (FOLLOW) then switching back to BUILD re-shows once
+		Assertions.assertFalse(tracker.updateAndShouldShow(false, followMode, true, false, false, 64.0D, 0.0D, false));
+		Assertions.assertTrue(tracker.updateAndShouldShow(true, buildMode, true, false, false, 64.0D, 0.0D, false));
+
 		String goalSrcCheck = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionOrganizeGoal.java"));
 		Assertions.assertTrue(goalSrcCheck.contains("safeAddToBackpackOrDrop(") && goalSrcCheck.contains("markSourceUnreachable("),
 			"MinionOrganizeGoal must never drop items on full backpacks and must break unreachable navigation loops");
+		Assertions.assertTrue(goalSrcCheck.contains("steerThroughAirAndWalls(") && goalSrcCheck.contains("ensureClearOfSolidWall("),
+			"MinionOrganizeGoal must levitate and phase through walls like build/mine mode and clear solid walls safely on stop");
+
+		String minionEntitySrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		Assertions.assertTrue(minionEntitySrc.contains("this.matchesRole(MinionRole.BUILDER) && this.activelyOrganizing")
+			&& minionEntitySrc.contains("this.activelyBuilding || this.exitingBuilding || this.activelyOrganizing"),
+			"MinionEntity.isPhasingBlocks and levitation trails must include activelyOrganizing");
+		Assertions.assertTrue(minionEntitySrc.contains("public boolean ensureClearOfSolidWall(ServerWorld serverWorld)"),
+			"MinionEntity must expose immediate wall clearance helper on phasing exit");
+
+		String directiveHelperSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
+		Assertions.assertTrue(directiveHelperSrc.contains("StorageOrganizeManager.getInstance().cancelForRetreat(")
+			&& directiveHelperSrc.contains("if (isEmergencyCitadelCall)"),
+			"Cmd/Ctrl + R Emergency Citadel Call must cancel active chest organization and clear wall-phasing safely");
 
 		// Verify owner's own sealed Sovereign Barrier allows Organize while foreign owner's barrier still protects chests
 		BarrierManager bm = BarrierManager.getInstance();

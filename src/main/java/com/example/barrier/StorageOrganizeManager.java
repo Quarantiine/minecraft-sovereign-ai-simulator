@@ -370,6 +370,30 @@ public final class StorageOrganizeManager {
 	}
 
 	/**
+	 * Immediately cancels any active Organize pass for {@code ownerUuid} due to an emergency retreat
+	 * ({@code Cmd/Ctrl + R} Citadel Call), without sending a secondary action-bar message so the
+	 * Citadel Call banner remains visible.
+	 *
+	 * @return {@code true} if an active organize session was cancelled.
+	 */
+	public synchronized boolean cancelForRetreat(UUID ownerUuid, ServerWorld world) {
+		if (ownerUuid == null) return false;
+		OrganizeSession existing = this.sessionsByOwner.get(ownerUuid);
+		if (existing == null || !existing.isActive()) {
+			return false;
+		}
+		existing.active = false;
+		existing.activeClaims.clear();
+		this.sessionsByOwner.remove(existing.ownerUuid, existing);
+		ServerPlayerEntity player = findOnlinePlayer(world, ownerUuid);
+		if (player != null) {
+			boolean blocked = ConstructionManager.getInstance().hasNonStalledActiveSessionForOwner(ownerUuid);
+			syncStatusToPlayer(player, false, blocked);
+		}
+		return true;
+	}
+
+	/**
 	 * Immediately cancels any active Organize pass for {@code ownerUuid} because a build or mining session began.
 	 * The player must click Organize again later to resume.
 	 */

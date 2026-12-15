@@ -877,6 +877,14 @@ public final class ScepterCommandDirectiveHelper {
 			m -> m.isAlive() && m.isOwner(player) && (isEmergencyCitadelCall || (!m.hasLeader() && m.getPatrolRouteId() < 0 && filterSquad.matches(m.getSquad()) && m.isSelected() && !m.isHoldingPosition() && !m.isSitting() && m.getGuardAnchorPos() == null))
 		);
 
+		boolean cancelledOrganize = false;
+		if (world instanceof ServerWorld serverWorld) {
+			com.example.construction.ConstructionManager.getInstance().cancelSessionsForOwner(player.getUuid(), serverWorld);
+			if (isEmergencyCitadelCall) {
+				cancelledOrganize = com.example.barrier.StorageOrganizeManager.getInstance().cancelForRetreat(player.getUuid(), serverWorld);
+			}
+		}
+
 		MinionFormationFollowGoal.refreshFormationAnchor(player);
 
 		Map<MinionRole, List<MinionEntity>> byRole = new HashMap<>();
@@ -897,6 +905,16 @@ public final class ScepterCommandDirectiveHelper {
 				if (isEmergencyCitadelCall) {
 					minion.setPatrolRouteId(-1); // Recall sentries from patrol routes
 					minion.clearLeader(); // Recall escorting units to stronghold master
+					if (minion.isActivelyOrganizing() || minion.isPhasingBlocks() || minion.isArcaneLevitating()) {
+						minion.setActivelyOrganizing(false);
+						minion.clearBuildingEgress();
+						if (world instanceof ServerWorld sw) {
+							minion.ensureClearOfSolidWall(sw);
+						}
+						minion.setArcaneLevitating(false);
+						minion.setNoGravity(false);
+						minion.touchConstructionActivity();
+					}
 				}
 				Vec3d station = MinionFormationFollowGoal.calculateFormationStation(player, minion.getEffectiveRole(), rank);
 				double walkableY = MinionFormationFollowGoal.resolveWalkableY(world, station.x, player.getY(), station.z);
@@ -907,17 +925,14 @@ public final class ScepterCommandDirectiveHelper {
 			}
 		}
 
-		if (world instanceof ServerWorld serverWorld) {
-			com.example.construction.ConstructionManager.getInstance().cancelSessionsForOwner(player.getUuid(), serverWorld);
-		}
-
 		if (isEmergencyCitadelCall) {
 			SoundEvent hornSound = !SoundEvents.GOAT_HORN_SOUNDS.isEmpty()
 				? SoundEvents.GOAT_HORN_SOUNDS.get(0).value()
 				: SoundEvents.ITEM_GOAT_HORN_PLAY;
 			world.playSound(null, player.getX(), player.getY(), player.getZ(), hornSound, SoundCategory.PLAYERS, 2.0F, 0.8F);
 			world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_BELL_USE, SoundCategory.PLAYERS, 1.8F, 1.0F);
-			player.sendMessage(Text.literal("§c🚨 EMERGENCY CITADEL CALL! Recalled all " + minions.size() + " base units to stronghold!§r"), true);
+			String orgSuffix = cancelledOrganize ? " & stopped chest organization!" : "!";
+			player.sendMessage(Text.literal("§c🚨 EMERGENCY CITADEL CALL! Recalled all " + minions.size() + " base units to stronghold" + orgSuffix + "§r"), true);
 		} else {
 			world.playSound(
 				null,

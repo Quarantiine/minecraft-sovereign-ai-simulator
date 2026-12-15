@@ -834,6 +834,22 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 	public void setActivelyOrganizing(boolean activelyOrganizing) {
 		this.activelyOrganizing = activelyOrganizing;
+		this.touchConstructionActivity();
+		if (activelyOrganizing) {
+			if (this.matchesRole(MinionRole.BUILDER)) {
+				this.setArcaneLevitating(true);
+				this.setNoGravity(true);
+				this.noClip = true;
+				if (!this.getWorld().isClient()) {
+					this.dataTracker.set(PHASING_BLOCKS, true);
+				}
+			}
+		} else if (!this.activelyBuilding && !this.exitingBuilding) {
+			this.noClip = false;
+			if (!this.getWorld().isClient()) {
+				this.dataTracker.set(PHASING_BLOCKS, false);
+			}
+		}
 	}
 
 	private long lastConstructionActivityTick = 0L;
@@ -902,7 +918,13 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.getWorld().isClient()) {
 			return this.dataTracker.get(PHASING_BLOCKS);
 		}
-		return this.isAlive() && this.matchesRole(MinionRole.BUILDER) && (this.activelyBuilding || this.exitingBuilding);
+		if (!this.isAlive()) {
+			return false;
+		}
+		if (this.matchesRole(MinionRole.BUILDER) && this.activelyOrganizing) {
+			return true;
+		}
+		return this.matchesRole(MinionRole.BUILDER) && (this.activelyBuilding || this.exitingBuilding);
 	}
 
 	/**
@@ -1394,6 +1416,18 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	}
 
 	/**
+	 * Immediately ejects the minion from solid blocks after disabling block phasing, bypassing the
+	 * standard cooldown so finishing or cancelling wall-phasing never leaves them trapped in a wall.
+	 */
+	public boolean ensureClearOfSolidWall(ServerWorld serverWorld) {
+		if (serverWorld == null || this.isPhasingBlocks()) {
+			return false;
+		}
+		this.unstuckCooldownTicks = 0;
+		return this.unstuckIfInSolidWall(serverWorld);
+	}
+
+	/**
 	 * @return The UUID of the requesting Builder minion that commissioned the mob procurement contract, or null.
 	 */
 	public UUID getProcurementRequesterUuid() {
@@ -1785,8 +1819,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.goalSelector.add(0, new SwimGoal(this) {
 			@Override
 			public boolean canStart() {
-				// Underwater construction: minions building or levitating do not get forcibly surfaced
-				if (MinionEntity.this.isActivelyBuilding() || MinionEntity.this.isArcaneLevitating()) {
+				// Underwater construction & storage organization: minions building, organizing, or levitating do not get forcibly surfaced
+				if (MinionEntity.this.isActivelyBuilding() || MinionEntity.this.isArcaneLevitating() || MinionEntity.this.isActivelyOrganizing()) {
 					return false;
 				}
 				return super.canStart();
@@ -1794,7 +1828,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 			@Override
 			public boolean shouldContinue() {
-				if (MinionEntity.this.isActivelyBuilding() || MinionEntity.this.isArcaneLevitating()) {
+				if (MinionEntity.this.isActivelyBuilding() || MinionEntity.this.isArcaneLevitating() || MinionEntity.this.isActivelyOrganizing()) {
 					return false;
 				}
 				return super.shouldContinue();
@@ -2148,7 +2182,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	public void tickSneakState() {
 		boolean shouldSneak = false;
-		if (this.isAlive() && !this.isSitting() && !this.isActivelyBuilding() && !this.isArcaneLevitating()) {
+		if (this.isAlive() && !this.isSitting() && !this.isActivelyBuilding() && !this.isArcaneLevitating() && !this.isActivelyOrganizing()) {
 			LivingEntity owner = this.getOwner();
 			boolean isCommanderSneaking = this.isSelected() && owner != null && owner.isSneaking();
 			boolean isLeaderSneaking = false;
@@ -2204,8 +2238,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			this.fallDistance = 0.0F;
 		}
 
-		// Minions working or descending from construction/mining never accumulate fall distance, and can breathe underwater
-		if (this.isActivelyBuilding() || this.arcaneLevitating || this.exitingBuilding
+		// Minions working, organizing, or descending from construction/mining never accumulate fall distance, and can breathe underwater
+		if (this.isActivelyBuilding() || this.isActivelyOrganizing() || this.arcaneLevitating || this.exitingBuilding
 				|| (this.getWorld() != null && this.getWorld().getTime() - this.lastConstructionActivityTick <= 100L)
 				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 			this.fallDistance = 0.0F;
@@ -2320,8 +2354,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 			}
 
-			// Arcane Builder Levitation particle trail and fall safety (strictly for active builders)
-			if (this.arcaneLevitating && (this.activelyBuilding || this.exitingBuilding)) {
+			// Arcane Builder Levitation particle trail and fall safety (active builders & chest organizers)
+			if (this.arcaneLevitating && (this.activelyBuilding || this.exitingBuilding || this.activelyOrganizing)) {
 				this.fallDistance = 0.0F;
 				if (this.getWorld() instanceof ServerWorld serverWorld && this.age % 2 == 0) {
 					serverWorld.spawnParticles(ParticleTypes.PORTAL, this.getX(), this.getY() + 0.1D, this.getZ(), 2, 0.15D, 0.05D, 0.15D, 0.02D);
@@ -2345,8 +2379,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 		// Suppress mutual shoving between allied minions when holding station, resting, sitting, or building/levitating
 		if (entity instanceof MinionEntity ally && ally.isOwner(this.getOwner())) {
-			if (this.isSitting() || this.getGuardAnchorPos() != null || this.isArcaneLevitating() || this.isActivelyBuilding()
-					|| ally.isArcaneLevitating() || ally.isActivelyBuilding()
+			if (this.isSitting() || this.getGuardAnchorPos() != null || this.isArcaneLevitating() || this.isActivelyBuilding() || this.isActivelyOrganizing()
+					|| ally.isArcaneLevitating() || ally.isActivelyBuilding() || ally.isActivelyOrganizing()
 					|| (this.getNavigation().isIdle() && !this.getMoveControl().isMoving())) {
 				return;
 			}
@@ -2356,7 +2390,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 	@Override
 	public boolean isPushable() {
-		if (this.isPhasingBlocks() || this.isSitting() || this.getGuardAnchorPos() != null || this.isArcaneLevitating() || this.isActivelyBuilding()) {
+		if (this.isPhasingBlocks() || this.isSitting() || this.getGuardAnchorPos() != null || this.isArcaneLevitating() || this.isActivelyBuilding() || this.isActivelyOrganizing()) {
 			return false;
 		}
 		return super.isPushable();
@@ -2544,16 +2578,23 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		// This method must NOT apply any velocity to builder minions — doing so creates a velocity conflict that
 		// causes the levitation-teleport loop (goal applies velocity → this method overwrites it → stall watchdog
 		// fires → requestTeleport → repeat). Fall-safety particles are handled separately at the tick() call-site.
+		if (this.activelyOrganizing) {
+			// Actively organizing chests: velocity is strictly controlled by MinionOrganizeGoal
+			return;
+		}
 		if (this.activelyBuilding || this.exitingBuilding) {
 			// Actively building or egressing: velocity is strictly controlled by MinionBuildGoal or tickBuildingEgress()
 			return;
 		} else if (this.matchesRole(MinionRole.BUILDER)) {
-			// Builder/miner minions are managed exclusively by MinionBuildGoal during active construction.
-			// Outside of active construction sessions, builders navigate on foot like normal players (1.25D step height).
-			// If not engaged in an active build/dismantle session, levitation must be cleared immediately.
+			// Builder/miner/organizer minions are managed by their active goals during work; when idle and still airborne
+			// after finishing chest organization, gently glide down to safe solid ground before restoring gravity.
 			if (this.arcaneLevitating && !com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
-				this.setArcaneLevitating(false);
-				this.setNoGravity(false);
+				if (serverWorld != null && this.isAlive() && !this.isSitting()) {
+					this.tickGentleDescent(serverWorld);
+				} else {
+					this.setArcaneLevitating(false);
+					this.setNoGravity(false);
+				}
 			}
 			return;
 		} else {
@@ -3873,7 +3914,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 	@Override
 	public boolean handleFallDamage(float fallDistance, float damageMultiplier, DamageSource damageSource) {
-		if (this.arcaneLevitating || this.isActivelyBuilding() || this.exitingBuilding
+		if (this.arcaneLevitating || this.isActivelyBuilding() || this.isActivelyOrganizing() || this.exitingBuilding
 				|| (this.getWorld() != null && this.getWorld().getTime() - this.lastConstructionActivityTick <= 100L)
 				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 			return false;
@@ -3887,20 +3928,20 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			return false;
 		}
 		if (source.isOf(DamageTypes.FALL)) {
-			if (this.isActivelyBuilding() || this.exitingBuilding
+			if (this.isActivelyBuilding() || this.exitingBuilding || this.isActivelyOrganizing()
 					|| (this.getWorld() != null && this.getWorld().getTime() - this.lastConstructionActivityTick <= 100L)
 					|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 				return false;
 			}
 		}
 		if (source.isOf(DamageTypes.DROWN)) {
-			if (this.isActivelyBuilding() || this.arcaneLevitating
+			if (this.isActivelyBuilding() || this.isActivelyOrganizing() || this.arcaneLevitating
 					|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this)) {
 				this.setAir(this.getMaxAir());
 				return false;
 			}
 		}
-		if (this.arcaneLevitating && source.isOf(DamageTypes.IN_WALL)) {
+		if ((this.arcaneLevitating || this.isActivelyOrganizing()) && source.isOf(DamageTypes.IN_WALL)) {
 			return false;
 		}
 		if (this.isTamed() && this.getOwnerUuid() != null) {
