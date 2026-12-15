@@ -1,11 +1,14 @@
 package com.example.client.renderer;
 
+import com.example.blueprint.BlueprintBlock;
+import com.example.blueprint.StructureBlueprint;
 import com.example.network.SyncConstructionMissingPayload;
 import com.example.network.SyncConstructionSessionPayload;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -31,8 +34,23 @@ public class ClientConstructionTracker {
 		int sizeX,
 		int sizeY,
 		int sizeZ,
-		Set<Identifier> curatedBlockIds
+		Set<Identifier> curatedBlockIds,
+		List<BlueprintBlock> areaBlocks
 	) {
+		public ActiveSessionClientData(
+			UUID sessionId,
+			BlockPos anchorPos,
+			String blueprintId,
+			int rotation,
+			boolean isDismantle,
+			int sizeX,
+			int sizeY,
+			int sizeZ,
+			Set<Identifier> curatedBlockIds
+		) {
+			this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, curatedBlockIds, List.of());
+		}
+
 		public ActiveSessionClientData(
 			UUID sessionId,
 			BlockPos anchorPos,
@@ -43,7 +61,7 @@ public class ClientConstructionTracker {
 			int sizeY,
 			int sizeZ
 		) {
-			this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, Collections.emptySet());
+			this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, Collections.emptySet(), List.of());
 		}
 
 		public ActiveSessionClientData(
@@ -53,7 +71,7 @@ public class ClientConstructionTracker {
 			int rotation,
 			boolean isDismantle
 		) {
-			this(sessionId, anchorPos, blueprintId, rotation, isDismantle, 0, 0, 0, Collections.emptySet());
+			this(sessionId, anchorPos, blueprintId, rotation, isDismantle, 0, 0, 0, Collections.emptySet(), List.of());
 		}
 
 		public boolean isBlockCurated(Identifier id) {
@@ -100,6 +118,7 @@ public class ClientConstructionTracker {
 	) {}
 
 	private static final Map<UUID, ActiveSessionClientData> ACTIVE_SESSIONS = new ConcurrentHashMap<>();
+	private static final Map<UUID, StructureBlueprint> AREA_BLUEPRINTS_BY_SESSION = new ConcurrentHashMap<>();
 	private static final Map<UUID, MissingSessionData> MISSING_BY_SESSION = new ConcurrentHashMap<>();
 	private static volatile TargetedMissingBlock targetedMissingBlock = null;
 
@@ -108,6 +127,9 @@ public class ClientConstructionTracker {
 		Set<Identifier> curated = payload.curatedBlockIds() != null && !payload.curatedBlockIds().isEmpty()
 			? new LinkedHashSet<>(payload.curatedBlockIds())
 			: Collections.emptySet();
+		List<BlueprintBlock> areaBlocks = payload.areaBlocks() != null && !payload.areaBlocks().isEmpty()
+			? List.copyOf(payload.areaBlocks())
+			: List.of();
 		ACTIVE_SESSIONS.put(
 			payload.sessionId(),
 			new ActiveSessionClientData(
@@ -119,9 +141,28 @@ public class ClientConstructionTracker {
 				payload.sizeX(),
 				payload.sizeY(),
 				payload.sizeZ(),
-				curated
+				curated,
+				areaBlocks
 			)
 		);
+		if (!areaBlocks.isEmpty()) {
+			AREA_BLUEPRINTS_BY_SESSION.put(
+				payload.sessionId(),
+				StructureBlueprint.createFromClientCells(
+					payload.blueprintId(),
+					payload.sizeX(),
+					payload.sizeY(),
+					payload.sizeZ(),
+					areaBlocks
+				)
+			);
+		} else {
+			AREA_BLUEPRINTS_BY_SESSION.remove(payload.sessionId());
+		}
+	}
+
+	public static StructureBlueprint getAreaBlueprint(UUID sessionId) {
+		return sessionId != null ? AREA_BLUEPRINTS_BY_SESSION.get(sessionId) : null;
 	}
 
 	public static void updateMissingResources(SyncConstructionMissingPayload payload) {
@@ -171,6 +212,7 @@ public class ClientConstructionTracker {
 	public static void removeSession(UUID sessionId) {
 		if (sessionId != null) {
 			ACTIVE_SESSIONS.remove(sessionId);
+			AREA_BLUEPRINTS_BY_SESSION.remove(sessionId);
 			MISSING_BY_SESSION.remove(sessionId);
 			TargetedMissingBlock current = targetedMissingBlock;
 			if (current != null && sessionId.equals(current.sessionId())) {
@@ -189,6 +231,7 @@ public class ClientConstructionTracker {
 
 	public static void clear() {
 		ACTIVE_SESSIONS.clear();
+		AREA_BLUEPRINTS_BY_SESSION.clear();
 		MISSING_BY_SESSION.clear();
 		targetedMissingBlock = null;
 	}

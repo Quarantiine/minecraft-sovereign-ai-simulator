@@ -270,5 +270,13 @@ class BlockJoiningHelperTest {
 
 		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
 		assertTrue(goalSrc.contains("Items.POWDER_SNOW_BUCKET"));
+
+		String hologramSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/BlueprintHologramRenderer.java"));
+		assertTrue(hologramSrc.contains("isAllSurfaceRestrictedBlueprint"));
+		assertTrue(hologramSrc.contains("!isSurfaceRestricted"));
+		assertTrue(hologramSrc.contains("ClientConstructionTracker.getAreaBlueprint"));
+
+		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		assertTrue(cmSrc.contains("resolveSyncAreaBlocks"));
 	}
 }

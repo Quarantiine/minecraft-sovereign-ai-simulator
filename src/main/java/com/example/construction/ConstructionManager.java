@@ -455,7 +455,8 @@ public class ConstructionManager {
 			blueprint.getSizeX(),
 			blueprint.getSizeY(),
 			blueprint.getSizeZ(),
-			new java.util.ArrayList<>(session.getCuratedBlockIds())
+			new java.util.ArrayList<>(session.getCuratedBlockIds()),
+			resolveSyncAreaBlocks(session, blueprint)
 		);
 		for (ServerPlayerEntity p : world.getPlayers()) {
 			ServerPlayNetworking.send(p, syncPayload);
@@ -1974,6 +1975,21 @@ public class ConstructionManager {
 		}
 	}
 
+	private static List<BlueprintBlock> resolveSyncAreaBlocks(ConstructionSession session, StructureBlueprint blueprint) {
+		if (session == null || session.isDismantle() || blueprint == null || blueprint.getId() == null) {
+			return Collections.emptyList();
+		}
+		String id = blueprint.getId();
+		if (!id.startsWith("build_area_") && !id.startsWith("custom_area_sbuild_")) {
+			return Collections.emptyList();
+		}
+		List<BlueprintBlock> blocks = blueprint.getBlocks();
+		if (blocks == null || blocks.isEmpty() || blocks.size() > 40000) {
+			return Collections.emptyList();
+		}
+		return new ArrayList<>(blocks);
+	}
+
 	/**
 	 * Synchronizes all active construction and dismantle sessions to a newly connected or respawned player.
 	 *
@@ -1993,7 +2009,8 @@ public class ConstructionManager {
 					blueprint.getSizeX(),
 					blueprint.getSizeY(),
 					blueprint.getSizeZ(),
-					new java.util.ArrayList<>(session.getCuratedBlockIds())
+					new java.util.ArrayList<>(session.getCuratedBlockIds()),
+					resolveSyncAreaBlocks(session, blueprint)
 				);
 				ServerPlayNetworking.send(player, syncPayload);
 				if (!session.isDismantle() && session.hasTrackedMissingResources()) {

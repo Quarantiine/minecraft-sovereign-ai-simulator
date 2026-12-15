@@ -849,6 +849,33 @@ public class StructureBlueprint {
 	}
 
 	/**
+	 * Lightweight client-side helper wrapping synced active Area Fill cells for wireframe rendering.
+	 */
+	public static StructureBlueprint createFromClientCells(
+		String id,
+		int sizeX,
+		int sizeY,
+		int sizeZ,
+		List<BlueprintBlock> cells
+	) {
+		int sx = Math.max(1, sizeX);
+		int sy = Math.max(1, sizeY);
+		int sz = Math.max(1, sizeZ);
+		return new StructureBlueprint(
+			id != null && !id.isBlank() ? id : "area_session",
+			"Area Build",
+			"",
+			sx,
+			sy,
+			sz,
+			cells != null ? List.copyOf(cells) : List.of(),
+			Collections.emptyMap(),
+			new BlockBox(0, 0, 0, sx - 1, sy - 1, sz - 1),
+			BlockRotation.NONE
+		);
+	}
+
+	/**
 	 * Captures non-air blocks within the specified spatial volume and normalizes coordinates
 	 * relative to the minimum corner (minX, minY, minZ), sorting in bottom-up topological order.
 	 *

@@ -1327,7 +1327,7 @@ Type-safe, immutable components attached to items such as the Loki Command Scept
 
 ### Server-to-Client (S2C) Payloads
 
-1. **`SyncConstructionSessionPayload` & `SyncConstructionMissingPayload`**: Broadcasts the start, anchor coordinate, blueprint ID, rotation index, dismantle mode, and 3D bounding box dimensions (`sizeX`, `sizeY`, `sizeZ`) of active construction sessions plus live per-block missing-resource coordinates and remaining item counts.
+1. **`SyncConstructionSessionPayload` & `SyncConstructionMissingPayload`**: Broadcasts the start, anchor coordinate, blueprint ID, rotation index, dismantle mode, 3D bounding box dimensions (`sizeX`, `sizeY`, `sizeZ`), curated block lists, and exact active Area Fill placement cell lists (`areaBlocks` for `build_area_*` / `custom_area_sbuild_*`) so `BlueprintHologramRenderer` renders active grid boxes strictly on the actual target cells (hiding the giant outer cage and unsupported solid/air cells for surface-restricted plants & items both before and after confirmation) plus live per-block missing-resource coordinates and remaining item counts.
 2. **`SyncConstructionSessionDetailPayload`**: Streams live progress (`completedBlocks`, `totalBlocks`, `awaitingResources`, `stallTicksRemaining`) and per-item chest inventory breakdown on demand for `UnfinishedBlueprintModalScreen`.
 3. **`EndConstructionSessionPayload`**: Broadcasts the termination (completion or cancellation) of a construction session so client wireframe renderers clear holographic geometry.
 4. **`SyncPatrolRoutesPayload`**: Broadcasts the full synchronized set of world patrol routes across all dynamic color-coded channels to connecting and active players.

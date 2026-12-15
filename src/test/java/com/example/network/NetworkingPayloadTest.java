@@ -780,10 +780,47 @@ public class NetworkingPayloadTest {
 			Assertions.assertEquals(2, decodedCurated.curatedBlockIds().size());
 			Assertions.assertTrue(decodedCurated.curatedBlockIds().contains(Identifier.of("minecraft", "iron_ore")));
 			Assertions.assertTrue(decodedCurated.curatedBlockIds().contains(Identifier.of("minecraft", "coal_ore")));
+			Assertions.assertTrue(decodedCurated.areaBlocks().isEmpty());
 			Assertions.assertEquals(0, curatedBuf.readableBytes());
 		} finally {
 			curatedBuf.release();
 		}
+
+		// Area blocks list compatibility + client tracker cleanup contract
+		net.minecraft.block.BlockState dummyAreaState;
+		try {
+			java.lang.reflect.Field uf = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+			uf.setAccessible(true);
+			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) uf.get(null);
+			dummyAreaState = (net.minecraft.block.BlockState) unsafe.allocateInstance(net.minecraft.block.BlockState.class);
+		} catch (Exception ex) {
+			throw new RuntimeException(ex);
+		}
+		com.example.blueprint.BlueprintBlock dummyAreaCell = new com.example.blueprint.BlueprintBlock(
+			new BlockPos(2, 0, 1),
+			dummyAreaState
+		);
+		SyncConstructionSessionPayload areaPayload = new SyncConstructionSessionPayload(
+			sessionId,
+			anchorPos,
+			"build_area_wheat_1",
+			0,
+			false,
+			8,
+			2,
+			8,
+			java.util.List.of(),
+			java.util.List.of(dummyAreaCell)
+		);
+		Assertions.assertEquals(1, areaPayload.areaBlocks().size());
+		com.example.client.renderer.ClientConstructionTracker.addSession(areaPayload);
+		try {
+			Assertions.assertNotNull(com.example.client.renderer.ClientConstructionTracker.getAreaBlueprint(sessionId));
+			Assertions.assertEquals(1, com.example.client.renderer.ClientConstructionTracker.getAreaBlueprint(sessionId).getBlockCount());
+		} finally {
+			com.example.client.renderer.ClientConstructionTracker.removeSession(sessionId);
+		}
+		Assertions.assertNull(com.example.client.renderer.ClientConstructionTracker.getAreaBlueprint(sessionId));
 	}
 
 	@Test

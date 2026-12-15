@@ -264,15 +264,31 @@ public class BlueprintHologramRenderer {
 				renderMiningGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, sessionData.curatedBlockIds());
 			} else if (!sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0) {
 				// Persistent cyan/aqua wireframe & ghost grid for active area construction sessions
-				int minX = sessionData.anchorPos().getX();
-				int minY = sessionData.anchorPos().getY();
-				int minZ = sessionData.anchorPos().getZ();
-				int maxX = minX + sessionData.sizeX() - 1;
-				int maxY = minY + sessionData.sizeY() - 1;
-				int maxZ = minZ + sessionData.sizeZ() - 1;
-				Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
-				renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
-				renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, null, true, missingData, targetedPosForSession);
+				StructureBlueprint areaBp = ClientConstructionTracker.getAreaBlueprint(sessionData.sessionId());
+				if (areaBp != null && areaBp.getBlockCount() > 0) {
+					boolean onlySurfaceBlocks = isAllSurfaceRestrictedBlueprint(areaBp);
+					if (!onlySurfaceBlocks) {
+						int minX = sessionData.anchorPos().getX();
+						int minY = sessionData.anchorPos().getY();
+						int minZ = sessionData.anchorPos().getZ();
+						int maxX = minX + sessionData.sizeX() - 1;
+						int maxY = minY + sessionData.sizeY() - 1;
+						int maxZ = minZ + sessionData.sizeZ() - 1;
+						Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
+						renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
+					}
+					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), areaBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, true, missingData, targetedPosForSession);
+				} else {
+					int minX = sessionData.anchorPos().getX();
+					int minY = sessionData.anchorPos().getY();
+					int minZ = sessionData.anchorPos().getZ();
+					int maxX = minX + sessionData.sizeX() - 1;
+					int maxY = minY + sessionData.sizeY() - 1;
+					int maxZ = minZ + sessionData.sizeZ() - 1;
+					Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
+					renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
+					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, null, true, missingData, targetedPosForSession);
+				}
 			}
 		}
 
@@ -824,6 +840,8 @@ public class BlueprintHologramRenderer {
 		BlockPos targetedMissingPos
 	) {
 		if (world == null) return;
+		boolean isSurfaceRestricted = previewState != null
+			&& BlueprintBlock.isPlantOrSurfaceRestrictedBlock(previewState.getBlock());
 		boolean highlightMissing = missingData != null && missingData.getSingleEntryIfOnlyOne() != null;
 		float pulse = highlightMissing ? MissingResourceHudRenderer.computeMissingPulse() : 0.0F;
 		float missR = 1.0F;
@@ -928,12 +946,27 @@ public class BlueprintHologramRenderer {
 								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
 							}
 						}
-					} else if (renderNormalCells && !highlightMissing) {
+					} else if (renderNormalCells && !highlightMissing && !isSurfaceRestricted) {
 						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.2F, 0.6F, 0.8F, 0.15F * alphaMultiplier);
 					}
 				}
 			}
 		}
+	}
+
+	private static boolean isAllSurfaceRestrictedBlueprint(StructureBlueprint bp) {
+		if (bp == null || bp.getBlocks() == null || bp.getBlocks().isEmpty()) {
+			return false;
+		}
+		for (BlueprintBlock block : bp.getBlocks()) {
+			if (block == null || block.state() == null || block.state().isAir()) {
+				continue;
+			}
+			if (!BlueprintBlock.isPlantOrSurfaceRestrictedBlock(block.state().getBlock())) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

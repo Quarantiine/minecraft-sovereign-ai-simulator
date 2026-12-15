@@ -1,6 +1,7 @@
 package com.example.network;
 
 import com.example.ExampleMod;
+import com.example.blueprint.BlueprintBlock;
 import java.util.UUID;
 import net.minecraft.network.RegistryByteBuf;
 import net.minecraft.network.codec.PacketCodec;
@@ -32,8 +33,23 @@ public record SyncConstructionSessionPayload(
 	int sizeX,
 	int sizeY,
 	int sizeZ,
-	java.util.List<Identifier> curatedBlockIds
+	java.util.List<Identifier> curatedBlockIds,
+	java.util.List<BlueprintBlock> areaBlocks
 ) implements CustomPayload {
+
+	public SyncConstructionSessionPayload(
+		UUID sessionId,
+		BlockPos anchorPos,
+		String blueprintId,
+		int rotation,
+		boolean isDismantle,
+		int sizeX,
+		int sizeY,
+		int sizeZ,
+		java.util.List<Identifier> curatedBlockIds
+	) {
+		this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, curatedBlockIds, java.util.List.of());
+	}
 
 	public SyncConstructionSessionPayload(
 		UUID sessionId,
@@ -45,7 +61,7 @@ public record SyncConstructionSessionPayload(
 		int sizeY,
 		int sizeZ
 	) {
-		this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, java.util.List.of());
+		this(sessionId, anchorPos, blueprintId, rotation, isDismantle, sizeX, sizeY, sizeZ, java.util.List.of(), java.util.List.of());
 	}
 
 	public SyncConstructionSessionPayload(
@@ -55,7 +71,7 @@ public record SyncConstructionSessionPayload(
 		int rotation,
 		boolean isDismantle
 	) {
-		this(sessionId, anchorPos, blueprintId, rotation, isDismantle, 0, 0, 0, java.util.List.of());
+		this(sessionId, anchorPos, blueprintId, rotation, isDismantle, 0, 0, 0, java.util.List.of(), java.util.List.of());
 	}
 
 	public SyncConstructionSessionPayload {
@@ -63,6 +79,11 @@ public record SyncConstructionSessionPayload(
 			curatedBlockIds = java.util.List.of();
 		} else {
 			curatedBlockIds = java.util.List.copyOf(curatedBlockIds);
+		}
+		if (areaBlocks == null) {
+			areaBlocks = java.util.List.of();
+		} else {
+			areaBlocks = java.util.List.copyOf(areaBlocks);
 		}
 	}
 
@@ -82,6 +103,7 @@ public record SyncConstructionSessionPayload(
 			PacketCodecs.INTEGER.encode(buf, payload.sizeY());
 			PacketCodecs.INTEGER.encode(buf, payload.sizeZ());
 			Identifier.PACKET_CODEC.collect(PacketCodecs.toList()).encode(buf, payload.curatedBlockIds());
+			BlueprintBlock.PACKET_CODEC.collect(PacketCodecs.toList()).encode(buf, payload.areaBlocks());
 		}
 
 		@Override
@@ -95,7 +117,8 @@ public record SyncConstructionSessionPayload(
 				PacketCodecs.INTEGER.decode(buf),
 				PacketCodecs.INTEGER.decode(buf),
 				PacketCodecs.INTEGER.decode(buf),
-				Identifier.PACKET_CODEC.collect(PacketCodecs.toList()).decode(buf)
+				Identifier.PACKET_CODEC.collect(PacketCodecs.toList()).decode(buf),
+				BlueprintBlock.PACKET_CODEC.collect(PacketCodecs.toList()).decode(buf)
 			);
 		}
 	};
