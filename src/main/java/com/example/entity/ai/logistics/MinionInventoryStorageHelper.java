@@ -677,31 +677,36 @@ public final class MinionInventoryStorageHelper {
 		return true;
 	}
 
+	private static boolean isProtectedBaseEquipment(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) return true;
+		Item item = stack.getItem();
+		if (item instanceof ToolItem) return true;
+		if (item instanceof ArmorItem) return true;
+		if (item instanceof SwordItem || item instanceof BowItem || item instanceof CrossbowItem || item instanceof TridentItem || item instanceof MaceItem) return true;
+		if (item == Items.TORCH || item == Items.SOUL_TORCH || item == Items.LANTERN || item == Items.SOUL_LANTERN) return true;
+		if (item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET || item == Items.BUCKET) return true;
+		if (item == com.example.item.ModItems.COMMAND_SCEPTER || item == com.example.item.ModItems.FROST_GRENADE_STICK || item == com.example.item.ModItems.TNT_STICK) return true;
+		if (com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)) return true;
+		return false;
+	}
+
 	/**
 	 * Determines whether an ItemStack represents a mined substrate or mineral byproduct that should
 	 * be offloaded into storage blocks when a mining minion's inventory becomes full.
 	 * Strictly preserves tools, weapons, armor, food, torches, lanterns, buckets, and command/grenade sticks.
 	 */
 	public static boolean isMinedMaterial(ItemStack stack) {
-		if (stack == null || stack.isEmpty()) return false;
-		Item item = stack.getItem();
-		if (item instanceof ToolItem) return false;
-		if (item instanceof ArmorItem) return false;
-		if (item instanceof SwordItem || item instanceof BowItem || item instanceof CrossbowItem || item instanceof TridentItem || item instanceof MaceItem) return false;
-		if (item.getComponents().contains(DataComponentTypes.FOOD)) return false;
-		if (item == Items.TORCH || item.getComponents().contains(DataComponentTypes.FOOD) || item == Items.SOUL_TORCH || item == Items.LANTERN || item == Items.SOUL_LANTERN) return false;
-		if (item == Items.WATER_BUCKET || item == Items.LAVA_BUCKET || item == Items.BUCKET) return false;
-		if (item == com.example.item.ModItems.COMMAND_SCEPTER || item == com.example.item.ModItems.FROST_GRENADE_STICK || item == com.example.item.ModItems.TNT_STICK) return false;
-		if (com.example.entity.custom.ModEquipmentCompat.isProtectedGear(stack)) return false;
+		if (isProtectedBaseEquipment(stack)) return false;
+		if (stack.getItem().getComponents().contains(DataComponentTypes.FOOD)) return false;
 		return true;
 	}
 
 	/**
 	 * Returns true if {@code stack} in a minion's backpack should be offloaded into chests during
-	 * an Organize pass (preserves all gear, tools, weapons, shields, ammo, rations, torches, and buckets).
+	 * an Organize pass (stores all food and resources while preserving gear, tools, weapons, shields, ammo, torches, and buckets).
 	 */
 	public static boolean isOrganizeOffloadableBackpackItem(ItemStack stack) {
-		if (!isMinedMaterial(stack)) return false;
+		if (isProtectedBaseEquipment(stack)) return false;
 		Item item = stack.getItem();
 		if (item == Items.SHIELD || item == Items.ARROW || item == Items.SPECTRAL_ARROW || item == Items.TIPPED_ARROW || item == Items.FIREWORK_ROCKET) {
 			return false;

@@ -450,5 +450,14 @@ public class StorageOrganizeAndDrainTest {
 		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
 		Assertions.assertTrue(overviewSrc.contains("ModClientNetworking.sendQueryOrganizeStatus()"),
 			"Opening or scanning BarrierOverviewModalScreen must request a fresh server Organize status sync");
+
+		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		int orgIdx = helperSrc.indexOf("public static boolean isOrganizeOffloadableBackpackItem(ItemStack stack)");
+		Assertions.assertTrue(orgIdx > 0);
+		String orgBody = helperSrc.substring(orgIdx, Math.min(helperSrc.length(), orgIdx + 360));
+		Assertions.assertTrue(orgBody.contains("isProtectedBaseEquipment(stack)"),
+			"isOrganizeOffloadableBackpackItem must reuse base equipment protection");
+		Assertions.assertFalse(orgBody.contains("isMinedMaterial(stack)"),
+			"isOrganizeOffloadableBackpackItem must offload food items like potatoes/bread into chests rather than skipping FOOD");
 	}
 }
