@@ -6,12 +6,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
-> **Verified Test Suite**: `986` passing automated tests across `117` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+> **Verified Test Suite**: `988` passing automated tests across `117` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+
+#### Fixed
+
+- **Post-Mining & Post-Build `[ ✦ Organize ]` Lock Fix (`ConstructionManager`, `StorageOrganizeManager`, `QueryOrganizeStatusPayload`, `ModNetworking`, `ModClientNetworking`, `BarrierOverviewModalScreen`, `StorageOrganizeAndDrainTest`)**: Fixed `[ ✦ Organize ]` remaining stuck disabled (`"⚠ Unavailable While Building or Mining"`) after mining quarries or blueprint builds finished because `ConstructionManager.completeSession()` omitted `StorageOrganizeManager.syncBlockedStatusToOwner(...)`; added immediate completion sync, `!session.isCompleted()` filtering inside `hasNonStalledActiveSessionForOwner`, and C2S `QueryOrganizeStatusPayload` live sync whenever `BarrierOverviewModalScreen` (`[ ⚙ Manage ]`) opens or runs `[ ↻ Scan ]`.
 
 #### Changed
 
-- Renamed the `BUILD -> BARRIER` footer overview button label in `CommandScepterScreen` from **`[ 🔍 Search ]`** to **`[ ⚙ Manage ]`** (updating button tooltip, `RoadmapUpgradesAndFixesTest`, and project/website docs).
-- Updated `MarketplaceConfig.getQuickGuideUrl()` and `fabric.mod.json`'s `modmenu.quick_guide` link to `https://sovereign-simulator.vercel.app/guide/quick-start` (`CommandScepterScreenDesignControlsTest`, `COMMANDS.md`, `FEATURES.md`, `MARKETPLACE_ARCHITECTURE.md`).
+- **Renamed Barrier Footer & Link Targets**: Renamed the `BUILD -> BARRIER` footer overview button label in `CommandScepterScreen` from **`[ 🔍 Search ]`** to **`[ ⚙ Manage ]`** (updating button tooltip, `RoadmapUpgradesAndFixesTest`, and project/website docs) and updated `MarketplaceConfig.getQuickGuideUrl()` + `fabric.mod.json`'s `modmenu.quick_guide` to `https://sovereign-simulator.vercel.app/guide/quick-start`.
+
+#### Added
+
+- **Vanilla & Modded Plants, Non-`BlockItem` Surface Items & `sizeY >= 1` Surface Validation in `BUILD -> AREA` (`BlueprintBlock`, `BlockPickerModalScreen`, `BuildAreaConfirmModalScreen`, `BlockJoiningHelper`, `Area3DEditorWidget`, `ConstructionSession`, `ConstructionManager`, `MinionBuildGoal`, `BlockJoiningHelperTest`)**:
+  - Expanded `BlueprintBlock.isSurvivalPlaceableBlock`, `BlockPickerModalScreen` (`380×256` with **`All` | `Blocks` | `🌱 Plants & Items`** category tabs and required-surface tooltips), and `BuildAreaConfirmModalScreen` to expose **vanilla & modded plants, crops, seeds, saplings, flowers, bushes, mushrooms, fungi, vines, kelp, seagrass, coral, moss/carpets, dripstone, lichen/sculk veins, rails, redstone, torches, `Tripwire` (`Items.STRING`), `Powder Snow` (`Items.POWDER_SNOW_BUCKET`, returning empty Buckets cleanly via `MinionBuildGoal.isFilledFluidBucket`), and modded non-`BlockItem` placeables**, while filtering out redundant internal stem/body variants (`KELP_PLANT`, `TWISTING_VINES_PLANT`, `WEEPING_VINES_PLANT`, `CAVE_VINES_PLANT`, `BAMBOO_SAPLING`, `ATTACHED_MELON_STEM`, `ATTACHED_PUMPKIN_STEM`, `POTTED_*`).
+  - Upgraded `BlockJoiningHelper.shouldIncludeAreaFillCell` and `Area3DEditorWidget` (`Fill Air` / `✔ Replace Sel`) to validate real-world `canPlaceAt`, soil/farmland/modded-soil (`ConstructionSession.isBuildTaskReady`), horizontal spacing (`CactusBlock`), stacked column bases (`SugarCaneBlock`, `BambooBlock`, `KelpBlock`, `TwistingVinesBlock`, `WeepingVinesBlock`, `CaveVines`, `PointedDripstoneBlock`, `ScaffoldingBlock`, `ChorusFlowerBlock`), vertical space (`TallPlantBlock`), and neighbor attachment (`CocoaBlock`, `TripwireHookBlock`, `LadderBlock`, modded `HORIZONTAL_FACING`) across **all Area box heights (`sizeY >= 1`)**, skipping invalid surfaces cleanly with clear surface-requirement hints when 0 valid cells exist.
 
 #### Fixed
 

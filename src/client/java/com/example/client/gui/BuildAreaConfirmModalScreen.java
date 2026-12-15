@@ -512,12 +512,30 @@ public class BuildAreaConfirmModalScreen extends Screen {
 				}
 			}
 
-			// Instruction / Description lines
-			int hintY = hasOrient ? (startY + 150) : (startY + 134);
-			String methodLine = this.textRenderer.trimToWidth("§eMethod: §fBottom-to-Top Layers", maxContentW);
-			String editorHintLine = this.textRenderer.trimToWidth("§7Open 3D Area Editor to rotate & see true 3D stair shapes.", maxContentW);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(methodLine), startX + 16, hintY, 0x00E5FF);
-			context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, hintY + 14, 0xAAAAAA);
+			// Instruction / Description lines (stay strictly above open3dEditorButton at startY + 182)
+			String surfaceReq = state != null
+				? com.example.blueprint.BlueprintBlock.describeSurfaceRequirement(state.getBlock())
+				: null;
+			if (hasOrient) {
+				String line1 = surfaceReq != null
+					? ("§a🌱 Req: §f" + surfaceReq + " §8(auto-filtered)")
+					: "§eMethod: §fBottom-to-Top Layers";
+				String line2 = surfaceReq != null
+					? "§eMethod: §fBottom-to-Top §8| §7Customize in 3D Editor"
+					: "§7Open 3D Area Editor to rotate & see true 3D stair shapes.";
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(line1, maxContentW)), startX + 16, startY + 151, 0x00E5FF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth(line2, maxContentW)), startX + 16, startY + 165, 0xAAAAAA);
+			} else if (surfaceReq != null) {
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§a🌱 Requires: §f" + surfaceReq, maxContentW)), startX + 16, startY + 114, 0x55FF55);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Invalid surfaces inside selection are automatically skipped.", maxContentW)), startX + 16, startY + 128, 0xAAAAAA);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§eMethod: §fBottom-to-Top Layers", maxContentW)), startX + 16, startY + 146, 0x00E5FF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§7Open 3D Area Editor to customize cells individually.", maxContentW)), startX + 16, startY + 160, 0xAAAAAA);
+			} else {
+				String methodLine = this.textRenderer.trimToWidth("§eMethod: §fBottom-to-Top Layers", maxContentW);
+				String editorHintLine = this.textRenderer.trimToWidth("§7Open 3D Area Editor to rotate & see true 3D stair shapes.", maxContentW);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(methodLine), startX + 16, startY + 134, 0x00E5FF);
+				context.drawTextWithShadow(this.textRenderer, Text.literal(editorHintLine), startX + 16, startY + 148, 0xAAAAAA);
+			}
 		} else {
 			context.drawTextWithShadow(this.textRenderer, Text.literal(this.textRenderer.trimToWidth("§c⚠ Incomplete corner selection (Set Pos1 & Pos2)", maxContentW)), startX + 16, startY + 34, 0xFF5555);
 			String atk = com.example.client.ClientKeybindLabels.get().attackFull();
@@ -673,6 +691,12 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		if (block == net.minecraft.block.Blocks.LAVA) {
 			return new ItemStack(net.minecraft.item.Items.LAVA_BUCKET);
 		}
+		if (block == net.minecraft.block.Blocks.POWDER_SNOW) {
+			return new ItemStack(net.minecraft.item.Items.POWDER_SNOW_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.TRIPWIRE) {
+			return new ItemStack(net.minecraft.item.Items.STRING);
+		}
 		if (block == net.minecraft.block.Blocks.FARMLAND || block == net.minecraft.block.Blocks.DIRT_PATH) {
 			return new ItemStack(net.minecraft.item.Items.DIRT);
 		}
@@ -682,7 +706,7 @@ public class BuildAreaConfirmModalScreen extends Screen {
 				return new ItemStack(bucket);
 			}
 		}
-		Item item = block != null ? block.asItem() : Registries.ITEM.get(blockId);
+		Item item = block != null ? com.example.blueprint.BlueprintBlock.of(block.getDefaultState()).getRequiredItem() : Registries.ITEM.get(blockId);
 		return item != null && item != net.minecraft.item.Items.AIR ? new ItemStack(item) : ItemStack.EMPTY;
 	}
 
@@ -695,6 +719,12 @@ public class BuildAreaConfirmModalScreen extends Screen {
 		if (block == net.minecraft.block.Blocks.LAVA) {
 			return "Lava (Lava Bucket)";
 		}
+		if (block == net.minecraft.block.Blocks.POWDER_SNOW) {
+			return "Powder Snow (Powder Snow Bucket)";
+		}
+		if (block == net.minecraft.block.Blocks.TRIPWIRE) {
+			return "Tripwire (String)";
+		}
 		if (block == net.minecraft.block.Blocks.FARMLAND) {
 			return "Farmland (Tilled Dirt)";
 		}
@@ -705,6 +735,14 @@ public class BuildAreaConfirmModalScreen extends Screen {
 			Item bucket = block.getDefaultState().getFluidState().getFluid().getBucketItem();
 			if (bucket != null && bucket != net.minecraft.item.Items.AIR) {
 				return block.getName().getString() + " (" + bucket.getName().getString() + ")";
+			}
+		}
+		if (block != null) {
+			Item req = com.example.blueprint.BlueprintBlock.of(block.getDefaultState()).getRequiredItem();
+			if (req != null && req != net.minecraft.item.Items.AIR) {
+				String bName = block.getName().getString();
+				String iName = req.getName().getString();
+				return bName.equalsIgnoreCase(iName) ? iName : (bName + " (" + iName + ")");
 			}
 		}
 		ItemStack stack = resolveDisplayStack(blockId);

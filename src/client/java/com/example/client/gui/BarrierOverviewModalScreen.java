@@ -342,7 +342,10 @@ public class BarrierOverviewModalScreen extends Screen {
 		this.addDrawableChild(this.organizeBtn);
 		refreshOrganizeButton();
 
-		this.refreshBtn = ButtonWidget.builder(Text.literal("§b↻ Scan"), b -> rebuildEntries())
+		this.refreshBtn = ButtonWidget.builder(Text.literal("§b↻ Scan"), b -> {
+					ModClientNetworking.sendQueryOrganizeStatus();
+					rebuildEntries();
+				})
 				.dimensions(startX + WINDOW_WIDTH - 148, footerY, 64, 18)
 				.tooltip(Tooltip.of(Text.literal("Rescan nearby containers, locks, and barriers")))
 				.build();
@@ -353,6 +356,7 @@ public class BarrierOverviewModalScreen extends Screen {
 				.build();
 		this.addDrawableChild(this.closeBtn);
 
+		ModClientNetworking.sendQueryOrganizeStatus();
 		rebuildEntries();
 	}
 

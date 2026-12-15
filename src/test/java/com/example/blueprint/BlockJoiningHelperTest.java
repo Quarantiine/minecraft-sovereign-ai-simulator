@@ -210,4 +210,65 @@ class BlockJoiningHelperTest {
 		assertTrue(goalSrc.contains("FluidFillable"));
 		assertTrue(goalSrc.contains("PitcherCropBlock"));
 	}
+
+	@Test
+	@DisplayName("Area Mode supports vanilla & modded plants, non-BlockItem placeables, category tabs, and sizeY >= 1 surface checks")
+	void testPlantsAndSurfaceRestrictedAreaSupport() throws Exception {
+		// Null-safe classification & requirement fallbacks (safe in headless unit tests without full registry bootstrap)
+		assertFalse(BlueprintBlock.isPlantOrSurfaceRestrictedBlock(null));
+		assertNull(BlueprintBlock.describeSurfaceRequirement(null));
+		assertTrue(BlueprintBlock.isAreaPickerHiddenInternalVariant(null));
+		assertFalse(BlockJoiningHelper.isNonVerticallyStackableBlock(null));
+		assertFalse(BlockJoiningHelper.shouldIncludeAreaFillCell(
+			null, net.minecraft.util.math.BlockPos.ORIGIN, null, null, true, true, 1, 1, 1, 0, 0, 0
+		));
+
+		// Complete category filter tabs exist cleanly in BlockPickerModalScreen
+		assertEquals("All", com.example.client.gui.BlockPickerModalScreen.CategoryFilter.ALL.label());
+		assertEquals("Blocks", com.example.client.gui.BlockPickerModalScreen.CategoryFilter.BLOCKS.label());
+		assertEquals("Plants & Items", com.example.client.gui.BlockPickerModalScreen.CategoryFilter.PLANTS_AND_ITEMS.label());
+
+		// Wiring & non-BlockItem / modded item / surface-check contracts across modules
+		String bpBlockSrc = Files.readString(Path.of("src/main/java/com/example/blueprint/BlueprintBlock.java"));
+		assertTrue(bpBlockSrc.contains("Blocks.TRIPWIRE"));
+		assertTrue(bpBlockSrc.contains("Blocks.POWDER_SNOW"));
+		assertTrue(bpBlockSrc.contains("Items.POWDER_SNOW_BUCKET"));
+		assertTrue(bpBlockSrc.contains("isAreaPickerHiddenInternalVariant"));
+		assertTrue(bpBlockSrc.contains("isPlantOrSurfaceRestrictedBlock"));
+		assertTrue(bpBlockSrc.contains("describeSurfaceRequirement"));
+		assertTrue(bpBlockSrc.contains("public static BlueprintBlock of(BlockState state)"));
+
+		String pickerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlockPickerModalScreen.java"));
+		assertTrue(pickerSrc.contains("PLANTS_AND_ITEMS"));
+		assertTrue(pickerSrc.contains("Blocks.TRIPWIRE"));
+		assertTrue(pickerSrc.contains("Blocks.POWDER_SNOW"));
+		assertTrue(pickerSrc.contains("describeSurfaceRequirement"));
+		assertTrue(pickerSrc.contains("isAreaPickerHiddenInternalVariant"));
+
+		String confirmSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BuildAreaConfirmModalScreen.java"));
+		assertTrue(confirmSrc.contains("Blocks.TRIPWIRE"));
+		assertTrue(confirmSrc.contains("Blocks.POWDER_SNOW"));
+		assertTrue(confirmSrc.contains("describeSurfaceRequirement"));
+
+		String helperSrc = Files.readString(Path.of("src/main/java/com/example/blueprint/BlockJoiningHelper.java"));
+		assertTrue(helperSrc.contains("canStackVerticalGroundPlantAt"));
+		assertTrue(helperSrc.contains("canStackVerticalCeilingPlantAt"));
+		assertTrue(helperSrc.contains("canCactusExistInArea"));
+		assertTrue(helperSrc.contains("SugarCaneBlock"));
+		assertTrue(helperSrc.contains("BambooBlock"));
+		assertTrue(helperSrc.contains("TwistingVinesBlock"));
+		assertTrue(helperSrc.contains("WeepingVinesBlock"));
+		assertTrue(helperSrc.contains("ChorusFlowerBlock"));
+
+		String editorSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/Area3DEditorWidget.java"));
+		assertTrue(editorSrc.contains("isCellAllowedForPlacement"));
+		assertTrue(editorSrc.contains("resolveCellTargetState"));
+
+		String sessionSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
+		assertTrue(sessionSrc.contains("&& !targetState.canPlaceAt(world, targetPos)"),
+			"Modded crops planted on custom modded farmland must validate via canPlaceAt");
+
+		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		assertTrue(goalSrc.contains("Items.POWDER_SNOW_BUCKET"));
+	}
 }

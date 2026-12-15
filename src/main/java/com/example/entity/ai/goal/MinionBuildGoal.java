@@ -1377,6 +1377,7 @@ public class MinionBuildGoal extends Goal {
 	private static boolean isFilledFluidBucket(Item item) {
 		return item == Items.WATER_BUCKET
 			|| item == Items.LAVA_BUCKET
+			|| item == Items.POWDER_SNOW_BUCKET
 			|| (item instanceof net.minecraft.item.BucketItem && item != Items.BUCKET);
 	}
 

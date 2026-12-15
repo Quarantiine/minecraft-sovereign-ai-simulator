@@ -30,6 +30,10 @@ import net.minecraft.block.CampfireBlock;
 import net.minecraft.block.CandleBlock;
 import net.minecraft.block.CandleCakeBlock;
 import net.minecraft.block.CarpetBlock;
+import net.minecraft.block.CaveVines;
+import net.minecraft.block.CaveVinesHeadBlock;
+import net.minecraft.block.ChorusFlowerBlock;
+import net.minecraft.block.ChorusPlantBlock;
 import net.minecraft.block.CocoaBlock;
 import net.minecraft.block.CoralParentBlock;
 import net.minecraft.block.CoralWallFanBlock;
@@ -71,6 +75,7 @@ import net.minecraft.block.TallSeagrassBlock;
 import net.minecraft.block.TripwireBlock;
 import net.minecraft.block.TripwireHookBlock;
 import net.minecraft.block.TurtleEggBlock;
+import net.minecraft.block.TwistingVinesBlock;
 import net.minecraft.block.VineBlock;
 import net.minecraft.block.WallBannerBlock;
 import net.minecraft.block.WallHangingSignBlock;
@@ -79,6 +84,7 @@ import net.minecraft.block.WallRedstoneTorchBlock;
 import net.minecraft.block.WallSignBlock;
 import net.minecraft.block.WallSkullBlock;
 import net.minecraft.block.WallTorchBlock;
+import net.minecraft.block.WeepingVinesBlock;
 import net.minecraft.block.enums.Attachment;
 import net.minecraft.block.enums.BedPart;
 import net.minecraft.block.enums.BlockFace;
@@ -768,14 +774,76 @@ public final class BlockJoiningHelper {
 					return false;
 				}
 				BlockState below = world.getBlockState(worldPos.down());
-				return !below.isAir() && !below.isReplaceable() && below.getBlock() != block;
+				if (below.isAir() || below.isReplaceable() || below.getBlock() == block) {
+					return false;
+				}
+			}
+			if (world != null && worldPos != null) {
+				if (worldPos.getY() >= world.getTopY() - 1) {
+					return false;
+				}
+				BlockState upState = world.getBlockState(worldPos.up());
+				boolean upSpaceValid = (block instanceof TallSeagrassBlock)
+					? world.getFluidState(worldPos.up()).isOf(Fluids.WATER)
+					: (upState.isAir() || upState.isReplaceable());
+				if (!upSpaceValid) {
+					return false;
+				}
+				if (block instanceof TallPlantBlock) {
+					BlockState lowerCheck = resolvedState.contains(TallPlantBlock.HALF)
+						? resolvedState.with(TallPlantBlock.HALF, DoubleBlockHalf.LOWER)
+						: resolvedState;
+					return lowerCheck.canPlaceAt(world, worldPos);
+				}
 			}
 			return true;
 		}
 
-		// 3. Cactus horizontal spacing so adjacent cacti don't break each other
+		// 3. Cactus horizontal spacing + valid sand base + free cardinal neighbors
 		if (block instanceof CactusBlock) {
-			return shouldIncludeCactusCell(relX, relZ, sizeX, sizeZ);
+			if (!shouldIncludeCactusCell(relX, relZ, sizeX, sizeZ)) {
+				return false;
+			}
+			if (world != null && worldPos != null) {
+				return canCactusExistInArea(world, worldPos, resolvedState, relY);
+			}
+			return true;
+		}
+
+		// 3.5 Vertically stackable ground & ceiling plants, dripstone columns, and scaffolding
+		if (block instanceof KelpBlock) {
+			if (world != null && worldPos != null) {
+				if (!world.getFluidState(worldPos).isOf(Fluids.WATER)) {
+					return false;
+				}
+				return canStackVerticalGroundPlantAt(world, worldPos, resolvedState, relY, true);
+			}
+			return true;
+		}
+		if (block instanceof SugarCaneBlock || block instanceof BambooBlock || block instanceof BambooShootBlock
+				|| block instanceof TwistingVinesBlock || block instanceof ChorusFlowerBlock
+				|| block instanceof ChorusPlantBlock || block instanceof ScaffoldingBlock) {
+			if (world != null && worldPos != null) {
+				return canStackVerticalGroundPlantAt(world, worldPos, resolvedState, relY, false);
+			}
+			return true;
+		}
+		if (block instanceof WeepingVinesBlock || block instanceof CaveVinesHeadBlock || block instanceof CaveVines) {
+			if (world != null && worldPos != null) {
+				return canStackVerticalCeilingPlantAt(world, worldPos, resolvedState, relY, sizeY);
+			}
+			return true;
+		}
+		if (block instanceof PointedDripstoneBlock) {
+			if (world != null && worldPos != null) {
+				Direction dir = resolvedState.contains(PointedDripstoneBlock.VERTICAL_DIRECTION)
+					? resolvedState.get(PointedDripstoneBlock.VERTICAL_DIRECTION)
+					: Direction.UP;
+				return dir == Direction.DOWN
+					? canStackVerticalCeilingPlantAt(world, worldPos, resolvedState, relY, sizeY)
+					: canStackVerticalGroundPlantAt(world, worldPos, resolvedState, relY, false);
+			}
+			return true;
 		}
 
 		// 4. Water-surface floaters (Lily Pad, Frogspawn)
@@ -787,21 +855,16 @@ public final class BlockJoiningHelper {
 			return isBottomLayer;
 		}
 
-		// 5. Underwater-only plants (Kelp can stack in water; Seagrass stays on bottom/seabed)
-		if (block instanceof KelpBlock) {
-			return world == null || worldPos == null || world.getFluidState(worldPos).isOf(Fluids.WATER);
-		}
+		// 5. Underwater-only plants (Seagrass stays on valid solid seabed at all Area heights)
 		if (block instanceof SeagrassBlock) {
 			if (world != null && worldPos != null) {
 				if (!world.getFluidState(worldPos).isOf(Fluids.WATER)) {
 					return false;
 				}
-				if (sizeY >= 2) {
-					BlockState below = world.getBlockState(worldPos.down());
-					return !below.isAir() && !below.isReplaceable() && !(below.getBlock() instanceof SeagrassBlock)
-						&& below.isSideSolidFullSquare(world, worldPos.down(), Direction.UP);
-				}
-				return true;
+				BlockState below = world.getBlockState(worldPos.down());
+				return !below.isAir() && !below.isReplaceable() && !(below.getBlock() instanceof SeagrassBlock)
+					&& below.isSideSolidFullSquare(world, worldPos.down(), Direction.UP)
+					&& resolvedState.canPlaceAt(world, worldPos);
 			}
 			return isBottomLayer;
 		}
@@ -838,15 +901,12 @@ public final class BlockJoiningHelper {
 			return true;
 		}
 
-		// 8. General non-vertically-stackable floor/ceiling attachments (Carpets, Rails, Redstone, Torches, Crops, Flowers, etc.)
+		// 8. General non-vertically-stackable floor/ceiling/wall attachments (Carpets, Rails, Redstone, Torches, Crops, Flowers, Plants, etc.)
 		if (isNonVerticallyStackableBlock(block)) {
-			if (sizeY < 2) {
-				return true;
+			if (world == null || worldPos == null) {
+				return sizeY < 2 || shouldIncludeSurfaceOnlyLayer(isBottomLayer, isTopLayer, isCeilingOnlyBlock(resolvedState));
 			}
 			boolean ceilingOnly = isCeilingOnlyBlock(resolvedState);
-			if (world == null || worldPos == null) {
-				return shouldIncludeSurfaceOnlyLayer(isBottomLayer, isTopLayer, ceilingOnly);
-			}
 			if (ceilingOnly) {
 				BlockState above = world.getBlockState(worldPos.up());
 				if (above.isAir() || above.isReplaceable() || above.getBlock() == block) {
@@ -855,15 +915,109 @@ public final class BlockJoiningHelper {
 				BlockState attached = attachDirectionalBlockToValidSurface(world, worldPos, resolvedState);
 				return attached != null && attached.canPlaceAt(world, worldPos);
 			}
-			BlockState below = world.getBlockState(worldPos.down());
-			if (below.isAir() || below.isReplaceable() || below.getBlock() == block) {
+			if (block instanceof TripwireBlock) {
+				return resolvedState.canPlaceAt(world, worldPos);
+			}
+			if (block instanceof CocoaBlock
+					|| block instanceof CoralParentBlock
+					|| block instanceof AmethystClusterBlock
+					|| block instanceof WallMountedBlock
+					|| block instanceof BellBlock) {
+				BlockState attached = attachDirectionalBlockToValidSurface(world, worldPos, resolvedState);
+				return attached != null && attached.canPlaceAt(world, worldPos);
+			}
+			BlockState attached = attachDirectionalBlockToValidSurface(world, worldPos, resolvedState);
+			if (attached == null || !attached.canPlaceAt(world, worldPos)) {
 				return false;
 			}
+			BlockState below = world.getBlockState(worldPos.down());
+			// Prevent stacked non-stackables when placing a taller selection onto already-identical plants
+			return below.getBlock() != block;
+		}
+
+		// 9. Universal vanilla & modded fallback: if any other block overrides placement surface rules
+		// (such as custom modded crops, herbs, wires, or attachments), enforce canPlaceAt on live worlds
+		if (world != null && worldPos != null) {
 			BlockState attached = attachDirectionalBlockToValidSurface(world, worldPos, resolvedState);
 			return attached != null && attached.canPlaceAt(world, worldPos);
 		}
 
 		return true;
+	}
+
+	private static boolean canStackVerticalGroundPlantAt(
+		World world,
+		BlockPos worldPos,
+		BlockState resolvedState,
+		int relY,
+		boolean requireSubmergedWater
+	) {
+		Block targetBlock = resolvedState.getBlock();
+		for (int step = 0; step <= relY; step++) {
+			BlockPos testPos = worldPos.down(step);
+			if (requireSubmergedWater && !world.getFluidState(testPos).isOf(Fluids.WATER)) {
+				return false;
+			}
+			BlockState below = world.getBlockState(testPos.down());
+			if (!below.isAir() && !below.isReplaceable()) {
+				return resolvedState.canPlaceAt(world, testPos);
+			}
+			if (below.getBlock() == targetBlock) {
+				return true;
+			}
+			if (step == relY) {
+				return resolvedState.canPlaceAt(world, testPos);
+			}
+		}
+		return false;
+	}
+
+	private static boolean canStackVerticalCeilingPlantAt(
+		World world,
+		BlockPos worldPos,
+		BlockState resolvedState,
+		int relY,
+		int sizeY
+	) {
+		Block targetBlock = resolvedState.getBlock();
+		int maxStep = Math.max(0, (sizeY - 1) - relY);
+		for (int step = 0; step <= maxStep; step++) {
+			BlockPos testPos = worldPos.up(step);
+			BlockState above = world.getBlockState(testPos.up());
+			if (!above.isAir() && !above.isReplaceable()) {
+				return resolvedState.canPlaceAt(world, testPos);
+			}
+			if (above.getBlock() == targetBlock) {
+				return true;
+			}
+			if (step == maxStep) {
+				return resolvedState.canPlaceAt(world, testPos);
+			}
+		}
+		return false;
+	}
+
+	private static boolean canCactusExistInArea(World world, BlockPos worldPos, BlockState cactusState, int relY) {
+		for (int step = 0; step <= relY; step++) {
+			BlockPos testPos = worldPos.down(step);
+			for (Direction hDir : Direction.Type.HORIZONTAL) {
+				BlockState side = world.getBlockState(testPos.offset(hDir));
+				if (side.isSolid() || world.getFluidState(testPos.offset(hDir)).isOf(Fluids.LAVA)) {
+					return false;
+				}
+			}
+			BlockState below = world.getBlockState(testPos.down());
+			if (!below.isAir() && !below.isReplaceable()) {
+				return cactusState.canPlaceAt(world, testPos);
+			}
+			if (below.isOf(Blocks.CACTUS)) {
+				return true;
+			}
+			if (step == relY) {
+				return cactusState.canPlaceAt(world, testPos);
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -1219,7 +1373,11 @@ public final class BlockJoiningHelper {
 			|| block instanceof BellBlock
 			|| block instanceof LanternBlock
 			|| block instanceof PropaguleBlock
-			|| isWallOnlyBlock(block);
+			|| block instanceof CocoaBlock
+			|| block instanceof TripwireHookBlock
+			|| block instanceof LadderBlock
+			|| isWallOnlyBlock(block)
+			|| (!state.canPlaceAt(world, pos) && state.contains(Properties.HORIZONTAL_FACING));
 		if (!needsAutoAttach) {
 			return state;
 		}

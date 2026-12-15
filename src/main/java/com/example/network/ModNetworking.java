@@ -69,6 +69,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(SetStorageFilterPayload.ID, SetStorageFilterPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ToggleDrainStoragePayload.ID, ToggleDrainStoragePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(OrganizeStoragePayload.ID, OrganizeStoragePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(QueryOrganizeStatusPayload.ID, QueryOrganizeStatusPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ManageConstructionSessionPayload.ID, ManageConstructionSessionPayload.PACKET_CODEC);
 
 		// S2C Payloads for active blueprint wireframe and patrol route synchronization
@@ -285,6 +286,13 @@ public class ModNetworking {
 			context.server().execute(() -> {
 				if (player == null || payload == null) return;
 				com.example.barrier.StorageOrganizeManager.getInstance().startOrToggleOrganize(player, payload.cancelOnly());
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(QueryOrganizeStatusPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null) return;
+				com.example.barrier.StorageOrganizeManager.syncStatusToPlayer(player);
 			});
 		});
 		ServerPlayNetworking.registerGlobalReceiver(ManageConstructionSessionPayload.ID, (payload, context) -> {

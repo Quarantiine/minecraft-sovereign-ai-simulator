@@ -713,6 +713,13 @@ public class ModClientNetworking {
 		ClientPlayNetworking.send(new com.example.network.OrganizeStoragePayload(cancelOnly));
 	}
 
+	public static void sendQueryOrganizeStatus() {
+		net.minecraft.client.MinecraftClient mc = net.minecraft.client.MinecraftClient.getInstance();
+		if (mc != null && mc.getNetworkHandler() != null) {
+			ClientPlayNetworking.send(new com.example.network.QueryOrganizeStatusPayload());
+		}
+	}
+
 	public static void sendManageConstructionSession(
 		java.util.UUID sessionId,
 		com.example.network.ManageConstructionSessionPayload.Action action

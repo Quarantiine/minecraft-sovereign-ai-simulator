@@ -46,6 +46,10 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 		this(offset, null);
 	}
 
+	public static BlueprintBlock of(BlockState state) {
+		return new BlueprintBlock(BlockPos.ORIGIN, state);
+	}
+
 	public BlueprintBlock {
 		Objects.requireNonNull(offset, "offset cannot be null");
 		if (state != null && state.getBlock() instanceof BedBlock && state.contains(BedBlock.OCCUPIED) && state.get(BedBlock.OCCUPIED)) {
@@ -78,6 +82,9 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 			}
 			if (this.state.isOf(net.minecraft.block.Blocks.LAVA)) {
 				return net.minecraft.item.Items.LAVA_BUCKET;
+			}
+			if (this.state.isOf(net.minecraft.block.Blocks.POWDER_SNOW)) {
+				return net.minecraft.item.Items.POWDER_SNOW_BUCKET;
 			}
 			// Modded liquid fluid blocks (excluding waterlogged solid blocks): resolve via Fluid.getBucketItem()
 			if (this.state.isLiquid()) {
@@ -479,8 +486,216 @@ public record BlueprintBlock(BlockPos offset, BlockState state) implements Compa
 		} catch (Throwable ignored) {
 		}
 
+		if (block == net.minecraft.block.Blocks.POWDER_SNOW) {
+			return true;
+		}
+		if (block == net.minecraft.block.Blocks.TRIPWIRE) {
+			return true;
+		}
 		net.minecraft.item.Item item = block.asItem();
-		return item instanceof net.minecraft.item.BlockItem;
+		if (item instanceof net.minecraft.item.BlockItem) {
+			return true;
+		}
+		// Allow modded or special plant/crop/surface items whose asItem() resolves to a real usable Item
+		// (as long as the block is breakable in survival, i.e., hardness >= 0).
+		if (item != null && item != net.minecraft.item.Items.AIR) {
+			try {
+				return block.getDefaultState().getHardness(net.minecraft.world.EmptyBlockView.INSTANCE, net.minecraft.util.math.BlockPos.ORIGIN) >= 0.0F;
+			} catch (Throwable ignored) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Returns true for internal secondary/growth plant stem or flower-pot variants that
+	 * duplicate a cleaner primary item in the Block Picker (e.g., {@code kelp_plant} vs {@code kelp}).
+	 */
+	public static boolean isAreaPickerHiddenInternalVariant(Block block) {
+		if (block == null || block == net.minecraft.block.Blocks.AIR) {
+			return true;
+		}
+		if (block == net.minecraft.block.Blocks.KELP_PLANT
+				|| block == net.minecraft.block.Blocks.TWISTING_VINES_PLANT
+				|| block == net.minecraft.block.Blocks.WEEPING_VINES_PLANT
+				|| block == net.minecraft.block.Blocks.CAVE_VINES_PLANT
+				|| block == net.minecraft.block.Blocks.BAMBOO_SAPLING
+				|| block == net.minecraft.block.Blocks.ATTACHED_MELON_STEM
+				|| block == net.minecraft.block.Blocks.ATTACHED_PUMPKIN_STEM
+				|| block == net.minecraft.block.Blocks.BUBBLE_COLUMN
+				|| block == net.minecraft.block.Blocks.VOID_AIR
+				|| block == net.minecraft.block.Blocks.CAVE_AIR
+				|| block == net.minecraft.block.Blocks.MOVING_PISTON
+				|| block == net.minecraft.block.Blocks.PISTON_HEAD
+				|| block == net.minecraft.block.Blocks.FIRE
+				|| block == net.minecraft.block.Blocks.SOUL_FIRE) {
+			return true;
+		}
+		if (block instanceof net.minecraft.block.FlowerPotBlock pot
+				&& pot.getContent() != net.minecraft.block.Blocks.AIR) {
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Returns true when {@code block} is a vanilla or modded plant, flora, crop, aquatic growth,
+	 * vine, coral, fluid, or surface-restricted non-full attachment item.
+	 */
+	public static boolean isPlantOrSurfaceRestrictedBlock(Block block) {
+		if (block == null) {
+			return false;
+		}
+		return block instanceof net.minecraft.block.PlantBlock
+			|| block instanceof net.minecraft.block.AbstractPlantPartBlock
+			|| block instanceof net.minecraft.block.SugarCaneBlock
+			|| block instanceof net.minecraft.block.CactusBlock
+			|| block instanceof net.minecraft.block.BambooBlock
+			|| block instanceof net.minecraft.block.BambooShootBlock
+			|| block instanceof net.minecraft.block.NetherWartBlock
+			|| block instanceof net.minecraft.block.CocoaBlock
+			|| block instanceof net.minecraft.block.ChorusFlowerBlock
+			|| block instanceof net.minecraft.block.ChorusPlantBlock
+			|| block instanceof net.minecraft.block.VineBlock
+			|| block instanceof net.minecraft.block.MultifaceGrowthBlock
+			|| block instanceof net.minecraft.block.CoralParentBlock
+			|| block instanceof net.minecraft.block.CoralBlockBlock
+			|| block instanceof net.minecraft.block.TripwireBlock
+			|| block instanceof net.minecraft.block.TripwireHookBlock
+			|| block instanceof net.minecraft.block.RedstoneWireBlock
+			|| block instanceof net.minecraft.block.AbstractRedstoneGateBlock
+			|| block instanceof net.minecraft.block.AbstractRailBlock
+			|| block instanceof net.minecraft.block.TorchBlock
+			|| block instanceof net.minecraft.block.LanternBlock
+			|| block instanceof net.minecraft.block.PointedDripstoneBlock
+			|| block instanceof net.minecraft.block.CarpetBlock
+			|| block instanceof net.minecraft.block.SnowBlock
+			|| block instanceof net.minecraft.block.AbstractPressurePlateBlock
+			|| block instanceof net.minecraft.block.ButtonBlock
+			|| block instanceof net.minecraft.block.LeverBlock
+			|| block instanceof net.minecraft.block.LadderBlock
+			|| block instanceof net.minecraft.block.CandleBlock
+			|| block instanceof net.minecraft.block.TurtleEggBlock
+			|| block instanceof net.minecraft.block.SeaPickleBlock
+			|| block instanceof net.minecraft.block.FluidBlock
+			|| block == net.minecraft.block.Blocks.POWDER_SNOW
+			|| block instanceof net.minecraft.block.AbstractSignBlock
+			|| block instanceof net.minecraft.block.AbstractBannerBlock
+			|| block instanceof net.minecraft.block.CampfireBlock
+			|| block instanceof net.minecraft.block.AmethystClusterBlock
+			|| block instanceof net.minecraft.block.SporeBlossomBlock
+			|| block instanceof net.minecraft.block.HangingRootsBlock
+			|| block instanceof net.minecraft.block.FlowerPotBlock
+			|| (block.asItem() != net.minecraft.item.Items.AIR && !(block.asItem() instanceof net.minecraft.item.BlockItem));
+	}
+
+	/**
+	 * Returns a concise human-readable surface requirement hint for plant/surface-restricted blocks,
+	 * or {@code null} when the block is a standard free-placing structural block.
+	 */
+	public static String describeSurfaceRequirement(Block block) {
+		if (block == null) {
+			return null;
+		}
+		if (block instanceof net.minecraft.block.CropBlock
+				|| block instanceof net.minecraft.block.StemBlock
+				|| block == net.minecraft.block.Blocks.TORCHFLOWER_CROP
+				|| block instanceof net.minecraft.block.PitcherCropBlock) {
+			return "Farmland (tilled soil)";
+		}
+		if (block instanceof net.minecraft.block.NetherWartBlock) {
+			return "Soul Sand";
+		}
+		if (block instanceof net.minecraft.block.CocoaBlock) {
+			return "Side of Jungle Log";
+		}
+		if (block instanceof net.minecraft.block.LilyPadBlock) {
+			return "Top of Water / Ice";
+		}
+		if (block instanceof net.minecraft.block.KelpBlock
+				|| block instanceof net.minecraft.block.SeagrassBlock
+				|| block instanceof net.minecraft.block.TallSeagrassBlock) {
+			return "Submerged in Water on soil/sand";
+		}
+		if (block instanceof net.minecraft.block.CoralParentBlock) {
+			return "Solid surface / wall face";
+		}
+		if (block instanceof net.minecraft.block.SugarCaneBlock) {
+			return "Sand / Dirt / Mud beside Water";
+		}
+		if (block instanceof net.minecraft.block.CactusBlock) {
+			return "Sand (checkerboard spacing)";
+		}
+		if (block instanceof net.minecraft.block.BambooBlock
+				|| block instanceof net.minecraft.block.BambooShootBlock) {
+			return "Dirt / Grass / Sand / Gravel / Mud";
+		}
+		if (block instanceof net.minecraft.block.MushroomPlantBlock) {
+			return "Mycelium / Podzol / shaded soil";
+		}
+		if (block instanceof net.minecraft.block.FungusBlock
+				|| block instanceof net.minecraft.block.RootsBlock
+				|| block instanceof net.minecraft.block.SproutsBlock) {
+			return "Nylium / Soul Soil / Dirt";
+		}
+		if (block instanceof net.minecraft.block.SweetBerryBushBlock
+				|| block instanceof net.minecraft.block.SaplingBlock
+				|| block instanceof net.minecraft.block.FlowerBlock
+				|| block instanceof net.minecraft.block.ShortPlantBlock
+				|| block instanceof net.minecraft.block.TallPlantBlock
+				|| block instanceof net.minecraft.block.AzaleaBlock
+				|| block instanceof net.minecraft.block.FlowerbedBlock
+				|| block instanceof net.minecraft.block.DeadBushBlock) {
+			return block instanceof net.minecraft.block.DeadBushBlock
+				? "Sand / Terracotta / Dirt / Podzol"
+				: "Grass / Dirt / Podzol / Moss";
+		}
+		if (block instanceof net.minecraft.block.BigDripleafBlock
+				|| block instanceof net.minecraft.block.SmallDripleafBlock) {
+			return "Clay / Moss / Dirt / submerged soil";
+		}
+		if (block instanceof net.minecraft.block.VineBlock
+				|| block instanceof net.minecraft.block.MultifaceGrowthBlock) {
+			return "Adjacent solid wall / ceiling";
+		}
+		if (block instanceof net.minecraft.block.CaveVines
+				|| block instanceof net.minecraft.block.WeepingVinesBlock
+				|| block instanceof net.minecraft.block.SporeBlossomBlock
+				|| block instanceof net.minecraft.block.HangingRootsBlock) {
+			return "Solid ceiling above";
+		}
+		if (block instanceof net.minecraft.block.TwistingVinesBlock) {
+			return "Solid ground below";
+		}
+		if (block instanceof net.minecraft.block.ChorusFlowerBlock
+				|| block instanceof net.minecraft.block.ChorusPlantBlock) {
+			return "End Stone (or Chorus stem)";
+		}
+		if (block instanceof net.minecraft.block.TripwireBlock) {
+			return "String (air or between hooks)";
+		}
+		if (block instanceof net.minecraft.block.AbstractRailBlock
+				|| block instanceof net.minecraft.block.RedstoneWireBlock
+				|| block instanceof net.minecraft.block.AbstractRedstoneGateBlock
+				|| block instanceof net.minecraft.block.CarpetBlock
+				|| block instanceof net.minecraft.block.SnowBlock
+				|| block instanceof net.minecraft.block.AbstractPressurePlateBlock) {
+			return "Solid top block face";
+		}
+		if (block instanceof net.minecraft.block.TorchBlock
+				|| block instanceof net.minecraft.block.LanternBlock
+				|| block instanceof net.minecraft.block.ButtonBlock
+				|| block instanceof net.minecraft.block.LeverBlock
+				|| block instanceof net.minecraft.block.LadderBlock
+				|| block instanceof net.minecraft.block.PointedDripstoneBlock
+				|| block instanceof net.minecraft.block.AmethystClusterBlock) {
+			return "Valid solid wall / floor / ceiling";
+		}
+		if (isPlantOrSurfaceRestrictedBlock(block)) {
+			return "Valid matching surface (auto-filtered)";
+		}
+		return null;
 	}
 
 	@Override

@@ -279,7 +279,12 @@ public class ConstructionManager {
 		);
 
 		if (areaBlueprint.getBlockCount() == 0) {
-			owner.sendMessage(Text.literal("§e⚠ No valid placement surfaces found in that area for " + blockName + "!§r"), true);
+			String req = com.example.blueprint.BlueprintBlock.describeSurfaceRequirement(fillBlockState.getBlock());
+			owner.sendMessage(
+				Text.literal("§e⚠ No valid placement surfaces found in that area for " + blockName
+					+ (req != null ? " §7(Requires: " + req + "§7)" : "") + "§e!§r"),
+				true
+			);
 			return null;
 		}
 
@@ -573,6 +578,7 @@ public class ConstructionManager {
 
 		session.markCompleted();
 		removeSession(session);
+		com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), session.getOwnerUuid());
 
 		// Inform tracking clients that the session has completed so persistent wireframe outline is removed
 		EndConstructionSessionPayload endPayload = new EndConstructionSessionPayload(session.getId());
@@ -1278,7 +1284,7 @@ public class ConstructionManager {
 		List<ConstructionSession> list = this.sessionsByOwner.get(ownerUuid);
 		if (list == null || list.isEmpty()) return false;
 		for (ConstructionSession session : list) {
-			if (session != null && session.isActive() && !session.isAwaitingResources()) {
+			if (session != null && session.isActive() && !session.isCompleted() && !session.isAwaitingResources()) {
 				return true;
 			}
 		}

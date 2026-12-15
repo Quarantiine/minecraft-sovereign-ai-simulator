@@ -383,6 +383,39 @@ public class Area3DEditorWidget {
 		return true;
 	}
 
+	private boolean isCellAllowedForPlacement(int idx, BlockState fillState) {
+		if (this.world == null || fillState == null || isAirState(fillState)) {
+			return true;
+		}
+		int x = cellX(idx);
+		int y = cellY(idx);
+		int z = cellZ(idx);
+		BlockPos worldPos = new BlockPos(this.minX + x, this.minY + y, this.minZ + z);
+		boolean isBottomLayer = (y == 0);
+		boolean isTopLayer = (y == this.sizeY - 1);
+		BlockState resolved = com.example.blueprint.BlockJoiningHelper.resolveAreaFillStateAt(
+			this.world, worldPos, fillState, isBottomLayer, isTopLayer, this.sizeY
+		);
+		return com.example.blueprint.BlockJoiningHelper.shouldIncludeAreaFillCell(
+			this.world, worldPos, resolved, fillState, isBottomLayer, isTopLayer,
+			this.sizeX, this.sizeY, this.sizeZ, x, y, z
+		);
+	}
+
+	private BlockState resolveCellTargetState(int idx, BlockState fillState) {
+		if (this.world == null || fillState == null || isAirState(fillState)) {
+			return fillState;
+		}
+		int x = cellX(idx);
+		int y = cellY(idx);
+		int z = cellZ(idx);
+		BlockPos worldPos = new BlockPos(this.minX + x, this.minY + y, this.minZ + z);
+		BlockState resolved = com.example.blueprint.BlockJoiningHelper.resolveAreaFillStateAt(
+			this.world, worldPos, fillState, (y == 0), (y == this.sizeY - 1), this.sizeY
+		);
+		return resolved != null ? resolved : fillState;
+	}
+
 	public void setFillAirEnabled(boolean enabled, BlockState fillState) {
 		if (this.fillAirEnabled == enabled) {
 			return;
@@ -392,9 +425,9 @@ public class Area3DEditorWidget {
 		BlockState safe = fillState != null ? fillState : safeDefaultBrickState();
 		for (int i = 0; i < this.totalCells; i++) {
 			if (isAirState(this.worldStates[i])) {
-				if (enabled) {
+				if (enabled && isCellAllowedForPlacement(i, safe)) {
 					this.actions[i] = ACTION_PLACE;
-					this.targetStates[i] = safe;
+					this.targetStates[i] = resolveCellTargetState(i, safe);
 				} else {
 					this.actions[i] = ACTION_UNTOUCHED;
 					this.selected[i] = false;
@@ -439,7 +472,13 @@ public class Area3DEditorWidget {
 		}
 		boolean anyChange = false;
 		for (int i = 0; i < this.totalCells; i++) {
-			if (isAirState(this.worldStates[i]) && this.actions[i] == ACTION_PLACE && !Objects.equals(this.targetStates[i], newState)) {
+			if (!isAirState(this.worldStates[i])) {
+				continue;
+			}
+			boolean allowed = isCellAllowedForPlacement(i, newState);
+			byte desiredAction = allowed ? ACTION_PLACE : ACTION_UNTOUCHED;
+			BlockState desiredState = allowed ? resolveCellTargetState(i, newState) : this.targetStates[i];
+			if (this.actions[i] != desiredAction || (allowed && !Objects.equals(this.targetStates[i], desiredState))) {
 				anyChange = true;
 				break;
 			}
@@ -449,8 +488,14 @@ public class Area3DEditorWidget {
 		}
 		pushUndoSnapshot();
 		for (int i = 0; i < this.totalCells; i++) {
-			if (isAirState(this.worldStates[i]) && this.actions[i] == ACTION_PLACE && !Objects.equals(this.targetStates[i], newState)) {
-				this.targetStates[i] = newState;
+			if (!isAirState(this.worldStates[i])) {
+				continue;
+			}
+			if (isCellAllowedForPlacement(i, newState)) {
+				this.actions[i] = ACTION_PLACE;
+				this.targetStates[i] = resolveCellTargetState(i, newState);
+			} else {
+				this.actions[i] = ACTION_UNTOUCHED;
 			}
 		}
 		rebuildBlockTypes();
@@ -613,7 +658,11 @@ public class Area3DEditorWidget {
 		boolean anyChange = false;
 		for (int i = 0; i < this.totalCells; i++) {
 			if (!this.selected[i]) continue;
-			if (this.actions[i] != action || (action == ACTION_PLACE && fillState != null && !Objects.equals(this.targetStates[i], fillState))) {
+			if (action == ACTION_PLACE && fillState != null && !isCellAllowedForPlacement(i, fillState)) {
+				continue;
+			}
+			BlockState desired = (action == ACTION_PLACE && fillState != null) ? resolveCellTargetState(i, fillState) : null;
+			if (this.actions[i] != action || (action == ACTION_PLACE && desired != null && !Objects.equals(this.targetStates[i], desired))) {
 				anyChange = true;
 				break;
 			}
@@ -625,9 +674,12 @@ public class Area3DEditorWidget {
 		int updated = 0;
 		for (int i = 0; i < this.totalCells; i++) {
 			if (this.selected[i]) {
+				if (action == ACTION_PLACE && fillState != null && !isCellAllowedForPlacement(i, fillState)) {
+					continue;
+				}
 				this.actions[i] = action;
 				if (action == ACTION_PLACE && fillState != null) {
-					this.targetStates[i] = fillState;
+					this.targetStates[i] = resolveCellTargetState(i, fillState);
 				}
 				updated++;
 			}

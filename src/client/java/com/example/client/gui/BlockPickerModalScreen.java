@@ -31,7 +31,7 @@ import org.lwjgl.glfw.GLFW;
 public class BlockPickerModalScreen extends Screen {
 
 	public static final int WINDOW_WIDTH = 380;
-	public static final int WINDOW_HEIGHT = 240;
+	public static final int WINDOW_HEIGHT = 256;
 
 	private static final int COLUMNS = 9;
 	private static final int SLOT_SIZE = 24;
@@ -39,7 +39,31 @@ public class BlockPickerModalScreen extends Screen {
 	private static final int SCROLLBAR_WIDTH = 6;
 	private static final int MAX_RECENT_BLOCKS = 10;
 
-	public record BlockEntry(Identifier id, Block block, Item item, ItemStack stack, String searchKey) {}
+	public enum CategoryFilter {
+		ALL("All"),
+		BLOCKS("Blocks"),
+		PLANTS_AND_ITEMS("Plants & Items");
+
+		private final String label;
+
+		CategoryFilter(String label) {
+			this.label = label;
+		}
+
+		public String label() {
+			return this.label;
+		}
+	}
+
+	public record BlockEntry(
+		Identifier id,
+		Block block,
+		Item item,
+		ItemStack stack,
+		String searchKey,
+		boolean plantOrSurfaceItem,
+		String surfaceHint
+	) {}
 
 	private static List<BlockEntry> cachedSurvivalBlocks = null;
 	private static List<BlockEntry> cachedCreativeBlocks = null;
@@ -51,8 +75,12 @@ public class BlockPickerModalScreen extends Screen {
 
 	private TextFieldWidget searchField;
 	private String searchQuery = "";
+	private CategoryFilter activeCategory = CategoryFilter.ALL;
 	private final List<BlockEntry> filteredEntries = new ArrayList<>();
 
+	private ButtonWidget catAllBtn;
+	private ButtonWidget catBlocksBtn;
+	private ButtonWidget catPlantsBtn;
 	private ButtonWidget cancelButton;
 
 	private int winX;
@@ -103,7 +131,8 @@ public class BlockPickerModalScreen extends Screen {
 		List<BlockEntry> creativeList = new ArrayList<>();
 		if (Registries.BLOCK != null && Registries.ITEM != null) {
 			for (Block block : Registries.BLOCK) {
-				if (block == null || block.getDefaultState().isAir()) {
+				if (block == null || block.getDefaultState().isAir()
+						|| com.example.blueprint.BlueprintBlock.isAreaPickerHiddenInternalVariant(block)) {
 					continue;
 				}
 				Identifier id = Registries.BLOCK.getId(block);
@@ -129,21 +158,44 @@ public class BlockPickerModalScreen extends Screen {
 					item = net.minecraft.item.Items.LAVA_BUCKET;
 					stack = new ItemStack(net.minecraft.item.Items.LAVA_BUCKET);
 					name = "Lava (Lava Bucket)";
+				} else if (block == net.minecraft.block.Blocks.POWDER_SNOW) {
+					item = net.minecraft.item.Items.POWDER_SNOW_BUCKET;
+					stack = new ItemStack(net.minecraft.item.Items.POWDER_SNOW_BUCKET);
+					name = "Powder Snow (Powder Snow Bucket)";
 				} else if (block instanceof net.minecraft.block.FluidBlock
 						&& block.getDefaultState().getFluidState().isStill()
 						&& block.getDefaultState().getFluidState().getFluid().getBucketItem() != net.minecraft.item.Items.AIR) {
 					item = block.getDefaultState().getFluidState().getFluid().getBucketItem();
 					stack = new ItemStack(item);
 					name = block.getName().getString() + " (" + item.getName().getString() + ")";
+				} else if (block == net.minecraft.block.Blocks.TRIPWIRE) {
+					item = net.minecraft.item.Items.STRING;
+					stack = new ItemStack(net.minecraft.item.Items.STRING);
+					name = "Tripwire (String)";
 				} else if (item instanceof BlockItem blockItem && !blockItem.getBlock().getDefaultState().isAir()) {
 					stack = new ItemStack(item);
-					name = item.getName().getString();
+					String bName = block.getName().getString();
+					String iName = item.getName().getString();
+					name = bName.equalsIgnoreCase(iName) ? iName : (bName + " (" + iName + ")");
 				} else {
-					continue;
+					Item resolved = com.example.blueprint.BlueprintBlock.of(block.getDefaultState()).getRequiredItem();
+					if (resolved == null || resolved == net.minecraft.item.Items.AIR) {
+						continue;
+					}
+					item = resolved;
+					stack = new ItemStack(item);
+					String bName = block.getName().getString();
+					String iName = item.getName().getString();
+					name = bName.equalsIgnoreCase(iName) ? iName : (bName + " (" + iName + ")");
 				}
+				if (stack.isEmpty()) continue;
 
-				String searchKey = id.toString().toLowerCase(Locale.ROOT) + " " + name.toLowerCase(Locale.ROOT);
-				BlockEntry entry = new BlockEntry(id, block, item, stack, searchKey);
+				boolean plantOrSurface = com.example.blueprint.BlueprintBlock.isPlantOrSurfaceRestrictedBlock(block);
+				String surfaceHint = com.example.blueprint.BlueprintBlock.describeSurfaceRequirement(block);
+				String searchKey = (id.toString() + " " + name + " " + block.getName().getString() + " " + item.getName().getString()
+					+ (plantOrSurface ? " plant flora crop seed item" : "")
+					+ (surfaceHint != null ? " " + surfaceHint : "")).toLowerCase(Locale.ROOT);
+				BlockEntry entry = new BlockEntry(id, block, item, stack, searchKey, plantOrSurface, surfaceHint);
 				creativeList.add(entry);
 				if (!(block instanceof net.minecraft.block.InfestedBlock)
 					&& com.example.blueprint.BlueprintBlock.isSurvivalPlaceableBlock(block)) {
@@ -165,12 +217,12 @@ public class BlockPickerModalScreen extends Screen {
 		this.winY = (this.height - WINDOW_HEIGHT) / 2;
 
 		this.gridX = this.winX + 16;
-		this.gridY = this.winY + 58;
+		this.gridY = this.winY + 74;
 		this.gridW = COLUMNS * SLOT_SIZE;
 		this.gridH = 140;
 
 		this.recentX = this.winX + 252;
-		this.recentY = this.winY + 58;
+		this.recentY = this.winY + 74;
 		this.recentW = 112;
 		this.recentH = 140;
 
@@ -178,16 +230,37 @@ public class BlockPickerModalScreen extends Screen {
 		this.searchField = new TextFieldWidget(
 			this.textRenderer,
 			this.winX + 16,
-			this.winY + 32,
+			this.winY + 29,
 			WINDOW_WIDTH - 32,
 			18,
 			Text.literal("Search Blocks")
 		);
 		this.searchField.setMaxLength(32);
-		this.searchField.setPlaceholder(Text.literal("§8🔍 Search placeable blocks..."));
+		this.searchField.setPlaceholder(Text.literal("§8🔍 Search blocks, plants, seeds, modded items..."));
 		this.searchField.setChangedListener(this::setSearchQuery);
 		this.addSelectableChild(this.searchField);
 		this.setInitialFocus(this.searchField);
+
+		// 1.5 Category filter tabs (All | Blocks | Plants & Items)
+		int tabY = this.winY + 52;
+		this.catAllBtn = ButtonWidget.builder(Text.literal(""), b -> selectCategory(CategoryFilter.ALL))
+			.dimensions(this.winX + 16, tabY, 64, 16)
+			.tooltip(Tooltip.of(Text.literal("Show all blocks, plants, and placeable items")))
+			.build();
+		this.addDrawableChild(this.catAllBtn);
+
+		this.catBlocksBtn = ButtonWidget.builder(Text.literal(""), b -> selectCategory(CategoryFilter.BLOCKS))
+			.dimensions(this.winX + 84, tabY, 80, 16)
+			.tooltip(Tooltip.of(Text.literal("Show building & structural blocks only")))
+			.build();
+		this.addDrawableChild(this.catBlocksBtn);
+
+		this.catPlantsBtn = ButtonWidget.builder(Text.literal(""), b -> selectCategory(CategoryFilter.PLANTS_AND_ITEMS))
+			.dimensions(this.winX + 168, tabY, 114, 16)
+			.tooltip(Tooltip.of(Text.literal("§a🌱 Show vanilla & modded plants, crops, seeds, vines, coral & surface items")))
+			.build();
+		this.addDrawableChild(this.catPlantsBtn);
+		refreshCategoryButtons();
 
 		// 2. Action buttons at bottom tray
 		this.cancelButton = ButtonWidget.builder(Text.literal("§c✖ Cancel"), b -> this.close())
@@ -197,6 +270,28 @@ public class BlockPickerModalScreen extends Screen {
 		this.addDrawableChild(this.cancelButton);
 
 		refilter();
+	}
+
+	private void selectCategory(CategoryFilter cat) {
+		this.activeCategory = cat != null ? cat : CategoryFilter.ALL;
+		this.scrollOffset = 0.0D;
+		refreshCategoryButtons();
+		refilter();
+	}
+
+	private void refreshCategoryButtons() {
+		if (this.catAllBtn != null) {
+			boolean sel = this.activeCategory == CategoryFilter.ALL;
+			this.catAllBtn.setMessage(Text.literal((sel ? "§b" : "§7") + CategoryFilter.ALL.label()));
+		}
+		if (this.catBlocksBtn != null) {
+			boolean sel = this.activeCategory == CategoryFilter.BLOCKS;
+			this.catBlocksBtn.setMessage(Text.literal((sel ? "§b" : "§7") + CategoryFilter.BLOCKS.label()));
+		}
+		if (this.catPlantsBtn != null) {
+			boolean sel = this.activeCategory == CategoryFilter.PLANTS_AND_ITEMS;
+			this.catPlantsBtn.setMessage(Text.literal((sel ? "§a" : "§7") + "🌱 " + CategoryFilter.PLANTS_AND_ITEMS.label()));
+		}
 	}
 
 	public void setSearchQuery(String query) {
@@ -212,13 +307,15 @@ public class BlockPickerModalScreen extends Screen {
 		}
 		List<BlockEntry> sourceList = shouldShowCreativeBlocks() ? cachedCreativeBlocks : cachedSurvivalBlocks;
 		if (sourceList != null) {
-			if (this.searchQuery.isEmpty()) {
-				this.filteredEntries.addAll(sourceList);
-			} else {
-				for (BlockEntry entry : sourceList) {
-					if (entry.searchKey().contains(this.searchQuery)) {
-						this.filteredEntries.add(entry);
-					}
+			for (BlockEntry entry : sourceList) {
+				if (this.activeCategory == CategoryFilter.BLOCKS && entry.plantOrSurfaceItem()) {
+					continue;
+				}
+				if (this.activeCategory == CategoryFilter.PLANTS_AND_ITEMS && !entry.plantOrSurfaceItem()) {
+					continue;
+				}
+				if (this.searchQuery.isEmpty() || entry.searchKey().contains(this.searchQuery)) {
+					this.filteredEntries.add(entry);
 				}
 			}
 		}
@@ -505,11 +602,22 @@ public class BlockPickerModalScreen extends Screen {
 		if (hoveredEntry != null) {
 			List<Text> tooltip = new ArrayList<>();
 			tooltip.add(Text.literal("§f" + hoveredEntry.stack().getName().getString()));
+			if (!hoveredEntry.block().getName().getString().equalsIgnoreCase(hoveredEntry.stack().getName().getString())) {
+				tooltip.add(Text.literal("§7Places: §e" + hoveredEntry.block().getName().getString()));
+			}
+			if (hoveredEntry.surfaceHint() != null) {
+				tooltip.add(Text.literal("§a🌱 Requires: §f" + hoveredEntry.surfaceHint()));
+			}
 			tooltip.add(Text.literal("§8" + hoveredEntry.id().toString()));
 			context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
 		} else if (hoveredRecentStack != null && hoveredRecentId != null) {
 			List<Text> tooltip = new ArrayList<>();
 			tooltip.add(Text.literal("§6[Recent] §f" + hoveredRecentStack.getName().getString()));
+			Block recentBlock = Registries.BLOCK.get(hoveredRecentId);
+			String recentHint = com.example.blueprint.BlueprintBlock.describeSurfaceRequirement(recentBlock);
+			if (recentHint != null) {
+				tooltip.add(Text.literal("§a🌱 Requires: §f" + recentHint));
+			}
 			tooltip.add(Text.literal("§8" + hoveredRecentId.toString()));
 			tooltip.add(Text.literal("§eClick to pick instantly"));
 			context.drawTooltip(this.textRenderer, tooltip, mouseX, mouseY);
@@ -554,10 +662,22 @@ public class BlockPickerModalScreen extends Screen {
 		if (block == net.minecraft.block.Blocks.FARMLAND || block == net.minecraft.block.Blocks.DIRT_PATH) {
 			return new ItemStack(net.minecraft.item.Items.DIRT);
 		}
+		if (block == net.minecraft.block.Blocks.POWDER_SNOW) {
+			return new ItemStack(net.minecraft.item.Items.POWDER_SNOW_BUCKET);
+		}
+		if (block == net.minecraft.block.Blocks.TRIPWIRE) {
+			return new ItemStack(net.minecraft.item.Items.STRING);
+		}
 		if (block instanceof net.minecraft.block.FluidBlock) {
 			Item bucket = block.getDefaultState().getFluidState().getFluid().getBucketItem();
 			if (bucket != null && bucket != net.minecraft.item.Items.AIR) {
 				return new ItemStack(bucket);
+			}
+		}
+		if (block != null) {
+			Item resolved = com.example.blueprint.BlueprintBlock.of(block.getDefaultState()).getRequiredItem();
+			if (resolved != null && resolved != net.minecraft.item.Items.AIR) {
+				return new ItemStack(resolved);
 			}
 		}
 		return block != null ? new ItemStack(block) : ItemStack.EMPTY;

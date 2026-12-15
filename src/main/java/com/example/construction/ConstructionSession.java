@@ -986,12 +986,13 @@ public class ConstructionSession {
 				}
 			}
 
-			// Crops (Wheat, Carrots, Potatoes, Beetroots, Stems) MUST have Farmland directly underneath
+			// Crops (Wheat, Carrots, Potatoes, Beetroots, Stems, Modded Crops) MUST have Farmland or valid modded soil directly underneath
 			if (targetState.getBlock() instanceof net.minecraft.block.CropBlock
 					|| targetState.getBlock() instanceof net.minecraft.block.StemBlock
 					|| targetState.getBlock() instanceof net.minecraft.block.AttachedStemBlock) {
 				BlockPos underneath = targetPos.down();
-				if (!world.getBlockState(underneath).isOf(net.minecraft.block.Blocks.FARMLAND)) {
+				if (!world.getBlockState(underneath).isOf(net.minecraft.block.Blocks.FARMLAND)
+						&& !targetState.canPlaceAt(world, targetPos)) {
 					return false;
 				}
 			}

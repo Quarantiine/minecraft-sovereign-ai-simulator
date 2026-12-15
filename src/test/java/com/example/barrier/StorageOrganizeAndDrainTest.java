@@ -9,6 +9,7 @@ import com.example.barrier.StorageOrganizeManager.VirtualTransfer;
 import com.example.client.gui.BarrierOverviewModalScreen;
 import com.example.client.renderer.ClientProtectedStorageTracker;
 import com.example.network.OrganizeStoragePayload;
+import com.example.network.QueryOrganizeStatusPayload;
 import com.example.network.SyncOrganizeStatusPayload;
 import com.example.network.SyncProtectedStoragePayload;
 import com.example.network.ToggleDrainStoragePayload;
@@ -419,5 +420,35 @@ public class StorageOrganizeAndDrainTest {
 		String storageHelperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 		Assertions.assertTrue(storageHelperSrc.contains("public static boolean isOrganizeOffloadableBackpackItem(ItemStack stack)"));
 		Assertions.assertTrue(storageHelperSrc.contains("Items.SHIELD") && storageHelperSrc.contains("Items.ARROW"));
+	}
+
+	@Test
+	@DisplayName("QueryOrganizeStatusPayload and completeSession unlock Organize immediately after build/mine finishes")
+	void testPostCompletionOrganizeUnlockAndLiveQuery() throws Exception {
+		QueryOrganizeStatusPayload queryPayload = new QueryOrganizeStatusPayload();
+		RegistryByteBuf qBuf = new RegistryByteBuf(Unpooled.buffer(), DynamicRegistryManager.EMPTY);
+		QueryOrganizeStatusPayload.PACKET_CODEC.encode(qBuf, queryPayload);
+		Assertions.assertEquals(queryPayload, QueryOrganizeStatusPayload.PACKET_CODEC.decode(qBuf));
+
+		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		int completeIdx = cmSrc.indexOf("public void completeSession(");
+		Assertions.assertTrue(completeIdx > 0);
+		String completeBody = cmSrc.substring(completeIdx, Math.min(cmSrc.length(), completeIdx + 450));
+		Assertions.assertTrue(
+			completeBody.contains("StorageOrganizeManager.syncBlockedStatusToOwner("),
+			"completeSession must immediately sync unblocked Organize state to the session owner"
+		);
+		Assertions.assertTrue(
+			cmSrc.contains("!session.isCompleted()"),
+			"hasNonStalledActiveSessionForOwner must treat completed sessions as non-blocking immediately"
+		);
+
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netSrc.contains("QueryOrganizeStatusPayload.ID"),
+			"ModNetworking must register and handle QueryOrganizeStatusPayload");
+
+		String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
+		Assertions.assertTrue(overviewSrc.contains("ModClientNetworking.sendQueryOrganizeStatus()"),
+			"Opening or scanning BarrierOverviewModalScreen must request a fresh server Organize status sync");
 	}
 }
