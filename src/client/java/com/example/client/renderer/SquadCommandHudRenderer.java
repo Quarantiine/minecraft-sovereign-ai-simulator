@@ -78,15 +78,11 @@ public final class SquadCommandHudRenderer {
 	}
 
 	/**
-	 * Vertical Y translation applied to vanilla's action-bar / Arcane Build Flight overlay
-	 * so it sits cleanly above the Commanding Squads & Mode HUD banner.
+	 * Action-bar pop-up messages render cleanly in the top-left via {@link ActionBarHudRenderer},
+	 * so zero vertical lift is applied above the hotbar banner.
 	 */
 	public static float getOverlayLiftOffset(MinecraftClient client) {
-		if (!isVisible(client)) {
-			return 0.0F;
-		}
-		boolean survivalBars = !client.player.isCreative() && !client.player.isSpectator();
-		return survivalBars ? -18.0F : -10.0F;
+		return 0.0F;
 	}
 
 	private static void render(DrawContext context, RenderTickCounter tickCounter) {

@@ -757,7 +757,7 @@ public final class MinionInventoryStorageHelper {
 						&& Math.abs(pos.getZ() - center.getZ()) <= horizontalRadius) {
 						if (isAccessibleStorage(world, pos, be)) {
 							if (visited.add(pos)) {
-								if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtected(world, pos, ownerUuid)) {
+								if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, ownerUuid)) {
 									continue;
 								}
 								visited.addAll(com.example.barrier.ProtectedStorageManager.resolveContainerPositions(world, pos));

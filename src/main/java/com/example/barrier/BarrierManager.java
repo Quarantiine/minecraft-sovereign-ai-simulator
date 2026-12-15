@@ -121,6 +121,34 @@ public class BarrierManager {
 		return false;
 	}
 
+	/**
+	 * Checks whether the given position is inside a sealed Sovereign Barrier owned by a
+	 * <em>different</em> player than {@code ownerUuid}. Used for chest/container logistics
+	 * and storage organization so players' own chests inside their own base perimeter remain
+	 * usable while foreign players' base chests stay protected.
+	 */
+	public boolean isPositionProtectedByOtherOwner(World world, BlockPos pos, UUID ownerUuid) {
+		if (pos == null) return false;
+		if (ownerUuid == null) {
+			return isPositionProtected(world, pos, null);
+		}
+		for (Map.Entry<UUID, List<BarrierZone>> entry : this.playerZones.entrySet()) {
+			if (ownerUuid.equals(entry.getKey())) {
+				continue;
+			}
+			List<BarrierZone> zones = entry.getValue();
+			if (zones == null) continue;
+			synchronized (zones) {
+				for (BarrierZone zone : zones) {
+					if (zone.isSealed() && zone.contains(pos)) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
 	public List<BarrierZone> getZones(UUID ownerUuid) {
 		if (ownerUuid == null) return Collections.emptyList();
 		List<BarrierZone> zones = this.playerZones.get(ownerUuid);

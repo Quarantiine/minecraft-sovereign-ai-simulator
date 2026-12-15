@@ -198,13 +198,13 @@ public class MinionOrganizeGoal extends Goal {
 				navigateTo(this.activeTargetPos);
 			}
 			if (this.navTicks > MAX_NAV_TICKS) {
-				// Gentle safety step closer or abort source phase if unreachable
+				// Mark unreachable source or deliver remotely if carrying items and pathing stalled
 				if (this.carryingStack.isEmpty()) {
-					StorageOrganizeManager.getInstance().releaseClaim(
+					BlockPos unreachableSrc = this.currentTransfer != null ? this.currentTransfer.sourcePos() : null;
+					StorageOrganizeManager.getInstance().markSourceUnreachable(
 						this.currentSession,
 						this.minion.getUuid(),
-						false,
-						0,
+						unreachableSrc,
 						serverWorld
 					);
 					this.currentTransfer = null;
@@ -306,8 +306,7 @@ public class MinionOrganizeGoal extends Goal {
 				depositedAny = MinionInventoryStorageHelper.depositStackIntoInventory(this.carryingStack, rawSrc);
 			}
 			if (!this.carryingStack.isEmpty()) {
-				ItemStack leftover = this.minion.getInventory().addStack(this.carryingStack.copy());
-				this.carryingStack = leftover;
+				this.carryingStack = safeAddToBackpackOrDrop(this.carryingStack);
 			}
 			world.playSound(null, destPos, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.5F, 0.95F);
 			orgMgr.releaseClaim(this.currentSession, this.minion.getUuid(), false, 0, world);
@@ -366,7 +365,7 @@ public class MinionOrganizeGoal extends Goal {
 			return;
 		}
 
-		this.minion.getInventory().addStack(this.carryingStack.copy());
+		safeAddToBackpackOrDrop(this.carryingStack);
 		this.carryingStack = ItemStack.EMPTY;
 		orgMgr.releaseClaim(this.currentSession, this.minion.getUuid(), movedCount > 0, movedCount, world);
 		this.currentTransfer = null;
@@ -380,15 +379,9 @@ public class MinionOrganizeGoal extends Goal {
 		this.minion.setActivelyOrganizing(false);
 		if (this.minion.getWorld() instanceof ServerWorld serverWorld) {
 			if (!this.carryingStack.isEmpty()) {
-				// Preempted mid-trip (e.g., build/mine started): safely deposit into nearby non-Drain OPEN storage or return to source/backpack
-				ItemStack rem = MinionInventoryStorageHelper.depositStackIntoNearbyContainer(
-					this.carryingStack,
-					serverWorld,
-					this.minion.getBlockPos(),
-					null,
-					this.minion.getOwnerUuid()
-				);
-				if (!rem.isEmpty() && this.currentTransfer != null && this.currentTransfer.sourcePos() != null) {
+				// Preempted mid-trip (e.g., build/mine started): return to unlocked source first, else nearby open chest, backpack, or world drop
+				ItemStack rem = this.carryingStack.copy();
+				if (this.currentTransfer != null && this.currentTransfer.sourcePos() != null) {
 					BlockPos srcPos = this.currentTransfer.sourcePos();
 					Inventory rawSrc = MinionInventoryStorageHelper.getRawVanillaContainerInventory(serverWorld, srcPos);
 					if (rawSrc != null && ProtectedStorageManager.getInstance().getAccessMode(serverWorld, srcPos) != ProtectedStorageManager.StorageAccessMode.LOCKED) {
@@ -396,7 +389,16 @@ public class MinionOrganizeGoal extends Goal {
 					}
 				}
 				if (!rem.isEmpty()) {
-					this.minion.getInventory().addStack(rem);
+					rem = MinionInventoryStorageHelper.depositStackIntoNearbyContainer(
+						rem,
+						serverWorld,
+						this.minion.getBlockPos(),
+						null,
+						this.minion.getOwnerUuid()
+					);
+				}
+				if (!rem.isEmpty()) {
+					safeAddToBackpackOrDrop(rem);
 				}
 				this.carryingStack = ItemStack.EMPTY;
 			}
@@ -441,6 +443,17 @@ public class MinionOrganizeGoal extends Goal {
 		if (this.savedHeldWeapon != null) {
 			this.minion.equipStack(EquipmentSlot.MAINHAND, this.savedHeldWeapon.copy());
 		}
+	}
+
+	private ItemStack safeAddToBackpackOrDrop(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return ItemStack.EMPTY;
+		}
+		ItemStack remainder = this.minion.getInventory().addStack(stack.copy());
+		if (!remainder.isEmpty()) {
+			this.minion.dropStack(remainder);
+		}
+		return ItemStack.EMPTY;
 	}
 
 	private static int findMatchingSlot(Inventory inv, ItemStack expected) {

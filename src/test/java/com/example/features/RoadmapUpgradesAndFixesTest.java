@@ -246,7 +246,9 @@ public class RoadmapUpgradesAndFixesTest {
 		Assertions.assertEquals(0xFFFFAA00, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.DELTA));
 		Assertions.assertEquals(0xFFFFFFFF, SquadCommandHudRenderer.resolveBorderColor(SquadGroup.ALL));
 		String inGameHudMixinSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/InGameHudMixin.java"));
-		Assertions.assertTrue(inGameHudMixinSrc.contains("getOverlayLiftOffset"));
+		Assertions.assertTrue(inGameHudMixinSrc.contains("ActionBarHudRenderer.renderOverlayCard(")
+			&& inGameHudMixinSrc.contains("ActionBarHudRenderer.shouldAcceptOverlayMessage("),
+			"InGameHudMixin must route Action Bar pop-ups into top-left ActionBarHudRenderer and protect alerts from ambient flight refresh");
 
 		String mouseSrc = Files.readString(Path.of("src/client/java/com/example/mixin/client/MouseMixin.java"));
 		Assertions.assertTrue(mouseSrc.contains("BuildingMode.BARRIER"));

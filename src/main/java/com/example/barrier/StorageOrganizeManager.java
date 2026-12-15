@@ -58,7 +58,7 @@ import net.minecraft.world.chunk.WorldChunk;
 public final class StorageOrganizeManager {
 
 	public static final int ORGANIZE_HORIZONTAL_RADIUS = 32;
-	public static final int ORGANIZE_VERTICAL_RADIUS = 16;
+	public static final int ORGANIZE_VERTICAL_RADIUS = 32;
 	public static final double MINION_RECRUIT_RADIUS = 96.0D;
 	private static final long CLAIM_TIMEOUT_TICKS = 400L;
 
@@ -211,10 +211,13 @@ public final class StorageOrganizeManager {
 		private final BlockPos anchorPos;
 		private final Map<UUID, OrganizeTransfer> activeClaims = new ConcurrentHashMap<>();
 		private final Set<String> fullDestItemKeys = ConcurrentHashMap.newKeySet();
+		private final Map<BlockPos, Integer> unreachableFailCounts = new ConcurrentHashMap<>();
+		private final Set<BlockPos> unreachableSourcePositions = ConcurrentHashMap.newKeySet();
 		private volatile boolean active = true;
 		private int movedStacksCount = 0;
 		private int movedItemsCount = 0;
 		private int skippedFullCount = 0;
+		private int skippedUnreachableCount = 0;
 		private long lastProgressTick = 0L;
 
 		OrganizeSession(UUID ownerUuid, String dimensionId, BlockPos anchorPos, long worldTick) {
@@ -445,7 +448,7 @@ public final class StorageOrganizeManager {
 				List<MinionEntity> minions = findEligibleMinions(world, session.anchorPos, session.ownerUuid);
 				OrganizeTransfer next = containers.isEmpty()
 					? null
-					: planNextTransfer(world, containers, session.activeClaims, session.fullDestItemKeys, UUID.randomUUID(), now);
+					: planNextTransfer(world, containers, session.activeClaims, session.fullDestItemKeys, session.unreachableSourcePositions, UUID.randomUUID(), now);
 				boolean hasBackpackWork = false;
 				if (next == null && !containers.isEmpty()) {
 					for (MinionEntity m : minions) {
@@ -475,11 +478,13 @@ public final class StorageOrganizeManager {
 		ServerPlayerEntity player = findOnlinePlayer(world, session.ownerUuid);
 		if (player != null) {
 			String summary;
-			if (session.movedStacksCount == 0 && session.skippedFullCount > 0) {
-				summary = "§e⚠ Organize finished: 0 stacks moved — matching/open destination chests are full.";
-			} else if (session.skippedFullCount > 0) {
+			if (session.movedStacksCount == 0 && (session.skippedFullCount > 0 || session.skippedUnreachableCount > 0)) {
+				summary = session.skippedUnreachableCount > 0
+					? "§e⚠ Organize finished: 0 stacks moved — could not reach source chest(s)."
+					: "§e⚠ Organize finished: 0 stacks moved — matching/open destination chests are full.";
+			} else if (session.skippedFullCount > 0 || session.skippedUnreachableCount > 0) {
 				summary = "§a✔ Organize complete: sorted §f" + session.movedItemsCount + " §aitems (§f"
-					+ session.movedStacksCount + " §astacks); §eleft unplaceable items in place (chests full).";
+					+ session.movedStacksCount + " §astacks); §esome items left in place.";
 			} else {
 				summary = "§a✔ Organize complete: sorted §f" + session.movedItemsCount + " §aitems (§f"
 					+ session.movedStacksCount + " §astacks)!";
@@ -529,6 +534,7 @@ public final class StorageOrganizeManager {
 				containers,
 				session.activeClaims,
 				session.fullDestItemKeys,
+				session.unreachableSourcePositions,
 				minion.getUuid(),
 				world.getTime()
 			);
@@ -696,6 +702,38 @@ public final class StorageOrganizeManager {
 	}
 
 	/**
+	 * Records a navigation stall trying to reach {@code sourcePos}; after repeated failures (or when no
+	 * alternative minion exists), excludes that container for the remainder of the Organize session so
+	 * minions never infinite-loop on walled-off chests.
+	 */
+	public synchronized void markSourceUnreachable(
+		OrganizeSession session,
+		UUID minionUuid,
+		BlockPos sourcePos,
+		ServerWorld world
+	) {
+		if (session == null) return;
+		if (minionUuid != null) {
+			session.activeClaims.remove(minionUuid);
+		}
+		if (sourcePos != null) {
+			BlockPos imm = sourcePos.toImmutable();
+			int fails = session.unreachableFailCounts.merge(imm, 1, Integer::sum);
+			int minionCount = world != null
+				? findEligibleMinions(world, session.anchorPos, session.ownerUuid).size()
+				: 1;
+			if (fails >= Math.min(2, Math.max(1, minionCount))) {
+				if (session.unreachableSourcePositions.add(imm)) {
+					session.skippedUnreachableCount++;
+				}
+			}
+		}
+		if (world != null) {
+			session.lastProgressTick = world.getTime();
+		}
+	}
+
+	/**
 	 * Resolves a fresh fallback destination (non-Drain unfiltered {@code OPEN} container) if a Drain or
 	 * disallowed-filtered source's original destination became full mid-trip.
 	 */
@@ -804,7 +842,7 @@ public final class StorageOrganizeManager {
 						continue;
 					}
 					visited.addAll(ProtectedStorageManager.resolveContainerPositions(world, canonical));
-					if (ownerUuid != null && BarrierManager.getInstance().isPositionProtected(world, canonical, ownerUuid)) {
+					if (ownerUuid != null && BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, canonical, ownerUuid)) {
 						continue;
 					}
 					ProtectedStorageManager.StorageAccessMode mode = storageMgr.getAccessMode(world, canonical);
@@ -848,12 +886,27 @@ public final class StorageOrganizeManager {
 		UUID minionUuid,
 		long worldTick
 	) {
+		return planNextTransfer(world, containers, activeClaims, fullDestItemKeys, Set.of(), minionUuid, worldTick);
+	}
+
+	public static OrganizeTransfer planNextTransfer(
+		ServerWorld world,
+		List<PlanContainer> containers,
+		Map<UUID, OrganizeTransfer> activeClaims,
+		Set<String> fullDestItemKeys,
+		Set<BlockPos> unreachableSourcePositions,
+		UUID minionUuid,
+		long worldTick
+	) {
 		if (containers == null || containers.isEmpty()) return null;
 
 		Map<BlockPos, PlanContainer> byPos = new HashMap<>();
 		List<VirtualContainer> virtualContainers = new ArrayList<>(containers.size());
 		for (PlanContainer c : containers) {
 			byPos.put(c.pos, c);
+			if (unreachableSourcePositions != null && c.pos != null && unreachableSourcePositions.contains(c.pos)) {
+				// Still keep filtered/open destination capacity visible while skipping it as a source below
+			}
 			virtualContainers.add(toVirtualContainer(c));
 		}
 
@@ -880,6 +933,7 @@ public final class StorageOrganizeManager {
 			virtualContainers,
 			virtualClaims,
 			fullDestItemKeys,
+			unreachableSourcePositions,
 			minionUuid,
 			worldTick,
 			(dest, sample) -> {
@@ -971,6 +1025,18 @@ public final class StorageOrganizeManager {
 		long worldTick,
 		CapacityEvaluator externalCapacityEvaluator
 	) {
+		return planVirtualTransfer(containers, activeClaims, fullDestItemKeys, Set.of(), minionUuid, worldTick, externalCapacityEvaluator);
+	}
+
+	public static VirtualTransfer planVirtualTransfer(
+		List<VirtualContainer> containers,
+		Map<UUID, VirtualTransfer> activeClaims,
+		Set<String> fullDestItemKeys,
+		Set<BlockPos> unreachableSourcePositions,
+		UUID minionUuid,
+		long worldTick,
+		CapacityEvaluator externalCapacityEvaluator
+	) {
 		if (containers == null || containers.isEmpty()) return null;
 
 		Map<BlockPos, List<VirtualSlot>> pendingIncomingByDest = buildPendingVirtualMap(activeClaims);
@@ -992,6 +1058,9 @@ public final class StorageOrganizeManager {
 
 		for (VirtualContainer src : orderedSources) {
 			if (src.slots == null) {
+				continue;
+			}
+			if (unreachableSourcePositions != null && src.pos != null && unreachableSourcePositions.contains(src.pos)) {
 				continue;
 			}
 			boolean srcIsDrain = src.drain;

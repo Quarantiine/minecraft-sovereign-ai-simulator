@@ -21,17 +21,48 @@ public final class MissingResourceHudRenderer {
 
 	private static final int HUD_X = 8;
 	private static final int BASE_HUD_Y = 8;
-	private static final int STAGED_OFFSET_HUD_Y = 92;
+	private static final int STACK_GAP = 5;
 	private static final int PADDING_X = 7;
 	private static final int PADDING_Y = 5;
 	private static final int ICON_GAP = 5;
 	private static final int MAX_PANEL_WIDTH = 220;
+	public static final int PANEL_HEIGHT = PADDING_Y * 2 + 20;
 
 	private MissingResourceHudRenderer() {
 	}
 
 	public static void register() {
 		HudRenderCallback.EVENT.register(MissingResourceHudRenderer::render);
+	}
+
+	/**
+	 * Returns the top Y coordinate for this card (right beneath {@link StagedBlueprintHudRenderer} when visible).
+	 */
+	public static int computeHudY(MinecraftClient client) {
+		int stagedBottom = StagedBlueprintHudRenderer.getVisibleBottomY(client);
+		return stagedBottom > 0 ? (stagedBottom + STACK_GAP) : BASE_HUD_Y;
+	}
+
+	/**
+	 * Returns the bottom Y pixel of this card when currently visible, or {@code 0}.
+	 */
+	public static int getVisibleBottomY(MinecraftClient client) {
+		if (client == null || client.player == null || client.options.hudHidden || client.currentScreen != null) {
+			return 0;
+		}
+		TargetedMissingBlock targeted = ClientConstructionTracker.getTargetedMissingBlock();
+		if (targeted == null || targeted.itemId() == null || targeted.missingCount() <= 0) {
+			return 0;
+		}
+		if (ClientConstructionTracker.getSession(targeted.sessionId()) == null
+			|| ClientConstructionTracker.getMissingData(targeted.sessionId()) == null) {
+			return 0;
+		}
+		Item item = Registries.ITEM.getOrEmpty(targeted.itemId()).orElse(Items.AIR);
+		if (item == Items.AIR) {
+			return 0;
+		}
+		return computeHudY(client) + PANEL_HEIGHT;
 	}
 
 	public static String formatMissingCountLine(int missingCount, String blueprintName) {
@@ -73,9 +104,9 @@ public final class MissingResourceHudRenderer {
 		int detailW = Math.min(maxTextWidth, tr.getWidth(Text.literal(detailLine)));
 		int contentW = Math.max(92, Math.max(titleW, detailW));
 
-		int hudY = ClientStagedBlueprintTracker.isActiveForPlayer(client.player) ? STAGED_OFFSET_HUD_Y : BASE_HUD_Y;
+		int hudY = computeHudY(client);
 		int panelW = PADDING_X * 2 + 16 + ICON_GAP + contentW;
-		int panelH = PADDING_Y * 2 + 20;
+		int panelH = PANEL_HEIGHT;
 
 		float pulse = computeMissingPulse();
 		int accentR = 255;

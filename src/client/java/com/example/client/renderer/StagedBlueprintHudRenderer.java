@@ -25,6 +25,8 @@ public final class StagedBlueprintHudRenderer {
 	private static final int PADDING_X = 8;
 	private static final int PADDING_Y = 7;
 	private static final int LINE_STEP = 11;
+	private static final int LINE_COUNT = 6;
+	public static final int PANEL_HEIGHT = PADDING_Y * 2 + (LINE_COUNT * LINE_STEP) + 3;
 
 	private StagedBlueprintHudRenderer() {
 	}
@@ -34,6 +36,27 @@ public final class StagedBlueprintHudRenderer {
 	 */
 	public static void register() {
 		HudRenderCallback.EVENT.register(StagedBlueprintHudRenderer::render);
+	}
+
+	/**
+	 * Returns the bottom Y pixel of the staged blueprint card when currently visible, or {@code 0}.
+	 */
+	public static int getVisibleBottomY(MinecraftClient client) {
+		if (client == null || client.player == null || client.options.hudHidden || client.currentScreen != null) {
+			return 0;
+		}
+		if (!ClientStagedBlueprintTracker.isActiveForPlayer(client.player)) {
+			return 0;
+		}
+		ItemStack scepterStack = CommandScepterItem.getHeldScepter(client.player);
+		if (scepterStack.isEmpty()) {
+			return 0;
+		}
+		String bpId = ClientStagedBlueprintTracker.getStagedBlueprintId();
+		if (BlueprintRegistry.get(bpId).isEmpty() || ClientStagedBlueprintTracker.getEffectiveAnchorPos() == null) {
+			return 0;
+		}
+		return HUD_Y + PANEL_HEIGHT;
 	}
 
 	private static void render(DrawContext context, RenderTickCounter tickCounter) {

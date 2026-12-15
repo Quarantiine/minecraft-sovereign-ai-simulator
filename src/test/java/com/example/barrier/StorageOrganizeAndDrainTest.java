@@ -299,6 +299,63 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertFalse(barrierHudLines.stream().anyMatch(s -> s.contains("[ / ]") || s.contains("±1")),
 			"BUILD -> BARRIER HUD must not advertise unused [ / ] ±1 / ±5 height shortcuts");
 
+		String orgSrc = Files.readString(Path.of("src/main/java/com/example/barrier/StorageOrganizeManager.java"));
+		Assertions.assertTrue(orgSrc.contains("isPositionProtectedByOtherOwner(world, canonical, ownerUuid)"),
+			"Organize must include chests inside the player's own Sovereign Barrier and only exclude other players' barriers");
+		Assertions.assertTrue(orgSrc.contains("public static final int ORGANIZE_VERTICAL_RADIUS = 32;"),
+			"Organize vertical radius must be 32m to support hovering/flying players");
+
+		// Unreachable source skip in Organize planner keeps other chests organizing cleanly
+		Identifier plankId = Identifier.of("minecraft", "oak_planks");
+		List<VirtualSlot> srcWallSlots = emptySlots(1);
+		srcWallSlots.set(0, new VirtualSlot(plankId, 16, 64));
+		List<VirtualSlot> dstFreeSlots = emptySlots(1);
+		VirtualContainer walledDrain = new VirtualContainer(new BlockPos(5, 64, 5), StorageAccessMode.TAKE_ONLY, Set.of(), true, srcWallSlots, false, 1.0D);
+		VirtualContainer freeDest = new VirtualContainer(new BlockPos(8, 64, 5), StorageAccessMode.OPEN, Set.of(plankId), false, dstFreeSlots, false, 4.0D);
+		Assertions.assertNotNull(StorageOrganizeManager.planVirtualTransfer(
+			List.of(walledDrain, freeDest), Map.of(), new HashSet<>(), Set.of(), UUID.randomUUID(), 200L, null));
+		Assertions.assertNull(StorageOrganizeManager.planVirtualTransfer(
+			List.of(walledDrain, freeDest), Map.of(), new HashSet<>(), Set.of(walledDrain.pos), UUID.randomUUID(), 201L, null));
+
+		// ActionBarHudRenderer top-left stacking and flight-overwrite suppression contracts
+		com.example.client.renderer.ActionBarHudRenderer.resetFlightSuppressionForTesting();
+		Assertions.assertEquals(8, com.example.client.renderer.ActionBarHudRenderer.computeStackTopY(0, 0));
+		Assertions.assertEquals(96, com.example.client.renderer.ActionBarHudRenderer.computeStackTopY(91, 0));
+		Assertions.assertEquals(43, com.example.client.renderer.ActionBarHudRenderer.computeStackTopY(0, 38));
+		Assertions.assertEquals(131, com.example.client.renderer.ActionBarHudRenderer.computeStackTopY(91, 126));
+
+		net.minecraft.text.Text alert = net.minecraft.text.Text.literal("§c✦ Cleared Sovereign Barrier boundary nodes.");
+		net.minecraft.text.Text flight = net.minecraft.text.Text.literal("§b✦ Arcane Build Flight §8| §fFree Flight");
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.isFlightStatusMessage(flight));
+		Assertions.assertFalse(com.example.client.renderer.ActionBarHudRenderer.isFlightStatusMessage(alert));
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(alert, 1000L));
+		Assertions.assertFalse(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(flight, 2000L));
+		Assertions.assertTrue(com.example.client.renderer.ActionBarHudRenderer.shouldAcceptOverlayMessageAt(flight, 5000L));
+
+		String goalSrcCheck = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionOrganizeGoal.java"));
+		Assertions.assertTrue(goalSrcCheck.contains("safeAddToBackpackOrDrop(") && goalSrcCheck.contains("markSourceUnreachable("),
+			"MinionOrganizeGoal must never drop items on full backpacks and must break unreachable navigation loops");
+
+		// Verify owner's own sealed Sovereign Barrier allows Organize while foreign owner's barrier still protects chests
+		BarrierManager bm = BarrierManager.getInstance();
+		UUID ownerA = UUID.randomUUID();
+		UUID ownerB = UUID.randomUUID();
+		bm.clearActiveZone(ownerA);
+		bm.addNodeToActiveZone(ownerA, new BlockPos(0, 0, 0));
+		bm.addNodeToActiveZone(ownerA, new BlockPos(20, 0, 0));
+		bm.addNodeToActiveZone(ownerA, new BlockPos(20, 0, 20));
+		bm.addNodeToActiveZone(ownerA, new BlockPos(0, 0, 20));
+		BarrierZone sealed = bm.sealActiveZone(ownerA, 0, "Base", 50, 80);
+		Assertions.assertNotNull(sealed);
+		try {
+			BlockPos insideBase = new BlockPos(10, 64, 10);
+			Assertions.assertTrue(bm.isPositionProtected(null, insideBase, ownerA), "Block harvesting protection inside own barrier stays active");
+			Assertions.assertFalse(bm.isPositionProtectedByOtherOwner(null, insideBase, ownerA), "Owner's own chests inside own barrier must be allowed for Organize");
+			Assertions.assertTrue(bm.isPositionProtectedByOtherOwner(null, insideBase, ownerB), "Foreign player's chests inside barrier remain protected");
+		} finally {
+			bm.deleteZone(ownerA, sealed.getId());
+		}
+
 		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 		Assertions.assertTrue(cmSrc.contains("StorageOrganizeManager.getInstance().cancelForConstructionStart("));
 		Assertions.assertTrue(cmSrc.contains("public boolean hasActiveSessionForOwner("));

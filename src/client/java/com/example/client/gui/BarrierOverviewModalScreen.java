@@ -48,7 +48,7 @@ public class BarrierOverviewModalScreen extends Screen {
 	public static final int PAGE_SIZE = 5;
 	private static final int ROW_HEIGHT = 26;
 	private static final int SCAN_HORIZONTAL_RADIUS = 32;
-	private static final int SCAN_VERTICAL_RADIUS = 16;
+	private static final int SCAN_VERTICAL_RADIUS = 32;
 
 	public enum FilterMode {
 		ALL("All"),

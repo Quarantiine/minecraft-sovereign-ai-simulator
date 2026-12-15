@@ -314,7 +314,7 @@ public class BarrierHologramRenderer {
 						int dx = pos.getX() - camCenter.getX();
 						int dy = pos.getY() - camCenter.getY();
 						int dz = pos.getZ() - camCenter.getZ();
-						if (dx * dx + dz * dz > 32 * 32 || Math.abs(dy) > 16) continue;
+						if (dx * dx + dz * dz > 32 * 32 || Math.abs(dy) > 32) continue;
 						net.minecraft.block.entity.BlockEntity be = beEntry.getValue();
 						boolean isStorage = com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
 							|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(client.world, pos, be);
