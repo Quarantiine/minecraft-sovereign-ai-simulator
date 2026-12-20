@@ -500,7 +500,7 @@ public final class ScepterWorldInteractionHelper {
 			int totalReq = blueprint.getBlockCount();
 			int totalAvail = 0;
 			java.util.Map<net.minecraft.item.Item, Integer> containerCounts = com.example.entity.ai.logistics.MinionHarvestingHelper.countItemsInNearbyContainers(
-				serverWorld, anchorPos, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS
+				serverWorld, anchorPos, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS, null, player.getUuid()
 			);
 			for (java.util.Map.Entry<net.minecraft.item.Item, Integer> entry : blueprint.getRequiredItems().entrySet()) {
 				net.minecraft.item.Item item = entry.getKey();

@@ -893,7 +893,7 @@ public class MinionBuildGoal extends Goal {
 
 			// 3. Peer-to-peer allied minion block sharing
 			if (!hasResources) {
-				hasResources = com.example.entity.ai.logistics.MinionLogisticsHelper.requestItemFromAllies(this.minion, serverWorld, requiredItem);
+				hasResources = com.example.entity.ai.logistics.MinionLogisticsHelper.requestItemFromAllies(this.minion, serverWorld, requiredItem, this.currentSession);
 				if (hasResources) {
 					int slot = findItemSlot(minionInv, requiredItem);
 					if (slot != -1) {

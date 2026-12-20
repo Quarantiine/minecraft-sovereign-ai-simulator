@@ -204,5 +204,16 @@ public class OptimizationAndFixesTest {
 		Assertions.assertTrue(transformSrc.contains("countItemsInNearbyContainersCached"), "canConsumeForCraft must include accessible nearby storage");
 		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/UnfinishedBlueprintModalScreen.java"));
 		Assertions.assertTrue(modalSrc.contains("hasLowerLayerBlockingHint"), "UnfinishedBlueprintModalScreen must explain when ready blocks wait on missing lower-layer items");
+		String logisticsSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionLogisticsHelper.java"));
+		Assertions.assertTrue(logisticsSrc.contains("hasRequiredRedstoneIngredients"), "Peer sharing must pre-check redstone ingredients before transferring stacks");
+		Assertions.assertTrue(logisticsSrc.contains("borrowed"), "Peer sharing must roll back borrowed crafting ingredients when crafting fails");
+		String sessionSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
+		Assertions.assertTrue(sessionSrc.contains("VILLAGE_CONTAINER_SEARCH_RADIUS") && sessionSrc.contains("VILLAGE_CONTAINER_VERTICAL_RADIUS"), "Unfinished Blueprint modal must match minion 128x64 storage range");
+		String netModSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netModSrc.contains("nearbyContainers,\n\t\t\tplayer.getUuid()"), "BOM estimate storage scan must exclude foreign-owner sealed barriers");
+		String scepterHelperSrc = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java"));
+		Assertions.assertTrue(scepterHelperSrc.contains("VILLAGE_CONTAINER_VERTICAL_RADIUS, null, player.getUuid()"), "Placement readiness storage scan must exclude foreign-owner sealed barriers");
+		String screenMixinSrc = Files.readString(Path.of("src/main/java/com/example/mixin/ScreenHandlerMixin.java"));
+		Assertions.assertTrue(screenMixinSrc.contains("invalidateItemCounts()"), "Closing a storage container must invalidate item-count & negative-scavenge caches immediately");
 	}
 }

@@ -2235,7 +2235,14 @@ public class ConstructionSession {
 	public synchronized Map<net.minecraft.item.Item, Integer> collectNearbyAvailableResourceCounts(ServerWorld world) {
 		if (world == null) return Collections.emptyMap();
 		Map<net.minecraft.item.Item, Integer> available = new java.util.HashMap<>(
-			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainers(world, this.anchorPos, 48, 32)
+			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainers(
+				world,
+				this.anchorPos,
+				com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+				com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
+				null,
+				this.ownerUuid
+			)
 		);
 		net.minecraft.util.math.Box minionBox = new net.minecraft.util.math.Box(this.anchorPos).expand(64.0D);
 		for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(

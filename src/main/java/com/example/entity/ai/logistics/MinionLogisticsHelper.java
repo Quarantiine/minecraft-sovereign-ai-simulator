@@ -1,6 +1,12 @@
 package com.example.entity.ai.logistics;
 
+import com.example.construction.ConstructionSession;
 import com.example.entity.custom.MinionEntity;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
 import net.minecraft.inventory.SimpleInventory;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
@@ -11,9 +17,6 @@ import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.Box;
 import net.minecraft.util.math.Vec3d;
 
-import java.util.List;
-import java.util.UUID;
-
 /**
  * Manages peer-to-peer item sharing and resource redistribution among allied minions.
  */
@@ -23,16 +26,17 @@ public final class MinionLogisticsHelper {
 
 	private MinionLogisticsHelper() {}
 
+	public static boolean requestItemFromAllies(MinionEntity requester, ServerWorld world, Item requiredItem) {
+		return requestItemFromAllies(requester, world, requiredItem, null);
+	}
+
 	/**
 	 * Scans nearby allied minions for the required item and transfers 1 item from an ally's inventory
 	 * to the requesting minion's inventory, displaying particle beams and sound effects.
-	 *
-	 * @param requester    The minion requesting resources.
-	 * @param world        The server world.
-	 * @param requiredItem The item required for construction or crafting.
-	 * @return True if the item was successfully transferred from an ally, false otherwise.
+	 * Respects {@code session} reservations and rolls back borrowed ingredients if crafting fails
+	 * so minions never ping-pong uncraftable items or spam pickup sounds.
 	 */
-	public static boolean requestItemFromAllies(MinionEntity requester, ServerWorld world, Item requiredItem) {
+	public static boolean requestItemFromAllies(MinionEntity requester, ServerWorld world, Item requiredItem, ConstructionSession session) {
 		if (requester == null || world == null || requiredItem == null) {
 			return false;
 		}
@@ -50,69 +54,42 @@ public final class MinionLogisticsHelper {
 				&& ownerUuid.equals(ally.getOwnerUuid())
 		);
 
+		SimpleInventory requesterInv = requester.getInventory();
+		List<Item> ingredients = MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
+
 		for (MinionEntity ally : allies) {
 			SimpleInventory allyInv = ally.getInventory();
 			// First check direct item match
 			for (int slot = 0; slot < allyInv.size(); slot++) {
 				ItemStack stack = allyInv.getStack(slot);
 				if (!stack.isEmpty() && stack.isOf(requiredItem) && stack.getCount() > 0) {
-					// Extract 1 item from ally
 					ItemStack transferred = stack.split(1);
 					allyInv.markDirty();
-
-					// Add to requester
-					requester.getInventory().addStack(transferred);
-					requester.getInventory().markDirty();
-
-					// Visual particle beam between ally and requester
+					requesterInv.addStack(transferred);
+					requesterInv.markDirty();
 					spawnSharingBeam(world, ally.getEyePos(), requester.getEyePos());
-
-					// Pickup sound at requester
-					world.playSound(
-						null,
-						requester.getX(),
-						requester.getY(),
-						requester.getZ(),
-						SoundEvents.ENTITY_ITEM_PICKUP,
-						SoundCategory.NEUTRAL,
-						0.8F,
-						1.2F + (world.random.nextFloat() * 0.2F)
-					);
-
+					world.playSound(null, requester.getX(), requester.getY(), requester.getZ(), SoundEvents.ENTITY_ITEM_PICKUP, SoundCategory.NEUTRAL, 0.8F, 1.2F + (world.random.nextFloat() * 0.2F));
 					return true;
 				}
 			}
 
 			// Second check: check if ally can craft the item from raw materials or blocks
-			if (MinionHarvestingHelper.tryCraftBlockFromInventory(ally, world, requiredItem, null)) {
+			if (MinionHarvestingHelper.tryCraftBlockFromInventory(ally, world, requiredItem, session)) {
 				for (int slot = 0; slot < allyInv.size(); slot++) {
 					ItemStack stack = allyInv.getStack(slot);
 					if (!stack.isEmpty() && stack.isOf(requiredItem) && stack.getCount() > 0) {
 						ItemStack transferred = stack.split(1);
 						allyInv.markDirty();
-
-						requester.getInventory().addStack(transferred);
-						requester.getInventory().markDirty();
-
+						requesterInv.addStack(transferred);
+						requesterInv.markDirty();
 						spawnSharingBeam(world, ally.getEyePos(), requester.getEyePos());
-
-						world.playSound(
-							null,
-							requester.getX(),
-							requester.getY(),
-							requester.getZ(),
-							SoundEvents.ENTITY_ITEM_PICKUP,
-							SoundCategory.NEUTRAL,
-							0.8F,
-							1.2F + (world.random.nextFloat() * 0.2F)
-						);
-
+						world.playSound(null, requester.getX(), requester.getY(), requester.getZ(), SoundEvents.ENTITY_ITEM_PICKUP, SoundCategory.NEUTRAL, 0.8F, 1.2F + (world.random.nextFloat() * 0.2F));
 						return true;
 					}
 				}
 			}
 
-			// Third check: check if ally can synthesize the item from raw materials (e.g. bones -> bone meal, string -> wool)
+			// Third check: check if ally can synthesize the item from raw materials
 			if (MinionHarvestingHelper.isMobProcurementResource(requiredItem)) {
 				if (MinionHarvestingHelper.synthesizeMaterial(allyInv, requiredItem)) {
 					for (int slot = 0; slot < allyInv.size(); slot++) {
@@ -120,65 +97,76 @@ public final class MinionLogisticsHelper {
 						if (!stack.isEmpty() && stack.isOf(requiredItem) && stack.getCount() > 0) {
 							ItemStack transferred = stack.split(1);
 							allyInv.markDirty();
-
-							requester.getInventory().addStack(transferred);
-							requester.getInventory().markDirty();
-
+							requesterInv.addStack(transferred);
+							requesterInv.markDirty();
 							spawnSharingBeam(world, ally.getEyePos(), requester.getEyePos());
-
-							world.playSound(
-								null,
-								requester.getX(),
-								requester.getY(),
-								requester.getZ(),
-								SoundEvents.ENTITY_ITEM_PICKUP,
-								SoundCategory.NEUTRAL,
-								0.8F,
-								1.2F + (world.random.nextFloat() * 0.2F)
-							);
-
+							world.playSound(null, requester.getX(), requester.getY(), requester.getZ(), SoundEvents.ENTITY_ITEM_PICKUP, SoundCategory.NEUTRAL, 0.8F, 1.2F + (world.random.nextFloat() * 0.2F));
 							return true;
 						}
 					}
 				}
 			}
 
-			// Fourth check: check if ally has base crafting ingredients and can transfer them to requester
-			List<Item> ingredients = MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
+			// Fourth check: borrow crafting ingredients only if craftable, rolling back on failure to stop Item-plop ping-pong
+			if (ingredients.isEmpty()) continue;
+			if (MinionSpecialtyCraftHelper.isRedstoneComponent(requiredItem)) {
+				Map<Item, Integer> allyCounts = new HashMap<>();
+				for (int slot = 0; slot < allyInv.size(); slot++) {
+					ItemStack s = allyInv.getStack(slot);
+					if (!s.isEmpty()) allyCounts.merge(s.getItem(), s.getCount(), Integer::sum);
+				}
+				if (!MinionSpecialtyCraftHelper.hasRequiredRedstoneIngredients(requesterInv, allyCounts, session, requiredItem)) {
+					continue;
+				}
+			}
+
+			List<ItemStack> borrowed = new ArrayList<>();
 			for (Item ing : ingredients) {
+				if (session != null && session.getRemainingDirectCountForItem(ing) > 0) {
+					int totalAvail = MinionInventoryStorageHelper.countItemInInventory(requesterInv, ing)
+						+ MinionInventoryStorageHelper.countItemInInventory(allyInv, ing);
+					if (totalAvail <= session.getRemainingDirectCountForItem(ing)) {
+						continue;
+					}
+				}
 				for (int slot = 0; slot < allyInv.size(); slot++) {
 					ItemStack stack = allyInv.getStack(slot);
 					if (!stack.isEmpty() && stack.isOf(ing) && stack.getCount() > 0) {
-						int room = getAvailableInventoryRoom(requester.getInventory(), ing);
+						int room = getAvailableInventoryRoom(requesterInv, ing);
 						int transferCount = Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()));
 						if (transferCount <= 0) {
 							continue;
 						}
 						ItemStack transferred = stack.split(transferCount);
+						borrowed.add(transferred.copy());
 						allyInv.markDirty();
+						requesterInv.addStack(transferred);
+						requesterInv.markDirty();
+					}
+				}
+			}
 
-						requester.getInventory().addStack(transferred);
-						requester.getInventory().markDirty();
-
-						spawnSharingBeam(world, ally.getEyePos(), requester.getEyePos());
-
-						world.playSound(
-							null,
-							requester.getX(),
-							requester.getY(),
-							requester.getZ(),
-							SoundEvents.ENTITY_ITEM_PICKUP,
-							SoundCategory.NEUTRAL,
-							0.8F,
-							1.2F + (world.random.nextFloat() * 0.2F)
-						);
-
-						// Now requester can craft target item
-						if (MinionHarvestingHelper.tryCraftBlockFromInventory(requester, world, requiredItem, null)) {
-							return true;
+			if (!borrowed.isEmpty()) {
+				if (MinionHarvestingHelper.tryCraftBlockFromInventory(requester, world, requiredItem, session)) {
+					spawnSharingBeam(world, ally.getEyePos(), requester.getEyePos());
+					world.playSound(null, requester.getX(), requester.getY(), requester.getZ(), SoundEvents.ENTITY_ITEM_PICKUP, SoundCategory.NEUTRAL, 0.8F, 1.2F + (world.random.nextFloat() * 0.2F));
+					return true;
+				}
+				// Roll back borrowed ingredients that weren't consumed so allies never ping-pong stacks
+				for (ItemStack b : borrowed) {
+					int remainingInReq = MinionInventoryStorageHelper.countItemInInventory(requesterInv, b.getItem());
+					int toReturn = Math.min(b.getCount(), remainingInReq);
+					if (toReturn > 0) {
+						MinionInventoryStorageHelper.consumeItemFromInventory(requesterInv, b.getItem(), toReturn);
+						ItemStack back = b.copyWithCount(toReturn);
+						ItemStack leftover = allyInv.addStack(back);
+						if (!leftover.isEmpty()) {
+							requesterInv.addStack(leftover);
 						}
 					}
 				}
+				allyInv.markDirty();
+				requesterInv.markDirty();
 			}
 		}
 

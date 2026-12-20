@@ -1119,6 +1119,7 @@ public class ConstructionManager {
 				));
 			}
 			case CONTINUE -> {
+				com.example.entity.ai.logistics.MinionInventoryStorageHelper.invalidateStorageCache();
 				session.resumeFromResourceWait(world.getTime());
 				com.example.barrier.StorageOrganizeManager.getInstance().cancelForConstructionStart(player.getUuid(), world);
 				BlockPos anchor = session.getAnchorPos();

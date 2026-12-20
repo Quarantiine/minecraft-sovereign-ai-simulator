@@ -1784,7 +1784,8 @@ public class ModNetworking {
 			player.getBlockPos(),
 			com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
 			com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
-			nearbyContainers
+			nearbyContainers,
+			player.getUuid()
 		);
 
 		java.util.Map<net.minecraft.item.Item, Integer> requiredItems = blueprint.getRequiredItems();

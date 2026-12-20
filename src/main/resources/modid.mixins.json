@@ -6,7 +6,8 @@
 		"TridentEntityMixin",
 		"ProjectileEntityAccessor",
 		"ProjectileEntityMixin",
-		"SmithingTransformRecipeAccessor"
+		"SmithingTransformRecipeAccessor",
+		"ScreenHandlerMixin"
 	],
 	"client": [
 		"client.CameraMixin",

@@ -48,6 +48,12 @@ public final class MinionLogisticsPerfCache {
 		NEGATIVE_SCAVENGE_CACHE.clear();
 	}
 
+	/** Invalidates only item-count & negative-scavenge caches (e.g. when a player closes a storage container). */
+	public static void invalidateItemCounts() {
+		ITEM_COUNT_CACHE.clear();
+		NEGATIVE_SCAVENGE_CACHE.clear();
+	}
+
 	public static boolean isNegativeScavengeCached(ServerWorld world, BlockPos center, UUID ownerUuid, Item item) {
 		if (world == null || center == null || item == null) return false;
 		String key = scavengeNegKey(world, center, ownerUuid, item);

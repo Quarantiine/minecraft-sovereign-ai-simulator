@@ -112,6 +112,17 @@ public final class MinionHarvestingHelper {
 		BlockPos center,
 		int horizontalRadius,
 		int verticalRadius,
+		Set<BlockPos> outContainersFound,
+		UUID ownerUuid
+	) {
+		return MinionInventoryStorageHelper.countItemsInNearbyContainers(world, center, horizontalRadius, verticalRadius, outContainersFound, ownerUuid);
+	}
+
+	public static Map<Item, Integer> countItemsInNearbyContainers(
+		ServerWorld world,
+		BlockPos center,
+		int horizontalRadius,
+		int verticalRadius,
 		Set<BlockPos> outContainersFound
 	) {
 		return MinionInventoryStorageHelper.countItemsInNearbyContainers(world, center, horizontalRadius, verticalRadius, outContainersFound);
