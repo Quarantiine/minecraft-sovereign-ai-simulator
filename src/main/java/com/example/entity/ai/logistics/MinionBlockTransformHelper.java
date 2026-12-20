@@ -875,16 +875,57 @@ public final class MinionBlockTransformHelper {
 		}
 
 		if (MinionSpecialtyCraftHelper.isRedstoneComponent(targetItem)) {
-			ingredients.add(Items.REDSTONE);
-			ingredients.add(Items.IRON_INGOT);
-			ingredients.add(Items.COBBLESTONE);
-			ingredients.add(Items.OAK_PLANKS);
-			if (targetItem == Items.STICKY_PISTON) {
-				ingredients.add(Items.SLIME_BALL);
+			if (targetItem == Items.PISTON) {
+				ingredients.add(Items.OAK_PLANKS);
+				ingredients.add(Items.COBBLESTONE);
+				ingredients.add(Items.IRON_INGOT);
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.STICKY_PISTON) {
 				ingredients.add(Items.PISTON);
-			}
-			if (targetItem == Items.OBSERVER || targetItem == Items.DAYLIGHT_DETECTOR || targetItem == Items.COMPARATOR) {
+				ingredients.add(Items.SLIME_BALL);
+			} else if (targetItem == Items.OBSERVER) {
+				ingredients.add(Items.COBBLESTONE);
+				ingredients.add(Items.REDSTONE);
 				ingredients.add(Items.QUARTZ);
+			} else if (targetItem == Items.DROPPER) {
+				ingredients.add(Items.COBBLESTONE);
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.DISPENSER) {
+				ingredients.add(Items.DROPPER);
+				ingredients.add(Items.BOW);
+			} else if (targetItem == Items.REPEATER) {
+				ingredients.add(Items.STONE);
+				ingredients.add(Items.REDSTONE_TORCH);
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.COMPARATOR) {
+				ingredients.add(Items.STONE);
+				ingredients.add(Items.REDSTONE_TORCH);
+				ingredients.add(Items.QUARTZ);
+			} else if (targetItem == Items.DAYLIGHT_DETECTOR) {
+				ingredients.add(Items.OAK_PLANKS);
+				ingredients.add(Items.QUARTZ);
+				ingredients.add(Items.GLASS);
+			} else if (targetItem == Items.REDSTONE_LAMP) {
+				ingredients.add(Items.GLOWSTONE);
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.TARGET) {
+				ingredients.add(Items.HAY_BLOCK);
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.HOPPER) {
+				ingredients.add(Items.IRON_INGOT);
+				ingredients.add(Items.CHEST);
+			} else if (targetItem == Items.REDSTONE_BLOCK) {
+				ingredients.add(Items.REDSTONE);
+			} else if (targetItem == Items.REDSTONE_TORCH) {
+				ingredients.add(Items.REDSTONE);
+				ingredients.add(Items.STICK);
+			} else if (targetItem == Items.TRIPWIRE_HOOK) {
+				ingredients.add(Items.IRON_INGOT);
+				ingredients.add(Items.STICK);
+				ingredients.add(Items.OAK_PLANKS);
+			} else if (targetItem == Items.LEVER) {
+				ingredients.add(Items.COBBLESTONE);
+				ingredients.add(Items.STICK);
 			}
 			return ingredients;
 		}
@@ -921,6 +962,54 @@ public final class MinionBlockTransformHelper {
 			return true;
 		}
 		return (currentInInventory - amountToConsume) >= reserved;
+	}
+
+	/**
+	 * Chest-aware reservation check: counts accessible nearby storage (cached) alongside the minion's
+	 * backpack so items sitting safely in chests don't falsely block crafting recipes like Pistons.
+	 */
+	public static boolean canConsumeForCraft(
+		ConstructionSession session,
+		ServerWorld world,
+		BlockPos center,
+		java.util.UUID ownerUuid,
+		Item item,
+		int currentInInventory,
+		int amountToConsume
+	) {
+		if (session == null || item == null) {
+			return true;
+		}
+		int reserved = session.getRemainingDirectCountForItem(item);
+		if (reserved <= 0) {
+			return true;
+		}
+		if (currentInInventory - amountToConsume >= reserved) {
+			return true;
+		}
+		if (world == null || center == null) {
+			return false;
+		}
+		int inStorage = MinionInventoryStorageHelper.countItemsInNearbyContainersCached(
+			world,
+			center,
+			MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+			MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
+			ownerUuid
+		).getOrDefault(item, 0);
+		return (currentInInventory + inStorage - amountToConsume) >= reserved;
+	}
+
+	public static boolean canConsumeForCraft(ConstructionSession session, MinionEntity minion, ServerWorld world, Item item, int currentInInventory, int amountToConsume) {
+		return canConsumeForCraft(
+			session,
+			world,
+			minion != null ? minion.getBlockPos() : null,
+			minion != null ? minion.getOwnerUuid() : (session != null ? session.getOwnerUuid() : null),
+			item,
+			currentInInventory,
+			amountToConsume
+		);
 	}
 
 	/**

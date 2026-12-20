@@ -19,6 +19,7 @@ public final class MinionLogisticsPerfCache {
 
 	public static final long STORAGE_CACHE_TTL_TICKS = 50L;
 	public static final long NEGATIVE_HARVEST_CACHE_TICKS = 60L;
+	public static final long NEGATIVE_SCAVENGE_CACHE_TICKS = 40L;
 	public static final int MAX_GLOBAL_TREES_PER_TICK = 1;
 	public static final int MAX_GLOBAL_INSPECTIONS_PER_TICK = 8000;
 	public static final long SESSION_TREE_COOLDOWN_TICKS = 30L;
@@ -27,6 +28,7 @@ public final class MinionLogisticsPerfCache {
 	private static final Map<String, CachedItemCounts> ITEM_COUNT_CACHE = new ConcurrentHashMap<>();
 	private static final Map<Block, Boolean> PROCESSED_BLOCK_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, Long> NEGATIVE_HARVEST_CACHE = new ConcurrentHashMap<>();
+	private static final Map<String, Long> NEGATIVE_SCAVENGE_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, WorldTickBudget> WORLD_TICK_BUDGETS = new ConcurrentHashMap<>();
 	private static final Map<String, Long> SESSION_TREE_COOLDOWNS = new ConcurrentHashMap<>();
 
@@ -43,6 +45,34 @@ public final class MinionLogisticsPerfCache {
 	public static void invalidateStorageCache() {
 		STORAGE_LIST_CACHE.clear();
 		ITEM_COUNT_CACHE.clear();
+		NEGATIVE_SCAVENGE_CACHE.clear();
+	}
+
+	public static boolean isNegativeScavengeCached(ServerWorld world, BlockPos center, UUID ownerUuid, Item item) {
+		if (world == null || center == null || item == null) return false;
+		String key = scavengeNegKey(world, center, ownerUuid, item);
+		Long until = NEGATIVE_SCAVENGE_CACHE.get(key);
+		if (until == null) return false;
+		if (world.getTime() < until) return true;
+		NEGATIVE_SCAVENGE_CACHE.remove(key, until);
+		return false;
+	}
+
+	public static void markNegativeScavengeCached(ServerWorld world, BlockPos center, UUID ownerUuid, Item item) {
+		if (world == null || center == null || item == null) return;
+		long now = world.getTime();
+		if (NEGATIVE_SCAVENGE_CACHE.size() > 2048) {
+			NEGATIVE_SCAVENGE_CACHE.entrySet().removeIf(entry -> now >= entry.getValue());
+			if (NEGATIVE_SCAVENGE_CACHE.size() > 2048) NEGATIVE_SCAVENGE_CACHE.clear();
+		}
+		NEGATIVE_SCAVENGE_CACHE.put(scavengeNegKey(world, center, ownerUuid, item), now + NEGATIVE_SCAVENGE_CACHE_TICKS);
+	}
+
+	private static String scavengeNegKey(ServerWorld world, BlockPos center, UUID ownerUuid, Item item) {
+		return world.getRegistryKey().getValue()
+			+ "|" + (center.getX() >> 4) + "," + (center.getY() >> 4) + "," + (center.getZ() >> 4)
+			+ "|" + (ownerUuid != null ? ownerUuid : "none")
+			+ "|" + Registries.ITEM.getId(item);
 	}
 
 	public static void resetTickBudgets() {

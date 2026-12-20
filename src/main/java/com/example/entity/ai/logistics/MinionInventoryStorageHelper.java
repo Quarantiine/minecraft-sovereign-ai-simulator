@@ -113,64 +113,46 @@ public final class MinionInventoryStorageHelper {
 	 * @param outContainersFound An optional collection/set to collect distinct container positions found.
 	 * @return A map of Item to total quantity found inside nearby containers.
 	 */
-	public static Map<Item, Integer> countItemsInNearbyContainers(
-		ServerWorld world,
-		BlockPos center,
-		int horizontalRadius,
-		int verticalRadius,
-		Set<BlockPos> outContainersFound
-	) {
+	public static Map<Item, Integer> countItemsInNearbyContainers(ServerWorld world, BlockPos center, int hR, int vR, Set<BlockPos> outFound) {
+		return countItemsInNearbyContainers(world, center, hR, vR, outFound, null);
+	}
+	public static Map<Item, Integer> countItemsInNearbyContainers(ServerWorld world, BlockPos center, int horizontalRadius, int verticalRadius, Set<BlockPos> outContainersFound, UUID ownerUuid) {
 		Map<Item, Integer> counts = new HashMap<>();
 		if (world == null || center == null) return counts;
-
-		int minChunkX = (center.getX() - horizontalRadius) >> 4;
-		int maxChunkX = (center.getX() + horizontalRadius) >> 4;
-		int minChunkZ = (center.getZ() - horizontalRadius) >> 4;
-		int maxChunkZ = (center.getZ() + horizontalRadius) >> 4;
-
-		for (int cx = minChunkX; cx <= maxChunkX; cx++) {
-			for (int cz = minChunkZ; cz <= maxChunkZ; cz++) {
+		int minCX = (center.getX() - horizontalRadius) >> 4, maxCX = (center.getX() + horizontalRadius) >> 4;
+		int minCZ = (center.getZ() - horizontalRadius) >> 4, maxCZ = (center.getZ() + horizontalRadius) >> 4;
+		for (int cx = minCX; cx <= maxCX; cx++) {
+			for (int cz = minCZ; cz <= maxCZ; cz++) {
 				if (!world.isChunkLoaded(cx, cz)) continue;
 				WorldChunk chunk = world.getWorldChunk(new BlockPos(cx << 4, center.getY(), cz << 4));
 				if (chunk == null) continue;
-
 				for (BlockEntity be : chunk.getBlockEntities().values()) {
 					BlockPos pos = be.getPos();
-					if (Math.abs(pos.getX() - center.getX()) <= horizontalRadius
-						&& Math.abs(pos.getY() - center.getY()) <= verticalRadius
-						&& Math.abs(pos.getZ() - center.getZ()) <= horizontalRadius) {
-						if (isAccessibleStorage(world, pos, be)) {
-							if (isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
-								if (outContainersFound != null) {
-									outContainersFound.add(pos);
-								}
-								for (int i = 0; i < containerInv.size(); i++) {
-									ItemStack stack = containerInv.getStack(i);
-									if (!stack.isEmpty()) {
-										counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
-									}
-								}
-							} else if (ModStorageCompat.isModdedStorage(world, pos, be)) {
-								if (outContainersFound != null) {
-									outContainersFound.add(pos);
-								}
-								ModStorageCompat.countItemsInStorage(world, pos, counts);
-							}
+					if (Math.abs(pos.getX() - center.getX()) > horizontalRadius || Math.abs(pos.getY() - center.getY()) > verticalRadius || Math.abs(pos.getZ() - center.getZ()) > horizontalRadius) continue;
+					if (!isAccessibleStorage(world, pos, be)) continue;
+					if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, ownerUuid)) continue;
+					if (isAllowedVanillaStorage(be) && be instanceof Inventory containerInv) {
+						if (outContainersFound != null) outContainersFound.add(pos);
+						for (int i = 0; i < containerInv.size(); i++) {
+							ItemStack stack = containerInv.getStack(i);
+							if (!stack.isEmpty()) counts.merge(stack.getItem(), stack.getCount(), Integer::sum);
 						}
+					} else if (ModStorageCompat.isModdedStorage(world, pos, be)) {
+						if (outContainersFound != null) outContainersFound.add(pos);
+						ModStorageCompat.countItemsInStorage(world, pos, counts);
 					}
 				}
 			}
 		}
 		return counts;
 	}
-
 	public static void invalidateStorageCache() { MinionLogisticsPerfCache.invalidateStorageCache(); }
 	public static Map<Item, Integer> countItemsInNearbyContainersCached(ServerWorld world, BlockPos center, int hR, int vR, UUID ownerUuid) {
 		if (world == null || center == null) return Collections.emptyMap();
 		String key = MinionLogisticsPerfCache.itemCountKey(world, center, hR, vR, ownerUuid);
 		Map<Item, Integer> cached = MinionLogisticsPerfCache.getItemCounts(key, world.getTime());
 		if (cached != null) return cached;
-		Map<Item, Integer> counts = countItemsInNearbyContainers(world, center, hR, vR, null);
+		Map<Item, Integer> counts = countItemsInNearbyContainers(world, center, hR, vR, null, ownerUuid);
 		MinionLogisticsPerfCache.putItemCounts(key, world.getTime(), counts);
 		return counts;
 	}

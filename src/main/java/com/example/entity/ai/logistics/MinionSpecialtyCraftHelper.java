@@ -261,6 +261,70 @@ public final class MinionSpecialtyCraftHelper {
 		return false;
 	}
 
+	public static boolean hasRequiredRedstoneIngredients(
+		SimpleInventory inv,
+		java.util.Map<Item, Integer> storageCounts,
+		ConstructionSession session,
+		Item targetItem
+	) {
+		if (!isRedstoneComponent(targetItem) || inv == null) return true;
+		java.util.Map<Item, Integer> storage = storageCounts != null ? storageCounts : java.util.Collections.emptyMap();
+		int totalPlanks = MinionInventoryStorageHelper.countPlanksInInventory(inv) + countTagInMap(storage, net.minecraft.registry.tag.ItemTags.PLANKS);
+		return switch (targetItem) {
+			case Item i when i == Items.PISTON -> totalPlanks >= 3
+				&& hasEnoughWithReserve(inv, storage, session, Items.COBBLESTONE, 4)
+				&& hasEnoughWithReserve(inv, storage, session, Items.IRON_INGOT, 1)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 1);
+			case Item i when i == Items.STICKY_PISTON -> hasEnoughWithReserve(inv, storage, session, Items.SLIME_BALL, 1)
+				&& (hasEnoughWithReserve(inv, storage, session, Items.PISTON, 1)
+					|| hasRequiredRedstoneIngredients(inv, storage, session, Items.PISTON));
+			case Item i when i == Items.OBSERVER -> hasEnoughWithReserve(inv, storage, session, Items.COBBLESTONE, 6)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 2)
+				&& hasEnoughWithReserve(inv, storage, session, Items.QUARTZ, 1);
+			case Item i when i == Items.DROPPER -> hasEnoughWithReserve(inv, storage, session, Items.COBBLESTONE, 7)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 1);
+			case Item i when i == Items.DISPENSER -> hasEnoughWithReserve(inv, storage, session, Items.BOW, 1)
+				&& (hasEnoughWithReserve(inv, storage, session, Items.DROPPER, 1)
+					|| hasRequiredRedstoneIngredients(inv, storage, session, Items.DROPPER));
+			case Item i when i == Items.REPEATER -> hasEnoughWithReserve(inv, storage, session, Items.STONE, 3)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE_TORCH, 2)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 1);
+			case Item i when i == Items.COMPARATOR -> hasEnoughWithReserve(inv, storage, session, Items.STONE, 3)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE_TORCH, 3)
+				&& hasEnoughWithReserve(inv, storage, session, Items.QUARTZ, 1);
+			case Item i when i == Items.DAYLIGHT_DETECTOR -> totalPlanks >= 3
+				&& hasEnoughWithReserve(inv, storage, session, Items.QUARTZ, 3)
+				&& hasEnoughWithReserve(inv, storage, session, Items.GLASS, 3);
+			case Item i when i == Items.REDSTONE_LAMP -> hasEnoughWithReserve(inv, storage, session, Items.GLOWSTONE, 1)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 4);
+			case Item i when i == Items.TARGET -> hasEnoughWithReserve(inv, storage, session, Items.HAY_BLOCK, 1)
+				&& hasEnoughWithReserve(inv, storage, session, Items.REDSTONE, 4);
+			default -> true;
+		};
+	}
+
+	private static boolean hasEnoughWithReserve(
+		SimpleInventory inv,
+		java.util.Map<Item, Integer> storage,
+		ConstructionSession session,
+		Item item,
+		int needed
+	) {
+		int total = MinionInventoryStorageHelper.countItemInInventory(inv, item) + storage.getOrDefault(item, 0);
+		int reserved = session != null ? session.getRemainingDirectCountForItem(item) : 0;
+		return total >= needed && (total - needed) >= reserved;
+	}
+
+	private static int countTagInMap(java.util.Map<Item, Integer> storage, net.minecraft.registry.tag.TagKey<Item> tag) {
+		int sum = 0;
+		for (java.util.Map.Entry<Item, Integer> entry : storage.entrySet()) {
+			if (entry.getKey() != null && entry.getValue() != null && entry.getValue() > 0 && entry.getKey().getDefaultStack().isIn(tag)) {
+				sum += entry.getValue();
+			}
+		}
+		return sum;
+	}
+
 	public static boolean isRedstoneComponent(Item item) {
 		if (item == null) return false;
 		return item == Items.HOPPER
@@ -357,14 +421,15 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Dropper: 7 Cobblestone + 1 Redstone -> 1 Dropper (respects direct blueprint reservations)
 		if (targetItem == Items.DROPPER) {
+			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
+			if (redstone < 1 || !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 1)) {
+				return false;
+			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) < 7) {
 				MinionWorldGatheringHelper.quarryNaturalStone(minion, world, Items.COBBLESTONE, 7, session);
 			}
 			int cobble = MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE);
-			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
-			if (cobble >= 7 && redstone >= 1
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.COBBLESTONE, cobble, 7)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 1)) {
+			if (cobble >= 7 && MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.COBBLESTONE, cobble, 7)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 7);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE, 1);
 				inv.addStack(new ItemStack(Items.DROPPER, 1));
@@ -376,14 +441,15 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Dispenser: 1 Dropper + 1 Bow -> 1 Dispenser (requires Bow, respects direct blueprint reservations)
 		if (targetItem == Items.DISPENSER) {
+			int bow = MinionInventoryStorageHelper.countItemInInventory(inv, Items.BOW);
+			if (bow < 1 || !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.BOW, bow, 1)) {
+				return false;
+			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.DROPPER) < 1) {
 				tryCraftRedstoneComponent(minion, world, Items.DROPPER, session);
 			}
 			int dropper = MinionInventoryStorageHelper.countItemInInventory(inv, Items.DROPPER);
-			int bow = MinionInventoryStorageHelper.countItemInInventory(inv, Items.BOW);
-			if (dropper >= 1 && bow >= 1
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.DROPPER, dropper, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.BOW, bow, 1)) {
+			if (dropper >= 1 && MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.DROPPER, dropper, 1)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.DROPPER, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.BOW, 1);
 				inv.addStack(new ItemStack(Items.DISPENSER, 1));
@@ -395,17 +461,20 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Piston: 3 Planks + 4 Cobblestone + 1 Iron Ingot + 1 Redstone -> 1 Piston
 		if (targetItem == Items.PISTON) {
+			int iron = MinionInventoryStorageHelper.countItemInInventory(inv, Items.IRON_INGOT);
+			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
+			if (iron < 1 || redstone < 1
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.IRON_INGOT, iron, 1)
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 1)) {
+				return false;
+			}
 			MinionMobProcurementHelper.ensurePlanks(minion, world, session, 3);
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) < 4) {
 				MinionWorldGatheringHelper.quarryNaturalStone(minion, world, Items.COBBLESTONE, 4, session);
 			}
 			int cobble = MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE);
-			int iron = MinionInventoryStorageHelper.countItemInInventory(inv, Items.IRON_INGOT);
-			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
-			if (MinionInventoryStorageHelper.countPlanksInInventory(inv) >= 3 && cobble >= 4 && iron >= 1 && redstone >= 1
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.COBBLESTONE, cobble, 4)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.IRON_INGOT, iron, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 1)) {
+			if (MinionInventoryStorageHelper.countPlanksInInventory(inv) >= 3 && cobble >= 4
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.COBBLESTONE, cobble, 4)) {
 				MinionInventoryStorageHelper.consumePlanks(inv, 3);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 4);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.IRON_INGOT, 1);
@@ -419,17 +488,18 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Sticky Piston: 1 Piston + 1 Slime Ball -> 1 Sticky Piston
 		if (targetItem == Items.STICKY_PISTON) {
-			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.PISTON) < 1) {
-				tryCraftRedstoneComponent(minion, world, Items.PISTON, session);
-			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.SLIME_BALL) < 1) {
 				MinionMobProcurementHelper.synthesizeMaterial(inv, Items.SLIME_BALL);
 			}
-			int piston = MinionInventoryStorageHelper.countItemInInventory(inv, Items.PISTON);
 			int slime = MinionInventoryStorageHelper.countItemInInventory(inv, Items.SLIME_BALL);
-			if (piston >= 1 && slime >= 1
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.PISTON, piston, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.SLIME_BALL, slime, 1)) {
+			if (slime < 1 || !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.SLIME_BALL, slime, 1)) {
+				return false;
+			}
+			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.PISTON) < 1) {
+				tryCraftRedstoneComponent(minion, world, Items.PISTON, session);
+			}
+			int piston = MinionInventoryStorageHelper.countItemInInventory(inv, Items.PISTON);
+			if (piston >= 1 && MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.PISTON, piston, 1)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.PISTON, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.SLIME_BALL, 1);
 				inv.addStack(new ItemStack(Items.STICKY_PISTON, 1));
@@ -441,16 +511,18 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Observer: 6 Cobblestone + 2 Redstone + 1 Quartz -> 1 Observer (requires Quartz, respects direct blueprint reservations)
 		if (targetItem == Items.OBSERVER) {
+			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
+			int quartz = MinionInventoryStorageHelper.countItemInInventory(inv, Items.QUARTZ);
+			if (redstone < 2 || quartz < 1
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 2)
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.QUARTZ, quartz, 1)) {
+				return false;
+			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) < 6) {
 				MinionWorldGatheringHelper.quarryNaturalStone(minion, world, Items.COBBLESTONE, 6, session);
 			}
 			int cobble = MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE);
-			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
-			int quartz = MinionInventoryStorageHelper.countItemInInventory(inv, Items.QUARTZ);
-			if (cobble >= 6 && redstone >= 2 && quartz >= 1
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.COBBLESTONE, cobble, 6)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 2)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.QUARTZ, quartz, 1)) {
+			if (cobble >= 6 && MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.COBBLESTONE, cobble, 6)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 6);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE, 2);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.QUARTZ, 1);
@@ -466,8 +538,8 @@ public final class MinionSpecialtyCraftHelper {
 			int glow = MinionInventoryStorageHelper.countItemInInventory(inv, Items.GLOWSTONE);
 			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
 			if (glow >= 1 && redstone >= 4
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.GLOWSTONE, glow, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 4)) {
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.GLOWSTONE, glow, 1)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 4)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.GLOWSTONE, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE, 4);
 				inv.addStack(new ItemStack(Items.REDSTONE_LAMP, 1));
@@ -482,8 +554,8 @@ public final class MinionSpecialtyCraftHelper {
 			int hay = MinionInventoryStorageHelper.countItemInInventory(inv, Items.HAY_BLOCK);
 			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
 			if (hay >= 1 && redstone >= 4
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.HAY_BLOCK, hay, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 4)) {
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.HAY_BLOCK, hay, 1)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 4)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.HAY_BLOCK, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE, 4);
 				inv.addStack(new ItemStack(Items.TARGET, 1));
@@ -495,12 +567,15 @@ public final class MinionSpecialtyCraftHelper {
 
 		// Daylight Detector: 3 Planks + 3 Quartz + 3 Glass -> 1 Daylight Detector
 		if (targetItem == Items.DAYLIGHT_DETECTOR) {
-			MinionMobProcurementHelper.ensurePlanks(minion, world, session, 3);
 			int quartz = MinionInventoryStorageHelper.countItemInInventory(inv, Items.QUARTZ);
 			int glass = MinionInventoryStorageHelper.countItemInInventory(inv, Items.GLASS);
-			if (MinionInventoryStorageHelper.countPlanksInInventory(inv) >= 3 && quartz >= 3 && glass >= 3
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.QUARTZ, quartz, 3)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.GLASS, glass, 3)) {
+			if (quartz < 3 || glass < 3
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.QUARTZ, quartz, 3)
+				|| !MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.GLASS, glass, 3)) {
+				return false;
+			}
+			MinionMobProcurementHelper.ensurePlanks(minion, world, session, 3);
+			if (MinionInventoryStorageHelper.countPlanksInInventory(inv) >= 3) {
 				MinionInventoryStorageHelper.consumePlanks(inv, 3);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.QUARTZ, 3);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.GLASS, 3);
@@ -517,9 +592,9 @@ public final class MinionSpecialtyCraftHelper {
 			int redstone = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE);
 			int torches = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE_TORCH);
 			if (stone >= 3 && redstone >= 1 && torches >= 2
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.STONE, stone, 3)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE, redstone, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE_TORCH, torches, 2)) {
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.STONE, stone, 3)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE, redstone, 1)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE_TORCH, torches, 2)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STONE, 3);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE_TORCH, 2);
@@ -536,9 +611,9 @@ public final class MinionSpecialtyCraftHelper {
 			int quartz = MinionInventoryStorageHelper.countItemInInventory(inv, Items.QUARTZ);
 			int torches = MinionInventoryStorageHelper.countItemInInventory(inv, Items.REDSTONE_TORCH);
 			if (stone >= 3 && quartz >= 1 && torches >= 3
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.STONE, stone, 3)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.QUARTZ, quartz, 1)
-				&& MinionBlockTransformHelper.canConsumeForCraft(session, Items.REDSTONE_TORCH, torches, 3)) {
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.STONE, stone, 3)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.QUARTZ, quartz, 1)
+				&& MinionBlockTransformHelper.canConsumeForCraft(session, minion, world, Items.REDSTONE_TORCH, torches, 3)) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.STONE, 3);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.QUARTZ, 1);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.REDSTONE_TORCH, 3);

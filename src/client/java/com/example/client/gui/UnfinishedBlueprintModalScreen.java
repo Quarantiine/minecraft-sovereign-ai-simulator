@@ -243,6 +243,9 @@ public class UnfinishedBlueprintModalScreen extends Screen {
 				stateTag = "§a▶ Active";
 			}
 			statusLine = "§7" + this.completedCount + "/" + this.totalCount + " (" + pct + "%)  §8•  " + stateTag;
+			if (hasLowerLayerBlockingHint()) {
+				statusLine += "  §e(Waiting on missing item)";
+			}
 		}
 		String clippedStatus = this.textRenderer.trimToWidth(statusLine, cardW - 16);
 		context.drawTextWithShadow(this.textRenderer, Text.literal(clippedStatus), cardX + 8, cardY + 17, 0xCCCCCC);
@@ -317,6 +320,38 @@ public class UnfinishedBlueprintModalScreen extends Screen {
 		}
 
 		super.render(context, mouseX, mouseY, delta);
+		if (hasLowerLayerBlockingHint()) {
+			int startIdx = this.page * PAGE_SIZE;
+			for (int slot = 0; slot < PAGE_SIZE; slot++) {
+				int idx = startIdx + slot;
+				if (idx >= this.entries.size()) break;
+				MissingDetailEntry entry = this.entries.get(idx);
+				int rowY = listY + slot * ROW_HEIGHT;
+				if (entry.availableCount() >= entry.missingCount()
+					&& mouseX >= listX && mouseX <= listX + listW
+					&& mouseY >= rowY && mouseY <= rowY + ROW_HEIGHT) {
+					context.drawTooltip(
+						this.textRenderer,
+						Text.literal("§eWaiting on missing lower-layer blocks before placing"),
+						mouseX,
+						mouseY
+					);
+					break;
+				}
+			}
+		}
+	}
+
+	private boolean hasLowerLayerBlockingHint() {
+		if (!this.detailLoaded || this.entries.isEmpty()) return false;
+		boolean anyShort = false;
+		boolean anyReady = false;
+		for (MissingDetailEntry entry : this.entries) {
+			if (entry.availableCount() < entry.missingCount()) anyShort = true;
+			else anyReady = true;
+			if (anyShort && anyReady) return true;
+		}
+		return false;
 	}
 
 	@Override

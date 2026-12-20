@@ -156,7 +156,7 @@ public class OptimizationAndFixesTest {
 	void testSourceContractsForFixes() throws IOException {
 		String specialtySrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionSpecialtyCraftHelper.java"));
 		Assertions.assertTrue(specialtySrc.contains("quartz >= 1"), "Observer recipe must require Quartz");
-		Assertions.assertTrue(specialtySrc.contains("dropper >= 1 && bow >= 1"), "Dispenser recipe must require Bow");
+		Assertions.assertTrue(specialtySrc.contains("bow < 1") && specialtySrc.contains("dropper >= 1"), "Dispenser recipe must require Bow before crafting Dropper");
 		Assertions.assertTrue(specialtySrc.contains("torches >= 2"), "Repeater recipe must require 2 Redstone Torches");
 		Assertions.assertTrue(specialtySrc.contains("torches >= 3"), "Comparator recipe must require 3 Redstone Torches");
 		Assertions.assertTrue(specialtySrc.contains("canConsumeForCraft"), "Redstone recipes must respect reserved blueprint items");
@@ -192,5 +192,17 @@ public class OptimizationAndFixesTest {
 
 		String modSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
 		Assertions.assertTrue(modSrc.contains("if (blockEntity != null)"), "Storage cache invalidation must be gated on blockEntity != null");
+
+		// Scavenging cache, ingredient pre-check, chest-aware reservations, and modal hint contracts
+		Assertions.assertTrue(cacheSrc.contains("NEGATIVE_SCAVENGE_CACHE"), "Scavenge negative cache must prevent repeated chest scans");
+		String buildGoalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		Assertions.assertTrue(buildGoalSrc.contains("findNearbyStorageBlocks"), "scavengeNearbyContainers must reuse cached storage list");
+		Assertions.assertTrue(buildGoalSrc.contains("countItemsInNearbyContainersCached"), "scavengeNearbyContainers must pre-check cached storage counts");
+		Assertions.assertTrue(buildGoalSrc.contains("hasRequiredRedstoneIngredients"), "scavengeNearbyContainers and step 4.5 must pre-check full redstone ingredients");
+		Assertions.assertTrue(specialtySrc.contains("hasRequiredRedstoneIngredients"), "MinionSpecialtyCraftHelper must expose shared redstone ingredient check");
+		String transformSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+		Assertions.assertTrue(transformSrc.contains("countItemsInNearbyContainersCached"), "canConsumeForCraft must include accessible nearby storage");
+		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/UnfinishedBlueprintModalScreen.java"));
+		Assertions.assertTrue(modalSrc.contains("hasLowerLayerBlockingHint"), "UnfinishedBlueprintModalScreen must explain when ready blocks wait on missing lower-layer items");
 	}
 }
