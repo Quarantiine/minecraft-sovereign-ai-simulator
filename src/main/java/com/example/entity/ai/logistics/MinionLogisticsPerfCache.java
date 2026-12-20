@@ -19,20 +19,137 @@ public final class MinionLogisticsPerfCache {
 
 	public static final long STORAGE_CACHE_TTL_TICKS = 50L;
 	public static final long NEGATIVE_HARVEST_CACHE_TICKS = 60L;
+	public static final int MAX_GLOBAL_TREES_PER_TICK = 1;
+	public static final int MAX_GLOBAL_INSPECTIONS_PER_TICK = 8000;
+	public static final long SESSION_TREE_COOLDOWN_TICKS = 30L;
 
 	private static final Map<String, CachedStorageList> STORAGE_LIST_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, CachedItemCounts> ITEM_COUNT_CACHE = new ConcurrentHashMap<>();
 	private static final Map<Block, Boolean> PROCESSED_BLOCK_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, Long> NEGATIVE_HARVEST_CACHE = new ConcurrentHashMap<>();
+	private static final Map<String, WorldTickBudget> WORLD_TICK_BUDGETS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> SESSION_TREE_COOLDOWNS = new ConcurrentHashMap<>();
 
 	private record CachedStorageList(long expiryTick, List<BlockPos> positions) {}
 	private record CachedItemCounts(long expiryTick, Map<Item, Integer> counts) {}
+	private static final class WorldTickBudget {
+		long tick;
+		int treesUsed;
+		int inspectionsUsed;
+	}
 
 	private MinionLogisticsPerfCache() {}
 
 	public static void invalidateStorageCache() {
 		STORAGE_LIST_CACHE.clear();
 		ITEM_COUNT_CACHE.clear();
+	}
+
+	public static void resetTickBudgets() {
+		WORLD_TICK_BUDGETS.clear();
+		SESSION_TREE_COOLDOWNS.clear();
+	}
+
+	private static WorldTickBudget getOrResetWorldBudget(String worldKey, long now) {
+		return WORLD_TICK_BUDGETS.compute(worldKey, (k, existing) -> {
+			if (existing == null || existing.tick != now) {
+				WorldTickBudget fresh = new WorldTickBudget();
+				fresh.tick = now;
+				return fresh;
+			}
+			return existing;
+		});
+	}
+
+	/**
+	 * Read-only check whether a global per-world-tick agro-forestry slot and this session/owner's
+	 * cooldown are currently available (does not consume the slot until a planting spot is found).
+	 */
+	public static boolean canAcquireAgroForestrySlot(ServerWorld world, UUID sessionId, UUID ownerUuid) {
+		if (world == null) return false;
+		long now = world.getTime();
+		String worldKey = world.getRegistryKey().getValue().toString();
+		String cooldownKey = worldKey + "|" + (sessionId != null ? sessionId : (ownerUuid != null ? ownerUuid : "global"));
+		Long nextAllowed = SESSION_TREE_COOLDOWNS.get(cooldownKey);
+		if (nextAllowed != null && now < nextAllowed) {
+			return false;
+		}
+		WorldTickBudget budget = getOrResetWorldBudget(worldKey, now);
+		synchronized (budget) {
+			return budget.treesUsed < MAX_GLOBAL_TREES_PER_TICK;
+		}
+	}
+
+	/**
+	 * Attempts to reserve a global per-world-tick agro-forestry tree-growth slot AND enforce
+	 * per-session/owner fairness so multiple players' squads never starve each other or freeze a tick.
+	 */
+	public static boolean tryAcquireAgroForestrySlot(ServerWorld world, UUID sessionId, UUID ownerUuid) {
+		if (world == null) return false;
+		long now = world.getTime();
+		String worldKey = world.getRegistryKey().getValue().toString();
+		String cooldownKey = worldKey + "|" + (sessionId != null ? sessionId : (ownerUuid != null ? ownerUuid : "global"));
+		Long nextAllowed = SESSION_TREE_COOLDOWNS.get(cooldownKey);
+		if (nextAllowed != null && now < nextAllowed) {
+			return false;
+		}
+		WorldTickBudget budget = getOrResetWorldBudget(worldKey, now);
+		synchronized (budget) {
+			if (budget.treesUsed >= MAX_GLOBAL_TREES_PER_TICK) {
+				return false;
+			}
+			budget.treesUsed++;
+		}
+		if (SESSION_TREE_COOLDOWNS.size() > 1024) {
+			SESSION_TREE_COOLDOWNS.entrySet().removeIf(entry -> now >= entry.getValue());
+			if (SESSION_TREE_COOLDOWNS.size() > 1024) {
+				SESSION_TREE_COOLDOWNS.clear();
+			}
+		}
+		SESSION_TREE_COOLDOWNS.put(cooldownKey, now + SESSION_TREE_COOLDOWN_TICKS);
+		return true;
+	}
+
+	/**
+	 * Returns how many autonomous gathering block inspections remain across ALL players/minions
+	 * in {@code world} for the current server tick.
+	 */
+	public static int remainingGlobalInspections(ServerWorld world) {
+		if (world == null) return 0;
+		String worldKey = world.getRegistryKey().getValue().toString();
+		WorldTickBudget budget = getOrResetWorldBudget(worldKey, world.getTime());
+		synchronized (budget) {
+			return Math.max(0, MAX_GLOBAL_INSPECTIONS_PER_TICK - budget.inspectionsUsed);
+		}
+	}
+
+	/** Records {@code used} block inspections against {@code world}'s current-tick global budget. */
+	public static void recordGlobalInspections(ServerWorld world, int used) {
+		if (world == null || used <= 0) return;
+		String worldKey = world.getRegistryKey().getValue().toString();
+		WorldTickBudget budget = getOrResetWorldBudget(worldKey, world.getTime());
+		synchronized (budget) {
+			budget.inspectionsUsed += used;
+		}
+	}
+
+	static boolean isNegativeKeyCached(ServerWorld world, BlockPos pos, String tag) {
+		if (world == null || pos == null || tag == null) return false;
+		String key = world.getRegistryKey().getValue() + "|" + (pos.getX() >> 4) + "," + (pos.getZ() >> 4) + "|" + tag;
+		Long until = NEGATIVE_HARVEST_CACHE.get(key);
+		if (until == null) return false;
+		if (world.getTime() < until) return true;
+		NEGATIVE_HARVEST_CACHE.remove(key, until);
+		return false;
+	}
+
+	static void markNegativeKeyCached(ServerWorld world, BlockPos pos, String tag) {
+		if (world == null || pos == null || tag == null) return;
+		if (NEGATIVE_HARVEST_CACHE.size() > 2048) {
+			NEGATIVE_HARVEST_CACHE.clear();
+		}
+		String key = world.getRegistryKey().getValue() + "|" + (pos.getX() >> 4) + "," + (pos.getZ() >> 4) + "|" + tag;
+		NEGATIVE_HARVEST_CACHE.put(key, world.getTime() + NEGATIVE_HARVEST_CACHE_TICKS);
 	}
 
 	static List<BlockPos> getStorageList(String key, long now) {

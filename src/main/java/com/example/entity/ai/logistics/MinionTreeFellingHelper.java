@@ -1,27 +1,41 @@
 package com.example.entity.ai.logistics;
 
+import com.example.construction.ConstructionSession;
+import com.example.entity.custom.MinionEntity;
+import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
+import net.minecraft.particle.BlockStateParticleEffect;
+import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.state.property.Properties;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.Direction;
 
 /**
  * Pure tree-topology and species-matching helpers supporting bounded 26-neighbor
- * 3D BFS tree felling during automatic blueprint wood gathering.
+ * 3D BFS tree felling during automatic blueprint wood gathering, plus canopy leaf
+ * cleanup for trees planted and bonemealed by minions.
  */
 public final class MinionTreeFellingHelper {
 
 	public static final int MAX_TREE_FELL_LOGS = 160;
 	public static final int MAX_TREE_FELL_HORIZONTAL_RADIUS = 7;
 	public static final int MAX_TREE_FELL_VERTICAL_SPAN = 40;
+	public static final int MAX_TREE_CLEAR_LEAVES = 320;
+	public static final int MAX_TREE_LEAF_DEPTH = 6;
 
 	private MinionTreeFellingHelper() {}
 
@@ -151,5 +165,118 @@ public final class MinionTreeFellingHelper {
 				}
 			}
 		}
+	}
+
+	public static boolean isWithinTreeLeafDepth(int depth) {
+		return depth >= 0 && depth <= MAX_TREE_LEAF_DEPTH;
+	}
+
+	static boolean isClearableTreeLeaf(BlockState state) {
+		if (state == null || state.isAir()) return false;
+		if (state.contains(Properties.PERSISTENT) && Boolean.TRUE.equals(state.get(Properties.PERSISTENT))) {
+			return false;
+		}
+		return state.isIn(BlockTags.LEAVES)
+			|| state.isIn(BlockTags.WART_BLOCKS)
+			|| state.isOf(Blocks.SHROOMLIGHT);
+	}
+
+	/**
+	 * Clears non-persistent canopy leaves (and Nether wart/shroomlight canopies) connected to
+	 * {@code felledLogs} using a bounded BFS up to {@link #MAX_TREE_LEAF_DEPTH} steps from the
+	 * removed trunk/branches (matching vanilla leaf-decay reach) so minion-planted agro-forestry
+	 * trees leave no floating canopies behind.
+	 */
+	static int clearPlantedTreeLeaves(
+		MinionEntity minion,
+		ServerWorld world,
+		Set<BlockPos> felledLogs,
+		ConstructionSession session
+	) {
+		return clearPlantedTreeLeaves(minion, world, felledLogs, session, false);
+	}
+
+	/**
+	 * Clears non-persistent canopy leaves connected to {@code felledLogs}. When {@code isSelfPlantedTree}
+	 * is true, uses O(1) claim/barrier/structure checks and {@code NOTIFY_LISTENERS} instead of
+	 * {@code 1,521}-block {@code isProtectedBlock} scans and full breakBlock/lighting cascades.
+	 */
+	static int clearPlantedTreeLeaves(
+		MinionEntity minion,
+		ServerWorld world,
+		Set<BlockPos> felledLogs,
+		ConstructionSession session,
+		boolean isSelfPlantedTree
+	) {
+		if (minion == null || world == null || felledLogs == null || felledLogs.isEmpty()) {
+			return 0;
+		}
+		UUID ownerUuid = minion.getOwnerUuid();
+		Deque<BlockPos> posQueue = new ArrayDeque<>();
+		Deque<Integer> depthQueue = new ArrayDeque<>();
+		Set<BlockPos> visited = new HashSet<>();
+
+		for (BlockPos logPos : felledLogs) {
+			for (Direction dir : Direction.values()) {
+				BlockPos adj = logPos.offset(dir);
+				if (felledLogs.contains(adj) || !visited.add(adj)) continue;
+				if (adj.getY() < world.getBottomY() || adj.getY() >= world.getTopY()) continue;
+				if (!world.isChunkLoaded(adj.getX() >> 4, adj.getZ() >> 4)) continue;
+				if (isClearableTreeLeaf(world.getBlockState(adj))) {
+					posQueue.add(adj);
+					depthQueue.add(1);
+				}
+			}
+		}
+
+		int cleared = 0;
+		while (!posQueue.isEmpty() && cleared < MAX_TREE_CLEAR_LEAVES) {
+			BlockPos current = posQueue.poll();
+			int depth = depthQueue.poll();
+			if (!isWithinTreeLeafDepth(depth)) continue;
+			if (!world.isChunkLoaded(current.getX() >> 4, current.getZ() >> 4)) continue;
+			BlockState leafState = world.getBlockState(current);
+			if (!isClearableTreeLeaf(leafState)) continue;
+			if (isSelfPlantedTree) {
+				if (com.example.barrier.BarrierManager.getInstance().isPositionProtected(world, current, ownerUuid)
+					|| !com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, current)
+					|| com.example.construction.ConstructionManager.getInstance().isPositionInAnyConstructedStructure(current)) {
+					continue;
+				}
+			} else if (MinionWorldGatheringHelper.isProtectedBlock(world, current, session, ownerUuid)) {
+				continue;
+			}
+			if (MinionWorldGatheringHelper.hasAdjacentLava(world, current)) continue;
+
+			List<ItemStack> drops = Block.getDroppedStacks(leafState, world, current, null, minion, ItemStack.EMPTY);
+			if (isSelfPlantedTree) {
+				world.setBlockState(current, Blocks.AIR.getDefaultState(), Block.NOTIFY_LISTENERS);
+			} else {
+				world.breakBlock(current, false, minion);
+			}
+			for (ItemStack drop : drops) {
+				if (!drop.isEmpty()) {
+					MinionInventoryStorageHelper.giveOrDropItem(minion, drop);
+				}
+			}
+			if ((cleared & (isSelfPlantedTree ? 7 : 3)) == 0) {
+				world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, leafState), current.getX() + 0.5D, current.getY() + 0.5D, current.getZ() + 0.5D, isSelfPlantedTree ? 2 : 4, 0.25D, 0.25D, 0.25D, 0.06D);
+			}
+			cleared++;
+
+			int nextDepth = depth + 1;
+			if (!isWithinTreeLeafDepth(nextDepth)) continue;
+			for (Direction dir : Direction.values()) {
+				BlockPos neighbor = current.offset(dir);
+				if (!visited.add(neighbor)) continue;
+				if (neighbor.getY() < world.getBottomY() || neighbor.getY() >= world.getTopY()) continue;
+				if (!world.isChunkLoaded(neighbor.getX() >> 4, neighbor.getZ() >> 4)) continue;
+				if (isClearableTreeLeaf(world.getBlockState(neighbor))) {
+					posQueue.add(neighbor);
+					depthQueue.add(nextDepth);
+				}
+			}
+		}
+		return cleared;
 	}
 }

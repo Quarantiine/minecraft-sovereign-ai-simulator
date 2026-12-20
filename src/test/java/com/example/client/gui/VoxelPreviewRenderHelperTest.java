@@ -394,4 +394,20 @@ public class VoxelPreviewRenderHelperTest {
 		assertTrue(explorerSrc.contains("button == GLFW.GLFW_MOUSE_BUTTON_1 && (this.dragging || this.panning)"), "BlueprintExplorerScreen must clear panning on Left-Click release");
 		assertTrue(explorerSrc.contains("+L-Drag: Move"), "BlueprintExplorerScreen HUD guide must reflect Cmd/Ctrl + L-Drag move control");
 	}
+
+	@Test
+	@DisplayName("BlueprintExplorerScreen getBlockBounds honors SlabType state properties so double slabs render as full cubes")
+	void testExplorerDoubleAndTopSlabBoundsContract() throws IOException {
+		String explorerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlueprintExplorerScreen.java"), StandardCharsets.UTF_8);
+		assertFalse(explorerSrc.contains("id.contains(\"slab\") && !id.contains(\"double\")"),
+			"BlueprintExplorerScreen must not judge double slabs by block ID substring (oak_slab[type=double] lacks 'double' in its ID)");
+		assertTrue(explorerSrc.contains("VoxelPreviewRenderHelper.isSlabDouble(state)"),
+			"BlueprintExplorerScreen must return full 1x1x1 cube bounds for SlabType.DOUBLE");
+		assertTrue(explorerSrc.contains("VoxelPreviewRenderHelper.isSlabTop(state)"),
+			"BlueprintExplorerScreen must return upper-half bounds for SlabType.TOP");
+		assertTrue(explorerSrc.contains("VoxelPreviewRenderHelper.isSlabBottom(state)"),
+			"BlueprintExplorerScreen must return lower-half bounds for SlabType.BOTTOM");
+		assertTrue(explorerSrc.contains("Wheel: Zoom"),
+			"BlueprintExplorerScreen compact viewport guide must keep Zoom legible in split-pane width");
+	}
 }

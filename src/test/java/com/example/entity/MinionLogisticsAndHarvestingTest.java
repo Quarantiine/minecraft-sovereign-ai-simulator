@@ -1818,6 +1818,38 @@ public class MinionLogisticsAndHarvestingTest {
 		// Cap sanity check
 		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.MAX_TREE_FELL_LOGS >= 128);
 	}
+
+	@Test
+	@DisplayName("Planted tree leaf cleanup enforces vanilla 6-block canopy reach, skips persistent leaves, and guards barriers/blueprints")
+	void testPlantedTreeLeafCleanupContracts() throws IOException {
+		// Depth bounds align with vanilla leaf decay distance
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeLeafDepth(0));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeLeafDepth(6));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeLeafDepth(-1));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeLeafDepth(7));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.MAX_TREE_CLEAR_LEAVES >= 256);
+
+		String gatherSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
+		String treeSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionTreeFellingHelper.java"));
+
+		// Only called on agro-forestry planted trees, not step-1 wild trees
+		Assertions.assertTrue(gatherSrc.contains("Set<BlockPos> felledLogs = fellLog(minion, world, plantPos, resultState, session"),
+			"Agro-forestry must capture felled log positions for planted tree leaf cleanup");
+		Assertions.assertTrue(gatherSrc.contains("MinionTreeFellingHelper.clearPlantedTreeLeaves(minion, world, felledLogs, session, true);"),
+			"Agro-forestry must clear connected canopy leaves for trees minions plant");
+		Assertions.assertEquals(1, gatherSrc.split("clearPlantedTreeLeaves\\(", -1).length - 1,
+			"clearPlantedTreeLeaves should only run for minion-planted trees in agro-forestry");
+
+		// Persistent decorative leaves, barriers/blueprints, and lava adjacency must be skipped
+		Assertions.assertTrue(treeSrc.contains("Properties.PERSISTENT"),
+			"Leaf clearing must skip player-placed persistent leaves");
+		Assertions.assertTrue(treeSrc.contains("BlockTags.LEAVES") && treeSrc.contains("BlockTags.WART_BLOCKS") && treeSrc.contains("Blocks.SHROOMLIGHT"),
+			"Leaf clearing must support vanilla/modded leaves and Nether fungi canopies");
+		Assertions.assertTrue(treeSrc.contains("MinionWorldGatheringHelper.isProtectedBlock(world, current, session, ownerUuid)"),
+			"Leaf clearing must protect sealed barriers and active/completed blueprints");
+		Assertions.assertTrue(treeSrc.contains("MinionWorldGatheringHelper.hasAdjacentLava(world, current)"),
+			"Leaf clearing must skip leaves adjacent to lava");
+	}
 }
 
 

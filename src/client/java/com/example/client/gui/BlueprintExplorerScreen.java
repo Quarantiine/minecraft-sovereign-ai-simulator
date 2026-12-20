@@ -1996,7 +1996,10 @@ public class BlueprintExplorerScreen extends Screen {
 		String modKey = com.example.client.ClientKeybindLabels.get().modKey();
 		String guide = "§8L-Drag: Rotate • " + modKey + "+L-Drag: Move • Scroll: Zoom";
 		if (this.textRenderer.getWidth(guide) > vpW - 14) {
-			guide = this.textRenderer.trimToWidth("§8L-Drag: Rotate • " + modKey + "+LC: Move • Scroll: Zoom", vpW - 14);
+			guide = "§8L-Drag: Rotate • " + modKey + "+LC: Move • Wheel: Zoom";
+		}
+		if (this.textRenderer.getWidth(guide) > vpW - 14) {
+			guide = this.textRenderer.trimToWidth("§8Orbit • " + modKey + "+LC: Move • Scroll: Zoom", vpW - 14);
 		}
 		int guideW = this.textRenderer.getWidth(guide);
 		context.drawTextWithShadow(this.textRenderer, Text.literal(guide), vpX + vpW - guideW - 8, vpY + vpH - 14, 0x667788);
@@ -2033,8 +2036,14 @@ public class BlueprintExplorerScreen extends Screen {
 			return new double[]{-0.15, 0.15, -0.5, 0.25, -0.15, 0.15};
 		}
 
-		// 3. Slabs (bottom half slab)
-		if (id.contains("slab") && !id.contains("double")) {
+		// 3. Slabs (inspect SlabType state property so double slabs remain full 1x1x1 cubes and top slabs sit in upper half)
+		if (VoxelPreviewRenderHelper.isSlabDouble(state)) {
+			return new double[]{-0.5, 0.5, -0.5, 0.5, -0.5, 0.5};
+		}
+		if (VoxelPreviewRenderHelper.isSlabTop(state)) {
+			return new double[]{-0.5, 0.5, 0.0, 0.5, -0.5, 0.5};
+		}
+		if (VoxelPreviewRenderHelper.isSlabBottom(state)) {
 			return new double[]{-0.5, 0.5, -0.5, 0.0, -0.5, 0.5};
 		}
 

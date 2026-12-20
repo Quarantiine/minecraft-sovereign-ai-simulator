@@ -178,6 +178,18 @@ public class OptimizationAndFixesTest {
 		Assertions.assertTrue(holoSrc.contains("MINING_SECTOR_CACHE"), "BlueprintHologramRenderer must cache 16x16 mining sectors");
 		Assertions.assertTrue(holoSrc.contains("BUILD_SECTOR_CACHE"), "BlueprintHologramRenderer must cache 16x16 build sectors");
 
+		String cacheSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionLogisticsPerfCache.java"));
+		Assertions.assertTrue(cacheSrc.contains("MAX_GLOBAL_TREES_PER_TICK"), "Agro-forestry must enforce global per-world-tick tree cap");
+		Assertions.assertTrue(cacheSrc.contains("MAX_GLOBAL_INSPECTIONS_PER_TICK"), "Gathering must enforce global per-world-tick inspection cap");
+		Assertions.assertTrue(cacheSrc.contains("canAcquireAgroForestrySlot"), "Agro-forestry must check slot availability before scanning");
+		Assertions.assertTrue(cacheSrc.contains("tryAcquireAgroForestrySlot"), "Agro-forestry must enforce multiplayer slot & session fairness");
+		Assertions.assertTrue(gatherSrc.contains("recordGlobalInspections(world, inspected);\n\t\t\t\t\t\treturn true;"), "quarryNaturalStone must record inspections on early return");
+		Assertions.assertTrue(gatherSrc.contains("clearPlantedTreeLeaves(minion, world, felledLogs, session, true)"), "Agro-forestry must pass isSelfPlantedTree=true to leaf cleanup");
+
+		String treeSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionTreeFellingHelper.java"));
+		Assertions.assertTrue(treeSrc.contains("boolean isSelfPlantedTree"), "Leaf cleanup must fast-path self-planted trees");
+		Assertions.assertTrue(treeSrc.contains("Block.NOTIFY_LISTENERS"), "Self-planted tree leaf cleanup must avoid neighbor/lighting storms");
+
 		String modSrc = Files.readString(Path.of("src/main/java/com/example/ExampleMod.java"));
 		Assertions.assertTrue(modSrc.contains("if (blockEntity != null)"), "Storage cache invalidation must be gated on blockEntity != null");
 	}
