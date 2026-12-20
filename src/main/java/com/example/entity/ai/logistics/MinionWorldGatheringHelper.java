@@ -27,7 +27,11 @@ import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.Direction;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -75,7 +79,7 @@ public final class MinionWorldGatheringHelper {
 				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
 				BlockState state = world.getBlockState(pos);
 				if (state.isIn(BlockTags.LOGS) && (targetLogBlock == null || state.isOf(targetLogBlock)) && isNaturalTreeLog(world, pos) && !hasAdjacentLava(world, pos) && !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
-					fellLog(minion, world, pos.toImmutable(), state);
+					fellLog(minion, world, pos.toImmutable(), state, session);
 					return true;
 				}
 			}
@@ -84,7 +88,7 @@ public final class MinionWorldGatheringHelper {
 
 		// 2. Agro-Forestry: plant matching sapling outside protected perimeters and accelerate growth using bone meal
 		Item saplingItem = (targetLogBlock != null)
-			? getSaplingFromLog(targetLogBlock.getDefaultState())
+			? MinionTreeFellingHelper.getSaplingFromLog(targetLogBlock.getDefaultState())
 			: findSaplingInInventory(minion.getInventory());
 		if (saplingItem != null) {
 			BlockPos plantPos = findPlantingPosition(world, minionPos, session, minion.getOwnerUuid());
@@ -104,10 +108,10 @@ public final class MinionWorldGatheringHelper {
 				}
 				BlockState resultState = world.getBlockState(plantPos);
 				if (resultState.isIn(BlockTags.LOGS)) {
-					fellLog(minion, world, plantPos, resultState);
+					fellLog(minion, world, plantPos, resultState, session);
 					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(saplingItem, 1));
 				} else {
-					Item logItem = (targetLogItem != null) ? targetLogItem : getLogFromSapling(saplingItem);
+					Item logItem = (targetLogItem != null) ? targetLogItem : MinionTreeFellingHelper.getLogFromSapling(saplingItem);
 					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(logItem, 4));
 				}
 				return true;
@@ -117,57 +121,49 @@ public final class MinionWorldGatheringHelper {
 		return false;
 	}
 
-	private static Item getSaplingFromLog(BlockState logState) {
-		if (logState.isOf(Blocks.BIRCH_LOG) || logState.isOf(Blocks.BIRCH_WOOD) || logState.isOf(Blocks.STRIPPED_BIRCH_LOG)) return Items.BIRCH_SAPLING;
-		if (logState.isOf(Blocks.SPRUCE_LOG) || logState.isOf(Blocks.SPRUCE_WOOD) || logState.isOf(Blocks.STRIPPED_SPRUCE_LOG)) return Items.SPRUCE_SAPLING;
-		if (logState.isOf(Blocks.JUNGLE_LOG) || logState.isOf(Blocks.JUNGLE_WOOD) || logState.isOf(Blocks.STRIPPED_JUNGLE_LOG)) return Items.JUNGLE_SAPLING;
-		if (logState.isOf(Blocks.ACACIA_LOG) || logState.isOf(Blocks.ACACIA_WOOD) || logState.isOf(Blocks.STRIPPED_ACACIA_LOG)) return Items.ACACIA_SAPLING;
-		if (logState.isOf(Blocks.DARK_OAK_LOG) || logState.isOf(Blocks.DARK_OAK_WOOD) || logState.isOf(Blocks.STRIPPED_DARK_OAK_LOG)) return Items.DARK_OAK_SAPLING;
-		if (logState.isOf(Blocks.MANGROVE_LOG) || logState.isOf(Blocks.MANGROVE_WOOD) || logState.isOf(Blocks.STRIPPED_MANGROVE_LOG)) return Items.MANGROVE_PROPAGULE;
-		if (logState.isOf(Blocks.CHERRY_LOG) || logState.isOf(Blocks.CHERRY_WOOD) || logState.isOf(Blocks.STRIPPED_CHERRY_LOG)) return Items.CHERRY_SAPLING;
-		if (logState.isOf(Blocks.WARPED_STEM) || logState.isOf(Blocks.WARPED_HYPHAE)) return Items.WARPED_FUNGUS;
-		if (logState.isOf(Blocks.CRIMSON_STEM) || logState.isOf(Blocks.CRIMSON_HYPHAE)) return Items.CRIMSON_FUNGUS;
-		return Items.OAK_SAPLING;
-	}
+	private static void fellLog(
+		MinionEntity minion,
+		ServerWorld world,
+		BlockPos pos,
+		BlockState state,
+		ConstructionSession session
+	) {
+		if (minion == null || world == null || pos == null || state == null || !state.isIn(BlockTags.LOGS)) {
+			return;
+		}
+		Block originBlock = state.getBlock();
+		UUID ownerUuid = minion.getOwnerUuid();
 
-	private static Item getLogFromSapling(Item sapling) {
-		if (sapling == Items.BIRCH_SAPLING) return Items.BIRCH_LOG;
-		if (sapling == Items.SPRUCE_SAPLING) return Items.SPRUCE_LOG;
-		if (sapling == Items.JUNGLE_SAPLING) return Items.JUNGLE_LOG;
-		if (sapling == Items.ACACIA_SAPLING) return Items.ACACIA_LOG;
-		if (sapling == Items.DARK_OAK_SAPLING) return Items.DARK_OAK_LOG;
-		if (sapling == Items.MANGROVE_PROPAGULE) return Items.MANGROVE_LOG;
-		if (sapling == Items.CHERRY_SAPLING) return Items.CHERRY_LOG;
-		if (sapling == Items.WARPED_FUNGUS) return Items.WARPED_STEM;
-		if (sapling == Items.CRIMSON_FUNGUS) return Items.CRIMSON_STEM;
-		return Items.OAK_LOG;
-	}
-
-	private static void fellLog(MinionEntity minion, ServerWorld world, BlockPos pos, BlockState state) {
 		// 1. Trace down contiguous logs to find the bottom-most base log of the trunk
-		BlockPos base = pos;
-		while (base.getY() > world.getBottomY()) {
-			BlockPos below = base.down();
-			if (!world.getBlockState(below).isIn(BlockTags.LOGS)) {
-				break;
+		BlockPos base = MinionTreeFellingHelper.traceTreeBaseLog(world, pos, originBlock);
+		BlockPos startPos = base;
+		if (isProtectedBlock(world, startPos, session, ownerUuid) || hasAdjacentLava(world, startPos)) {
+			if (!pos.equals(base) && !isProtectedBlock(world, pos, session, ownerUuid) && !hasAdjacentLava(world, pos)) {
+				startPos = pos.toImmutable();
+			} else {
+				return;
 			}
-			base = below;
 		}
 
-		// 2. Fell contiguous logs upwards from base (up to 24 blocks) so no stumps or floating logs remain
-		BlockPos current = base;
+		// 2. Bounded 26-neighbor 3D BFS flood-fill so 2x2 trunks, diagonal branches, and tall trees leave zero floating logs
+		Deque<BlockPos> queue = new ArrayDeque<>();
+		Set<BlockPos> visited = new HashSet<>();
+		queue.add(startPos);
+		visited.add(startPos);
+
 		int logsCut = 0;
 		Item treeSapling = null;
-		while (current.getY() < world.getTopY() && logsCut < 24) {
+		while (!queue.isEmpty() && logsCut < MinionTreeFellingHelper.MAX_TREE_FELL_LOGS) {
+			BlockPos current = queue.poll();
+			if (current.getY() < world.getBottomY() || current.getY() >= world.getTopY()) continue;
+			if (!world.isChunkLoaded(current.getX() >> 4, current.getZ() >> 4)) continue;
+			if (!MinionTreeFellingHelper.isWithinTreeFellBounds(startPos, current)) continue;
 			BlockState logState = world.getBlockState(current);
-			if (!logState.isIn(BlockTags.LOGS)) {
-				break;
-			}
-			if (isProtectedBlock(world, current, null, minion.getOwnerUuid())) {
-				break;
-			}
+			if (!logState.isIn(BlockTags.LOGS) || !MinionTreeFellingHelper.isMatchingTreeLogBlock(originBlock, logState.getBlock())) continue;
+			if (isProtectedBlock(world, current, session, ownerUuid) || hasAdjacentLava(world, current)) continue;
+
 			if (treeSapling == null) {
-				treeSapling = getSaplingFromLog(logState);
+				treeSapling = MinionTreeFellingHelper.getSaplingFromLog(logState);
 			}
 			BlockEntity be = world.getBlockEntity(current);
 			List<ItemStack> drops = Block.getDroppedStacks(logState, world, current, be, minion, minion.getMainHandStack());
@@ -178,20 +174,18 @@ public final class MinionWorldGatheringHelper {
 				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(fallback == Items.AIR ? Items.OAK_LOG : fallback, 1));
 			} else {
 				for (ItemStack drop : drops) {
-					if (!drop.isEmpty()) {
-						MinionInventoryStorageHelper.giveOrDropItem(minion, drop);
-					}
+					if (!drop.isEmpty()) MinionInventoryStorageHelper.giveOrDropItem(minion, drop);
 				}
 			}
 
 			world.spawnParticles(new BlockStateParticleEffect(ParticleTypes.BLOCK, logState), current.getX() + 0.5D, current.getY() + 0.5D, current.getZ() + 0.5D, 8, 0.2D, 0.2D, 0.2D, 0.1D);
 			world.playSound(null, current, logState.getSoundGroup().getBreakSound(), SoundCategory.BLOCKS, 0.8F, 1.0F);
 			logsCut++;
-			current = current.up();
+			MinionTreeFellingHelper.enqueueLogNeighbors(world, startPos, current, originBlock, queue, visited);
 		}
 
 		// Provide a replenishment sapling for sustainable agro-forestry if minion has none
-		if (treeSapling != null && MinionInventoryStorageHelper.countItemInInventory(minion.getInventory(), ItemTags.SAPLINGS) == 0) {
+		if (logsCut > 0 && treeSapling != null && MinionInventoryStorageHelper.countItemInInventory(minion.getInventory(), ItemTags.SAPLINGS) == 0) {
 			MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(treeSapling, 1));
 		}
 

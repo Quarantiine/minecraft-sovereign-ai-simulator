@@ -1731,15 +1731,25 @@ public class MinionLogisticsAndHarvestingTest {
 	void testWholeTrunkFellingAndStructureContactContracts() throws IOException {
 		String harvestingSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"))
 			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionTreeFellingHelper.java"))
+			+ "\n"
 			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
 
 		// Structure contact protection in isProtectedBlock
 		Assertions.assertTrue(harvestingSource.contains("// Structure contact protection: If directly touching any processed architectural building blocks"),
 			"isProtectedBlock must protect any block directly touching processed building blocks");
 
-		// Contiguous whole-trunk felling
-		Assertions.assertTrue(harvestingSource.contains("logsCut < 24"),
-			"fellLog must fell contiguous trunk logs upwards to prevent floating tree remnants");
+		// Contiguous whole-tree 26-neighbor 3D BFS felling (2x2 trunks, diagonal branches, tall trees)
+		Assertions.assertTrue(harvestingSource.contains("MAX_TREE_FELL_LOGS") && harvestingSource.contains("logsCut < MinionTreeFellingHelper.MAX_TREE_FELL_LOGS"),
+			"fellLog must cap and fell whole connected trees via MAX_TREE_FELL_LOGS to prevent floating logs");
+		Assertions.assertTrue(harvestingSource.contains("new ArrayDeque<>()") && harvestingSource.contains("enqueueLogNeighbors("),
+			"fellLog must perform 3D BFS traversal with a visited set across 26-neighbor offsets");
+		Assertions.assertTrue(harvestingSource.contains("isProtectedBlock(world, current, session, ownerUuid)"),
+			"fellLog must pass active ConstructionSession into isProtectedBlock on every log node");
+		Assertions.assertTrue(harvestingSource.contains("hasAdjacentLava(world, current)"),
+			"fellLog must skip branch logs adjacent to lava");
+		Assertions.assertTrue(harvestingSource.contains("isMatchingTreeLogBlock(originBlock, neighborState.getBlock())"),
+			"fellLog must stay within the same tree log family so neighboring different-species trees remain untouched");
 
 		// Bottom-most trunk base tracing
 		Assertions.assertTrue(harvestingSource.contains("Trace down contiguous logs to find the bottom-most base log"),
@@ -1766,6 +1776,47 @@ public class MinionLogisticsAndHarvestingTest {
 		// Species-faithful timber and sapling matching
 		Assertions.assertTrue(harvestingSource.contains("getSaplingFromLog") && harvestingSource.contains("getLogFromSapling"),
 			"MinionHarvestingHelper must provide species-faithful timber and sapling matching");
+	}
+
+	@Test
+	@DisplayName("Tree log family matching handles vanilla, Nether, stripped, and modded trees without cross-species bleed")
+	void testTreeLogFamilyMatching() {
+		// Same-family vanilla & Nether pairs
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:oak_log"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:oak_wood"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:stripped_oak_log"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:warped_stem", "minecraft:warped_hyphae"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:crimson_stem", "minecraft:stripped_crimson_hyphae"));
+
+		// Same-family modded pairs
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("biomemod:redwood_log", "biomemod:redwood_wood"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("biomemod:redwood_log", "biomemod:stripped_redwood_log"));
+
+		// Cross-species & cross-namespace rejections
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:birch_log"));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:dark_oak_log"));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("minecraft:oak_log", "minecraft:pale_oak_log"));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("biomemod:redwood_log", "othermod:redwood_log"));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isSameLogFamilyId("", "minecraft:oak_log"));
+	}
+
+	@Test
+	@DisplayName("Tree fell bounds cover 2x2 trunks, diagonal canopies, and tall jungle trees while capping runaway spread")
+	void testTreeFellBounds() {
+		net.minecraft.util.math.BlockPos base = new net.minecraft.util.math.BlockPos(10, 64, 10);
+		// 2x2 trunk neighbor and diagonal canopy branch within horizontal radius
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(1, 0, 1)));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(7, 12, -7)));
+		// Tall 31-block giant jungle tree & downward traversal from an upper branch entry point
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(0, 31, 0)));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base.add(2, 18, 0), base));
+		// Reject beyond horizontal radius or vertical span
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(8, 0, 0)));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(0, 0, -8)));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(0, 41, 0)));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionTreeFellingHelper.isWithinTreeFellBounds(base, base.add(0, -41, 0)));
+		// Cap sanity check
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionTreeFellingHelper.MAX_TREE_FELL_LOGS >= 128);
 	}
 }
 

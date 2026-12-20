@@ -638,7 +638,7 @@ The **`BARRIER`** sub-mode enables commanders to establish custom multi-node pol
 
 1. **Defensive Purpose: Minion Harvesting Protection**:
    - **Zero Accidental Harvesting**: Builder minions will **never** fell trees, quarry stone, scoop water, or break blocks inside any protected barrier zone during autonomous resource gathering.
-   - **Automated Agro-Forestry Plants Outside Barriers**: When builder minions require timber for blueprint construction, `findPlantingPosition` filters candidate spots through `isProtectedBlock`. Builder minions strictly plant saplings and fell trees **outside** sealed barrier perimeters in the wild, leaving village grounds, decorative trees, and public parks inside the perimeter untouched.
+   - **Automated Agro-Forestry Plants Outside Barriers**: When builder minions require timber for blueprint construction, `findPlantingPosition` filters candidate spots through `isProtectedBlock`. Builder minions strictly plant saplings and fell trees **outside** sealed barrier perimeters in the wild (clearing entire **2×2 trunks, diagonal branches, and tall trees** via bounded 26-neighbor 3D BFS matching only that tree's log family and skipping barriers, blueprints, and lava-adjacent logs), leaving village grounds, decorative trees, and public parks inside the perimeter untouched.
    - **Other Minion Modes Completely Unaffected**:
      - **Follow Mode**: Minions walk, run, and cross barrier perimeters freely alongside their commander without physical obstruction.
      - **Hold Mode**: Minions hold positions normally anywhere inside or outside the barrier.
