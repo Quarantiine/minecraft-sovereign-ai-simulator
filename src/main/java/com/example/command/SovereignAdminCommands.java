@@ -228,7 +228,7 @@ public final class SovereignAdminCommands {
 			shown++;
 		}
 		if (shown == 0) {
-			src.sendError(Text.literal("§c⚠ Unknown config category: " + categoryFilter + ". Try: pvp, caps, area, capabilities, protection, speed, marketplace"));
+			src.sendError(Text.literal("§c⚠ Unknown config category: " + categoryFilter + ". Try: pvp, caps, area, capabilities, protection, speed, building, marketplace"));
 			return 0;
 		}
 		return shown;

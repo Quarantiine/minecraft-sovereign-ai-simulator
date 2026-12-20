@@ -50,7 +50,20 @@ public class ConstructionManager {
 	private final Map<UUID, ConstructionSession> activeSessions = new ConcurrentHashMap<>();
 	private final Map<BlockPos, ConstructionSession> sessionsByAnchor = new ConcurrentHashMap<>();
 	private final Map<UUID, List<ConstructionSession>> sessionsByOwner = new ConcurrentHashMap<>();
+	private final Map<UUID, UUID> engagedMinionToSession = new ConcurrentHashMap<>();
 	private final Set<BlockBox> constructedStructureBounds = ConcurrentHashMap.newKeySet();
+
+	void registerMinionEngaged(UUID minionUuid, UUID sessionId) {
+		if (minionUuid != null && sessionId != null) {
+			this.engagedMinionToSession.put(minionUuid, sessionId);
+		}
+	}
+
+	void unregisterMinionEngaged(UUID minionUuid, UUID sessionId) {
+		if (minionUuid != null && sessionId != null) {
+			this.engagedMinionToSession.remove(minionUuid, sessionId);
+		}
+	}
 
 	private ConstructionManager() {}
 
@@ -578,6 +591,7 @@ public class ConstructionManager {
 		Objects.requireNonNull(world, "world cannot be null");
 
 		session.markCompleted();
+		this.engagedMinionToSession.values().removeIf(session.getId()::equals);
 		removeSession(session);
 		com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), session.getOwnerUuid());
 
@@ -1409,6 +1423,25 @@ public class ConstructionManager {
 	}
 
 	/**
+	 * Checks whether the given bounding box intersects any active or historically completed
+	 * construction session's volume (used for fast proximity checks in harvesting/protection).
+	 */
+	public boolean intersectsAnyConstructedStructure(BlockBox queryBox) {
+		if (queryBox == null) return false;
+		for (ConstructionSession session : this.activeSessions.values()) {
+			if (session != null && session.getWorldBoundingBox() != null && session.getWorldBoundingBox().intersects(queryBox)) {
+				return true;
+			}
+		}
+		for (BlockBox box : this.constructedStructureBounds) {
+			if (box != null && box.intersects(queryBox)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Finds the nearest active construction session owned by the minion's master within the specified range.
 	 *
 	 * @param world       Current server world.
@@ -1611,10 +1644,13 @@ public class ConstructionManager {
 		if (minionUuid == null) {
 			return false;
 		}
-		for (ConstructionSession session : this.activeSessions.values()) {
-			if (session.isActive() && session.isMinionEngaged(minionUuid)) {
+		UUID sessionId = this.engagedMinionToSession.get(minionUuid);
+		if (sessionId != null) {
+			ConstructionSession session = this.activeSessions.get(sessionId);
+			if (session != null && session.isActive() && session.isMinionEngaged(minionUuid)) {
 				return true;
 			}
+			this.engagedMinionToSession.remove(minionUuid, sessionId);
 		}
 		return false;
 	}
@@ -1745,8 +1781,11 @@ public class ConstructionManager {
 						continue;
 					}
 					session.rescanDismantleTasksIfNeeded(world);
-					if (!session.hasRemainingBlocksInWorld(world)) {
-						finishedDismantle.add(session);
+					// Only run full-world bounding-box verification when tasks hit 100% or every 100 ticks as fallback
+					if (session.getCompletedBlocks() >= session.getTotalBlocks() || currentTick % 100L == 0L) {
+						if (!session.hasRemainingBlocksInWorld(world)) {
+							finishedDismantle.add(session);
+						}
 					}
 				}
 			}
@@ -1842,8 +1881,11 @@ public class ConstructionManager {
 		}
 		session.markMissingBroadcastState(hasAny);
 		SyncConstructionMissingPayload payload = buildMissingPayload(session, summaries);
-		for (ServerPlayerEntity p : world.getPlayers()) {
-			ServerPlayNetworking.send(p, payload);
+		if (session.getOwnerUuid() != null && world.getServer() != null) {
+			ServerPlayerEntity owner = world.getServer().getPlayerManager().getPlayer(session.getOwnerUuid());
+			if (owner != null && owner.getWorld() == world) {
+				ServerPlayNetworking.send(owner, payload);
+			}
 		}
 	}
 
@@ -1914,9 +1956,9 @@ public class ConstructionManager {
 			spawnHologramCorner(world, maxX, maxY, minZ, session.isDismantle());
 			spawnHologramCorner(world, maxX, maxY, maxZ, session.isDismantle());
 
-			// Accentuate active building/dismantling tasks
+			// Accentuate active building/dismantling tasks (O(M) claimed tasks snapshot)
 			int highlighted = 0;
-			for (ConstructionTask task : session.getTasks()) {
+			for (ConstructionTask task : session.getClaimedTasksSnapshot()) {
 				if (task.isClaimed()) {
 					BlockPos p = task.getWorldPos();
 					world.spawnParticles(

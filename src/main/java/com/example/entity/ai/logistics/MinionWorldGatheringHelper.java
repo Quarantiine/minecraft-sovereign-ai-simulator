@@ -39,8 +39,14 @@ public final class MinionWorldGatheringHelper {
 	static final int HARVEST_SEARCH_RADIUS = 16;
 	static final int TREE_HARVEST_SEARCH_RADIUS = 32;
 	static final int BASE_BUFFER_RADIUS = 12;
+	static final int MAX_HARVEST_INSPECTIONS = 3500;
+	static final int MAX_WATER_INSPECTIONS = 4000;
 	public static final int DEFAULT_SAPLING_SPACING = 3;
 	public static final int ORCHARD_SAPLING_SPACING = 4;
+
+	private static boolean isProcessedBlock(Block block) {
+		return MinionLogisticsPerfCache.isProcessedBlock(block, MinionWorldGatheringHelper::isProcessedBlockId);
+	}
 
 	private MinionWorldGatheringHelper() {}
 
@@ -61,18 +67,19 @@ public final class MinionWorldGatheringHelper {
 		BlockPos minionPos = minion.getBlockPos();
 		Block targetLogBlock = (targetLogItem instanceof net.minecraft.item.BlockItem bi) ? bi.getBlock() : null;
 
-		// 1. Scan for existing natural logs within 32 blocks (strictly natural trees with leaves and earth roots; never building logs!)
-		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, TREE_HARVEST_SEARCH_RADIUS, 10, TREE_HARVEST_SEARCH_RADIUS)) {
-			BlockState state = world.getBlockState(pos);
-			if (state.isIn(BlockTags.LOGS)
-				&& (targetLogBlock == null || state.isOf(targetLogBlock))
-				&& isNaturalTreeLog(world, pos)
-				&& !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
-				if (!hasAdjacentLava(world, pos)) {
+		// 1. Scan for existing natural logs within 32 blocks (capped with negative-result cache to prevent TPS stalls)
+		if (!MinionLogisticsPerfCache.isNegativeHarvestCached(world, minionPos, targetLogItem != null ? targetLogItem : Items.OAK_LOG)) {
+			int inspected = 0;
+			for (BlockPos pos : BlockPos.iterateOutwards(minionPos, TREE_HARVEST_SEARCH_RADIUS, 10, TREE_HARVEST_SEARCH_RADIUS)) {
+				if (++inspected > MAX_HARVEST_INSPECTIONS) break;
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+				BlockState state = world.getBlockState(pos);
+				if (state.isIn(BlockTags.LOGS) && (targetLogBlock == null || state.isOf(targetLogBlock)) && isNaturalTreeLog(world, pos) && !hasAdjacentLava(world, pos) && !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
 					fellLog(minion, world, pos.toImmutable(), state);
 					return true;
 				}
 			}
+			MinionLogisticsPerfCache.markNegativeHarvestCached(world, minionPos, targetLogItem != null ? targetLogItem : Items.OAK_LOG);
 		}
 
 		// 2. Agro-Forestry: plant matching sapling outside protected perimeters and accelerate growth using bone meal
@@ -216,12 +223,23 @@ public final class MinionWorldGatheringHelper {
 		}
 
 		BlockPos minionPos = minion.getBlockPos();
+		if (MinionLogisticsPerfCache.isNegativeHarvestCached(world, minionPos, requiredItem)) return false;
 		int harvested = 0;
+		int inspected = 0;
 
 		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, HARVEST_SEARCH_RADIUS, 10, HARVEST_SEARCH_RADIUS)) {
+			if (++inspected > MAX_HARVEST_INSPECTIONS) {
+				break;
+			}
+			if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+				continue;
+			}
 			BlockState state = world.getBlockState(pos);
-			if (isNaturalStoneOrEarth(state) && matchesQuarryTarget(state, requiredItem) && !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
-				if (!hasAdjacentLava(world, pos)) {
+			if (isNaturalStoneOrEarth(state)
+				&& matchesQuarryTarget(state, requiredItem)
+				&& !hasAdjacentLava(world, pos)
+				&& !isProtectedBlock(world, pos, session, minion.getOwnerUuid())) {
+				{
 					// Use loot-table-faithful drop computation (respects silk-touch pickaxes, fortune, etc.)
 					BlockEntity be = world.getBlockEntity(pos);
 					List<ItemStack> drops = Block.getDroppedStacks(state, world, pos, be, minion, minion.getMainHandStack());
@@ -257,6 +275,7 @@ public final class MinionWorldGatheringHelper {
 			}
 		}
 
+		if (harvested == 0) MinionLogisticsPerfCache.markNegativeHarvestCached(world, minionPos, requiredItem);
 		return harvested > 0;
 	}
 
@@ -303,8 +322,7 @@ public final class MinionWorldGatheringHelper {
 				return true;
 			}
 			BlockState neighborState = world.getBlockState(neighborPos);
-			String neighborId = Registries.BLOCK.getId(neighborState.getBlock()).getPath();
-			if (isProcessedBlockId(neighborId)) {
+			if (isProcessedBlock(neighborState.getBlock())) {
 				return true;
 			}
 		}
@@ -378,36 +396,24 @@ public final class MinionWorldGatheringHelper {
 
 		if (MinionInventoryStorageHelper.hasItemInInventory(minion, Items.BUCKET)) {
 			BlockPos minionPos = minion.getBlockPos();
-
-			// Pass 1: Local search within 16 blocks (strictly checks isProtectedWaterSource)
+			if (MinionLogisticsPerfCache.isNegativeHarvestCached(world, minionPos, Items.WATER_BUCKET)) return false;
+			int inspected = 0;
 			for (BlockPos pos : BlockPos.iterateOutwards(minionPos, HARVEST_SEARCH_RADIUS, HARVEST_SEARCH_RADIUS, HARVEST_SEARCH_RADIUS)) {
-				// Strict Blueprint, Session, and Structure Protection:
-				// NEVER scoop water from active construction sessions, blueprints, or architectural structures!
-				if (isProtectedWaterSource(world, pos, session)) {
-					continue;
-				}
-
+				if (++inspected > MAX_WATER_INSPECTIONS) break;
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
 				BlockState state = world.getBlockState(pos);
-				if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill()) {
+				if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill() && !isProtectedWaterSource(world, pos, session)) {
 					return scoopStillWaterBlock(minion, world, pos);
 				}
 			}
-
-			// Pass 2: Extended search outside barrier waypoints (up to 64 blocks horizontal, 32 vertical)
-			// Allows builder minions to retrieve water from natural water sources outside base perimeter wards, oceans, rivers & cauldrons
-			for (BlockPos pos : BlockPos.iterateOutwards(minionPos, 64, 32, 64)) {
-				if (isProtectedWaterSource(world, pos, session)) {
-					continue;
-				}
-
-				BlockState state = world.getBlockState(pos);
-				if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill()) {
-					return scoopStillWaterBlock(minion, world, pos);
-				}
-
-				if (state.isOf(Blocks.WATER_CAULDRON)) {
-					int level = state.get(net.minecraft.block.LeveledCauldronBlock.LEVEL);
-					if (level >= 3) {
+			if (inspected < MAX_WATER_INSPECTIONS) {
+				for (BlockPos pos : BlockPos.iterateOutwards(minionPos, 64, 32, 64)) {
+					if (++inspected > MAX_WATER_INSPECTIONS) break;
+					if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+					BlockState state = world.getBlockState(pos);
+					if (state.isOf(Blocks.WATER) && world.getFluidState(pos).isStill()) {
+						if (!isProtectedWaterSource(world, pos, session)) return scoopStillWaterBlock(minion, world, pos);
+					} else if (state.isOf(Blocks.WATER_CAULDRON) && state.get(net.minecraft.block.LeveledCauldronBlock.LEVEL) >= 3 && !isProtectedWaterSource(world, pos, session)) {
 						MinionInventoryStorageHelper.consumeItemFromInventory(minion.getInventory(), Items.BUCKET, 1);
 						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.WATER_BUCKET, 1));
 						world.setBlockState(pos, Blocks.CAULDRON.getDefaultState(), Block.NOTIFY_ALL);
@@ -417,6 +423,7 @@ public final class MinionWorldGatheringHelper {
 					}
 				}
 			}
+			MinionLogisticsPerfCache.markNegativeHarvestCached(world, minionPos, Items.WATER_BUCKET);
 		}
 		return false;
 	}
@@ -662,7 +669,7 @@ public final class MinionWorldGatheringHelper {
 			return true;
 		}
 
-		if (world == null) {
+		if (world == null || !world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
 			return false;
 		}
 		if (!com.example.config.MinionWorldProtectionHelper.canModifyBlock(world, ownerUuid, pos)) {
@@ -681,48 +688,55 @@ public final class MinionWorldGatheringHelper {
 			return true;
 		}
 
-		// Inside ANY active or historically completed construction session in the world
-		if (com.example.construction.ConstructionManager.getInstance().isPositionInAnyConstructedStructure(pos)) {
-			return true;
-		}
+		// Single bounding-box proximity check against ALL active/historical constructed structures
+		net.minecraft.util.math.BlockBox proxBox = new net.minecraft.util.math.BlockBox(pos.getX() - 6, pos.getY() - 4, pos.getZ() - 6, pos.getX() + 6, pos.getY() + 4, pos.getZ() + 6);
+		if (com.example.construction.ConstructionManager.getInstance().intersectsAnyConstructedStructure(proxBox)) return true;
 
 		// Cobblestone, cobbled deepslate, or processed/crafted blocks are NEVER harvestable as natural blocks
-		if (state.isOf(Blocks.COBBLESTONE) || state.isOf(Blocks.COBBLED_DEEPSLATE)) {
-			return true;
-		}
-		String blockId = Registries.BLOCK.getId(state.getBlock()).getPath();
-		if (isProcessedBlockId(blockId)) {
+		if (state.isOf(Blocks.COBBLESTONE) || state.isOf(Blocks.COBBLED_DEEPSLATE) || isProcessedBlock(state.getBlock())) {
 			return true;
 		}
 
 		// Structure contact protection: If directly touching any processed architectural building blocks
-		// Structure proximity protection: If within 6 blocks of ANY constructed structure, cobblestone, or processed building block
-		for (int dx = -6; dx <= 6; dx++) {
-			for (int dy = -4; dy <= 4; dy++) {
+		// Structure proximity protection: processed building blocks / cobblestone within 6x4x6 (using Mutable + cached block set)
+		BlockPos.Mutable mut = new BlockPos.Mutable();
+		for (int dy = -4; dy <= 4; dy++) {
+			int ny = pos.getY() + dy;
+			for (int dx = -6; dx <= 6; dx++) {
+				int nx = pos.getX() + dx;
 				for (int dz = -6; dz <= 6; dz++) {
-					BlockPos neighbor = pos.add(dx, dy, dz);
-					if (com.example.construction.ConstructionManager.getInstance().isPositionInAnyConstructedStructure(neighbor)) {
+					int nz = pos.getZ() + dz;
+					if (!world.isChunkLoaded(nx >> 4, nz >> 4)) continue;
+					mut.set(nx, ny, nz);
+					BlockState neighborState = world.getBlockState(mut);
+					Block nb = neighborState.getBlock();
+					if (nb == Blocks.COBBLESTONE || nb == Blocks.COBBLED_DEEPSLATE || isProcessedBlock(nb)) {
 						return true;
 					}
-					BlockState neighborState = world.getBlockState(neighbor);
-					if (neighborState.isOf(Blocks.COBBLESTONE)
-						|| neighborState.isOf(Blocks.COBBLED_DEEPSLATE)
-						|| isProcessedBlockId(Registries.BLOCK.getId(neighborState.getBlock()).getPath())) {
+					if (nb == Blocks.RESPAWN_ANCHOR) {
 						return true;
 					}
 				}
 			}
 		}
 
-		// Within 12-block buffer of player beds, chests, or respawn anchors
-		for (BlockPos neighbor : BlockPos.iterateOutwards(pos, BASE_BUFFER_RADIUS, 4, BASE_BUFFER_RADIUS)) {
-			BlockState neighborState = world.getBlockState(neighbor);
-			if (neighborState.isIn(BlockTags.BEDS)
-				|| neighborState.isOf(Blocks.CHEST)
-				|| neighborState.isOf(Blocks.TRAPPED_CHEST)
-				|| neighborState.isOf(Blocks.BARREL)
-				|| neighborState.isOf(Blocks.RESPAWN_ANCHOR)) {
-				return true;
+		// Within 12-block buffer of player beds, chests, or barrels via fast chunk BlockEntity scan
+		int minCX = (pos.getX() - BASE_BUFFER_RADIUS) >> 4, maxCX = (pos.getX() + BASE_BUFFER_RADIUS) >> 4;
+		int minCZ = (pos.getZ() - BASE_BUFFER_RADIUS) >> 4, maxCZ = (pos.getZ() + BASE_BUFFER_RADIUS) >> 4;
+		for (int cx = minCX; cx <= maxCX; cx++) {
+			for (int cz = minCZ; cz <= maxCZ; cz++) {
+				if (!world.isChunkLoaded(cx, cz)) continue;
+				net.minecraft.world.chunk.WorldChunk chunk = world.getChunk(cx, cz);
+				if (chunk == null) continue;
+				for (BlockEntity be : chunk.getBlockEntities().values()) {
+					if (be instanceof net.minecraft.block.entity.BedBlockEntity || be instanceof net.minecraft.block.entity.ChestBlockEntity
+						|| be instanceof net.minecraft.block.entity.TrappedChestBlockEntity || be instanceof net.minecraft.block.entity.BarrelBlockEntity) {
+						BlockPos bp = be.getPos();
+						if (Math.abs(bp.getX() - pos.getX()) <= BASE_BUFFER_RADIUS && Math.abs(bp.getY() - pos.getY()) <= 4 && Math.abs(bp.getZ() - pos.getZ()) <= BASE_BUFFER_RADIUS) {
+							return true;
+						}
+					}
+				}
 			}
 		}
 

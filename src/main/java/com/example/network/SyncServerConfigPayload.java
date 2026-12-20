@@ -81,6 +81,7 @@ public record SyncServerConfigPayload(
 			buf.writeVarInt(s.minionHarvestSpeedPercent());
 			buf.writeVarInt(s.minionMoveSpeedPercent());
 			buf.writeVarInt(s.minionCombatSpeedPercent());
+			buf.writeBoolean(s.allowPaletteFallbackSubstitution());
 			buf.writeBoolean(payload.serverPvpEnabled());
 			buf.writeBoolean(payload.effectiveBuildFlight());
 			buf.writeBoolean(payload.effectiveMineFlight());
@@ -119,7 +120,8 @@ public record SyncServerConfigPayload(
 				buf.readVarInt(),
 				buf.readVarInt(),
 				buf.readVarInt(),
-				buf.readVarInt()
+				buf.readVarInt(),
+				buf.readBoolean()
 			);
 			return new SyncServerConfigPayload(
 				s,

@@ -137,8 +137,8 @@ public class UnifiedStationingAndBuildCompletionTest {
 			"ConstructionSession completeTask must compute upper door half at task.getWorldPos().up()"
 		);
 		Assertions.assertTrue(
-			sessionContent.contains("other.complete();"),
-			"ConstructionSession completeTask must call other.complete() on matching upper door task"
+			sessionContent.contains("markTaskCompletedInternal(other);") || sessionContent.contains("other.complete();"),
+			"ConstructionSession completeTask must complete matching upper door task"
 		);
 
 		// 2. Simulation contract: lower door completion automatically marks upper door completed

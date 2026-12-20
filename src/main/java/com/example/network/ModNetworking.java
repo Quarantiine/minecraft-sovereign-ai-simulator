@@ -656,8 +656,16 @@ public class ModNetworking {
 				m -> m.isAlive() && m.isOwner(player) && m.isSelected()
 			);
 
-			for (MinionEntity minion : nearbyMinions) {
-				MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+			int recallTotal = Math.max(1, nearbyMinions.size());
+			for (int i = 0; i < nearbyMinions.size(); i++) {
+				MinionEntity minion = nearbyMinions.get(i);
+				MinionEntity moved;
+				MinionEntity.beginExactRecall(i, recallTotal);
+				try {
+					moved = minion.teleportToPlayerAndResolve(player);
+				} finally {
+					MinionEntity.clearExactRecall();
+				}
 				if (moved != null) {
 					moved.setSitting(false);
 					moved.setGuardAnchorPos(null);
@@ -679,8 +687,15 @@ public class ModNetworking {
 						com.example.entity.ModEntities.MINION,
 						m -> m.isAlive() && m.isOwner(player) && m.isSelected()
 					);
-					for (MinionEntity minion : crossWorldSelected) {
-						MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+					for (int i = 0; i < crossWorldSelected.size(); i++) {
+						MinionEntity minion = crossWorldSelected.get(i);
+						MinionEntity moved;
+						MinionEntity.beginExactRecall(i, Math.max(1, crossWorldSelected.size()));
+						try {
+							moved = minion.teleportToPlayerAndResolve(player);
+						} finally {
+							MinionEntity.clearExactRecall();
+						}
 						if (moved != null) {
 							moved.setSitting(false);
 							moved.setGuardAnchorPos(null);
@@ -717,7 +732,13 @@ public class ModNetworking {
 				}
 			}
 			if (entity instanceof MinionEntity minion && minion.isOwner(player)) {
-				MinionEntity moved = minion.teleportToPlayerAndResolve(player);
+				MinionEntity moved;
+				MinionEntity.beginExactRecall(0, 1);
+				try {
+					moved = minion.teleportToPlayerAndResolve(player);
+				} finally {
+					MinionEntity.clearExactRecall();
+				}
 				if (moved != null) {
 					moved.setSitting(false);
 					moved.setGuardAnchorPos(null);

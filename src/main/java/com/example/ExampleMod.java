@@ -139,6 +139,9 @@ public class ExampleMod implements ModInitializer {
 		net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
 			if (!world.isClient() && world instanceof net.minecraft.server.world.ServerWorld serverWorld) {
 				com.example.barrier.ProtectedStorageManager.getInstance().onBlockBroken(serverWorld, pos);
+				if (blockEntity != null) {
+					com.example.entity.ai.logistics.MinionInventoryStorageHelper.invalidateStorageCache();
+				}
 			}
 		});
 

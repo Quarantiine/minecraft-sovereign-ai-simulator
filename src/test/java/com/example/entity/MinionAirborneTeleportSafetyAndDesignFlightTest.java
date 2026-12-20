@@ -91,8 +91,9 @@ public class MinionAirborneTeleportSafetyAndDesignFlightTest {
 
 		// 1-block narrow bridge exception in Priority 2A must be gated on grounded safe player
 		Assertions.assertTrue(
-			source.contains("boolean playerGroundedSafely = player.isOnGround() && !player.isInLava() && isSafeStandingPosition(world, playerPos);"),
-			"Priority 2A 1-block bridge exception must only activate when player is safely grounded, never when airborne over lava"
+			source.contains("boolean playerGroundedSafely = !player.isInLava()")
+				&& source.contains("hasSolidGroundWithinDepth(world, playerPos, 2)"),
+			"Priority 2A must guard against lava and stay grounded/near-ground so slabs/stairs/hops never drop into caves"
 		);
 
 		// Downward column scan under player and Priority 2C expanded shore ring helper must require 2x2 platform
@@ -110,12 +111,13 @@ public class MinionAirborneTeleportSafetyAndDesignFlightTest {
 		Assertions.assertTrue(ringHelperSection.contains("isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)"),
 			"Expanded shore search must require hasAtLeast2x2Platform so 1-block wall ledges over lava are rejected");
 
-		// Lower/level shore scan precedes slightly elevated scan, and interior shore blocks are preferred over lava edges
+		// Check nearby altitude bands (upperShore, then nearLowerShore) before scanning down to bottomY + 1
 		int shoreIdx = source.indexOf("Priority 2C: Expanded shore search around hazards/lava");
-		int lowerShoreIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, bottomY + 1, startY, 3, 16);", shoreIdx);
 		int upperShoreIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, startY + 1, topStandingY, 3, 16);", shoreIdx);
-		Assertions.assertTrue(lowerShoreIdx > shoreIdx && upperShoreIdx > lowerShoreIdx,
-			"Priority 2C must search shore platforms at or below player altitude before elevated banks");
+		int nearLowerIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, Math.max(bottomY + 1, startY - 6), startY, 3, 16);", shoreIdx);
+		int lowerShoreIdx = source.indexOf("find2x2PlatformInRingRange(world, playerPos, bottomY + 1, Math.max(bottomY + 1, startY - 7), 3, 16);", shoreIdx);
+		Assertions.assertTrue(upperShoreIdx > shoreIdx && nearLowerIdx > upperShoreIdx && lowerShoreIdx > nearLowerIdx,
+			"Priority 2C must search nearby altitude bands before dropping deep to bottomY + 1");
 		Assertions.assertTrue(source.contains("!hasAdjacentLavaOrHazard(world, candidate)"),
 			"Platform search must prefer interior 2x2 shore blocks away from adjacent lava/fire hazards");
 	}

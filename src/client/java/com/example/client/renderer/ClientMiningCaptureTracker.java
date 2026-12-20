@@ -265,6 +265,10 @@ public class ClientMiningCaptureTracker {
 	 *
 	 * @return Count of destructible blocks in the client world volume.
 	 */
+	private static int cachedDestructibleCount = 0;
+	private static long cachedDestructibleExpiryTick = -1L;
+	private static int cachedDestructibleKey = 0;
+
 	public static synchronized int getDestructibleBlockCount() {
 		if (pos1 == null || pos2 == null) {
 			return 0;
@@ -272,6 +276,11 @@ public class ClientMiningCaptureTracker {
 		try {
 			MinecraftClient mc = MinecraftClient.getInstance();
 			if (mc != null && mc.world != null) {
+				int key = java.util.Objects.hash(pos1, pos2, curatedBlockIds.hashCode());
+				long now = mc.world.getTime();
+				if (key == cachedDestructibleKey && now < cachedDestructibleExpiryTick) {
+					return cachedDestructibleCount;
+				}
 				int minX = Math.min(pos1.getX(), pos2.getX());
 				int maxX = Math.max(pos1.getX(), pos2.getX());
 				int minY = Math.min(pos1.getY(), pos2.getY());
@@ -297,6 +306,9 @@ public class ClientMiningCaptureTracker {
 						}
 					}
 				}
+				cachedDestructibleKey = key;
+				cachedDestructibleCount = count;
+				cachedDestructibleExpiryTick = now + 10L;
 				return count;
 			}
 		} catch (Throwable ignored) {

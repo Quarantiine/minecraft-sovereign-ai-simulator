@@ -909,6 +909,21 @@ public final class MinionBlockTransformHelper {
 	}
 
 	/**
+	 * Returns true if consuming {@code amountToConsume} of {@code item} leaves enough copies to satisfy
+	 * direct unbuilt tasks requiring {@code item} in {@code session} (prevents crafting cannibalization).
+	 */
+	public static boolean canConsumeForCraft(ConstructionSession session, Item item, int currentInInventory, int amountToConsume) {
+		if (session == null || item == null) {
+			return true;
+		}
+		int reserved = session.getRemainingDirectCountForItem(item);
+		if (reserved <= 0) {
+			return true;
+		}
+		return (currentInInventory - amountToConsume) >= reserved;
+	}
+
+	/**
 	 * Collects all required block items and crafting/smelting ingredients for uncompleted tasks in {@code session}.
 	 */
 	public static java.util.Set<Item> collectSessionCraftingInputs(ServerWorld world, ConstructionSession session) {

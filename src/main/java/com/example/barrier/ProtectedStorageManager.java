@@ -156,6 +156,7 @@ public class ProtectedStorageManager {
 	}
 
 	public synchronized void markDirty() {
+		com.example.entity.ai.logistics.MinionInventoryStorageHelper.invalidateStorageCache();
 		if (this.persistentState == null) return;
 		this.persistentState.data.clear();
 		for (Map.Entry<String, Map<UUID, Map<BlockPos, StorageAccessMode>>> dimEntry : this.modesByDim.entrySet()) {

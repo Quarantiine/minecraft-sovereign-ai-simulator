@@ -81,9 +81,27 @@ public class BlueprintHologramRenderer {
 	private static final double MAX_MISSING_INSPECT_DISTANCE = 96.0D;
 	private static final long BUILD_AREA_OUTER_CAGE_MAX_VOLUME = 8192L;
 	private static final long BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME = 16384L;
+	private static final long GHOST_GRID_FULL_CELL_MAX_VOLUME = 8192L;
+	private static final int MAX_DRAW_BOXES_PER_SECTOR = 512;
+	private static final double MAX_GHOST_CELL_RENDER_DISTANCE_SQ = 80.0D * 80.0D;
+	private static final long SECTOR_CACHE_REFRESH_TICKS = 15L;
+	private static final int MAX_SECTOR_CACHE_ENTRIES = 1024;
 	private static final int MAX_COVERING_CACHE_ENTRIES = 8192;
 	private static final Map<BlockState, List<Box>> BLUEPRINT_SHAPE_CACHE = new ConcurrentHashMap<>();
 	private static final Map<BlockState, List<Box>> AREA_SHAPE_CACHE = new ConcurrentHashMap<>();
+	private static final Map<String, CachedMiningSector> MINING_SECTOR_CACHE = new ConcurrentHashMap<>();
+	private static final Map<String, CachedBuildSector> BUILD_SECTOR_CACHE = new ConcurrentHashMap<>();
+
+	private record CachedMiningCell(int x, int y, int z, float r, float g, float b, float a) {}
+	private record CachedMiningSector(long expiryTick, List<CachedMiningCell> cells) {}
+	private record CachedBuildBox(double x1, double y1, double z1, double x2, double y2, double z2, float r, float g, float b, float a, boolean missing, int cellX, int cellY, int cellZ) {}
+	private record CachedBuildSector(long expiryTick, List<CachedBuildBox> boxes) {}
+
+	/** Clears cached client mining & build hologram sector wireframes (e.g. on disconnect, session, or filter change). */
+	public static void invalidateSectorCaches() {
+		MINING_SECTOR_CACHE.clear();
+		BUILD_SECTOR_CACHE.clear();
+	}
 
 	public static void register() {
 		WorldRenderEvents.AFTER_TRANSLUCENT.register(BlueprintHologramRenderer::render);
@@ -872,82 +890,133 @@ public class BlueprintHologramRenderer {
 			? BlockOrientationHelper.getEffectiveFrontDirection(previewState, ClientBuildCaptureTracker.getFacing())
 			: null;
 
+		// Distance culling helper (safe for null client/camera)
+		Vec3d camPos = null;
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (mc != null && mc.gameRenderer != null && mc.gameRenderer.getCamera() != null) {
+			camPos = mc.gameRenderer.getCamera().getPos();
+		}
+		long worldTime = world.getTime();
+		boolean largeVolumeLod = volume > GHOST_GRID_FULL_CELL_MAX_VOLUME;
+		int previewHash = previewState != null ? previewState.hashCode() : 0;
+		int facingHash = frontFace != null ? frontFace.ordinal() : -1;
+		int minCX = minX >> 4;
+		int maxCX = maxX >> 4;
+		int minCZ = minZ >> 4;
+		int maxCZ = maxZ >> 4;
 		BlockPos.Mutable mutPos = new BlockPos.Mutable();
-		for (int y = minY; y <= maxY; y++) {
-			boolean isBottomLayer = (y == minY);
-			boolean isTopLayer = (y == maxY);
-			for (int x = minX; x <= maxX; x++) {
-				for (int z = minZ; z <= maxZ; z++) {
-					mutPos.set(x, y, z);
-					BlockState state = world.getBlockState(mutPos);
-					BlockState resolvedPreview = previewState != null
-						? BlockJoiningHelper.resolveAreaFillStateAt(world, mutPos, previewState, isBottomLayer, isTopLayer, sizeY)
-						: null;
-					if (previewState != null && resolvedPreview != null
-						&& !BlockJoiningHelper.shouldIncludeAreaFillCell(
-							world,
-							mutPos,
-							resolvedPreview,
-							previewState,
-							isBottomLayer,
-							isTopLayer,
-							sizeX,
-							sizeY,
-							sizeZ,
-							x - minX,
-							y - minY,
-							z - minZ
-						)) {
+
+		// Mirror server 16x16 chunk-aligned sectors with cached build wireframe geometry
+		for (int cx = minCX; cx <= maxCX; cx++) {
+			int sMinX = Math.max(minX, cx << 4);
+			int sMaxX = Math.min(maxX, (cx << 4) + 15);
+			double centerX = (sMinX + sMaxX) * 0.5D + 0.5D;
+			for (int cz = minCZ; cz <= maxCZ; cz++) {
+				int sMinZ = Math.max(minZ, cz << 4);
+				int sMaxZ = Math.min(maxZ, (cz << 4) + 15);
+				double centerZ = (sMinZ + sMaxZ) * 0.5D + 0.5D;
+
+				if (camPos != null) {
+					double cdx = centerX - camPos.x;
+					double cdz = centerZ - camPos.z;
+					if (cdx * cdx + cdz * cdz > MAX_GHOST_CELL_RENDER_DISTANCE_SQ) {
 						continue;
 					}
-					boolean canWaterlogDry = previewState != null
-						&& previewState.isOf(Blocks.WATER)
-						&& state.contains(net.minecraft.state.property.Properties.WATERLOGGED)
-						&& !state.get(net.minecraft.state.property.Properties.WATERLOGGED);
-					boolean canJoinExisting = resolvedPreview != null
-						&& previewState != null
-						&& ((state.getBlock() == previewState.getBlock() && !resolvedPreview.equals(state))
-							|| (state.getBlock() instanceof net.minecraft.block.SlabBlock
-								&& previewState.getBlock() instanceof net.minecraft.block.SlabBlock
-								&& !resolvedPreview.equals(state)));
-					if (state.isAir() || state.isReplaceable() || canWaterlogDry || canJoinExisting) {
-						if (highlightMissing) {
-							BlockPos cellPos = new BlockPos(x, y, z);
-							WorldRenderer.drawBox(matrices, buffer, new Box(cellPos), missR, missG, missB, missA);
-							if (cellPos.equals(targetedMissingPos)) {
-								WorldRenderer.drawBox(matrices, buffer, new Box(cellPos).expand(0.008D), 1.0F, 0.78F, 0.18F, 0.98F);
+				}
+
+				String key = cx + "," + cz + "|" + sMinX + "," + minY + "," + sMinZ + "," + sMaxX + "," + maxY + "," + sMaxZ
+					+ "|" + previewHash + "|" + facingHash + "|" + highlightMissing + "|" + renderNormalCells + "|" + largeVolumeLod;
+				CachedBuildSector cached = BUILD_SECTOR_CACHE.get(key);
+				List<CachedBuildBox> boxes;
+				if (cached != null && worldTime < cached.expiryTick()) {
+					boxes = cached.boxes();
+				} else {
+					boxes = new ArrayList<>();
+					int step = largeVolumeLod ? 2 : 1;
+					outer:
+					for (int y = minY; y <= maxY; y += step) {
+						boolean isBottomLayer = (y == minY);
+						boolean isTopLayer = (y == maxY);
+						for (int x = sMinX; x <= sMaxX; x += step) {
+							for (int z = sMinZ; z <= sMaxZ; z += step) {
+								if (largeVolumeLod && boxes.size() >= MAX_DRAW_BOXES_PER_SECTOR) {
+									break outer;
+								}
+								mutPos.set(x, y, z);
+								BlockState state = world.getBlockState(mutPos);
+								BlockState resolvedPreview = previewState != null
+									? BlockJoiningHelper.resolveAreaFillStateAt(world, mutPos, previewState, isBottomLayer, isTopLayer, sizeY)
+									: null;
+								if (previewState != null && resolvedPreview != null
+									&& !BlockJoiningHelper.shouldIncludeAreaFillCell(
+										world, mutPos, resolvedPreview, previewState,
+										isBottomLayer, isTopLayer, sizeX, sizeY, sizeZ,
+										x - minX, y - minY, z - minZ
+									)) {
+									continue;
+								}
+								boolean canWaterlogDry = previewState != null
+									&& previewState.isOf(Blocks.WATER)
+									&& state.contains(net.minecraft.state.property.Properties.WATERLOGGED)
+									&& !state.get(net.minecraft.state.property.Properties.WATERLOGGED);
+								boolean canJoinExisting = resolvedPreview != null
+									&& previewState != null
+									&& ((state.getBlock() == previewState.getBlock() && !resolvedPreview.equals(state))
+										|| (state.getBlock() instanceof net.minecraft.block.SlabBlock
+											&& previewState.getBlock() instanceof net.minecraft.block.SlabBlock
+											&& !resolvedPreview.equals(state)));
+								if (state.isAir() || state.isReplaceable() || canWaterlogDry || canJoinExisting) {
+									if (highlightMissing) {
+										boxes.add(new CachedBuildBox(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, 1.0F, 0.14F, 0.08F, 0.65F, true, x, y, z));
+										continue;
+									}
+									if (!renderNormalCells) {
+										continue;
+									}
+									List<Box> cellBoxes = coveringBoxes;
+									boolean cellHasShape = hasShapeCovering;
+									if (volume <= BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME
+										&& resolvedPreview != null
+										&& !resolvedPreview.equals(previewState)) {
+										cellBoxes = resolveCoveringBoxes(resolvedPreview, true);
+										cellHasShape = !cellBoxes.isEmpty();
+									}
+									if (cellHasShape) {
+										if (renderOuterCage) {
+											boxes.add(new CachedBuildBox(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, 0.0F, 0.72F, 1.0F, 0.20F, false, x, y, z));
+										}
+										for (Box sub : cellBoxes) {
+											Box c = contractSafe(sub, x, y, z);
+											boxes.add(new CachedBuildBox(c.minX, c.minY, c.minZ, c.maxX, c.maxY, c.maxZ, 1.0F, 0.86F, 0.12F, 0.80F, false, x, y, z));
+										}
+									} else {
+										boxes.add(new CachedBuildBox(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, 0.0F, 0.85F, 1.0F, 0.35F, false, x, y, z));
+									}
+									if (frontFace != null && frontFace.getAxis().isHorizontal()) {
+										Box fm = createFrontFaceMarker(x, y, z, frontFace);
+										boxes.add(new CachedBuildBox(fm.minX, fm.minY, fm.minZ, fm.maxX, fm.maxY, fm.maxZ, 0.20F, 1.0F, 0.65F, 0.72F, false, x, y, z));
+									}
+								} else if (renderNormalCells && !highlightMissing && !isSurfaceRestricted) {
+									boxes.add(new CachedBuildBox(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, 0.2F, 0.6F, 0.8F, 0.15F, false, x, y, z));
+								}
 							}
-							continue;
 						}
-						if (!renderNormalCells) {
-							continue;
+					}
+					if (BUILD_SECTOR_CACHE.size() > MAX_SECTOR_CACHE_ENTRIES) {
+						BUILD_SECTOR_CACHE.clear();
+					}
+					BUILD_SECTOR_CACHE.put(key, new CachedBuildSector(worldTime + SECTOR_CACHE_REFRESH_TICKS, boxes));
+				}
+
+				for (CachedBuildBox cb : boxes) {
+					Box box = new Box(cb.x1, cb.y1, cb.z1, cb.x2, cb.y2, cb.z2);
+					if (cb.missing) {
+						WorldRenderer.drawBox(matrices, buffer, box, missR, missG, missB, missA);
+						if (targetedMissingPos != null && targetedMissingPos.getX() == cb.cellX && targetedMissingPos.getY() == cb.cellY && targetedMissingPos.getZ() == cb.cellZ) {
+							WorldRenderer.drawBox(matrices, buffer, box.expand(0.008D), 1.0F, 0.78F, 0.18F, 0.98F);
 						}
-						List<Box> cellBoxes = coveringBoxes;
-						boolean cellHasShape = hasShapeCovering;
-						if (volume <= BUILD_AREA_SHAPE_DETAIL_MAX_VOLUME
-							&& resolvedPreview != null
-							&& !resolvedPreview.equals(previewState)) {
-							cellBoxes = resolveCoveringBoxes(resolvedPreview, true);
-							cellHasShape = !cellBoxes.isEmpty();
-						}
-						if (cellHasShape) {
-							if (renderOuterCage) {
-								WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.72F, 1.0F, 0.20F * alphaMultiplier);
-							}
-							for (Box sub : cellBoxes) {
-								WorldRenderer.drawBox(matrices, buffer, contractSafe(sub, x, y, z), 1.0F, 0.86F, 0.12F, 0.80F * alphaMultiplier);
-							}
-							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
-								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
-							}
-						} else {
-							WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.0F, 0.85F, 1.0F, 0.35F * alphaMultiplier);
-							if (frontFace != null && frontFace.getAxis().isHorizontal()) {
-								WorldRenderer.drawBox(matrices, buffer, createFrontFaceMarker(x, y, z, frontFace), 0.20F, 1.0F, 0.65F, 0.72F * alphaMultiplier);
-							}
-						}
-					} else if (renderNormalCells && !highlightMissing && !isSurfaceRestricted) {
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.2F, 0.6F, 0.8F, 0.15F * alphaMultiplier);
+					} else {
+						WorldRenderer.drawBox(matrices, buffer, box, cb.r, cb.g, cb.b, cb.a * alphaMultiplier);
 					}
 				}
 			}
@@ -1019,71 +1088,131 @@ public class BlueprintHologramRenderer {
 		int sizeX = maxX - minX + 1;
 		int sizeY = maxY - minY + 1;
 		int sizeZ = maxZ - minZ + 1;
+		long volume = (long) sizeX * sizeY * sizeZ;
 		if (sizeX > ClientMiningCaptureTracker.MAX_DIMENSION
 			|| sizeY > ClientMiningCaptureTracker.MAX_HEIGHT
 			|| sizeZ > ClientMiningCaptureTracker.MAX_DIMENSION
-			|| (long) sizeX * sizeY * sizeZ > ClientMiningCaptureTracker.MAX_VOLUME) {
+			|| volume > ClientMiningCaptureTracker.MAX_VOLUME) {
 			return;
 		}
 
+		// Distance culling helper (safe for null client/camera)
+		Vec3d camPos = null;
+		MinecraftClient mc = MinecraftClient.getInstance();
+		if (mc != null && mc.gameRenderer != null && mc.gameRenderer.getCamera() != null) {
+			camPos = mc.gameRenderer.getCamera().getPos();
+		}
+		long worldTime = world.getTime();
+		int filterHash = (curatedBlockIds != null) ? curatedBlockIds.hashCode() : 0;
+		boolean largeVolumeLod = volume > GHOST_GRID_FULL_CELL_MAX_VOLUME;
+		int minCX = minX >> 4;
+		int maxCX = maxX >> 4;
+		int minCZ = minZ >> 4;
+		int maxCZ = maxZ >> 4;
 		BlockPos.Mutable mutPos = new BlockPos.Mutable();
-		for (int y = minY; y <= maxY; y++) {
-			for (int x = minX; x <= maxX; x++) {
-				for (int z = minZ; z <= maxZ; z++) {
-					mutPos.set(x, y, z);
-					BlockState state = world.getBlockState(mutPos);
-					if (state.isAir()) {
+		BlockPos.Mutable adjPos = new BlockPos.Mutable();
+
+		// Mirror server 16x16 chunk-aligned sectors with cached surface-culled wireframe cells
+		for (int cx = minCX; cx <= maxCX; cx++) {
+			int sMinX = Math.max(minX, cx << 4);
+			int sMaxX = Math.min(maxX, (cx << 4) + 15);
+			double centerX = (sMinX + sMaxX) * 0.5D + 0.5D;
+			for (int cz = minCZ; cz <= maxCZ; cz++) {
+				int sMinZ = Math.max(minZ, cz << 4);
+				int sMaxZ = Math.min(maxZ, (cz << 4) + 15);
+				double centerZ = (sMinZ + sMaxZ) * 0.5D + 0.5D;
+
+				// Camera distance culling: skip individual wireframe cells beyond 80 blocks
+				if (camPos != null) {
+					double cdx = centerX - camPos.x;
+					double cdz = centerZ - camPos.z;
+					if (cdx * cdx + cdz * cdz > MAX_GHOST_CELL_RENDER_DISTANCE_SQ) {
 						continue;
 					}
+				}
 
-					// Only blocks that minions will actually mine are highlighted:
-					// skip indestructible blocks (bedrock, barriers, etc.) entirely - no gray safeguard outline.
-					if (com.example.construction.ConstructionSession.isIndestructible(state, world, mutPos)) {
-						continue;
-					}
+				String key = cx + "," + cz + "|" + sMinX + "," + minY + "," + sMinZ + "," + sMaxX + "," + maxY + "," + sMaxZ + "|" + filterHash + "|" + largeVolumeLod;
+				CachedMiningSector cached = MINING_SECTOR_CACHE.get(key);
+				List<CachedMiningCell> cells;
+				if (cached != null && worldTime < cached.expiryTick()) {
+					cells = cached.cells();
+				} else {
+					cells = new ArrayList<>();
+					int step = largeVolumeLod ? 2 : 1;
+					outer:
+					for (int y = minY; y <= maxY; y += step) {
+						for (int x = sMinX; x <= sMaxX; x += step) {
+							for (int z = sMinZ; z <= sMaxZ; z += step) {
+								if (largeVolumeLod && cells.size() >= MAX_DRAW_BOXES_PER_SECTOR) {
+									break outer;
+								}
+								mutPos.set(x, y, z);
+								BlockState state = world.getBlockState(mutPos);
+								if (state.isAir()) {
+									continue;
+								}
+								if (com.example.construction.ConstructionSession.isIndestructible(state, world, mutPos)) {
+									continue;
+								}
+								if (com.example.construction.ConstructionSession.isFluid(state) && !state.getFluidState().isStill()) {
+									continue;
+								}
+								Block blk = state.getBlock();
+								Identifier blockId = Registries.BLOCK.getId(blk);
+								if (curatedBlockIds != null && !curatedBlockIds.isEmpty()) {
+									if (!curatedBlockIds.contains(blockId)) {
+										continue;
+									}
+								} else if (!ClientMiningCaptureTracker.isBlockCurated(blockId)) {
+									continue;
+								}
 
-					// Skip flowing / non-source fluids: the server never mines them.
-					if (com.example.construction.ConstructionSession.isFluid(state) && !state.getFluidState().isStill()) {
-						continue;
-					}
+								// Exposed-surface culling: skip buried interior cubes surrounded on all 6 faces by opaque blocks
+								if (x > minX && x < maxX && y > minY && y < maxY && z > minZ && z < maxZ) {
+									boolean buried = true;
+									for (Direction dir : Direction.values()) {
+										adjPos.set(x + dir.getOffsetX(), y + dir.getOffsetY(), z + dir.getOffsetZ());
+										BlockState adj = world.getBlockState(adjPos);
+										if (adj.isAir() || !adj.isOpaqueFullCube(world, adjPos)) {
+											buried = false;
+											break;
+										}
+									}
+									if (buried) {
+										continue;
+									}
+								}
 
-					Block blk = state.getBlock();
-					Identifier blockId = Registries.BLOCK.getId(blk);
-					if (curatedBlockIds != null && !curatedBlockIds.isEmpty()) {
-						if (!curatedBlockIds.contains(blockId)) {
-							continue;
+								if (blk == Blocks.WATER) {
+									cells.add(new CachedMiningCell(x, y, z, 0.20F, 0.70F, 1.0F, 0.50F));
+								} else if (blk == Blocks.LAVA) {
+									cells.add(new CachedMiningCell(x, y, z, 1.0F, 0.25F, 0.05F, 0.60F));
+								} else if (blk == Blocks.COAL_ORE || blk == Blocks.DEEPSLATE_COAL_ORE ||
+									blk == Blocks.IRON_ORE || blk == Blocks.DEEPSLATE_IRON_ORE ||
+									blk == Blocks.COPPER_ORE || blk == Blocks.DEEPSLATE_COPPER_ORE ||
+									blk == Blocks.GOLD_ORE || blk == Blocks.DEEPSLATE_GOLD_ORE ||
+									blk == Blocks.REDSTONE_ORE || blk == Blocks.DEEPSLATE_REDSTONE_ORE ||
+									blk == Blocks.LAPIS_ORE || blk == Blocks.DEEPSLATE_LAPIS_ORE ||
+									blk == Blocks.DIAMOND_ORE || blk == Blocks.DEEPSLATE_DIAMOND_ORE ||
+									blk == Blocks.EMERALD_ORE || blk == Blocks.DEEPSLATE_EMERALD_ORE ||
+									blk == Blocks.NETHER_QUARTZ_ORE || blk == Blocks.NETHER_GOLD_ORE ||
+									blk == Blocks.ANCIENT_DEBRIS || blk == Blocks.RAW_IRON_BLOCK ||
+									blk == Blocks.RAW_COPPER_BLOCK || blk == Blocks.RAW_GOLD_BLOCK) {
+									cells.add(new CachedMiningCell(x, y, z, 1.0F, 0.85F, 0.10F, 0.80F));
+								} else {
+									cells.add(new CachedMiningCell(x, y, z, 1.0F, 0.45F, 0.05F, 0.35F));
+								}
+							}
 						}
-					} else if (!ClientMiningCaptureTracker.isBlockCurated(blockId)) {
-						continue;
 					}
-
-					// 💧 WATER & 🌋 LAVA FLUID SOURCES: Semantic Aqua/Cyan and Fiery Red Grids
-					if (blk == Blocks.WATER) {
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 0.20F, 0.70F, 1.0F, 0.50F * alphaMultiplier);
-						continue;
-					} else if (blk == Blocks.LAVA) {
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 1.0F, 0.25F, 0.05F, 0.60F * alphaMultiplier);
-						continue;
+					if (MINING_SECTOR_CACHE.size() > MAX_SECTOR_CACHE_ENTRIES) {
+						MINING_SECTOR_CACHE.clear();
 					}
+					MINING_SECTOR_CACHE.put(key, new CachedMiningSector(worldTime + SECTOR_CACHE_REFRESH_TICKS, cells));
+				}
 
-					// 💎 VALUABLE ORES & MINERALS: Brilliant Glowing Gold/Amber
-					if (blk == Blocks.COAL_ORE || blk == Blocks.DEEPSLATE_COAL_ORE ||
-						blk == Blocks.IRON_ORE || blk == Blocks.DEEPSLATE_IRON_ORE ||
-						blk == Blocks.COPPER_ORE || blk == Blocks.DEEPSLATE_COPPER_ORE ||
-						blk == Blocks.GOLD_ORE || blk == Blocks.DEEPSLATE_GOLD_ORE ||
-						blk == Blocks.REDSTONE_ORE || blk == Blocks.DEEPSLATE_REDSTONE_ORE ||
-						blk == Blocks.LAPIS_ORE || blk == Blocks.DEEPSLATE_LAPIS_ORE ||
-						blk == Blocks.DIAMOND_ORE || blk == Blocks.DEEPSLATE_DIAMOND_ORE ||
-						blk == Blocks.EMERALD_ORE || blk == Blocks.DEEPSLATE_EMERALD_ORE ||
-						blk == Blocks.NETHER_QUARTZ_ORE || blk == Blocks.NETHER_GOLD_ORE ||
-						blk == Blocks.ANCIENT_DEBRIS || blk == Blocks.RAW_IRON_BLOCK ||
-						blk == Blocks.RAW_COPPER_BLOCK || blk == Blocks.RAW_GOLD_BLOCK) {
-						WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 1.0F, 0.85F, 0.10F, 0.80F * alphaMultiplier);
-						continue;
-					}
-
-					// 🧱 GENERAL DESTRUCTIBLE BLOCKS (Stone, Dirt, Wood, Sand, Deepslate, etc.): Fiery Orange/Amber Grid
-					WorldRenderer.drawBox(matrices, buffer, new Box(x, y, z, x + 1.0D, y + 1.0D, z + 1.0D), 1.0F, 0.45F, 0.05F, 0.35F * alphaMultiplier);
+				for (CachedMiningCell c : cells) {
+					WorldRenderer.drawBox(matrices, buffer, new Box(c.x, c.y, c.z, c.x + 1.0D, c.y + 1.0D, c.z + 1.0D), c.r, c.g, c.b, c.a * alphaMultiplier);
 				}
 			}
 		}
@@ -1512,27 +1641,45 @@ public class BlueprintHologramRenderer {
 				if (boxT < 0.0D || boxT > worldHitDist + 1.05D) {
 					continue;
 				}
+				// Ray-march along camera ray through the bounding box instead of scanning the entire 3D volume
+				double tStart = Math.max(0.0D, boxT);
+				double tLimit = Math.min(bestDist, worldHitDist + 0.05D);
+				int prevX = Integer.MIN_VALUE;
+				int prevY = Integer.MIN_VALUE;
+				int prevZ = Integer.MIN_VALUE;
 				BlockPos.Mutable mut = new BlockPos.Mutable();
-				for (int y = minY; y <= maxY; y++) {
-					for (int x = minX; x <= maxX; x++) {
-						for (int z = minZ; z <= maxZ; z++) {
-							mut.set(x, y, z);
-							BlockState worldState = client.world.getBlockState(mut);
-							if (!worldState.isAir() && !worldState.isReplaceable()) {
-								continue;
-							}
-							double hitT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, bestDist);
-							if (hitT >= 0.0D && hitT < bestDist && hitT <= worldHitDist + 0.05D) {
-								bestDist = hitT;
-								bestHit = new ClientConstructionTracker.TargetedMissingBlock(
-									sessionData.sessionId(),
-									mut.toImmutable(),
-									singleMissing.itemId(),
-									singleMissing.missingCount(),
-									missingData.blueprintName()
-								);
-							}
+				for (double t = tStart; t <= tLimit; t += 0.25D) {
+					int x = (int) Math.floor(start.x + dx * t);
+					int y = (int) Math.floor(start.y + dy * t);
+					int z = (int) Math.floor(start.z + dz * t);
+					if (x == prevX && y == prevY && z == prevZ) {
+						continue;
+					}
+					prevX = x;
+					prevY = y;
+					prevZ = z;
+					if (x < minX || x > maxX || y < minY || y > maxY || z < minZ || z > maxZ) {
+						if (t > boxT + 0.5D) {
+							break;
 						}
+						continue;
+					}
+					mut.set(x, y, z);
+					BlockState worldState = client.world.getBlockState(mut);
+					if (!worldState.isAir() && !worldState.isReplaceable()) {
+						continue;
+					}
+					double hitT = intersectRayAabb(start.x, start.y, start.z, dx, dy, dz, x, y, z, x + 1.0D, y + 1.0D, z + 1.0D, bestDist);
+					if (hitT >= 0.0D && hitT < bestDist && hitT <= worldHitDist + 0.05D) {
+						bestDist = hitT;
+						bestHit = new ClientConstructionTracker.TargetedMissingBlock(
+							sessionData.sessionId(),
+							mut.toImmutable(),
+							singleMissing.itemId(),
+							singleMissing.missingCount(),
+							missingData.blueprintName()
+						);
+						break;
 					}
 				}
 			}

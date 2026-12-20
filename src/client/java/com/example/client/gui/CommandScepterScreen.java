@@ -2760,7 +2760,7 @@ public class CommandScepterScreen extends Screen {
 							Text.literal("§7• Thralls in your active channel rally and fight alongside you."), wsX + 2, nextY + 4, wsW - 4,
 							0xAAAAAA);
 					drawWrappedLines(context,
-							Text.literal("§7• Choose a Mass Role above or adjust the top-right Filter, then click Execute."), wsX + 2,
+							Text.literal("§7• Choose a Mass Role above or adjust the top-right §c⚔ Targets§7 filter, then click Execute."), wsX + 2,
 							nextY + 4, wsW - 4, 0xAAAAAA);
 				} else if (this.selectedMode == CommandMode.STAY) {
 					int nextY = drawWrappedLines(context, Text.literal("§eStationary Guard Directive"), wsX + 2, startY + 134, wsW - 4,
@@ -2775,7 +2775,7 @@ public class CommandScepterScreen extends Screen {
 					int nextY = drawWrappedLines(context, Text.literal("§dEnthralment Recruitment"), wsX + 2, startY + 134, wsW - 4,
 							0xFF55FF);
 					nextY = drawWrappedLines(context,
-							Text.literal("§7• " + hubKeys.useFull() + " mobs in-world matching your Filter to enthrall them."), wsX + 2, nextY + 4,
+							Text.literal("§7• " + hubKeys.useFull() + " any living non-boss mob in-world to enthrall it."), wsX + 2, nextY + 4,
 							wsW - 4, 0xAAAAAA);
 					drawWrappedLines(context, Text.literal("§7• Assign an initial Mass Role above before recruiting new thralls."),
 							wsX + 2, nextY + 4, wsW - 4, 0xAAAAAA);

@@ -66,11 +66,11 @@ public class MinionAutoPriorityAndHealingTest {
 			"evaluateAutoRole must keep combat strictly WARRIOR, recover in SENTINEL across cooldowns until >= 70% HP, and rest in SENTINEL"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("VillagerEntity.class"),
+			minionContent.contains("VillagerEntity.class") || minionContent.contains("instanceof VillagerEntity"),
 			"MinionEntity must query VillagerEntity for medical support"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("IronGolemEntity.class"),
+			minionContent.contains("IronGolemEntity.class") || minionContent.contains("instanceof IronGolemEntity"),
 			"MinionEntity must query IronGolemEntity for medical support"
 		);
 
@@ -80,10 +80,11 @@ public class MinionAutoPriorityAndHealingTest {
 			"evaluateAutoRole must query active sessions to resume building/mining"
 		);
 
-		// 4. Periodic auto evaluation runs every 5 ticks for responsive threat reaction
+		// 4. Periodic auto evaluation runs every 5 ticks when urgent, staggered every 10 ticks when peaceful/idle
 		Assertions.assertTrue(
-			minionContent.contains("if (this.getRole() == MinionRole.AUTO && this.age % 5 == 0) {\n\t\t\t\tthis.evaluateAutoRole();\n\t\t\t}"),
-			"MinionEntity.tick must evaluate AUTO role every 5 ticks"
+			minionContent.contains("urgent ? (this.age % 5 == 0) : ((this.age + this.getId()) % 10 == 0)")
+				&& minionContent.contains("this.evaluateAutoRole();"),
+			"MinionEntity.tick must evaluate AUTO role every 5 ticks when urgent and staggered every 10 ticks when idle"
 		);
 
 		// 5. isAlliedTeammate and hasNearbyAlliesNeedingHealing include VillagerEntity
@@ -92,7 +93,7 @@ public class MinionAutoPriorityAndHealingTest {
 			"isAlliedTeammate must recognize VillagerEntity as friendly teammate"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("List<VillagerEntity> nearbyVillagers"),
+			minionContent.contains("List<VillagerEntity> nearbyVillagers") || minionContent.contains("e instanceof VillagerEntity"),
 			"hasNearbyAlliesNeedingHealing must query nearby VillagerEntity"
 		);
 	}

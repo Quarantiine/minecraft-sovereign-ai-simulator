@@ -288,6 +288,35 @@ public final class ClientChestPresetManager {
 	}
 
 	/**
+	 * Returns true when every available (registered) item in {@code preset} is currently present
+	 * in {@code selectedItems} (with at least one valid item present).
+	 */
+	public static boolean isPresetApplied(ChestPreset preset, Collection<Identifier> selectedItems) {
+		if (preset == null || preset.items().isEmpty() || selectedItems == null || selectedItems.isEmpty()) {
+			return false;
+		}
+		int validCount = 0;
+		for (Identifier id : preset.items()) {
+			if (id == null) continue;
+			boolean inRegistry;
+			try {
+				inRegistry = Registries.ITEM.size() == 0 || Registries.ITEM.containsId(id);
+			} catch (Throwable ignored) {
+				// Isolated headless unit test environment without bootstrapped Registries
+				inRegistry = true;
+			}
+			if (!inRegistry) {
+				continue;
+			}
+			validCount++;
+			if (!selectedItems.contains(id)) {
+				return false;
+			}
+		}
+		return validCount > 0;
+	}
+
+	/**
 	 * Resolves which item IDs in a saved preset are valid & unloaded-safe in the running registry,
 	 * adding them into {@code targetSelection} up to {@link ProtectedStorageManager#MAX_FILTER_ITEMS_PER_CONTAINER}.
 	 *

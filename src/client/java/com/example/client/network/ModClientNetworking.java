@@ -182,6 +182,7 @@ public class ModClientNetworking {
 			com.example.client.renderer.ClientBarrierTracker.clear();
 			com.example.client.renderer.ClientProtectedStorageTracker.clear();
 			com.example.client.renderer.ClientConstructionTracker.clear();
+			com.example.client.renderer.BlueprintHologramRenderer.invalidateSectorCaches();
 			com.example.client.renderer.ClientStagedBlueprintTracker.clear();
 		});
 	}

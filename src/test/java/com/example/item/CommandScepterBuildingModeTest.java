@@ -508,17 +508,13 @@ public class CommandScepterBuildingModeTest {
 		Assertions.assertTrue(sessionFile.exists());
 		String sessionContent = Files.readString(sessionFile.toPath());
 
-		// Rule 3 in isDismantleTaskReady must check the same vertical column (X and Z) instead of global layer lock
+		// Rule 3 in isDismantleTaskReady uses indexed per-(X, Z) column clearance instead of global layer lock
 		Assertions.assertTrue(
-			sessionContent.contains("other.getWorldPos().getX() == targetPos.getX()"),
-			"isDismantleTaskReady Rule 3 must check column X match"
+			sessionContent.contains("long colKey = packXZ(targetPos.getX(), targetPos.getZ());"),
+			"isDismantleTaskReady Rule 3 must index column (X, Z) via packXZ"
 		);
 		Assertions.assertTrue(
-			sessionContent.contains("other.getWorldPos().getZ() == targetPos.getZ()"),
-			"isDismantleTaskReady Rule 3 must check column Z match"
-		);
-		Assertions.assertTrue(
-			sessionContent.contains("other.getWorldPos().getY() > targetPos.getY()"),
+			sessionContent.contains("if (otherY <= targetPos.getY())"),
 			"isDismantleTaskReady Rule 3 must check overhead Y clearance in the same column"
 		);
 		Assertions.assertFalse(

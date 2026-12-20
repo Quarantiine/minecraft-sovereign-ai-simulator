@@ -1274,6 +1274,17 @@ public class RoadmapUpgradesAndFixesTest {
 			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.searchPresets("redstone comparator", tempRunDir).size());
 			Assertions.assertEquals(0, com.example.client.gui.ClientChestPresetManager.searchPresets("emerald", tempRunDir).size());
 
+			// 5.5 Applied state detects empty, partial, exact, and superset selections accurately
+			var redstonePreset = afterUpdate.get(0);
+			Assertions.assertFalse(com.example.client.gui.ClientChestPresetManager.isPresetApplied(redstonePreset, Set.of()));
+			Assertions.assertFalse(com.example.client.gui.ClientChestPresetManager.isPresetApplied(redstonePreset, Set.of(redstone)));
+			Assertions.assertTrue(com.example.client.gui.ClientChestPresetManager.isPresetApplied(
+				redstonePreset, Set.of(redstone, Identifier.ofVanilla("comparator"))
+			));
+			Assertions.assertTrue(com.example.client.gui.ClientChestPresetManager.isPresetApplied(
+				redstonePreset, Set.of(redstone, Identifier.ofVanilla("comparator"), Identifier.ofVanilla("observer"))
+			));
+
 			// 6. Deleting persists removal cleanly
 			Assertions.assertTrue(com.example.client.gui.ClientChestPresetManager.deletePreset("REDSTONE LOGIC", tempRunDir));
 			com.example.client.gui.ClientChestPresetManager.resetForTesting();
@@ -1289,6 +1300,8 @@ public class RoadmapUpgradesAndFixesTest {
 
 			String searchModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestPresetSearchModalScreen.java"));
 			Assertions.assertTrue(searchModalSrc.contains("searchPresets("));
+			Assertions.assertTrue(searchModalSrc.contains("isPresetApplied("));
+			Assertions.assertTrue(searchModalSrc.contains("✔ Applied"));
 			Assertions.assertTrue(searchModalSrc.contains("applyCustomPreset("));
 			Assertions.assertTrue(searchModalSrc.contains("protected void applyBlur("));
 			Assertions.assertTrue(searchModalSrc.contains("DeleteConfirmScreen"));

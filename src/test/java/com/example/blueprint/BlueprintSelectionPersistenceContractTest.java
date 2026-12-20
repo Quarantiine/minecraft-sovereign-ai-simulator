@@ -75,8 +75,8 @@ public class BlueprintSelectionPersistenceContractTest {
 			"Tooltip must not advertise Right-Click Air cycling blueprints in BUILD mode"
 		);
 		Assertions.assertTrue(
-			content.contains("Anchor Construction (Retains Blueprint)"),
-			"Tooltip must confirm that ground placement retains active blueprint selection"
+			content.contains("to Confirm (Retains Blueprint)"),
+			"Tooltip must confirm that staging and confirming construction retains active blueprint selection"
 		);
 	}
 }

@@ -101,7 +101,7 @@ public class MinionCrossDimensionFollowTest {
 			"ExampleMod must clean up pending cross-dimension state on player disconnect");
 
 		// 4. ModNetworking handleTeleportMinion applies state to returned live entity and scans loaded dimensions
-		Assertions.assertTrue(netSrc.contains("MinionEntity moved = minion.teleportToPlayerAndResolve(player);"),
+		Assertions.assertTrue(netSrc.contains("moved = minion.teleportToPlayerAndResolve(player);"),
 			"ModNetworking.handleTeleportMinion must mutate the returned live destination MinionEntity");
 		Assertions.assertTrue(netSrc.contains("MinionDimensionFollowHelper.flushPendingForPlayer(player, true)"),
 			"ModNetworking.handleTeleportMinion must flush any deferred cross-dimension minions");

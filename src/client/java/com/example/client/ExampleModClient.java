@@ -874,6 +874,7 @@ public class ExampleModClient implements ClientModInitializer {
 						com.example.component.SquadGroup squad = !heldScepter.isEmpty() ? CommandScepterItem.getTargetSquad(heldScepter) : com.example.component.SquadGroup.ALL;
 						ModClientNetworking.sendRetreat(squad, isEmergency);
 						com.example.client.renderer.ClientConstructionTracker.clear();
+						com.example.client.renderer.BlueprintHologramRenderer.invalidateSectorCaches();
 					}
 				}
 			}

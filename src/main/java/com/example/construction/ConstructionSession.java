@@ -80,8 +80,24 @@ public class ConstructionSession {
 	private final SessionMode mode;
 	private volatile List<ConstructionTask> tasks;
 	private volatile Map<BlockPos, List<ConstructionTask>> tasksByWorldPos = Collections.emptyMap();
+	private final Set<ConstructionTask> claimedTasks = new java.util.HashSet<>();
+	private volatile long taskStateVersion = 0L;
+	private boolean useSectorPartitioning = false;
+	private Map<Long, List<ConstructionTask>> dismantleColumns = Collections.emptyMap();
+	private Map<Long, Integer> dismantleColumnTopIdx = Collections.emptyMap();
+	private java.util.NavigableMap<Integer, Integer> uncompletedStructuralByLayer = new java.util.TreeMap<>();
+	private java.util.NavigableMap<Integer, java.util.Map<Long, List<ConstructionTask>>> pendingByLayerAndSector = new java.util.TreeMap<>();
+	private java.util.NavigableMap<Integer, List<ConstructionTask>> structuralTasksByLayer = new java.util.TreeMap<>();
+	private Map<Long, Integer> uncompletedCountBySector = new java.util.HashMap<>();
+	private Map<Long, Integer> claimedCountBySector = new java.util.HashMap<>();
+	private Map<net.minecraft.item.Item, Integer> remainingCountByItem = new java.util.HashMap<>();
 	private final BlockBox worldBoundingBox;
 	private final Set<Identifier> curatedBlockIds;
+
+	/** Minimum task count required before partitioning into internal 16x16 chunk-aligned sectors. */
+	public static final int SECTOR_PARTITION_THRESHOLD = 1024;
+	/** Soft cap of active minions preferred per 16x16 chunk sector before overflowing to adjacent sectors. */
+	public static final int SECTOR_SOFT_MINION_CAP = 5;
 
 	private volatile SessionStatus status = SessionStatus.ACTIVE;
 	private volatile boolean pendingRescanOnUnblock = false;
@@ -242,6 +258,7 @@ public class ConstructionSession {
 
 		this.tasks = Collections.unmodifiableList(taskList);
 		this.tasksByWorldPos = buildTasksByWorldPos(this.tasks);
+		rebuildTaskIndices();
 
 		if (this.tasks.isEmpty() && this.mode == SessionMode.DISMANTLE) {
 			this.status = SessionStatus.COMPLETED;
@@ -279,6 +296,8 @@ public class ConstructionSession {
 		this.tasks = Collections.unmodifiableList(freshTasks);
 		this.tasksByWorldPos = buildTasksByWorldPos(this.tasks);
 		this.completedCount = 0;
+		rebuildTaskIndices();
+		bumpTaskStateVersion();
 		this.status = freshTasks.isEmpty() ? SessionStatus.COMPLETED : SessionStatus.ACTIVE;
 		return true;
 	}
@@ -300,50 +319,128 @@ public class ConstructionSession {
 
 	private List<ConstructionTask> scanDismantleTasksFromWorld(World world) {
 		List<ConstructionTask> scanned = new ArrayList<>();
-		Map<BlockPos, BlockState> blocksToMine = new java.util.LinkedHashMap<>();
 
 		if (isTargetedExactDismantle()) {
+			Map<BlockPos, BlockState> blocksToMine = new java.util.LinkedHashMap<>();
 			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
 				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
 				addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
 			}
-		} else {
-			// 1. Scan the full worldBoundingBox from top to bottom (highest Y to lowest Y)
-			for (int y = this.worldBoundingBox.getMaxY(); y >= this.worldBoundingBox.getMinY(); y--) {
-				for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
-					for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
-						BlockPos pos = new BlockPos(x, y, z);
-						addDismantleCandidateIfEligible(world, pos, blocksToMine, false);
+			List<Map.Entry<BlockPos, BlockState>> sortedEntries = new ArrayList<>(blocksToMine.entrySet());
+			sortedEntries.sort((a, b) -> {
+				int cmpY = Integer.compare(b.getKey().getY(), a.getKey().getY());
+				if (cmpY != 0) return cmpY;
+				int cmpX = Integer.compare(a.getKey().getX(), b.getKey().getX());
+				if (cmpX != 0) return cmpX;
+				return Integer.compare(a.getKey().getZ(), b.getKey().getZ());
+			});
+			for (int i = 0; i < sortedEntries.size(); i++) {
+				Map.Entry<BlockPos, BlockState> entry = sortedEntries.get(i);
+				BlockPos pos = entry.getKey();
+				BlockState state = entry.getValue();
+				scanned.add(new ConstructionTask(i, new BlueprintBlock(pos.subtract(this.anchorPos), state), this.anchorPos));
+			}
+			return scanned;
+		}
+
+		// 1. Scan worldBoundingBox already in strict top-down (maxY..minY, minX..maxX, minZ..maxZ) order
+		//    using BlockPos.Mutable and skipping empty ChunkSections on ServerWorld to avoid sorting & GC churn.
+		int minX = this.worldBoundingBox.getMinX();
+		int maxX = this.worldBoundingBox.getMaxX();
+		int minY = this.worldBoundingBox.getMinY();
+		int maxY = this.worldBoundingBox.getMaxY();
+		int minZ = this.worldBoundingBox.getMinZ();
+		int maxZ = this.worldBoundingBox.getMaxZ();
+		BlockPos.Mutable mut = new BlockPos.Mutable();
+		boolean hasBoxBlocks = !this.blueprint.getBlocks().isEmpty();
+		java.util.HashSet<BlockPos> seen = hasBoxBlocks ? new java.util.HashSet<>() : null;
+		int nextId = 0;
+
+		for (int y = maxY; y >= minY; y--) {
+			for (int x = minX; x <= maxX; x++) {
+				int chunkX = x >> 4;
+				for (int z = minZ; z <= maxZ; z++) {
+					if (world instanceof ServerWorld sw) {
+						int chunkZ = z >> 4;
+						if (!sw.isChunkLoaded(chunkX, chunkZ)) {
+							continue;
+						}
+						net.minecraft.world.chunk.WorldChunk chunk = sw.getChunk(chunkX, chunkZ);
+						int sectionIdx = chunk.getSectionIndex(y);
+						net.minecraft.world.chunk.ChunkSection[] sections = chunk.getSectionArray();
+						if (sectionIdx >= 0 && sectionIdx < sections.length) {
+							net.minecraft.world.chunk.ChunkSection section = sections[sectionIdx];
+							if (section == null || section.isEmpty()) {
+								continue;
+							}
+						}
 					}
+					mut.set(x, y, z);
+					BlockState state = world.getBlockState(mut);
+					if (!isEligibleDismantleState(world, mut, state)) {
+						continue;
+					}
+					BlockPos immut = mut.toImmutable();
+					if (seen != null) {
+						seen.add(immut);
+					}
+					scanned.add(new ConstructionTask(nextId++, new BlueprintBlock(immut.subtract(this.anchorPos), state), this.anchorPos));
 				}
 			}
+		}
 
-			// 2. Also ensure any non-air blocks specified in blueprint are included if outside box
+		// 2. Include any extra non-air blocks specified in blueprint outside worldBoundingBox
+		if (hasBoxBlocks) {
+			List<ConstructionTask> extras = null;
 			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
 				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
-				addDismantleCandidateIfEligible(world, pos, blocksToMine, true);
+				if (this.worldBoundingBox.contains(pos) || !seen.add(pos.toImmutable())) {
+					continue;
+				}
+				BlockState state = world.getBlockState(pos);
+				if (isEligibleDismantleState(world, pos, state)) {
+					if (extras == null) extras = new ArrayList<>();
+					BlockPos immut = pos.toImmutable();
+					extras.add(new ConstructionTask(0, new BlueprintBlock(immut.subtract(this.anchorPos), state), this.anchorPos));
+				}
+			}
+			if (extras != null && !extras.isEmpty()) {
+				List<ConstructionTask> merged = new ArrayList<>(scanned.size() + extras.size());
+				merged.addAll(scanned);
+				merged.addAll(extras);
+				merged.sort((a, b) -> {
+					int cmpY = Integer.compare(b.getWorldPos().getY(), a.getWorldPos().getY());
+					if (cmpY != 0) return cmpY;
+					int cmpX = Integer.compare(a.getWorldPos().getX(), b.getWorldPos().getX());
+					if (cmpX != 0) return cmpX;
+					return Integer.compare(a.getWorldPos().getZ(), b.getWorldPos().getZ());
+				});
+				scanned.clear();
+				for (int i = 0; i < merged.size(); i++) {
+					ConstructionTask t = merged.get(i);
+					scanned.add(new ConstructionTask(i, t.getBlueprintBlock(), this.anchorPos));
+				}
 			}
 		}
-
-		// Sort strictly top-down (highest Y first, then X and Z)
-		List<Map.Entry<BlockPos, BlockState>> sortedEntries = new ArrayList<>(blocksToMine.entrySet());
-		sortedEntries.sort((a, b) -> {
-			int cmpY = Integer.compare(b.getKey().getY(), a.getKey().getY());
-			if (cmpY != 0) return cmpY;
-			int cmpX = Integer.compare(a.getKey().getX(), b.getKey().getX());
-			if (cmpX != 0) return cmpX;
-			return Integer.compare(a.getKey().getZ(), b.getKey().getZ());
-		});
-
-		for (int i = 0; i < sortedEntries.size(); i++) {
-			Map.Entry<BlockPos, BlockState> entry = sortedEntries.get(i);
-			BlockPos pos = entry.getKey();
-			BlockState state = entry.getValue();
-			BlockPos localOffset = pos.subtract(this.anchorPos);
-			BlueprintBlock bpBlock = new BlueprintBlock(localOffset, state);
-			scanned.add(new ConstructionTask(i, bpBlock, this.anchorPos));
-		}
 		return scanned;
+	}
+
+	private boolean isEligibleDismantleState(World world, BlockPos pos, BlockState state) {
+		if (state == null || state.isAir() || isIndestructible(state, world, pos)) {
+			return false;
+		}
+		if (isFluid(state) && !state.getFluidState().isStill()) {
+			return false;
+		}
+		if (this.curatedBlockIds.isEmpty()) {
+			return true;
+		}
+		try {
+			Identifier blockId = net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
+			return blockId != null && this.curatedBlockIds.contains(blockId);
+		} catch (Throwable ignored) {
+			return false;
+		}
 	}
 
 	private void addDismantleCandidateIfEligible(
@@ -353,27 +450,13 @@ public class ConstructionSession {
 		boolean putIfAbsent
 	) {
 		BlockState state = world.getBlockState(pos);
-		if (state.isAir() || isIndestructible(state, world, pos)) {
+		if (!isEligibleDismantleState(world, pos, state)) {
 			return;
 		}
-		if (isFluid(state) && !state.getFluidState().isStill()) {
-			return;
-		}
-		boolean allowed = this.curatedBlockIds.isEmpty();
-		if (!allowed) {
-			try {
-				Identifier blockId = net.minecraft.registry.Registries.BLOCK.getId(state.getBlock());
-				allowed = blockId != null && this.curatedBlockIds.contains(blockId);
-			} catch (Throwable ignored) {
-				allowed = false;
-			}
-		}
-		if (allowed) {
-			if (putIfAbsent) {
-				blocksToMine.putIfAbsent(pos, state);
-			} else {
-				blocksToMine.put(pos, state);
-			}
+		if (putIfAbsent) {
+			blocksToMine.putIfAbsent(pos.toImmutable(), state);
+		} else {
+			blocksToMine.put(pos.toImmutable(), state);
 		}
 	}
 
@@ -461,14 +544,7 @@ public class ConstructionSession {
 		if (this.worldBoundingBox != null && this.worldBoundingBox.contains(pos)) {
 			return true;
 		}
-		if (this.tasks != null) {
-			for (ConstructionTask task : this.tasks) {
-				if (task.getWorldPos().equals(pos)) {
-					return true;
-				}
-			}
-		}
-		return false;
+		return this.tasksByWorldPos.containsKey(pos);
 	}
 
 	/**
@@ -479,7 +555,7 @@ public class ConstructionSession {
 	 * @return True if at least one non-air, non-indestructible block remains; false if completely cleared.
 	 */
 	public static boolean isFluid(BlockState state) {
-		return state != null && (state.isLiquid() || state.getBlock() instanceof net.minecraft.block.FluidBlock || !state.getFluidState().isEmpty());
+		return state != null && (state.isLiquid() || state.getBlock() instanceof net.minecraft.block.FluidBlock || (state.getFluidState() != null && !state.getFluidState().isEmpty()));
 	}
 
 	public boolean hasRemainingBlocksInWorld(World world) {
@@ -510,12 +586,31 @@ public class ConstructionSession {
 			}
 			return false;
 		}
-		for (int y = this.worldBoundingBox.getMinY(); y <= this.worldBoundingBox.getMaxY(); y++) {
-			for (int x = this.worldBoundingBox.getMinX(); x <= this.worldBoundingBox.getMaxX(); x++) {
-				for (int z = this.worldBoundingBox.getMinZ(); z <= this.worldBoundingBox.getMaxZ(); z++) {
-					BlockPos pos = new BlockPos(x, y, z);
-					BlockState state = world.getBlockState(pos);
-					if (!state.isAir() && !isIndestructible(state, world, pos)) {
+		BlockPos.Mutable mut = new BlockPos.Mutable();
+		int minX = this.worldBoundingBox.getMinX();
+		int maxX = this.worldBoundingBox.getMaxX();
+		int minY = this.worldBoundingBox.getMinY();
+		int maxY = this.worldBoundingBox.getMaxY();
+		int minZ = this.worldBoundingBox.getMinZ();
+		int maxZ = this.worldBoundingBox.getMaxZ();
+		for (int y = minY; y <= maxY; y++) {
+			for (int x = minX; x <= maxX; x++) {
+				int cx = x >> 4;
+				for (int z = minZ; z <= maxZ; z++) {
+					if (world instanceof ServerWorld sw) {
+						net.minecraft.world.chunk.WorldChunk chunk = sw.getChunk(cx, z >> 4);
+						int sectionIdx = chunk.getSectionIndex(y);
+						net.minecraft.world.chunk.ChunkSection[] sections = chunk.getSectionArray();
+						if (sectionIdx >= 0 && sectionIdx < sections.length) {
+							net.minecraft.world.chunk.ChunkSection section = sections[sectionIdx];
+							if (section == null || section.isEmpty()) {
+								continue;
+							}
+						}
+					}
+					mut.set(x, y, z);
+					BlockState state = world.getBlockState(mut);
+					if (!state.isAir() && !isIndestructible(state, world, mut)) {
 						boolean isIgnoredFluid = isFluid(state) && (!state.getFluidState().isStill() || (!this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()))));
 						if (!isFluid(state) || !isIgnoredFluid) {
 							if (this.curatedBlockIds.isEmpty() || this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()))) {
@@ -545,13 +640,265 @@ public class ConstructionSession {
 		return this.lastActivityTick;
 	}
 
+	public long getTaskStateVersion() {
+		return this.taskStateVersion;
+	}
+
+	private void bumpTaskStateVersion() {
+		this.taskStateVersion++;
+	}
+
+	public boolean isUsingSectorPartitioning() {
+		return this.useSectorPartitioning;
+	}
+
+	public synchronized Set<Long> getActiveSectorKeys() {
+		return new java.util.HashSet<>(this.uncompletedCountBySector.keySet());
+	}
+
+	public synchronized List<ConstructionTask> getClaimedTasksSnapshot() {
+		if (this.claimedTasks.isEmpty()) {
+			return Collections.emptyList();
+		}
+		return new ArrayList<>(this.claimedTasks);
+	}
+
+	private static long packXZ(int x, int z) {
+		return (((long) x) << 32) | (z & 0xFFFFFFFFL);
+	}
+
+	private long sectorKey(BlockPos pos) {
+		if (!this.useSectorPartitioning) {
+			return 0L;
+		}
+		return net.minecraft.util.math.ChunkPos.toLong(pos.getX() >> 4, pos.getZ() >> 4);
+	}
+
+	private int taskLayerKey(ConstructionTask task) {
+		return (this.mode == SessionMode.DISMANTLE)
+			? task.getWorldPos().getY()
+			: task.getBlueprintBlock().getEffectiveY();
+	}
+
+	private synchronized void rebuildTaskIndices() {
+		this.claimedTasks.clear();
+		this.claimedCountBySector = new java.util.HashMap<>();
+		this.uncompletedCountBySector = new java.util.HashMap<>();
+		this.remainingCountByItem = new java.util.HashMap<>();
+		this.useSectorPartitioning = this.tasks.size() > SECTOR_PARTITION_THRESHOLD;
+
+		this.pendingByLayerAndSector = (this.mode == SessionMode.DISMANTLE)
+			? new java.util.TreeMap<>(Collections.reverseOrder())
+			: new java.util.TreeMap<>();
+		this.uncompletedStructuralByLayer = new java.util.TreeMap<>();
+		this.structuralTasksByLayer = new java.util.TreeMap<>();
+
+		if (this.mode == SessionMode.DISMANTLE) {
+			Map<Long, List<ConstructionTask>> cols = new java.util.HashMap<>();
+			for (ConstructionTask task : this.tasks) {
+				if (task.isCompleted()) {
+					continue;
+				}
+				BlockPos p = task.getWorldPos();
+				long colKey = packXZ(p.getX(), p.getZ());
+				cols.computeIfAbsent(colKey, k -> new ArrayList<>(4)).add(task);
+				long sec = sectorKey(p);
+				this.uncompletedCountBySector.merge(sec, 1, Integer::sum);
+				this.pendingByLayerAndSector
+					.computeIfAbsent(p.getY(), k -> new java.util.HashMap<>())
+					.computeIfAbsent(sec, k -> new ArrayList<>())
+					.add(task);
+				if (task.isClaimed()) {
+					this.claimedTasks.add(task);
+					this.claimedCountBySector.merge(sec, 1, Integer::sum);
+				}
+			}
+			Map<Long, Integer> topIdx = new java.util.HashMap<>(cols.size() * 2);
+			for (Map.Entry<Long, List<ConstructionTask>> e : cols.entrySet()) {
+				List<ConstructionTask> col = e.getValue();
+				if (col.size() > 1) {
+					col.sort((a, b) -> Integer.compare(b.getWorldPos().getY(), a.getWorldPos().getY()));
+				}
+				topIdx.put(e.getKey(), 0);
+			}
+			this.dismantleColumns = cols;
+			this.dismantleColumnTopIdx = topIdx;
+		} else {
+			this.dismantleColumns = Collections.emptyMap();
+			this.dismantleColumnTopIdx = Collections.emptyMap();
+			for (ConstructionTask task : this.tasks) {
+				if (task.isCompleted()) {
+					continue;
+				}
+				BlockPos p = task.getWorldPos();
+				int effY = task.getBlueprintBlock().getEffectiveY();
+				long sec = sectorKey(p);
+				this.uncompletedCountBySector.merge(sec, 1, Integer::sum);
+				this.pendingByLayerAndSector
+					.computeIfAbsent(effY, k -> new java.util.HashMap<>())
+					.computeIfAbsent(sec, k -> new ArrayList<>())
+					.add(task);
+				if (!isNonStructuralDetail(task.getBlueprintBlock().state())) {
+					this.uncompletedStructuralByLayer.merge(effY, 1, Integer::sum);
+					this.structuralTasksByLayer.computeIfAbsent(effY, k -> new ArrayList<>()).add(task);
+				}
+				net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+				if (req != null && req != net.minecraft.item.Items.AIR) {
+					int units = computeRemainingItemUnitsForTask(null, task.getBlueprintBlock().state());
+					this.remainingCountByItem.merge(req, units, Integer::sum);
+				}
+				if (task.isClaimed()) {
+					this.claimedTasks.add(task);
+					this.claimedCountBySector.merge(sec, 1, Integer::sum);
+				}
+			}
+		}
+	}
+
+	private void trackClaim(ConstructionTask task, UUID minionUuid) {
+		if (task == null) return;
+		if (this.claimedTasks.add(task)) {
+			long sec = sectorKey(task.getWorldPos());
+			this.claimedCountBySector.merge(sec, 1, Integer::sum);
+		}
+		if (minionUuid != null) {
+			ConstructionManager.getInstance().registerMinionEngaged(minionUuid, this.id);
+		}
+		bumpTaskStateVersion();
+	}
+
+	private void trackRelease(ConstructionTask task, UUID previousOwner) {
+		if (task == null) return;
+		if (this.claimedTasks.remove(task)) {
+			long sec = sectorKey(task.getWorldPos());
+			decrementMapCount(this.claimedCountBySector, sec);
+		}
+		if (previousOwner != null && !isMinionEngaged(previousOwner)) {
+			ConstructionManager.getInstance().unregisterMinionEngaged(previousOwner, this.id);
+		}
+		bumpTaskStateVersion();
+	}
+
+	private void markTaskCompletedInternal(ConstructionTask task) {
+		if (task == null || task.isCompleted()) {
+			return;
+		}
+		UUID prevOwner = task.getClaimedBy();
+		boolean wasClaimed = this.claimedTasks.remove(task);
+		task.complete();
+		this.completedCount++;
+		long sec = sectorKey(task.getWorldPos());
+		if (wasClaimed) {
+			decrementMapCount(this.claimedCountBySector, sec);
+		}
+		decrementMapCount(this.uncompletedCountBySector, sec);
+		if (this.mode == SessionMode.BUILD) {
+			int effY = task.getBlueprintBlock().getEffectiveY();
+			if (!isNonStructuralDetail(task.getBlueprintBlock().state())) {
+				decrementNavigableCount(this.uncompletedStructuralByLayer, effY);
+			}
+			net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+			if (req != null && req != net.minecraft.item.Items.AIR) {
+				int units = computeRemainingItemUnitsForTask(null, task.getBlueprintBlock().state());
+				subtractRemainingItemCount(req, units);
+			}
+		}
+		if (prevOwner != null && !isMinionEngaged(prevOwner)) {
+			ConstructionManager.getInstance().unregisterMinionEngaged(prevOwner, this.id);
+		}
+		bumpTaskStateVersion();
+	}
+
+	private boolean reopenTaskInternal(ConstructionTask task, int maxReopens) {
+		if (task == null || !task.reopenIfBroken(maxReopens)) {
+			return false;
+		}
+		this.completedCount = Math.max(0, this.completedCount - 1);
+		BlockPos p = task.getWorldPos();
+		long sec = sectorKey(p);
+		int layer = taskLayerKey(task);
+		this.uncompletedCountBySector.merge(sec, 1, Integer::sum);
+		this.pendingByLayerAndSector
+			.computeIfAbsent(layer, k -> new java.util.HashMap<>())
+			.computeIfAbsent(sec, k -> new ArrayList<>())
+			.add(task);
+		if (this.mode == SessionMode.BUILD) {
+			if (!isNonStructuralDetail(task.getBlueprintBlock().state())) {
+				this.uncompletedStructuralByLayer.merge(layer, 1, Integer::sum);
+				this.structuralTasksByLayer.computeIfAbsent(layer, k -> new ArrayList<>()).add(task);
+			}
+			net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+			if (req != null && req != net.minecraft.item.Items.AIR) {
+				int units = computeRemainingItemUnitsForTask(null, task.getBlueprintBlock().state());
+				this.remainingCountByItem.merge(req, units, Integer::sum);
+			}
+		}
+		bumpTaskStateVersion();
+		return true;
+	}
+
+	private static void decrementMapCount(Map<Long, Integer> map, long key) {
+		Integer cur = map.get(key);
+		if (cur == null) return;
+		if (cur <= 1) {
+			map.remove(key);
+		} else {
+			map.put(key, cur - 1);
+		}
+	}
+
+	private static void decrementNavigableCount(java.util.NavigableMap<Integer, Integer> map, int key) {
+		Integer cur = map.get(key);
+		if (cur == null) return;
+		if (cur <= 1) {
+			map.remove(key);
+		} else {
+			map.put(key, cur - 1);
+		}
+	}
+
+	private void subtractRemainingItemCount(net.minecraft.item.Item item, int units) {
+		if (item == null || units <= 0) return;
+		Integer cur = this.remainingCountByItem.get(item);
+		if (cur == null) return;
+		int next = cur - units;
+		if (next <= 0) {
+			this.remainingCountByItem.remove(item);
+		} else {
+			this.remainingCountByItem.put(item, next);
+		}
+	}
+
+	private void reconcileRemainingItemCounts() {
+		Map<net.minecraft.item.Item, Integer> fresh = new java.util.HashMap<>();
+		for (ConstructionTask task : this.tasks) {
+			if (task.isCompleted()) continue;
+			net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+			if (req != null && req != net.minecraft.item.Items.AIR) {
+				int units = computeRemainingItemUnitsForTask(null, task.getBlueprintBlock().state());
+				fresh.merge(req, units, Integer::sum);
+			}
+		}
+		this.remainingCountByItem = fresh;
+	}
+
+	private void pruneStaleClaimedTasks() {
+		if (this.claimedTasks.isEmpty()) return;
+		java.util.Iterator<ConstructionTask> it = this.claimedTasks.iterator();
+		while (it.hasNext()) {
+			ConstructionTask t = it.next();
+			if (!t.isClaimed()) {
+				long sec = sectorKey(t.getWorldPos());
+				decrementMapCount(this.claimedCountBySector, sec);
+				it.remove();
+			}
+		}
+	}
+
 	/**
 	 * Attempts to claim the next available task in topological order for a minion worker.
-	 *
-	 * @param minionUuid  UUID of the minion requesting work.
-	 * @param currentTick Current server world tick.
-	 * @param world       The server world instance for structural support validation.
-	 * @return The claimed ConstructionTask, or null if no tasks are currently ready or available.
+	 * Uses internal 16x16 chunk-aligned sectors with layered progression (DISMANTLE top-down,
+	 * BUILD bottom-up), O(1) neighbor/column/layer readiness checks, and O(M) claimed-task tracking.
 	 */
 	public synchronized ConstructionTask claimNextTask(UUID minionUuid, long currentTick, World world) {
 		if (this.status != SessionStatus.ACTIVE) {
@@ -562,9 +909,10 @@ public class ConstructionSession {
 			return null;
 		}
 
-		// First check if this minion already has a claimed task in this session
-		for (ConstructionTask task : this.tasks) {
-			if (task.isClaimed() && Objects.equals(task.getClaimedBy(), minionUuid)) {
+		// First check if this minion already has a claimed task in this session (O(M))
+		pruneStaleClaimedTasks();
+		for (ConstructionTask task : this.claimedTasks) {
+			if (Objects.equals(task.getClaimedBy(), minionUuid)) {
 				return task;
 			}
 		}
@@ -575,12 +923,12 @@ public class ConstructionSession {
 			return null;
 		}
 
-		// Collect currently active peer task positions for spatial workspace spreading
+		// Collect currently active peer task positions for spatial workspace spreading (O(M))
 		List<BlockPos> peerClaimedPositions = null;
-		if (requester != null) {
-			peerClaimedPositions = new ArrayList<>();
-			for (ConstructionTask activeTask : this.tasks) {
-				if (activeTask.isClaimed() && !activeTask.isClaimedBy(minionUuid)) {
+		if (requester != null && !this.claimedTasks.isEmpty()) {
+			peerClaimedPositions = new ArrayList<>(this.claimedTasks.size());
+			for (ConstructionTask activeTask : this.claimedTasks) {
+				if (!activeTask.isClaimedBy(minionUuid)) {
 					peerClaimedPositions.add(activeTask.getWorldPos());
 				}
 			}
@@ -590,26 +938,116 @@ public class ConstructionSession {
 		int bestLayer = (this.mode == SessionMode.DISMANTLE) ? Integer.MIN_VALUE : Integer.MAX_VALUE;
 		double bestScore = Double.MAX_VALUE;
 
-		// Find the next ready pending task in topological sequence
-		for (ConstructionTask task : this.tasks) {
-			if (task.isPending()) {
-				// Strict safeguard: if the target block is already air or indestructible/bedrock in DISMANTLE mode,
-				// auto-complete it immediately so minions never mine empty air and the session completes cleanly!
-				if (this.mode == SessionMode.DISMANTLE) {
-					BlueprintBlock bpBlock = task.getBlueprintBlock();
+		java.util.Iterator<Map.Entry<Integer, Map<Long, List<ConstructionTask>>>> layerIt =
+			this.pendingByLayerAndSector.entrySet().iterator();
+		while (layerIt.hasNext()) {
+			Map.Entry<Integer, Map<Long, List<ConstructionTask>>> layerEntry = layerIt.next();
+			int taskLayer = layerEntry.getKey();
+
+			// Early-out across layers: once a strictly better layer yielded a ready candidate, stop!
+			if (bestCandidate != null) {
+				boolean worseLayer = (this.mode == SessionMode.DISMANTLE)
+					? (taskLayer < bestLayer)
+					: (taskLayer > bestLayer);
+				if (worseLayer) {
+					break;
+				}
+			}
+
+			Map<Long, List<ConstructionTask>> sectorMap = layerEntry.getValue();
+			java.util.Iterator<Map.Entry<Long, List<ConstructionTask>>> secIt = sectorMap.entrySet().iterator();
+			while (secIt.hasNext()) {
+				Map.Entry<Long, List<ConstructionTask>> secEntry = secIt.next();
+				long secKey = secEntry.getKey();
+				List<ConstructionTask> bucket = secEntry.getValue();
+
+				// Unloaded-sector skipping: skip entire 16x16 chunk sector in O(1) when unloaded
+				if (this.useSectorPartitioning && world != null) {
+					int chunkX = net.minecraft.util.math.ChunkPos.getPackedX(secKey);
+					int chunkZ = net.minecraft.util.math.ChunkPos.getPackedZ(secKey);
+					if (!world.isChunkLoaded(chunkX, chunkZ)) {
+						continue;
+					}
+				}
+
+				int sectorClaimCount = this.useSectorPartitioning
+					? this.claimedCountBySector.getOrDefault(secKey, 0)
+					: 0;
+				double sectorCrowdPenalty = (this.useSectorPartitioning && sectorClaimCount >= SECTOR_SOFT_MINION_CAP)
+					? (sectorClaimCount - SECTOR_SOFT_MINION_CAP + 1) * 64.0D
+					: 0.0D;
+
+				for (int i = bucket.size() - 1; i >= 0; i--) {
+					ConstructionTask task = bucket.get(i);
+					if (task.isCompleted()) {
+						// Swap-remove completed task lazily so it is never visited again
+						int lastIdx = bucket.size() - 1;
+						bucket.set(i, bucket.get(lastIdx));
+						bucket.remove(lastIdx);
+						continue;
+					}
+					if (!task.isPending()) {
+						continue;
+					}
+
 					BlockPos targetPos = task.getWorldPos();
-					if (world != null) {
-						if (!world.isChunkLoaded(targetPos.getX() >> 4, targetPos.getZ() >> 4)) {
-							// Chunk is unloaded; do not inspect or auto-complete based on virtual air
+					if (this.mode == SessionMode.DISMANTLE) {
+						BlueprintBlock bpBlock = task.getBlueprintBlock();
+						if (world != null) {
+							if (!this.useSectorPartitioning && !world.isChunkLoaded(targetPos.getX() >> 4, targetPos.getZ() >> 4)) {
+								continue;
+							}
+							BlockState worldState = world.getBlockState(targetPos);
+							boolean isFlowing = isFluid(worldState) && !worldState.getFluidState().isStill();
+							boolean isNotCurated = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(worldState.getBlock()));
+							if (worldState.isAir() || isFlowing || isIndestructible(worldState, world, targetPos) || isNotCurated) {
+								markTaskCompletedInternal(task);
+								int lastIdx = bucket.size() - 1;
+								bucket.set(i, bucket.get(lastIdx));
+								bucket.remove(lastIdx);
+								if (this.completedCount >= this.tasks.size()) {
+									if (!hasRemainingBlocksInWorld(world)) {
+										this.status = SessionStatus.COMPLETED;
+										if (world instanceof ServerWorld serverWorld) {
+											ConstructionManager.getInstance().completeSession(this, serverWorld);
+										}
+										return null;
+									}
+								}
+								continue;
+							}
+						} else if (isIndestructible(bpBlock.state(), null, targetPos) || (isFluid(bpBlock.state()) && !bpBlock.state().getFluidState().isStill())) {
+							markTaskCompletedInternal(task);
+							int lastIdx = bucket.size() - 1;
+							bucket.set(i, bucket.get(lastIdx));
+							bucket.remove(lastIdx);
+							if (this.completedCount >= this.tasks.size()) {
+								this.status = SessionStatus.COMPLETED;
+								return null;
+							}
 							continue;
 						}
-						BlockState worldState = world.getBlockState(targetPos);
-						boolean isFlowing = isFluid(worldState) && !worldState.getFluidState().isStill();
-						boolean isNotCurated = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(worldState.getBlock()));
-						if (worldState.isAir() || isFlowing || isIndestructible(worldState, world, targetPos) || isNotCurated) {
-							task.complete();
-							this.completedCount++;
-							if (this.completedCount >= this.tasks.size() || !hasRemainingBlocksInWorld(world)) {
+					} else {
+						// BUILD mode: if already in place, auto-complete and retire lazily
+						boolean isChunkLoaded = world != null && (this.useSectorPartitioning || world.isChunkLoaded(targetPos.getX() >> 4, targetPos.getZ() >> 4));
+						boolean isMatchingBlock = isChunkLoaded && (
+							world.getBlockState(task.getWorldPos()).equals(task.getBlueprintBlock().state())
+							|| (isConnectableBlock(task.getBlueprintBlock().state()) && isConnectableMatching(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state()))
+							|| isSatisfiedBlockState(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state())
+						);
+						boolean isMatchingFluid = isChunkLoaded && task.getBlueprintBlock().isFluid() && (
+							(task.getBlueprintBlock().state().isOf(Blocks.WATER) && world.getBlockState(task.getWorldPos()).isOf(Blocks.WATER) && world.getFluidState(task.getWorldPos()).isStill())
+							|| (task.getBlueprintBlock().state().isOf(Blocks.LAVA) && world.getBlockState(task.getWorldPos()).isOf(Blocks.LAVA) && world.getFluidState(task.getWorldPos()).isStill())
+						);
+						if (isChunkLoaded && (isMatchingBlock || isMatchingFluid)) {
+							markTaskCompletedInternal(task);
+							int lastIdx = bucket.size() - 1;
+							bucket.set(i, bucket.get(lastIdx));
+							bucket.remove(lastIdx);
+							if (this.completedCount >= this.tasks.size()) {
+								if (reopenBrokenSupportDependentTasks(world) > 0) {
+									return claimNextTask(minionUuid, currentTick, world);
+								}
 								this.status = SessionStatus.COMPLETED;
 								if (world instanceof ServerWorld serverWorld) {
 									ConstructionManager.getInstance().completeSession(this, serverWorld);
@@ -618,99 +1056,64 @@ public class ConstructionSession {
 							}
 							continue;
 						}
-					} else if (isIndestructible(bpBlock.state(), null, targetPos) || (isFluid(bpBlock.state()) && !bpBlock.state().getFluidState().isStill())) {
-						task.complete();
-						this.completedCount++;
-						if (this.completedCount >= this.tasks.size()) {
-							this.status = SessionStatus.COMPLETED;
-							return null;
-						}
-						continue;
 					}
-				}
 
-				// BUILD mode: if the block is already in place (placed by a peer minion, the player, or a
-				// stolen task finished elsewhere), mark it done so nobody walks over to re-place it.
-				boolean isChunkLoaded = world != null && world.isChunkLoaded(task.getWorldPos().getX() >> 4, task.getWorldPos().getZ() >> 4);
-				boolean isMatchingBlock = isChunkLoaded && (
-					world.getBlockState(task.getWorldPos()).equals(task.getBlueprintBlock().state())
-					|| (isConnectableBlock(task.getBlueprintBlock().state()) && isConnectableMatching(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state()))
-					|| isSatisfiedBlockState(world.getBlockState(task.getWorldPos()), task.getBlueprintBlock().state())
-				);
-				boolean isMatchingFluid = isChunkLoaded && task.getBlueprintBlock().isFluid() && (
-					(task.getBlueprintBlock().state().isOf(Blocks.WATER) && world.getBlockState(task.getWorldPos()).isOf(Blocks.WATER) && world.getFluidState(task.getWorldPos()).isStill())
-					|| (task.getBlueprintBlock().state().isOf(Blocks.LAVA) && world.getBlockState(task.getWorldPos()).isOf(Blocks.LAVA) && world.getFluidState(task.getWorldPos()).isStill())
-				);
-				if (this.mode == SessionMode.BUILD && isChunkLoaded && (isMatchingBlock || isMatchingFluid)) {
-					task.complete();
-					this.completedCount++;
-					if (this.completedCount >= this.tasks.size()) {
-						if (reopenBrokenSupportDependentTasks(world) > 0) {
-							return claimNextTask(minionUuid, currentTick, world);
-						}
-						this.status = SessionStatus.COMPLETED;
-						if (world instanceof ServerWorld serverWorld) {
-							ConstructionManager.getInstance().completeSession(this, serverWorld);
-						}
-						return null;
-					}
-					continue;
-				}
-
-				if (isTaskReady(task, world)) {
-					// Non-blocking survival queue: if this minion recently lacked materials for this task,
-					// skip it temporarily to let other ready tasks proceed without deadlocking the session!
 					if (task.hasDeficiencyCooldown(minionUuid, currentTick)) {
 						continue;
 					}
-					if (requester == null) {
-						if (task.claim(minionUuid, currentTick)) {
-							this.lastActivityTick = currentTick;
-							this.participatingMinions.add(minionUuid);
-							return task;
-						}
-					} else {
-						int taskLayer = (this.mode == SessionMode.DISMANTLE)
-							? task.getWorldPos().getY()
-							: task.getBlueprintBlock().getEffectiveY();
-						boolean strictlyBetterLayer = (this.mode == SessionMode.DISMANTLE)
-							? (taskLayer > bestLayer)
-							: (taskLayer < bestLayer);
-						boolean worseLayer = (this.mode == SessionMode.DISMANTLE)
-							? (taskLayer < bestLayer)
-							: (taskLayer > bestLayer);
-						if (worseLayer) {
-							continue;
-						}
+
+					if (requester != null) {
 						double score = scoreCandidateTaskForMinion(
 							requester.getX(),
 							requester.getY(),
 							requester.getZ(),
-							task.getWorldPos(),
+							targetPos,
 							peerClaimedPositions
-						);
-						if (strictlyBetterLayer || score < bestScore) {
+						) + sectorCrowdPenalty;
+						boolean strictlyBetterLayer = (this.mode == SessionMode.DISMANTLE)
+							? (taskLayer > bestLayer)
+							: (taskLayer < bestLayer);
+						// Skip expensive world/readiness checks if we already have a strictly closer candidate on the same layer
+						if (!strictlyBetterLayer && score >= bestScore) {
+							continue;
+						}
+						if (isTaskReady(task, world)) {
 							bestLayer = taskLayer;
 							bestScore = score;
 							bestCandidate = task;
 						}
+					} else if (isTaskReady(task, world)) {
+						if (task.claim(minionUuid, currentTick)) {
+							this.lastActivityTick = currentTick;
+							this.participatingMinions.add(minionUuid);
+							trackClaim(task, minionUuid);
+							return task;
+						}
 					}
 				}
+
+				if (bucket.isEmpty()) {
+					secIt.remove();
+				}
+			}
+
+			if (sectorMap.isEmpty()) {
+				layerIt.remove();
 			}
 		}
 
 		if (bestCandidate != null && bestCandidate.claim(minionUuid, currentTick)) {
 			this.lastActivityTick = currentTick;
 			this.participatingMinions.add(minionUuid);
+			trackClaim(bestCandidate, minionUuid);
 			return bestCandidate;
 		}
 
-		// No free task: take over a ready task whose claimant is absent, stalled, or far away.
-		// The original claimant forgets the task on its next tick as if it had completed it.
-		if (world instanceof ServerWorld serverWorld && requester != null) {
+		// No free task: take over a ready task whose claimant is absent, stalled, or far away (O(M)).
+		if (world instanceof ServerWorld serverWorld && requester != null && !this.claimedTasks.isEmpty()) {
 			ConstructionTask bestTakeover = null;
 			double bestTakeoverDistSq = Double.MAX_VALUE;
-			for (ConstructionTask task : this.tasks) {
+			for (ConstructionTask task : this.claimedTasks) {
 				if (task.isClaimed() && !task.isClaimedBy(minionUuid)
 						&& !task.hasDeficiencyCooldown(minionUuid, currentTick)
 						&& isClaimantAbsent(serverWorld, task, requester, currentTick)
@@ -722,10 +1125,18 @@ public class ConstructionSession {
 					}
 				}
 			}
-			if (bestTakeover != null && bestTakeover.reassign(minionUuid, currentTick)) {
-				this.lastActivityTick = currentTick;
-				this.participatingMinions.add(minionUuid);
-				return bestTakeover;
+			if (bestTakeover != null) {
+				UUID previousClaimant = bestTakeover.getClaimedBy();
+				if (bestTakeover.reassign(minionUuid, currentTick)) {
+					this.lastActivityTick = currentTick;
+					this.participatingMinions.add(minionUuid);
+					if (previousClaimant != null && !isMinionEngaged(previousClaimant)) {
+						ConstructionManager.getInstance().unregisterMinionEngaged(previousClaimant, this.id);
+					}
+					ConstructionManager.getInstance().registerMinionEngaged(minionUuid, this.id);
+					bumpTaskStateVersion();
+					return bestTakeover;
+				}
 			}
 		}
 
@@ -832,12 +1243,31 @@ public class ConstructionSession {
 		}
 		BlockPos nearest = null;
 		double bestDistSq = Double.MAX_VALUE;
-		for (ConstructionTask task : this.tasks) {
-			if (!task.isCompleted()) {
-				double dSq = entity.squaredDistanceTo(task.getWorldPos().toCenterPos());
-				if (dSq < bestDistSq) {
-					bestDistSq = dSq;
-					nearest = task.getWorldPos();
+		// Scan active frontier layer first (instead of all N tasks)
+		for (Map<Long, List<ConstructionTask>> sectorMap : this.pendingByLayerAndSector.values()) {
+			for (List<ConstructionTask> bucket : sectorMap.values()) {
+				for (ConstructionTask task : bucket) {
+					if (!task.isCompleted()) {
+						double dSq = entity.squaredDistanceTo(task.getWorldPos().toCenterPos());
+						if (dSq < bestDistSq) {
+							bestDistSq = dSq;
+							nearest = task.getWorldPos();
+						}
+					}
+				}
+			}
+			if (nearest != null) {
+				break;
+			}
+		}
+		if (nearest == null) {
+			for (ConstructionTask task : this.claimedTasks) {
+				if (!task.isCompleted()) {
+					double dSq = entity.squaredDistanceTo(task.getWorldPos().toCenterPos());
+					if (dSq < bestDistSq) {
+						bestDistSq = dSq;
+						nearest = task.getWorldPos();
+					}
 				}
 			}
 		}
@@ -1035,19 +1465,44 @@ public class ConstructionSession {
 			}
 		}
 
-		// Check if any unfinished structural tasks exist at strictly lower effective Y offsets
+		// Check if any unfinished structural tasks exist at strictly lower effective Y offsets (O(1) via layer map)
 		int targetEffectiveY = bpBlock.getEffectiveY();
-		for (ConstructionTask other : this.tasks) {
-			if (other.getBlueprintBlock().getEffectiveY() < targetEffectiveY && !other.isCompleted()) {
-				// Non-structural interior furniture/decorations and attached details do not block structural layers
-				if (isNonStructuralDetail(other.getBlueprintBlock().state())) {
-					continue;
-				}
-				return false;
-			}
-		}
+		return !hasUncompletedStructuralTaskBelow(targetEffectiveY);
+	}
 
-		return true;
+	private boolean hasUncompletedStructuralTaskBelow(int targetEffectiveY) {
+		java.util.NavigableMap<Integer, Integer> lower = this.uncompletedStructuralByLayer.headMap(targetEffectiveY, false);
+		if (lower.isEmpty()) {
+			return false;
+		}
+		// Lazily verify against tasks in case a unit test mutated ConstructionTask.complete() directly
+		java.util.Iterator<Map.Entry<Integer, Integer>> it = lower.entrySet().iterator();
+		while (it.hasNext()) {
+			Map.Entry<Integer, Integer> e = it.next();
+			int layer = e.getKey();
+			List<ConstructionTask> layerTasks = this.structuralTasksByLayer.get(layer);
+			if (layerTasks == null || layerTasks.isEmpty()) {
+				it.remove();
+				continue;
+			}
+			boolean anyUncompleted = false;
+			for (int i = layerTasks.size() - 1; i >= 0; i--) {
+				ConstructionTask st = layerTasks.get(i);
+				if (st.isCompleted()) {
+					int last = layerTasks.size() - 1;
+					layerTasks.set(i, layerTasks.get(last));
+					layerTasks.remove(last);
+				} else {
+					anyUncompleted = true;
+					break;
+				}
+			}
+			if (anyUncompleted) {
+				return true;
+			}
+			it.remove();
+		}
+		return false;
 	}
 
 	private static Map<BlockPos, List<ConstructionTask>> buildTasksByWorldPos(List<ConstructionTask> taskList) {
@@ -1164,8 +1619,7 @@ public class ConstructionSession {
 			}
 			BlockState worldState = world.getBlockState(pos);
 			if ((worldState.isAir() || worldState.isLiquid()) && targetState.canPlaceAt(world, pos)) {
-				if (task.reopenIfBroken(2)) {
-					this.completedCount = Math.max(0, this.completedCount - 1);
+				if (reopenTaskInternal(task, 2)) {
 					reopened++;
 				}
 			}
@@ -1280,83 +1734,86 @@ public class ConstructionSession {
 		}
 
 		// 1. If any non-hanging block resting directly above this block in the blueprint is not yet completed (dismantled),
-		// we cannot dismantle this supporting block.
+		// we cannot dismantle this supporting block. (O(1) via tasksByWorldPos)
 		if (!bpBlock.isHanging()) {
 			BlockPos abovePos = targetPos.up();
-			for (ConstructionTask other : this.tasks) {
-				if (!other.isCompleted() && !other.getBlueprintBlock().isHanging() && other.getWorldPos().equals(abovePos)) {
-					if (world != null) {
-						BlockState aboveState = world.getBlockState(abovePos);
-						boolean isFlowingAbove = isFluid(world.getBlockState(abovePos)) && !aboveState.getFluidState().isStill();
-						boolean isNotCuratedAbove = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(aboveState.getBlock()));
-						if (aboveState.isAir() || isFlowingAbove || isIndestructible(world, abovePos) || isNotCuratedAbove) {
-							other.complete();
-							this.completedCount++;
+			List<ConstructionTask> aboveTasks = this.tasksByWorldPos.get(abovePos);
+			if (aboveTasks != null) {
+				for (ConstructionTask other : aboveTasks) {
+					if (!other.isCompleted() && !other.getBlueprintBlock().isHanging()) {
+						if (world != null && world.isChunkLoaded(abovePos.getX() >> 4, abovePos.getZ() >> 4)
+							&& (isFluid(world.getBlockState(abovePos)) ? !world.getBlockState(abovePos).getFluidState().isStill() : isAutoCompletableDismantleWorldState(world, abovePos))) {
+							markTaskCompletedInternal(other);
 							continue;
 						}
+						return false;
+					}
+				}
+			}
+		}
+
+		// 2. If any hanging block (e.g. lantern) is attached underneath this block and not yet dismantled,
+		// the hanging decoration must be removed first before the ceiling block is broken. (O(1) via tasksByWorldPos)
+		BlockPos belowPos = targetPos.down();
+		List<ConstructionTask> belowTasks = this.tasksByWorldPos.get(belowPos);
+		if (belowTasks != null) {
+			for (ConstructionTask other : belowTasks) {
+				if (!other.isCompleted() && other.getBlueprintBlock().isHanging()) {
+					if (world != null && isAutoCompletableDismantleWorldState(world, belowPos)) {
+						markTaskCompletedInternal(other);
+						continue;
 					}
 					return false;
 				}
 			}
 		}
 
-		// 2. If any hanging block (e.g. lantern) is attached underneath this block and not yet dismantled,
-		// the hanging decoration must be removed first before the ceiling block is broken.
-		BlockPos belowPos = targetPos.down();
-		for (ConstructionTask other : this.tasks) {
-			if (!other.isCompleted() && other.getBlueprintBlock().isHanging() && other.getWorldPos().equals(belowPos)) {
-				if (world != null) {
-					BlockState belowState = world.getBlockState(belowPos);
-					boolean isFlowingBelow = isFluid(world.getBlockState(belowPos)) && !belowState.getFluidState().isStill();
-					boolean isNotCuratedBelow = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(belowState.getBlock()));
-					if (belowState.isAir() || isFlowingBelow || isIndestructible(world, belowPos) || isNotCuratedBelow) {
-						other.complete();
-						this.completedCount++;
-						continue;
-					}
-				}
-				return false;
-			}
-		}
-
-		// 3. Enforce top-down column clearance:
-		// Any unfinished tasks directly above in the same vertical column must be completed first.
-		// Minions working in independent columns do not stall waiting for peers to finish the entire layer.
+		// 3. Enforce top-down column clearance via O(1)/O(column height) per-(X, Z) column index
 		int targetEffectiveY = bpBlock.getEffectiveY();
-		for (ConstructionTask other : this.tasks) {
-			if (!other.isCompleted()
-					&& other.getWorldPos().getX() == targetPos.getX()
-					&& other.getWorldPos().getZ() == targetPos.getZ()
-					&& other.getWorldPos().getY() > targetPos.getY()) {
-				if (world != null) {
-					BlockState otherState = world.getBlockState(other.getWorldPos());
-					boolean isFlowingOther = isFluid(otherState) && !otherState.getFluidState().isStill();
-					boolean isNotCuratedOther = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(otherState.getBlock()));
-					if (otherState.isAir() || isFlowingOther || isIndestructible(world, other.getWorldPos()) || isNotCuratedOther) {
-						other.complete();
-						this.completedCount++;
-						continue;
+		long colKey = packXZ(targetPos.getX(), targetPos.getZ());
+		List<ConstructionTask> column = this.dismantleColumns.get(colKey);
+		if (column != null && !column.isEmpty()) {
+			int startIdx = this.dismantleColumnTopIdx.getOrDefault(colKey, 0);
+			int newStartIdx = startIdx;
+			boolean advanced = false;
+			for (int i = startIdx; i < column.size(); i++) {
+				ConstructionTask other = column.get(i);
+				int otherY = other.getWorldPos().getY();
+				if (otherY <= targetPos.getY()) {
+					break;
+				}
+				if (other.isCompleted()) {
+					if (!advanced) {
+						newStartIdx = i + 1;
 					}
+					continue;
+				}
+				if (world != null && isAutoCompletableDismantleWorldState(world, other.getWorldPos())) {
+					markTaskCompletedInternal(other);
+					if (!advanced) {
+						newStartIdx = i + 1;
+					}
+					continue;
+				}
+				advanced = true;
+				if (newStartIdx != startIdx) {
+					this.dismantleColumnTopIdx.put(colKey, newStartIdx);
 				}
 				return false;
 			}
-		}
+			if (newStartIdx != startIdx) {
+				this.dismantleColumnTopIdx.put(colKey, newStartIdx);
+			}
 
-		// 4. On the same effective Y layer, hanging blocks must be dismantled before non-hanging ceiling blocks
-		if (!bpBlock.isHanging()) {
-			for (ConstructionTask other : this.tasks) {
-				if (!other.isCompleted() && other.getBlueprintBlock().isHanging()
-						&& other.getBlueprintBlock().getEffectiveY() == targetEffectiveY) {
-					if (other.getWorldPos().getX() == targetPos.getX() && other.getWorldPos().getZ() == targetPos.getZ()) {
-						if (world != null) {
-							BlockState otherPosState = world.getBlockState(other.getWorldPos());
-							boolean isFlowingOtherPos = isFluid(world.getBlockState(other.getWorldPos())) && !otherPosState.getFluidState().isStill();
-							boolean isNotCuratedOtherPos = !this.curatedBlockIds.isEmpty() && !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(otherPosState.getBlock()));
-							if (otherPosState.isAir() || isFlowingOtherPos || isIndestructible(world, other.getWorldPos()) || isNotCuratedOtherPos) {
-								other.complete();
-								this.completedCount++;
-								continue;
-							}
+			// 4. On the same effective Y layer, hanging blocks in the same column must be dismantled before ceiling blocks
+			if (!bpBlock.isHanging()) {
+				for (int i = newStartIdx; i < column.size(); i++) {
+					ConstructionTask other = column.get(i);
+					if (!other.isCompleted() && other.getBlueprintBlock().isHanging()
+							&& other.getBlueprintBlock().getEffectiveY() == targetEffectiveY) {
+						if (world != null && isAutoCompletableDismantleWorldState(world, other.getWorldPos())) {
+							markTaskCompletedInternal(other);
+							continue;
 						}
 						return false;
 					}
@@ -1367,14 +1824,27 @@ public class ConstructionSession {
 		return true;
 	}
 
+	private boolean isAutoCompletableDismantleWorldState(World world, BlockPos pos) {
+		if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+			return false;
+		}
+		BlockState state = world.getBlockState(pos);
+		boolean isFlowing = isFluid(state) && !state.getFluidState().isStill();
+		boolean isNotCurated = !this.curatedBlockIds.isEmpty()
+			&& !this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()));
+		return state.isAir() || isFlowing || isIndestructible(world, pos) || isNotCurated;
+	}
+
 	/**
 	 * Releases a previously claimed task back to the pending queue.
 	 *
 	 * @param task The task to release.
 	 */
 	public synchronized void releaseTask(ConstructionTask task) {
-		if (task != null && this.tasks.contains(task)) {
+		if (task != null && this.tasksByWorldPos.containsKey(task.getWorldPos())) {
+			UUID prevOwner = task.getClaimedBy();
 			task.release();
+			trackRelease(task, prevOwner);
 		}
 	}
 
@@ -1385,8 +1855,10 @@ public class ConstructionSession {
 	 * @param minionUuid The minion releasing it.
 	 */
 	public synchronized void releaseTask(ConstructionTask task, UUID minionUuid) {
-		if (task != null && this.tasks.contains(task)) {
-			task.releaseIfOwnedBy(minionUuid);
+		if (task != null && this.tasksByWorldPos.containsKey(task.getWorldPos())) {
+			if (task.releaseIfOwnedBy(minionUuid)) {
+				trackRelease(task, minionUuid);
+			}
 		}
 	}
 
@@ -1397,7 +1869,7 @@ public class ConstructionSession {
 	 * @param world The server world where construction occurred.
 	 */
 	public synchronized void completeTask(ConstructionTask task, ServerWorld world) {
-		if (task != null && this.tasks.contains(task) && !task.isCompleted()) {
+		if (task != null && this.tasksByWorldPos.containsKey(task.getWorldPos()) && !task.isCompleted()) {
 			net.minecraft.item.Item completedReqItem = task.getBlueprintBlock().getRequiredItem();
 			if (completedReqItem != null && completedReqItem != net.minecraft.item.Items.AIR) {
 				clearMissingResource(completedReqItem);
@@ -1405,48 +1877,52 @@ public class ConstructionSession {
 			if (task.getClaimedBy() != null) {
 				this.participatingMinions.add(task.getClaimedBy());
 			}
-			task.complete();
-			this.completedCount++;
+			markTaskCompletedInternal(task);
 			this.lastActivityTick = world.getTime();
 			this.awaitingResources = false;
 			this.stallWaitStartTick = -1L;
 			this.awaitingNoticeSent = false;
 
-			// If completing the lower half of a door, auto-complete the corresponding upper half task
+			// If completing the lower half of a door, auto-complete the corresponding upper half task (O(1))
 			BlockState state = task.getBlueprintBlock().state();
 			if (this.mode == SessionMode.BUILD && state.getBlock() instanceof DoorBlock && state.contains(DoorBlock.HALF) && state.get(DoorBlock.HALF) == DoubleBlockHalf.LOWER) {
 				BlockPos upperPos = task.getWorldPos().up();
-				for (ConstructionTask other : this.tasks) {
-					if (!other.isCompleted() && other.getWorldPos().equals(upperPos)) {
-						BlockState otherState = other.getBlueprintBlock().state();
-						if (otherState.getBlock() instanceof DoorBlock && otherState.contains(DoorBlock.HALF) && otherState.get(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
-							other.complete();
-							this.completedCount++;
-							break;
+				List<ConstructionTask> upperTasks = this.tasksByWorldPos.get(upperPos);
+				if (upperTasks != null) {
+					for (ConstructionTask other : upperTasks) {
+						if (!other.isCompleted()) {
+							BlockState otherState = other.getBlueprintBlock().state();
+							if (otherState.getBlock() instanceof DoorBlock && otherState.contains(DoorBlock.HALF) && otherState.get(DoorBlock.HALF) == DoubleBlockHalf.UPPER) {
+								markTaskCompletedInternal(other);
+								break;
+							}
 						}
 					}
 				}
 			}
 
-			// If completing a bed part, auto-complete the corresponding other bed part task
+			// If completing a bed part, auto-complete the corresponding other bed part task (O(1))
 			if (state.getBlock() instanceof BedBlock && state.contains(BedBlock.PART)) {
 				Direction facing = state.get(BedBlock.FACING);
 				net.minecraft.block.enums.BedPart part = state.get(BedBlock.PART);
 				BlockPos otherPos = (part == net.minecraft.block.enums.BedPart.FOOT) ? task.getWorldPos().offset(facing) : task.getWorldPos().offset(facing.getOpposite());
-				for (ConstructionTask other : this.tasks) {
-					if (!other.isCompleted() && other.getWorldPos().equals(otherPos)) {
-						BlockState otherState = other.getBlueprintBlock().state();
-						if (otherState.getBlock() instanceof BedBlock) {
-							other.complete();
-							this.completedCount++;
-							break;
+				List<ConstructionTask> otherTasks = this.tasksByWorldPos.get(otherPos);
+				if (otherTasks != null) {
+					for (ConstructionTask other : otherTasks) {
+						if (!other.isCompleted()) {
+							BlockState otherState = other.getBlueprintBlock().state();
+							if (otherState.getBlock() instanceof BedBlock) {
+								markTaskCompletedInternal(other);
+								break;
+							}
 						}
 					}
 				}
 			}
 
+			// Only run full-world bounding-box verification when task count hits 100%, never on every single mined block
 			boolean allDone = this.completedCount >= this.tasks.size();
-			if (!allDone && this.mode == SessionMode.DISMANTLE) {
+			if (allDone && this.mode == SessionMode.DISMANTLE) {
 				allDone = !hasRemainingBlocksInWorld(world);
 			} else if (allDone && this.mode == SessionMode.BUILD) {
 				if (reopenBrokenSupportDependentTasks(world) > 0) {
@@ -1464,18 +1940,23 @@ public class ConstructionSession {
 	/**
 	 * Re-queues tasks that have been claimed longer than the given timeout duration
 	 * (e.g. minion worker was killed, fell into lava, or became unreachable).
-	 *
-	 * @param currentTick  Current server world tick.
-	 * @param timeoutTicks Maximum tick lease before reclaiming (e.g. 300 ticks = 15s).
 	 */
 	public synchronized void cleanStaleClaims(long currentTick, long timeoutTicks) {
-		if (this.status != SessionStatus.ACTIVE) {
+		if (this.status != SessionStatus.ACTIVE || this.claimedTasks.isEmpty()) {
 			return;
 		}
-
-		for (ConstructionTask task : this.tasks) {
+		List<ConstructionTask> toRelease = null;
+		for (ConstructionTask task : this.claimedTasks) {
 			if (task.isClaimed() && (currentTick - task.getClaimTick() > timeoutTicks)) {
+				if (toRelease == null) toRelease = new ArrayList<>();
+				toRelease.add(task);
+			}
+		}
+		if (toRelease != null) {
+			for (ConstructionTask task : toRelease) {
+				UUID prevOwner = task.getClaimedBy();
 				task.release();
+				trackRelease(task, prevOwner);
 			}
 		}
 	}
@@ -1490,11 +1971,21 @@ public class ConstructionSession {
 		this.awaitingNoticeSent = false;
 		this.missingResourceExpiryTicks.clear();
 		this.missingResourcesSyncDirty = false;
-		for (ConstructionTask task : this.tasks) {
-			if (task.isClaimed()) {
-				task.release();
+		if (!this.claimedTasks.isEmpty()) {
+			List<ConstructionTask> active = new ArrayList<>(this.claimedTasks);
+			this.claimedTasks.clear();
+			this.claimedCountBySector.clear();
+			for (ConstructionTask task : active) {
+				UUID prevOwner = task.getClaimedBy();
+				if (task.isClaimed()) {
+					task.release();
+				}
+				if (prevOwner != null) {
+					ConstructionManager.getInstance().unregisterMinionEngaged(prevOwner, this.id);
+				}
 			}
 		}
+		bumpTaskStateVersion();
 	}
 
 	public boolean isAwaitingResources() {
@@ -1513,13 +2004,9 @@ public class ConstructionSession {
 		return true;
 	}
 
-	public boolean hasAnyClaimedTask() {
-		for (ConstructionTask task : this.tasks) {
-			if (task.isClaimed()) {
-				return true;
-			}
-		}
-		return false;
+	public synchronized boolean hasAnyClaimedTask() {
+		pruneStaleClaimedTasks();
+		return !this.claimedTasks.isEmpty();
 	}
 
 	/**
@@ -1536,16 +2023,21 @@ public class ConstructionSession {
 		if (this.awaitingResources) {
 			return false;
 		}
-		boolean anyClaimed = false;
-		for (ConstructionTask task : this.tasks) {
-			if (task.isClaimed()) {
-				anyClaimed = true;
-				if (Objects.equals(task.getClaimedBy(), minionUuid)) {
-					return true;
-				}
-			} else if (task.isPending() && isTaskReady(task, world)) {
-				if (minionUuid == null || !task.hasDeficiencyCooldown(minionUuid, currentTick)) {
-					return true;
+		pruneStaleClaimedTasks();
+		for (ConstructionTask task : this.claimedTasks) {
+			if (Objects.equals(task.getClaimedBy(), minionUuid)) {
+				return true;
+			}
+		}
+		boolean anyClaimed = !this.claimedTasks.isEmpty();
+		for (Map<Long, List<ConstructionTask>> sectorMap : this.pendingByLayerAndSector.values()) {
+			for (List<ConstructionTask> bucket : sectorMap.values()) {
+				for (ConstructionTask task : bucket) {
+					if (task.isPending() && isTaskReady(task, world)) {
+						if (minionUuid == null || !task.hasDeficiencyCooldown(minionUuid, currentTick)) {
+							return true;
+						}
+					}
 				}
 			}
 		}
@@ -1555,8 +2047,6 @@ public class ConstructionSession {
 	/**
 	 * Advances the 30-second stall wait timer when a Survival BUILD session has unfinished tasks
 	 * but no currently workable tasks (all ready tasks are on deficiency cooldown and no peer holds a task).
-	 *
-	 * @return true if the session is now in {@code awaitingResources} mode (30s elapsed).
 	 */
 	public synchronized boolean noteResourceStallIfIdle(World world, long currentTick) {
 		if (this.creative || this.mode != SessionMode.BUILD || this.status != SessionStatus.ACTIVE) {
@@ -1570,13 +2060,18 @@ public class ConstructionSession {
 		}
 		boolean anyReadyWithoutCooldown = false;
 		boolean anyReadyOnCooldown = false;
-		for (ConstructionTask task : this.tasks) {
-			if (task.isPending() && isTaskReady(task, world)) {
-				if (task.hasAnyDeficiencyCooldown(currentTick)) {
-					anyReadyOnCooldown = true;
-				} else {
-					anyReadyWithoutCooldown = true;
-					break;
+		outer:
+		for (Map<Long, List<ConstructionTask>> sectorMap : this.pendingByLayerAndSector.values()) {
+			for (List<ConstructionTask> bucket : sectorMap.values()) {
+				for (ConstructionTask task : bucket) {
+					if (task.isPending() && isTaskReady(task, world)) {
+						if (task.hasAnyDeficiencyCooldown(currentTick)) {
+							anyReadyOnCooldown = true;
+						} else {
+							anyReadyWithoutCooldown = true;
+							break outer;
+						}
+					}
 				}
 			}
 		}
@@ -1592,6 +2087,7 @@ public class ConstructionSession {
 		}
 		if (currentTick - this.stallWaitStartTick >= RESOURCE_WAIT_BEFORE_ROAM_TICKS) {
 			this.awaitingResources = true;
+			bumpTaskStateVersion();
 			return true;
 		}
 		return false;
@@ -1606,11 +2102,19 @@ public class ConstructionSession {
 		this.awaitingNoticeSent = false;
 		this.lastStallProbeSignature = 0;
 		this.lastActivityTick = currentTick;
-		for (ConstructionTask task : this.tasks) {
-			if (!task.isCompleted()) {
-				task.clearAllDeficiencyCooldowns();
+		for (Map<Long, List<ConstructionTask>> sectorMap : this.pendingByLayerAndSector.values()) {
+			for (List<ConstructionTask> bucket : sectorMap.values()) {
+				for (ConstructionTask task : bucket) {
+					if (!task.isCompleted()) {
+						task.clearAllDeficiencyCooldowns();
+					}
+				}
 			}
 		}
+		if (this.mode == SessionMode.BUILD) {
+			reconcileRemainingItemCounts();
+		}
+		bumpTaskStateVersion();
 	}
 
 	/**
@@ -1622,7 +2126,7 @@ public class ConstructionSession {
 			return false;
 		}
 		Map<net.minecraft.item.Item, Integer> available = new java.util.HashMap<>(
-			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainers(world, this.anchorPos, 48, 32)
+			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainersCached(world, this.anchorPos, 48, 32, this.ownerUuid)
 		);
 		net.minecraft.util.math.Box minionBox = new net.minecraft.util.math.Box(this.anchorPos).expand(64.0D);
 		for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(
@@ -1640,13 +2144,17 @@ public class ConstructionSession {
 			}
 		}
 		Set<net.minecraft.item.Item> readyRequired = new java.util.LinkedHashSet<>();
-		for (ConstructionTask task : this.tasks) {
-			if (task.isPending() && isTaskReady(task, world)) {
-				net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
-				if (req != null && req != net.minecraft.item.Items.AIR) {
-					readyRequired.add(req);
-				} else {
-					return true;
+		for (Map<Long, List<ConstructionTask>> sectorMap : this.pendingByLayerAndSector.values()) {
+			for (List<ConstructionTask> bucket : sectorMap.values()) {
+				for (ConstructionTask task : bucket) {
+					if (task.isPending() && isTaskReady(task, world)) {
+						net.minecraft.item.Item req = task.getBlueprintBlock().getRequiredItem();
+						if (req != null && req != net.minecraft.item.Items.AIR) {
+							readyRequired.add(req);
+						} else {
+							return true;
+						}
+					}
 				}
 			}
 		}
@@ -1813,31 +2321,10 @@ public class ConstructionSession {
 		}
 
 		Map<net.minecraft.item.Item, Integer> remainingByItem = new java.util.LinkedHashMap<>();
-		for (ConstructionTask task : this.tasks) {
-			if (task.isCompleted()) {
-				continue;
-			}
-			BlueprintBlock bpBlock = task.getBlueprintBlock();
-			net.minecraft.item.Item req = bpBlock.getRequiredItem();
-			if (req == null || req == net.minecraft.item.Items.AIR || !this.missingResourceExpiryTicks.containsKey(req)) {
-				continue;
-			}
-			BlockPos pos = task.getWorldPos();
-			BlockState targetState = bpBlock.state();
-			BlockState worldState = null;
-			if (world != null && world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-				worldState = world.getBlockState(pos);
-				if (targetState != null && isSatisfiedBlockState(worldState, targetState)) {
-					continue;
-				}
-				if (targetState != null && ((targetState.isOf(Blocks.WATER) && worldState.isOf(Blocks.WATER) && world.getFluidState(pos).isStill())
-					|| (targetState.isOf(Blocks.LAVA) && worldState.isOf(Blocks.LAVA) && world.getFluidState(pos).isStill()))) {
-					continue;
-				}
-			}
-			int units = computeRemainingItemUnitsForTask(worldState, targetState);
-			if (units > 0) {
-				remainingByItem.merge(req, units, Integer::sum);
+		for (net.minecraft.item.Item req : this.missingResourceExpiryTicks.keySet()) {
+			int count = this.remainingCountByItem.getOrDefault(req, 0);
+			if (count > 0) {
+				remainingByItem.put(req, count);
 			}
 		}
 
@@ -1916,12 +2403,34 @@ public class ConstructionSession {
 		if (minionUuid == null || this.status != SessionStatus.ACTIVE) {
 			return false;
 		}
-		for (ConstructionTask task : this.tasks) {
-			if (task.isClaimed() && minionUuid.equals(task.getClaimedBy())) {
+		pruneStaleClaimedTasks();
+		for (ConstructionTask task : this.claimedTasks) {
+			if (minionUuid.equals(task.getClaimedBy())) {
 				return true;
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Returns true if the given item is directly required by at least one remaining unfinished task
+	 * in this session (used to avoid crafting away ingredients directly needed elsewhere in the build).
+	 */
+	public synchronized boolean hasRemainingDirectTaskForItem(net.minecraft.item.Item item) {
+		if (item == null || this.mode != SessionMode.BUILD) {
+			return false;
+		}
+		return this.remainingCountByItem.getOrDefault(item, 0) > 0;
+	}
+
+	/**
+	 * Returns the live remaining count required directly for {@code item} across unfinished tasks.
+	 */
+	public synchronized int getRemainingDirectCountForItem(net.minecraft.item.Item item) {
+		if (item == null || this.mode != SessionMode.BUILD) {
+			return 0;
+		}
+		return this.remainingCountByItem.getOrDefault(item, 0);
 	}
 
 	/**

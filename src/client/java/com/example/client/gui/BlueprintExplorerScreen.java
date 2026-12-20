@@ -295,63 +295,63 @@ public class BlueprintExplorerScreen extends Screen {
 			this.addDrawableChild(this.publishBtn);
 
 			// Bottom Bar: 5 spacious, uncluttered action buttons
-			this.selectBtn = ButtonWidget.builder(Text.literal("§a✔ Arm"), b -> applyAndCloseSelection())
-				.dimensions(vpStartX, btnBarY, 48, 18)
-				.tooltip(Tooltip.of(Text.literal("§aArm this blueprint on your Command Scepter.")))
+			this.selectBtn = ButtonWidget.builder(Text.literal("§a✔ Select"), b -> applyAndCloseSelection())
+				.dimensions(vpStartX, btnBarY, 62, 18)
+				.tooltip(Tooltip.of(Text.literal("§aSelect this blueprint on your Command Scepter.")))
 				.build();
 			this.addDrawableChild(this.selectBtn);
 
 			this.remapBtn = ButtonWidget.builder(Text.literal("§6🎨 Remap"), b -> openPaletteRemapModal())
-				.dimensions(vpStartX + 51, btnBarY, 54, 18)
+				.dimensions(vpStartX + 64, btnBarY, 52, 18)
 				.tooltip(Tooltip.of(Text.literal("§6Remap the block palette of this blueprint (Overwrite or Save Copy).")))
 				.build();
 			this.addDrawableChild(this.remapBtn);
 
 			this.bomBtn = ButtonWidget.builder(Text.literal("§e📋 BOM"), b -> openMaterialBomModal())
-				.dimensions(vpStartX + 108, btnBarY, 44, 18)
+				.dimensions(vpStartX + 118, btnBarY, 42, 18)
 				.tooltip(Tooltip.of(Text.literal("§eInspect required materials against player & minion inventories.")))
 				.build();
 			this.addDrawableChild(this.bomBtn);
 
 			this.deleteBtn = ButtonWidget.builder(Text.literal("§c🗑 Del"), b -> promptDeleteCustomBlueprint())
-				.dimensions(vpStartX + 155, btnBarY, 40, 18)
+				.dimensions(vpStartX + 162, btnBarY, 38, 18)
 				.tooltip(Tooltip.of(Text.literal("§cDelete custom captured blueprint permanently.")))
 				.build();
 			this.addDrawableChild(this.deleteBtn);
 
 			this.closeBtn = ButtonWidget.builder(Text.literal("§7Close"), b -> closeScreen())
-				.dimensions(vpStartX + 198, btnBarY, 40, 18)
+				.dimensions(vpStartX + 202, btnBarY, 36, 18)
 				.tooltip(Tooltip.of(Text.literal("Close explorer.")))
 				.build();
 			this.addDrawableChild(this.closeBtn);
 		} else {
 			int maxStartX = winX + 24;
-			this.selectBtn = ButtonWidget.builder(Text.literal("§a✔ Arm"), b -> applyAndCloseSelection())
-				.dimensions(maxStartX, btnBarY, 56, 18)
-				.tooltip(Tooltip.of(Text.literal("§aArm this blueprint on your Command Scepter.")))
+			this.selectBtn = ButtonWidget.builder(Text.literal("§a✔ Select"), b -> applyAndCloseSelection())
+				.dimensions(maxStartX, btnBarY, 64, 18)
+				.tooltip(Tooltip.of(Text.literal("§aSelect this blueprint on your Command Scepter.")))
 				.build();
 			this.addDrawableChild(this.selectBtn);
 
 			this.renameBtn = ButtonWidget.builder(Text.literal("§b✏ Rename"), b -> promptRenameCustomBlueprint())
-				.dimensions(maxStartX + 60, btnBarY, 66, 18)
+				.dimensions(maxStartX + 68, btnBarY, 66, 18)
 				.tooltip(Tooltip.of(Text.literal("§bRename this custom blueprint (R).")))
 				.build();
 			this.addDrawableChild(this.renameBtn);
 
 			this.remapBtn = ButtonWidget.builder(Text.literal("§6🎨 Remap"), b -> openPaletteRemapModal())
-				.dimensions(maxStartX + 130, btnBarY, 66, 18)
+				.dimensions(maxStartX + 138, btnBarY, 66, 18)
 				.tooltip(Tooltip.of(Text.literal("§6Remap the block palette of this blueprint (Overwrite or Save Copy).")))
 				.build();
 			this.addDrawableChild(this.remapBtn);
 
 			this.bomBtn = ButtonWidget.builder(Text.literal("§e📋 BOM"), b -> openMaterialBomModal())
-				.dimensions(maxStartX + 200, btnBarY, 56, 18)
+				.dimensions(maxStartX + 208, btnBarY, 56, 18)
 				.tooltip(Tooltip.of(Text.literal("§eInspect required materials against player & minion inventories.")))
 				.build();
 			this.addDrawableChild(this.bomBtn);
 
 			this.deleteBtn = ButtonWidget.builder(Text.literal("§c🗑 Del"), b -> promptDeleteCustomBlueprint())
-				.dimensions(maxStartX + 260, btnBarY, 52, 18)
+				.dimensions(maxStartX + 268, btnBarY, 52, 18)
 				.tooltip(Tooltip.of(Text.literal("§cDelete custom captured blueprint permanently.")))
 				.build();
 			this.addDrawableChild(this.deleteBtn);
@@ -618,11 +618,11 @@ public class BlueprintExplorerScreen extends Screen {
 				&& this.scepterStack != null
 				&& !this.scepterStack.isEmpty()
 				&& this.selectedBlueprint.getId().equalsIgnoreCase(CommandScepterItem.getBlueprintId(this.scepterStack));
-			this.selectBtn.setMessage(Text.literal(isCurrentlyArmed ? "§e✖ Disarm" : "§a✔ Arm"));
+			this.selectBtn.setMessage(Text.literal(isCurrentlyArmed ? "§e✖ Unselect" : "§a✔ Select"));
 			this.selectBtn.setTooltip(Tooltip.of(Text.literal(
 				isCurrentlyArmed
 					? "§e✖ Unselect this blueprint so right-clicks pass through to vanilla actions."
-					: "§aArm this blueprint on your Command Scepter."
+					: "§aSelect this blueprint on your Command Scepter."
 			)));
 		}
 		if (this.renameBtn != null) {

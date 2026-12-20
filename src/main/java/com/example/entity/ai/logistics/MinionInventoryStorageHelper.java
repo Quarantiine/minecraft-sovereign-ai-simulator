@@ -164,6 +164,17 @@ public final class MinionInventoryStorageHelper {
 		return counts;
 	}
 
+	public static void invalidateStorageCache() { MinionLogisticsPerfCache.invalidateStorageCache(); }
+	public static Map<Item, Integer> countItemsInNearbyContainersCached(ServerWorld world, BlockPos center, int hR, int vR, UUID ownerUuid) {
+		if (world == null || center == null) return Collections.emptyMap();
+		String key = MinionLogisticsPerfCache.itemCountKey(world, center, hR, vR, ownerUuid);
+		Map<Item, Integer> cached = MinionLogisticsPerfCache.getItemCounts(key, world.getTime());
+		if (cached != null) return cached;
+		Map<Item, Integer> counts = countItemsInNearbyContainers(world, center, hR, vR, null);
+		MinionLogisticsPerfCache.putItemCounts(key, world.getTime(), counts);
+		return counts;
+	}
+
 	public static Map<Item, Integer> countItemsInNearbyContainers(ServerWorld world, BlockPos center, int horizontalRadius, int verticalRadius) {
 		return countItemsInNearbyContainers(world, center, horizontalRadius, verticalRadius, null);
 	}
@@ -744,6 +755,10 @@ public final class MinionInventoryStorageHelper {
 		List<BlockPos> containers = new ArrayList<>();
 		if (world == null || center == null) return containers;
 
+		String cacheKey = MinionLogisticsPerfCache.storageListKey(world, center, horizontalRadius, ownerUuid);
+		List<BlockPos> cached = MinionLogisticsPerfCache.getStorageList(cacheKey, world.getTime());
+		if (cached != null) return cached;
+
 		int minChunkX = (center.getX() - horizontalRadius) >> 4;
 		int maxChunkX = (center.getX() + horizontalRadius) >> 4;
 		int minChunkZ = (center.getZ() - horizontalRadius) >> 4;
@@ -775,7 +790,8 @@ public final class MinionInventoryStorageHelper {
 		}
 
 		containers.sort((p1, p2) -> Double.compare(p1.getSquaredDistance(center), p2.getSquaredDistance(center)));
-		return containers;
+		MinionLogisticsPerfCache.putStorageList(cacheKey, world.getTime(), containers);
+		return Collections.unmodifiableList(containers);
 	}
 
 	/**

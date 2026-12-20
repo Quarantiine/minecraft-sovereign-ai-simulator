@@ -192,7 +192,7 @@ public class BuilderNoCombatTest {
 			"evaluateAutoRole must switch to WARRIOR if visible hostiles are within 16m"
 		);
 		Assertions.assertTrue(
-			minionContent.contains("VillagerEntity.class"),
+			minionContent.contains("VillagerEntity.class") || minionContent.contains("instanceof VillagerEntity"),
 			"MinionEntity must query and heal VillagerEntity under 70% HP"
 		);
 

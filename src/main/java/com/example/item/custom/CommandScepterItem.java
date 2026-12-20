@@ -701,7 +701,7 @@ public class CommandScepterItem extends Item {
 				ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
 				tooltip.add(Text.literal("§7Barrier: §6Harvest Protection & Chest Controls"));
 				tooltip.add(Text.literal("§8" + keys.attackFull() + ": Add/Extend | " + keys.useFull() + ": Remove/Seal"));
-				tooltip.add(Text.literal("§8" + keys.modKey() + " + " + keys.attackFull() + " Chest: Filter Allowed Deposit Items"));
+				tooltip.add(Text.literal("§8" + keys.modKey() + " + " + keys.attackFull() + " Chest: Filter / Drain Chests"));
 			} else {
 				String bpId = getBlueprintId(stack);
 				StructureBlueprint bp = BlueprintRegistry.get(bpId).orElse(null);
@@ -730,13 +730,13 @@ public class CommandScepterItem extends Item {
 		tooltip.add(Text.literal("§8• " + keys.useFull() + " Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
 		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + ": Deselect All Minions / Reset Draft"));
 		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.useFull() + ": Broadcast Follow / Stay Directive Anywhere"));
-		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + " Chest (Barrier): Set Allowed Deposit Items"));
-		tooltip.add(Text.literal("§8• Press [" + keys.retreat() + "]: Rotate Active Blueprint 90° (Build Mode)"));
+		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + " Chest (Barrier): Filter / Drain Chests"));
+		tooltip.add(Text.literal("§8• Press [" + keys.retreat() + "]: Rotate Blueprint / Area Facing 90° (Build Mode)"));
 		tooltip.add(Text.literal("§8• " + keys.sneak() + " + " + keys.attackFull() + " Minion: Prime as Escort (" + keys.useFull() + " leader to bind)"));
 		tooltip.add(Text.literal("§8• DESIGN: " + keys.attackFull() + " for Pos1 then Pos2, " + keys.useFull() + " to Capture Blueprint"));
 		tooltip.add(Text.literal("§8• PATHWAY: " + keys.attackFull() + " to Add/Move Waypoints, " + keys.useFull() + " to Remove/Seal"));
 		tooltip.add(Text.literal("§8• PATHWAY: " + keys.useFull() + " minion to assign to route, " + keys.useFull() + " air (idle) to cycle route"));
-		tooltip.add(Text.literal("§8• " + keys.useFull() + " Ground (Build): Anchor Construction (Retains Blueprint)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " (Build Blueprint): Stage Preview, then " + keys.useFull() + " to Confirm (Retains Blueprint)"));
 		tooltip.add(Text.literal("§8• " + keys.useFull() + " Mob (Recruit): Enthrall into Minion"));
 	}
 }

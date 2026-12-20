@@ -2253,8 +2253,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			this.dataTracker.set(PHASING_BLOCKS, phasing);
 
 			if (this.getWorld() instanceof ServerWorld serverWorld) {
-				// Unified door auto-opening for all minions in motion or navigating
-				this.autoOpenNearbyDoors(serverWorld);
+				// Unified door auto-opening gated by movement/pathing and staggered every 3 ticks
+				if ((this.age + this.getId()) % 3 == 0
+					&& (this.getVelocity().horizontalLengthSquared() > 1.0E-4D || !this.getNavigation().isIdle())) {
+					this.autoOpenNearbyDoors(serverWorld);
+				}
 
 				// Anti-suffocation & anti-entombment safeguard: if minion is embedded in solid blocks/walls,
 				// immediately nudge or teleport them to the nearest safe open ground
@@ -2322,9 +2325,13 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 			}
 
-			// Evaluate AUTO role adaptation periodically (every 5 ticks / 250ms for responsive threat response)
-			if (this.getRole() == MinionRole.AUTO && this.age % 5 == 0) {
-				this.evaluateAutoRole();
+			// Evaluate AUTO role adaptation (5 ticks when recently attacked/combat, staggered 10 ticks when idle)
+			if (this.getRole() == MinionRole.AUTO) {
+				boolean urgent = (this.age - this.getLastAttackedTime()) <= 40
+					|| (this.getOwner() instanceof LivingEntity owner && (owner.age - owner.getLastAttackedTime()) <= 60);
+				if (urgent ? (this.age % 5 == 0) : ((this.age + this.getId()) % 10 == 0)) {
+					this.evaluateAutoRole();
+				}
 			}
 
 			// Active Shield Blocking stance in combat
@@ -2357,8 +2364,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			// Arcane Builder Levitation particle trail and fall safety (active builders & chest organizers)
 			if (this.arcaneLevitating && (this.activelyBuilding || this.exitingBuilding || this.activelyOrganizing)) {
 				this.fallDistance = 0.0F;
-				if (this.getWorld() instanceof ServerWorld serverWorld && this.age % 2 == 0) {
-					serverWorld.spawnParticles(ParticleTypes.PORTAL, this.getX(), this.getY() + 0.1D, this.getZ(), 2, 0.15D, 0.05D, 0.15D, 0.02D);
+				if (this.getWorld() instanceof ServerWorld serverWorld && (this.age + this.getId()) % 6 == 0) {
+					serverWorld.spawnParticles(ParticleTypes.PORTAL, this.getX(), this.getY() + 0.1D, this.getZ(), 1, 0.15D, 0.05D, 0.15D, 0.02D);
 					serverWorld.spawnParticles(ParticleTypes.ENCHANT, this.getX(), this.getY() + 0.15D, this.getZ(), 1, 0.2D, 0.1D, 0.2D, 0.05D);
 				}
 			}
@@ -3596,50 +3603,31 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 		}
 
-		// 2. Check nearby fellow squad minions
-		List<MinionEntity> nearbyMinions = this.getWorld().getEntitiesByClass(
-			MinionEntity.class,
+		// 2-5. Single consolidated LivingEntity scan (replaces 4 separate getEntitiesByClass calls)
+		List<LivingEntity> nearbyAllies = this.getWorld().getEntitiesByClass(
+			LivingEntity.class,
 			searchBox,
-			other -> other != null && other != this && other.isAlive() && this.isAlliedTeammate(other)
-		);
-		for (MinionEntity ally : nearbyMinions) {
-			if (this.squaredDistanceTo(ally) <= radiusSq && ally.getHealth() < ally.getMaxHealth() - 0.05F) {
-				return true;
+			e -> {
+				if (e == null || e == this || !e.isAlive() || e.getHealth() >= e.getMaxHealth() - 0.05F) {
+					return false;
+				}
+				if (e instanceof MinionEntity other) {
+					return this.isAlliedTeammate(other);
+				}
+				if (e instanceof IronGolemEntity golem) {
+					return this.isAlliedTeammate(golem);
+				}
+				if (e instanceof VillagerEntity) {
+					return true;
+				}
+				if (e instanceof PlayerEntity player) {
+					return !player.isSpectator();
+				}
+				return false;
 			}
-		}
-
-		// 3. Check nearby non-hostile Iron Golems
-		List<IronGolemEntity> nearbyGolems = this.getWorld().getEntitiesByClass(
-			IronGolemEntity.class,
-			searchBox,
-			golem -> golem != null && golem.isAlive() && this.isAlliedTeammate(golem)
 		);
-		for (IronGolemEntity golem : nearbyGolems) {
-			if (this.squaredDistanceTo(golem) <= radiusSq && golem.getHealth() < golem.getMaxHealth() - 0.05F) {
-				return true;
-			}
-		}
-
-		// 4. Check nearby Villagers
-		List<VillagerEntity> nearbyVillagers = this.getWorld().getEntitiesByClass(
-			VillagerEntity.class,
-			searchBox,
-			villager -> villager != null && villager.isAlive()
-		);
-		for (VillagerEntity villager : nearbyVillagers) {
-			if (this.squaredDistanceTo(villager) <= radiusSq && villager.getHealth() < villager.getMaxHealth() - 0.05F) {
-				return true;
-			}
-		}
-
-		// 5. Check other nearby players
-		List<PlayerEntity> nearbyPlayers = this.getWorld().getEntitiesByClass(
-			PlayerEntity.class,
-			searchBox,
-			player -> player != null && player.isAlive() && !player.isSpectator()
-		);
-		for (PlayerEntity player : nearbyPlayers) {
-			if (this.squaredDistanceTo(player) <= radiusSq && player.getHealth() < player.getMaxHealth() - 0.05F) {
+		for (LivingEntity ally : nearbyAllies) {
+			if (this.squaredDistanceTo(ally) <= radiusSq) {
 				return true;
 			}
 		}
@@ -4791,6 +4779,23 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @param player The commanding player to teleport towards.
 	 * @return The live {@link MinionEntity} in the player's world after transfer, or {@code null} if no safe landing site exists.
 	 */
+	private record ExactRecallRequest(int slotIndex, int totalCount) {}
+	private static final ThreadLocal<ExactRecallRequest> PENDING_EXACT_RECALL = new ThreadLocal<>();
+
+	/** Enables exact-player recall coordinates for the next teleportToPlayerAndResolve call on this thread. */
+	public static void beginExactRecall(int slotIndex, int totalCount) {
+		PENDING_EXACT_RECALL.set(new ExactRecallRequest(Math.max(0, slotIndex), Math.max(1, totalCount)));
+	}
+
+	/** Clears any pending exact-recall context on this thread. */
+	public static void clearExactRecall() {
+		PENDING_EXACT_RECALL.remove();
+	}
+
+	/**
+	 * Safely teleports this minion thrall adjacent to the specified player (supporting both same-world
+	 * and cross-dimension transfers) and returns the active {@link MinionEntity} in the destination world.
+	 */
 	public MinionEntity teleportToPlayerAndResolve(ServerPlayerEntity player) {
 		if (player == null || this.isRemoved() || !(this.getWorld() instanceof ServerWorld originWorld)) {
 			return null;
@@ -4806,12 +4811,107 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			targetWorld.getChunk(player.getBlockPos());
 		}
 
-		Vec3d dest = findSafeTeleportDestination(targetWorld, player);
+		ExactRecallRequest exact = PENDING_EXACT_RECALL.get();
+		Vec3d dest;
+		boolean enableGentleLevitation = false;
+		if (exact != null) {
+			dest = findExactRecallDestination(targetWorld, player, exact.slotIndex(), exact.totalCount());
+			if (dest != null && !player.isOnGround()) {
+				BlockPos under = BlockPos.ofFloored(dest.x, dest.y - 0.25D, dest.z);
+				if (targetWorld.getBlockState(under).isAir() || targetWorld.getBlockState(under).getCollisionShape(targetWorld, under).isEmpty()) {
+					enableGentleLevitation = true;
+				}
+			}
+			if (dest == null) {
+				dest = findSafeTeleportDestination(targetWorld, player);
+			}
+		} else {
+			dest = findSafeTeleportDestination(targetWorld, player);
+		}
 		if (dest == null) {
 			return null;
 		}
 
-		return executeTeleportToPlayer(player, originWorld, targetWorld, dest);
+		MinionEntity moved = executeTeleportToPlayer(player, originWorld, targetWorld, dest);
+		if (moved != null && enableGentleLevitation) {
+			moved.setArcaneLevitating(true);
+			moved.setNoGravity(true);
+			moved.fallDistance = 0.0F;
+		}
+		return moved;
+	}
+
+	/**
+	 * Computes exact-player recall coordinates for the explicit Teleport button.
+	 * Snaps directly to the player's (X, Y, Z) with a small non-suffocating horizontal fan-out
+	 * when recalling multiple minions, nudging upward only if blocked (never downward into caves).
+	 */
+	public static Vec3d findExactRecallDestination(ServerWorld world, ServerPlayerEntity player, int slotIndex, int totalCount) {
+		if (world == null || player == null) {
+			return null;
+		}
+		double px = player.getX();
+		double py = Math.max(world.getBottomY() + 1.0D, Math.min(world.getTopY() - 2.0D, player.getY()));
+		double pz = player.getZ();
+		BlockPos basePos = BlockPos.ofFloored(px, py, pz);
+		if (!world.isChunkLoaded(basePos.getX() >> 4, basePos.getZ() >> 4)) {
+			return null;
+		}
+
+		double targetX = px;
+		double targetZ = pz;
+		if (totalCount > 1) {
+			double angle = (2.0D * Math.PI * (slotIndex % totalCount)) / (double) totalCount;
+			double ringRadius = totalCount <= 6 ? 0.65D : 1.0D;
+			double candX = px + Math.cos(angle) * ringRadius;
+			double candZ = pz + Math.sin(angle) * ringRadius;
+			BlockPos candPos = BlockPos.ofFloored(candX, py, candZ);
+			if (world.isChunkLoaded(candPos.getX() >> 4, candPos.getZ() >> 4) && isClearRecallCell(world, candPos)) {
+				targetX = candX;
+				targetZ = candZ;
+			}
+		}
+
+		BlockPos chosenPos = BlockPos.ofFloored(targetX, py, targetZ);
+		if (isClearRecallCell(world, chosenPos)) {
+			return new Vec3d(targetX, py, targetZ);
+		}
+		// Only nudge UPWARD if the player's exact spot is solid/suffocating (never downward into a cave)
+		for (int dy = 1; dy <= 3; dy++) {
+			BlockPos upPos = chosenPos.up(dy);
+			if (upPos.getY() < world.getTopY() - 1 && isClearRecallCell(world, upPos)) {
+				return new Vec3d(targetX, py + dy, targetZ);
+			}
+		}
+		// Final fallback: exact player coordinates if not inside lava/void
+		BlockPos pFeet = BlockPos.ofFloored(px, py, pz);
+		if (world.getFluidState(pFeet).isIn(net.minecraft.registry.tag.FluidTags.LAVA)
+			|| world.getBlockState(pFeet).isOf(Blocks.LAVA)
+			|| world.getBlockState(pFeet).isIn(BlockTags.FIRE)) {
+			return null;
+		}
+		return new Vec3d(px, py, pz);
+	}
+
+	private static boolean isClearRecallCell(ServerWorld world, BlockPos pos) {
+		if (pos.getY() <= world.getBottomY() || pos.getY() >= world.getTopY() - 1) {
+			return false;
+		}
+		BlockState feet = world.getBlockState(pos);
+		BlockState head = world.getBlockState(pos.up());
+		if (feet.isOf(Blocks.LAVA) || feet.isIn(BlockTags.FIRE) || feet.isOf(Blocks.POWDER_SNOW)
+			|| head.isOf(Blocks.LAVA) || head.isIn(BlockTags.FIRE) || head.isOf(Blocks.POWDER_SNOW)) {
+			return false;
+		}
+		if (world.getFluidState(pos).isIn(net.minecraft.registry.tag.FluidTags.LAVA)
+			|| world.getFluidState(pos.up()).isIn(net.minecraft.registry.tag.FluidTags.LAVA)) {
+			return false;
+		}
+		boolean feetBlocked = !feet.isOf(Blocks.SCAFFOLDING)
+			&& (feet.shouldSuffocate(world, pos) || !feet.getCollisionShape(world, pos).isEmpty());
+		boolean headBlocked = !head.isOf(Blocks.SCAFFOLDING)
+			&& (head.shouldSuffocate(world, pos.up()) || !head.getCollisionShape(world, pos.up()).isEmpty());
+		return !feetBlocked && !headBlocked;
 	}
 
 	private MinionEntity executeTeleportToPlayer(
@@ -4962,9 +5062,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		int startY = playerPos.getY();
 
 		// Priority 2A: Solid ground directly under player X and Z
-		// Allow a 1-wide bridge/tunnel ledge fallback ONLY when grounded on safe solid ground.
-		// When airborne (e.g. flying over a lava lake), never land on narrow 1-block wall ledges.
-		boolean playerGroundedSafely = player.isOnGround() && !player.isInLava() && isSafeStandingPosition(world, playerPos);
+		// Allow a 1-wide bridge/slab/stair/tunnel ledge fallback whenever grounded OR mid-hop within 2 blocks of solid ground
+		// (prevents slabs, stairs, edges, or small hops from triggering a downward scan into caves below).
+		boolean playerGroundedSafely = !player.isInLava()
+			&& (player.isOnGround() || hasSolidGroundWithinDepth(world, playerPos, 2))
+			&& (isSafeStandingPosition(world, playerPos) || !world.getBlockState(playerPos).shouldSuffocate(world, playerPos));
 		if (playerGroundedSafely) {
 			BlockPos bridgeFallback = null;
 			int[] nearOffsets = { 0, 1, -1 };
@@ -5018,7 +5120,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 
 		// Priority 2 (Downward column scan for 2x2 platforms)
-		// When underground, first constrain downward scan to local cavern altitude before deep shaft scan.
+		// When underground (or separated by a solid floor), never fall into a different enclosed cave beneath the player.
 		int localFloorLimit = underground ? Math.max(bottomY, startY - 10) : bottomY;
 		BlockPos columnFallback = null;
 		for (int dx : offsets) {
@@ -5026,8 +5128,11 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				for (int y = startY; y > localFloorLimit; y--) {
 					BlockPos candidate = new BlockPos(playerPos.getX() + dx, y, playerPos.getZ() + dz);
 					if (isSafeStandingPosition(world, candidate) && hasAtLeast2x2Platform(world, candidate)) {
-						boolean sameChamber = !underground || isInSameEnclosingSpace(world, player, candidate);
-						if (sameChamber && !isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
+						boolean sameChamber = isInSameEnclosingSpace(world, player, candidate);
+						if (!sameChamber) {
+							continue;
+						}
+						if (!isPortalBlock(world, candidate) && !hasAdjacentLavaOrHazard(world, candidate)) {
 							return toBlockCenterVec(candidate);
 						}
 						if (columnFallback == null) {
@@ -5082,13 +5187,18 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				return toBlockCenterVec(sameCaveShore);
 			}
 		}
-		BlockPos lowerShore = find2x2PlatformInRingRange(world, playerPos, bottomY + 1, startY, 3, 16);
-		if (lowerShore != null) {
-			return toBlockCenterVec(lowerShore);
-		}
+		// Check nearby altitude bands (upperShore) before dropping all the way down to bottomY + 1
 		BlockPos upperShore = find2x2PlatformInRingRange(world, playerPos, startY + 1, topStandingY, 3, 16);
 		if (upperShore != null) {
 			return toBlockCenterVec(upperShore);
+		}
+		BlockPos nearLowerShore = find2x2PlatformInRingRange(world, playerPos, Math.max(bottomY + 1, startY - 6), startY, 3, 16);
+		if (nearLowerShore != null) {
+			return toBlockCenterVec(nearLowerShore);
+		}
+		BlockPos lowerShore = find2x2PlatformInRingRange(world, playerPos, bottomY + 1, Math.max(bottomY + 1, startY - 7), 3, 16);
+		if (lowerShore != null) {
+			return toBlockCenterVec(lowerShore);
 		}
 
 		// No safe land or water exists anywhere within range (e.g. flying over the middle of a vast Nether lava sea)

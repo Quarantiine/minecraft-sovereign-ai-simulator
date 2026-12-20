@@ -95,7 +95,7 @@ public class ChestPresetSearchModalScreen extends Screen {
 			final int slot = i;
 			int ry = listStartY + i * ROW_HEIGHT;
 			ButtonWidget applyBtn = ButtonWidget.builder(Text.literal("§a+ Apply"), b -> applyRow(slot))
-				.dimensions(this.winX + WINDOW_WIDTH - 92, ry + 5, 58, 18)
+				.dimensions(this.winX + WINDOW_WIDTH - 98, ry + 5, 64, 18)
 				.build();
 			ButtonWidget deleteBtn = ButtonWidget.builder(Text.literal("§c✕"), b -> deleteRow(slot))
 				.dimensions(this.winX + WINDOW_WIDTH - 32, ry + 5, 18, 18)
@@ -153,6 +153,11 @@ public class ChestPresetSearchModalScreen extends Screen {
 		return (idx >= 0 && idx < this.filteredPresets.size()) ? this.filteredPresets.get(idx) : null;
 	}
 
+	private boolean isPresetApplied(ClientChestPresetManager.ChestPreset preset) {
+		return this.parentScreen != null
+			&& ClientChestPresetManager.isPresetApplied(preset, this.parentScreen.getSelectedItemsSnapshot());
+	}
+
 	private void updateRowWidgets() {
 		if (this.clearSearchBtn != null) {
 			this.clearSearchBtn.active = !this.searchQuery.isEmpty();
@@ -172,9 +177,16 @@ public class ChestPresetSearchModalScreen extends Screen {
 				rw.applyBtn.visible = false;
 				rw.deleteBtn.visible = false;
 			} else {
+				boolean applied = isPresetApplied(preset);
 				rw.applyBtn.visible = true;
+				rw.applyBtn.active = !applied;
+				rw.applyBtn.setMessage(Text.literal(applied ? "§a✔ Applied" : "§a+ Apply"));
 				rw.deleteBtn.visible = true;
-				rw.applyBtn.setTooltip(Tooltip.of(Text.literal(ChestItemFilterModalScreen.buildCustomPresetTooltip(preset))));
+				rw.applyBtn.setTooltip(Tooltip.of(Text.literal(
+					applied
+						? ("§a✔ \"" + preset.name() + "\" is Applied\n§7All available items from this preset are already\n§7in your chest filter allowlist.")
+						: ChestItemFilterModalScreen.buildCustomPresetTooltip(preset)
+				)));
 				rw.deleteBtn.setTooltip(Tooltip.of(Text.literal(
 					"§c✕ Delete Preset \"" + preset.name() + "\"\n§7Click to confirm §8(Shift+Click: delete immediately)"
 				)));
@@ -303,13 +315,20 @@ public class ChestPresetSearchModalScreen extends Screen {
 				0xAAAAAA
 			);
 		} else {
-			int textMaxW = listW - 114;
+			int textMaxW = listW - 120;
 			for (int i = 0; i < PAGE_SIZE; i++) {
 				ClientChestPresetManager.ChestPreset preset = getVisiblePreset(i);
 				if (preset == null) break;
 				int ry = listY + i * ROW_HEIGHT;
+				boolean applied = isPresetApplied(preset);
 				boolean hovered = mouseX >= listX && mouseX < listX + listW && mouseY >= ry && mouseY < ry + ROW_HEIGHT;
-				context.fill(listX + 1, ry + 1, listX + listW - 1, ry + ROW_HEIGHT - 1, hovered ? 0xFF1F2A3A : 0xFF141B26);
+				int bg = applied
+					? (hovered ? 0xFF1A332D : 0xFF142722)
+					: (hovered ? 0xFF1F2A3A : 0xFF141B26);
+				context.fill(listX + 1, ry + 1, listX + listW - 1, ry + ROW_HEIGHT - 1, bg);
+				if (applied) {
+					context.fill(listX + 1, ry + 1, listX + 3, ry + ROW_HEIGHT - 1, 0xFF34D399);
+				}
 
 				ItemStack icon = resolvePreviewIcon(preset);
 				int textX = listX + 8;
@@ -318,7 +337,8 @@ public class ChestPresetSearchModalScreen extends Screen {
 					textX = listX + 26;
 				}
 				int availW = textMaxW - (textX - (listX + 8));
-				context.drawTextWithShadow(this.textRenderer, trimStyled("§d★ §f" + preset.name(), availW), textX, ry + 5, 0xFFFFFF);
+				String titleText = (applied ? "§a✔ " : "§d★ ") + "§f" + preset.name();
+				context.drawTextWithShadow(this.textRenderer, trimStyled(titleText, availW), textX, ry + 5, 0xFFFFFF);
 				context.drawTextWithShadow(this.textRenderer, trimStyled(formatItemsPreview(preset), availW), textX, ry + 16, 0x99AAB8);
 			}
 		}

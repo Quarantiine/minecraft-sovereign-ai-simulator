@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import net.minecraft.block.BedBlock;
 import net.minecraft.block.Block;
 import net.minecraft.block.BlockState;
@@ -78,6 +79,14 @@ public class MinionBuildGoal extends Goal {
 	private int workTicks = 0;
 	private long failureCooldownUntilTick = 0L;
 	private long nextAutonomousHarvestTick = 0L;
+	private long claimRetryCooldownUntilTick = 0L;
+	private long lastFailedSessionTaskVersion = -1L;
+	private UUID lastFailedClaimSessionId = null;
+	private Vec3d cachedApproachTarget = null;
+	private long cachedApproachRefreshTick = -1L;
+	private long nextItemVacuumTick = 0L;
+	private long storageFullBackoffUntilTick = 0L;
+	private long nextVocalSoundTick = 0L;
 
 	private ConstructionTask pendingNextTask = null;
 	private Vec3d hoverStationVec = null;
@@ -92,6 +101,7 @@ public class MinionBuildGoal extends Goal {
 
 	private static final long DEFICIENCY_SOUND_COOLDOWN_TICKS = 100L;
 	private static long lastGlobalDeficiencySoundTick = 0L;
+	private static long lastFallbackNoticeTick = 0L;
 
 	public MinionBuildGoal(MinionEntity minion) {
 		this.minion = minion;
@@ -294,6 +304,13 @@ public class MinionBuildGoal extends Goal {
 		this.approachStallTicks = 0;
 		this.lastApproachDist = Double.MAX_VALUE;
 		this.nextAutonomousHarvestTick = 0L;
+		this.claimRetryCooldownUntilTick = 0L;
+		this.lastFailedSessionTaskVersion = -1L;
+		this.lastFailedClaimSessionId = null;
+		this.cachedApproachTarget = null;
+		this.cachedApproachRefreshTick = -1L;
+		this.nextItemVacuumTick = 0L;
+		this.storageFullBackoffUntilTick = 0L;
 		this.minion.getNavigation().stop();
 		this.minion.fallDistance = 0.0F;
 
@@ -358,8 +375,24 @@ public class MinionBuildGoal extends Goal {
 				return;
 			}
 
-			if (tryClaimTaskOrChainNextSession(serverWorld)) {
-				return;
+			// Backoff on idle claim failures: don't re-scan every single tick unless session taskStateVersion changed or cooldown expired
+			long nowTick = serverWorld.getTime();
+			boolean sameFailedSession = this.currentSession != null
+				&& this.currentSession.isActive()
+				&& Objects.equals(this.lastFailedClaimSessionId, this.currentSession.getId())
+				&& this.lastFailedSessionTaskVersion == this.currentSession.getTaskStateVersion();
+			if (!sameFailedSession || nowTick >= this.claimRetryCooldownUntilTick) {
+				if (tryClaimTaskOrChainNextSession(serverWorld)) {
+					this.lastFailedClaimSessionId = null;
+					this.lastFailedSessionTaskVersion = -1L;
+					this.claimRetryCooldownUntilTick = 0L;
+					return;
+				}
+				if (this.currentSession != null && this.currentSession.isActive()) {
+					this.lastFailedClaimSessionId = this.currentSession.getId();
+					this.lastFailedSessionTaskVersion = this.currentSession.getTaskStateVersion();
+					this.claimRetryCooldownUntilTick = nowTick + 12L;
+				}
 			}
 
 			// If current session is still active (and not awaiting resources past 30s), stay committed!
@@ -433,24 +466,27 @@ public class MinionBuildGoal extends Goal {
 
 		BlockPos targetPos = this.currentTask.getWorldPos();
 
-		// Sweep stray items in Creative mode, or vacuum loose items in Survival mode
-		if (this.currentSession.isCreative()) {
-			Box sweepBox = this.minion.getBoundingBox().expand(4.0D);
-			List<ItemEntity> strayItems = serverWorld.getEntitiesByClass(ItemEntity.class, sweepBox, e -> true);
-			for (ItemEntity stray : strayItems) {
-				stray.discard();
-			}
-		} else {
-			Box vacuumBox = this.minion.getBoundingBox().expand(3.0D);
-			List<ItemEntity> nearbyItems = serverWorld.getEntitiesByClass(ItemEntity.class, vacuumBox, e -> e.isAlive() && !e.cannotPickup());
-			for (ItemEntity item : nearbyItems) {
-				ItemStack stack = item.getStack();
-				if (!stack.isEmpty()) {
-					ItemStack rem = this.minion.getInventory().addStack(stack);
-					if (rem.isEmpty()) {
-						item.discard();
-					} else {
-						item.setStack(rem);
+		// Sweep stray items in Creative mode, or vacuum loose items in Survival mode (throttled to every 5 ticks)
+		if (serverWorld.getTime() >= this.nextItemVacuumTick) {
+			this.nextItemVacuumTick = serverWorld.getTime() + 5L;
+			if (this.currentSession.isCreative()) {
+				Box sweepBox = this.minion.getBoundingBox().expand(4.0D);
+				List<ItemEntity> strayItems = serverWorld.getEntitiesByClass(ItemEntity.class, sweepBox, e -> true);
+				for (ItemEntity stray : strayItems) {
+					stray.discard();
+				}
+			} else {
+				Box vacuumBox = this.minion.getBoundingBox().expand(3.0D);
+				List<ItemEntity> nearbyItems = serverWorld.getEntitiesByClass(ItemEntity.class, vacuumBox, e -> e.isAlive() && !e.cannotPickup());
+				for (ItemEntity item : nearbyItems) {
+					ItemStack stack = item.getStack();
+					if (!stack.isEmpty()) {
+						ItemStack rem = this.minion.getInventory().addStack(stack);
+						if (rem.isEmpty()) {
+							item.discard();
+						} else {
+							item.setStack(rem);
+						}
 					}
 				}
 			}
@@ -835,12 +871,17 @@ public class MinionBuildGoal extends Goal {
 					}
 				}
 
-				// 1.5 Craft on-demand from existing blocks in minion inventory (e.g. planks -> stairs, logs -> planks, stone -> stone bricks)
-				if (!hasResources && com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, requiredItem, this.currentSession)) {
-					int craftedSlot = findItemSlot(minionInv, requiredItem);
-					if (craftedSlot != -1) {
-						consumeResourceFromInventory(minionInv, craftedSlot, requiredItem);
-						hasResources = true;
+				// 1.5 Craft on-demand from existing blocks in minion inventory (respect harvest cooldown to avoid repeated quarry stalls)
+				if (!hasResources && serverWorld.getTime() >= this.nextAutonomousHarvestTick) {
+					boolean crafted = com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, requiredItem, this.currentSession);
+					if (crafted) {
+						int craftedSlot = findItemSlot(minionInv, requiredItem);
+						if (craftedSlot != -1) {
+							consumeResourceFromInventory(minionInv, craftedSlot, requiredItem);
+							hasResources = true;
+						}
+					} else {
+						this.nextAutonomousHarvestTick = Math.max(this.nextAutonomousHarvestTick, serverWorld.getTime() + 10L);
 					}
 				}
 			}
@@ -906,8 +947,8 @@ public class MinionBuildGoal extends Goal {
 				}
 			}
 
-			// 5. Palette fallback substitution (survival safety net for unobtainable/exotic materials)
-			if (!hasResources) {
+			// 5. Palette fallback substitution (gated by SovereignServerConfig.allowPaletteFallbackSubstitution)
+			if (!hasResources && com.example.config.SovereignServerConfig.getInstance().isAllowPaletteFallbackSubstitution()) {
 				Item fallbackItem = com.example.entity.ai.logistics.MinionHarvestingHelper.resolvePaletteFallback(requiredItem);
 				if (fallbackItem != null && fallbackItem != requiredItem) {
 					int fallbackSlot = findItemSlot(minionInv, fallbackItem);
@@ -930,6 +971,17 @@ public class MinionBuildGoal extends Goal {
 						hasResources = true;
 						if (fallbackItem instanceof BlockItem bi) {
 							targetState = com.example.blueprint.StructureBlueprint.transferBlockStateProperties(targetState, bi.getBlock());
+						}
+					}
+					if (hasResources && this.currentSession.getOwnerUuid() != null && serverWorld.getServer() != null
+						&& serverWorld.getTime() - lastFallbackNoticeTick >= 60L) {
+						lastFallbackNoticeTick = serverWorld.getTime();
+						ServerPlayerEntity owner = serverWorld.getServer().getPlayerManager().getPlayer(this.currentSession.getOwnerUuid());
+						if (owner != null) {
+							owner.sendMessage(
+								Text.literal("§e✦ Substituted missing §f" + requiredItem.getName().getString() + " §ewith §f" + fallbackItem.getName().getString()),
+								true
+							);
 						}
 					}
 				}
@@ -2572,9 +2624,16 @@ public class MinionBuildGoal extends Goal {
 			serverWorld.breakBlock(targetPos, false, this.minion);
 			updateConnectableNeighbors(serverWorld, targetPos);
 
-			// If minion inventory is full, use nearby storages to store mined items first!
-			if (com.example.entity.ai.logistics.MinionHarvestingHelper.isInventoryFull(this.minion.getInventory())) {
-				com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
+			// Avoid double/triple storage scans per block break: try adding to inventory first, and throttle full-storage retries
+			long nowTime = serverWorld.getTime();
+			boolean offloadedOnce = false;
+			if (com.example.entity.ai.logistics.MinionHarvestingHelper.isInventoryFull(this.minion.getInventory())
+				&& nowTime >= this.storageFullBackoffUntilTick) {
+				boolean anyStored = com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
+				offloadedOnce = true;
+				if (!anyStored) {
+					this.storageFullBackoffUntilTick = nowTime + 40L;
+				}
 			}
 
 			for (ItemStack drop : drops) {
@@ -2584,11 +2643,21 @@ public class MinionBuildGoal extends Goal {
 					this.minion.getInventory().markDirty();
 				}
 				if (!remainder.isEmpty()) {
-					// Offload mined materials into nearby storage blocks (chests, barrels, etc.)
-					com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
-					remainder = this.minion.getInventory().addStack(remainder);
+					if (!offloadedOnce && nowTime >= this.storageFullBackoffUntilTick) {
+						boolean anyStored = com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
+						offloadedOnce = true;
+						if (!anyStored) {
+							this.storageFullBackoffUntilTick = nowTime + 40L;
+						}
+						remainder = this.minion.getInventory().addStack(remainder);
+					}
 					if (!remainder.isEmpty()) {
-						remainder = com.example.entity.ai.logistics.MinionHarvestingHelper.depositStackIntoNearbyContainer(remainder, serverWorld, targetPos, this.currentSession, this.minion.getOwnerUuid());
+						if (nowTime >= this.storageFullBackoffUntilTick) {
+							remainder = com.example.entity.ai.logistics.MinionHarvestingHelper.depositStackIntoNearbyContainer(remainder, serverWorld, targetPos, this.currentSession, this.minion.getOwnerUuid());
+							if (!remainder.isEmpty()) {
+								this.storageFullBackoffUntilTick = nowTime + 40L;
+							}
+						}
 						if (!remainder.isEmpty()) {
 							// Share with nearby teammate minions working in the same session before dropping
 							List<com.example.entity.custom.MinionEntity> teammates = serverWorld.getEntitiesByClass(
@@ -2613,17 +2682,17 @@ public class MinionBuildGoal extends Goal {
 			}
 		}
 
-		// Extra block break particles and sound
+		// Reduced block-break particles & throttled vocalization to prevent client packet/audio spam with 10-15+ minions
 		serverWorld.spawnParticles(
 			new BlockStateParticleEffect(ParticleTypes.BLOCK, currentState),
 			targetPos.getX() + 0.5D,
 			targetPos.getY() + 0.5D,
 			targetPos.getZ() + 0.5D,
-			16,
-			0.3,
-			0.3,
-			0.3,
-			0.15
+			5,
+			0.25,
+			0.25,
+			0.25,
+			0.12
 		);
 
 		serverWorld.playSound(
@@ -2631,29 +2700,37 @@ public class MinionBuildGoal extends Goal {
 			targetPos,
 			currentState.getSoundGroup().getBreakSound(),
 			SoundCategory.BLOCKS,
-			1.0F,
+			0.85F,
 			0.9F + (this.minion.getRandom().nextFloat() * 0.2F)
 		);
 
-		// Minion hand swing and vocalization
+		// Minion hand swing and throttled vocalization
 		this.minion.swingHand(Hand.MAIN_HAND);
-		serverWorld.playSound(
-			null,
-			this.minion.getX(),
-			this.minion.getY(),
-			this.minion.getZ(),
-			SoundEvents.ENTITY_VILLAGER_YES,
-			SoundCategory.NEUTRAL,
-			0.8F,
-			1.0F + (this.minion.getRandom().nextFloat() * 0.2F)
-		);
+		if (serverWorld.getTime() >= this.nextVocalSoundTick) {
+			this.nextVocalSoundTick = serverWorld.getTime() + 30L;
+			serverWorld.playSound(
+				null,
+				this.minion.getX(),
+				this.minion.getY(),
+				this.minion.getZ(),
+				SoundEvents.ENTITY_VILLAGER_YES,
+				SoundCategory.NEUTRAL,
+				0.7F,
+				1.0F + (this.minion.getRandom().nextFloat() * 0.2F)
+			);
+		}
 
 		// Complete the task in session
 		this.currentSession.completeTask(this.currentTask, serverWorld);
 
-		// If minion inventory is full upon task completion, store mined items into nearby storages
-		if (com.example.entity.ai.logistics.MinionHarvestingHelper.isInventoryFull(this.minion.getInventory())) {
-			com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
+		// Avoid redundant storage offload on completion if already attempted this tick or backed off
+		if (this.currentSession.isCreative() == false
+			&& serverWorld.getTime() >= this.storageFullBackoffUntilTick
+			&& com.example.entity.ai.logistics.MinionHarvestingHelper.isInventoryFull(this.minion.getInventory())) {
+			boolean stored = com.example.entity.ai.logistics.MinionHarvestingHelper.offloadMinedItemsToStorages(this.minion, serverWorld, this.currentSession);
+			if (!stored) {
+				this.storageFullBackoffUntilTick = serverWorld.getTime() + 40L;
+			}
 		}
 
 		// Reset work and navigation counters
@@ -2835,7 +2912,14 @@ public class MinionBuildGoal extends Goal {
 	private void tickApproachConstructionSite(ServerWorld serverWorld) {
 		this.minion.setActivelyBuilding(true);
 		this.minion.touchConstructionActivity();
-		Vec3d approachTarget = this.currentSession.findApproachPointForMinion(this.minion);
+		long now = serverWorld.getTime();
+		if (this.cachedApproachTarget == null
+			|| now >= this.cachedApproachRefreshTick
+			|| this.minion.squaredDistanceTo(this.cachedApproachTarget) <= 9.0D) {
+			this.cachedApproachTarget = this.currentSession.findApproachPointForMinion(this.minion);
+			this.cachedApproachRefreshTick = now + 20L;
+		}
+		Vec3d approachTarget = this.cachedApproachTarget;
 		this.minion.getLookControl().lookAt(approachTarget.x, approachTarget.y, approachTarget.z, 30.0F, 30.0F);
 		double dx = approachTarget.x - this.minion.getX();
 		double dy = approachTarget.y - this.minion.getY();

@@ -68,8 +68,73 @@ public final class SovereignServerConfig {
 		int minionMineSpeedPercent,
 		int minionHarvestSpeedPercent,
 		int minionMoveSpeedPercent,
-		int minionCombatSpeedPercent
+		int minionCombatSpeedPercent,
+		boolean allowPaletteFallbackSubstitution
 	) {
+		/** Backwards-compatible 28-argument constructor preserving default exact-build behavior (fallback off). */
+		public Snapshot(
+			boolean allowPlayerAndMinionPvp,
+			boolean respectVanillaTeamAlliances,
+			boolean allowAttackingOfflinePlayerMinions,
+			boolean allowAttackingRivalBuilders,
+			boolean notifyDefendingCommanderOnRaid,
+			int maxMinionsPerPlayer,
+			int maxMinionsServerWide,
+			int maxActiveSessionsPerPlayer,
+			int maxBarriersPerPlayer,
+			int maxAreaDimension,
+			int maxAreaHeight,
+			int maxAreaVolume,
+			boolean allowBuildFlight,
+			boolean allowMineFlight,
+			boolean allowDesignFlight,
+			boolean allowAreaMining,
+			boolean allowAreaBuilding,
+			boolean allowMobRecruitment,
+			boolean allowTntProjectiles,
+			boolean allowFrostGrenadeTerrainGrief,
+			boolean allowBarriers,
+			boolean allowCrossDimensionFollow,
+			boolean respectLandClaimProtection,
+			int minionBuildSpeedPercent,
+			int minionMineSpeedPercent,
+			int minionHarvestSpeedPercent,
+			int minionMoveSpeedPercent,
+			int minionCombatSpeedPercent
+		) {
+			this(
+				allowPlayerAndMinionPvp,
+				respectVanillaTeamAlliances,
+				allowAttackingOfflinePlayerMinions,
+				allowAttackingRivalBuilders,
+				notifyDefendingCommanderOnRaid,
+				maxMinionsPerPlayer,
+				maxMinionsServerWide,
+				maxActiveSessionsPerPlayer,
+				maxBarriersPerPlayer,
+				maxAreaDimension,
+				maxAreaHeight,
+				maxAreaVolume,
+				allowBuildFlight,
+				allowMineFlight,
+				allowDesignFlight,
+				allowAreaMining,
+				allowAreaBuilding,
+				allowMobRecruitment,
+				allowTntProjectiles,
+				allowFrostGrenadeTerrainGrief,
+				allowBarriers,
+				allowCrossDimensionFollow,
+				respectLandClaimProtection,
+				minionBuildSpeedPercent,
+				minionMineSpeedPercent,
+				minionHarvestSpeedPercent,
+				minionMoveSpeedPercent,
+				minionCombatSpeedPercent,
+				false
+			);
+		}
+
 		/** Backwards-compatible 23-argument constructor preserving 100% default speed multipliers. */
 		public Snapshot(
 			boolean allowPlayerAndMinionPvp,
@@ -135,7 +200,8 @@ public final class SovereignServerConfig {
 				MAX_AREA_DIMENSION_LIMIT, MAX_AREA_HEIGHT_LIMIT, MAX_AREA_VOLUME_LIMIT,
 				true, true, true, true, true, true, true, true, true, true, true,
 				DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT,
-				DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT
+				DEFAULT_SPEED_PERCENT, DEFAULT_SPEED_PERCENT,
+				false
 			);
 		}
 	}
@@ -194,7 +260,8 @@ public final class SovereignServerConfig {
 		new KeyMetadata("minionMineSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT, "100", "Scale minion block-breaking and area-quarry speed (25..400%)."),
 		new KeyMetadata("minionHarvestSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT, "100", "Scale Survival autonomous wood, stone, and resource harvesting speed (25..400%)."),
 		new KeyMetadata("minionMoveSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT, "100", "Scale minion ground navigation and arcane flight speed (25..300%)."),
-		new KeyMetadata("minionCombatSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT, "100", "Scale minion melee attack, bow/ranged fire, and Sentinel heal speed (25..300%).")
+		new KeyMetadata("minionCombatSpeedPercent", "Speed", false, MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT, "100", "Scale minion melee attack, bow/ranged fire, and Sentinel heal speed (25..300%)."),
+		new KeyMetadata("allowPaletteFallbackSubstitution", "Building", true, 0, 1, "false", "Allow Survival builders to substitute missing blueprint blocks with fallback palette items instead of showing them in the missing-resource HUD.")
 	);
 
 	private static final SovereignServerConfig INSTANCE = new SovereignServerConfig();
@@ -244,6 +311,7 @@ public final class SovereignServerConfig {
 	public int getMinionHarvestSpeedPercent() { return this.snapshot.minionHarvestSpeedPercent(); }
 	public int getMinionMoveSpeedPercent() { return this.snapshot.minionMoveSpeedPercent(); }
 	public int getMinionCombatSpeedPercent() { return this.snapshot.minionCombatSpeedPercent(); }
+	public boolean isAllowPaletteFallbackSubstitution() { return this.snapshot.allowPaletteFallbackSubstitution(); }
 	public double getMoveSpeedMultiplier() { return this.snapshot.minionMoveSpeedPercent() / 100.0D; }
 
 	/** Scales a base tick delay or cooldown inversely with speedPercent, clamped cleanly to minTicks. */
@@ -300,7 +368,8 @@ public final class SovereignServerConfig {
 			clamp(raw.minionMineSpeedPercent(), MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT),
 			clamp(raw.minionHarvestSpeedPercent(), MIN_SPEED_PERCENT, MAX_BUILD_MINE_SPEED_PERCENT),
 			clamp(raw.minionMoveSpeedPercent(), MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT),
-			clamp(raw.minionCombatSpeedPercent(), MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT)
+			clamp(raw.minionCombatSpeedPercent(), MIN_SPEED_PERCENT, MAX_MOVE_COMBAT_SPEED_PERCENT),
+			raw.allowPaletteFallbackSubstitution()
 		);
 	}
 
@@ -377,7 +446,8 @@ public final class SovereignServerConfig {
 			readInt(obj, "minionMineSpeedPercent", d.minionMineSpeedPercent()),
 			readInt(obj, "minionHarvestSpeedPercent", d.minionHarvestSpeedPercent()),
 			readInt(obj, "minionMoveSpeedPercent", d.minionMoveSpeedPercent()),
-			readInt(obj, "minionCombatSpeedPercent", d.minionCombatSpeedPercent())
+			readInt(obj, "minionCombatSpeedPercent", d.minionCombatSpeedPercent()),
+			readBool(obj, "allowPaletteFallbackSubstitution", d.allowPaletteFallbackSubstitution())
 		);
 	}
 
@@ -411,6 +481,7 @@ public final class SovereignServerConfig {
 		obj.addProperty("minionHarvestSpeedPercent", s.minionHarvestSpeedPercent());
 		obj.addProperty("minionMoveSpeedPercent", s.minionMoveSpeedPercent());
 		obj.addProperty("minionCombatSpeedPercent", s.minionCombatSpeedPercent());
+		obj.addProperty("allowPaletteFallbackSubstitution", s.allowPaletteFallbackSubstitution());
 		return obj;
 	}
 
@@ -468,6 +539,7 @@ public final class SovereignServerConfig {
 		out.put("minionHarvestSpeedPercent", String.valueOf(s.minionHarvestSpeedPercent()));
 		out.put("minionMoveSpeedPercent", String.valueOf(s.minionMoveSpeedPercent()));
 		out.put("minionCombatSpeedPercent", String.valueOf(s.minionCombatSpeedPercent()));
+		out.put("allowPaletteFallbackSubstitution", String.valueOf(s.allowPaletteFallbackSubstitution()));
 		return out;
 	}
 

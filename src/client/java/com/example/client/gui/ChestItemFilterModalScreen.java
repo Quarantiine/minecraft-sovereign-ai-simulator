@@ -365,6 +365,14 @@ public class ChestItemFilterModalScreen extends Screen {
 	}
 
 	/**
+	 * Returns an immutable snapshot of the currently selected allowlist items (for child modals such
+	 * as {@link ChestPresetSearchModalScreen} to display Applied preset badges accurately).
+	 */
+	public Set<Identifier> getSelectedItemsSnapshot() {
+		return java.util.Collections.unmodifiableSet(new LinkedHashSet<>(this.selectedItems));
+	}
+
+	/**
 	 * Merges a saved custom preset into this screen's current item selection and displays feedback.
 	 */
 	public void applyCustomPreset(ClientChestPresetManager.ChestPreset preset) {
