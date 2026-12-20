@@ -335,7 +335,7 @@ public class CommandScepterScreen extends Screen {
 				getSubTabButtonText(BuildingMode.AREA),
 				b -> setSelectedBuildingMode(BuildingMode.AREA))
 				.dimensions(startX + 259, subTabY, 78, 17)
-				.tooltip(Tooltip.of(Text.literal("§3◫ Volumetric Area Fill\n§7Fill any Pos1 → Pos2 box with a chosen block.")))
+				.tooltip(Tooltip.of(Text.literal("§3◫ Volumetric Area Fill\n§7Fill any Pos1 → Pos2 box with a chosen block or item.")))
 				.build();
 		this.addDrawableChild(this.subTabAreaBtn);
 
@@ -497,7 +497,7 @@ public class CommandScepterScreen extends Screen {
 				b -> openBuildAreaConfirmModal())
 				.dimensions(startX + 178, workspaceFooterY, 146, 18)
 				.tooltip(Tooltip
-						.of(Text.literal("§3✦ Confirm Area Fill\n§7Open modal to choose block and start volumetric construction.")))
+						.of(Text.literal("§3✦ Confirm Area Fill\n§7Open modal to choose block/item and start construction.")))
 				.build();
 		this.buildConfirmModalBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.AREA;
@@ -513,7 +513,7 @@ public class CommandScepterScreen extends Screen {
 				&& this.selectedBuildingMode == BuildingMode.AREA;
 		this.addDrawableChild(this.clearBuildCornersBtn);
 
-		// Seal Barrier, Search Overview & Reset Nodes inside Right Workspace (BUILD -> BARRIER)
+		// Seal Barrier, Manage Overview & Reset Nodes inside Right Workspace (BUILD -> BARRIER)
 		this.sealBarrierBtn = ButtonWidget.builder(
 				Text.literal("§6✦ Seal"),
 				b -> sealBarrierGui())
@@ -530,7 +530,7 @@ public class CommandScepterScreen extends Screen {
 				b -> openBarrierOverviewModal())
 				.dimensions(startX + 274, workspaceFooterY, 62, 18)
 				.tooltip(Tooltip.of(Text.literal(
-						"§b⚙ Manage Barriers, Chests & Organize\n§7Open searchable overview of locked, take-only,\n§7filtered, drain, and open chests, plus Organize & barriers.")))
+						"§b⚙ Manage Barriers, Chests & Organize\n§7Open Manage modal for locked, take-only,\n§7filtered, drain, and open chests, plus Organize & barriers.")))
 				.build();
 		this.barrierSearchBtn.visible = this.selectedMode == CommandMode.BUILD
 				&& this.selectedBuildingMode == BuildingMode.BARRIER;

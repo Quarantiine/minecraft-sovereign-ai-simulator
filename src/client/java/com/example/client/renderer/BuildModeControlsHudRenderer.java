@@ -141,7 +141,7 @@ public final class BuildModeControlsHudRenderer {
 						lines.add("§6📥 BARRIER: TAKE-ONLY");
 						lines.add("§e" + lc + " §7Toggle Take-Only ↔ Open");
 						lines.add("§e" + rc + " §7Open Chest Normally");
-						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter Allowed Items");
+						lines.add("§b" + modKey + "+" + lc + " Chest §7Filter / Drain Chests");
 						lines.add("§aGreen §7Open  §6Amber §7Take-Only  §cRed §7Locked");
 						lines.add("§8Barrier edits & reset paused (Off in Hub)");
 					} else if (barrierInteractMode == ClientProtectedStorageTracker.ChestInteractMode.LOCKED) {

@@ -161,6 +161,61 @@ public final class ClientChestPresetManager {
 		return Collections.unmodifiableList(new ArrayList<>(presets));
 	}
 
+	public static synchronized List<ChestPreset> searchPresets(String rawQuery) {
+		return searchPresets(rawQuery, resolveDefaultRunDir());
+	}
+
+	/**
+	 * Filters saved custom presets using multi-token case-insensitive matching against each
+	 * preset's title as well as every included item's registry ID and display name.
+	 */
+	public static synchronized List<ChestPreset> searchPresets(String rawQuery, Path runDir) {
+		List<ChestPreset> all = getPresets(runDir);
+		if (rawQuery == null || rawQuery.trim().isEmpty()) {
+			return all;
+		}
+		String[] tokens = rawQuery.trim().toLowerCase(Locale.ROOT).split("\\s+");
+		List<ChestPreset> matched = new ArrayList<>();
+		for (ChestPreset preset : all) {
+			if (matchesSearch(preset, tokens)) {
+				matched.add(preset);
+			}
+		}
+		return Collections.unmodifiableList(matched);
+	}
+
+	public static boolean matchesSearch(ChestPreset preset, String rawQuery) {
+		if (preset == null) return false;
+		if (rawQuery == null || rawQuery.trim().isEmpty()) return true;
+		String[] tokens = rawQuery.trim().toLowerCase(Locale.ROOT).split("\\s+");
+		return matchesSearch(preset, tokens);
+	}
+
+	private static boolean matchesSearch(ChestPreset preset, String[] tokens) {
+		if (preset == null) return false;
+		StringBuilder haystack = new StringBuilder();
+		haystack.append(preset.name().toLowerCase(Locale.ROOT));
+		for (Identifier id : preset.items()) {
+			if (id == null) continue;
+			haystack.append(' ').append(id.toString().toLowerCase(Locale.ROOT));
+			haystack.append(' ').append(id.getPath().replace('_', ' ').toLowerCase(Locale.ROOT));
+			try {
+				if (Registries.ITEM.containsId(id)) {
+					haystack.append(' ').append(Registries.ITEM.get(id).getName().getString().toLowerCase(Locale.ROOT));
+				}
+			} catch (Throwable ignored) {
+				// Isolated headless test environment without bootstrapped Registries
+			}
+		}
+		String combined = haystack.toString();
+		for (String token : tokens) {
+			if (!token.isEmpty() && !combined.contains(token)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	public static synchronized ChestPreset findPreset(String rawTitle) {
 		return findPreset(rawTitle, resolveDefaultRunDir());
 	}

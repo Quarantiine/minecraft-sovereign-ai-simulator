@@ -67,6 +67,7 @@ public class ChestItemFilterModalScreen extends Screen {
 	private ButtonWidget clearSearchBtn;
 	private ButtonWidget selectedOnlyBtn;
 	private ButtonWidget savePresetBtn;
+	private ButtonWidget searchPresetsBtn;
 	private ButtonWidget customPrevBtn;
 	private ButtonWidget customNextBtn;
 	private final List<ButtonWidget> customApplyButtons = new ArrayList<>();
@@ -244,10 +245,16 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.customApplyButtons.clear();
 		this.customDeleteButtons.clear();
 
-		this.savePresetBtn = ButtonWidget.builder(Text.literal("§b💾 Save Preset"), b -> openSavePresetModal())
-			.dimensions(this.winX + 12, customY, 94, 16)
+		this.savePresetBtn = ButtonWidget.builder(Text.literal("§b💾 Save"), b -> openSavePresetModal())
+			.dimensions(this.winX + 12, customY, 66, 16)
 			.build();
 		this.addDrawableChild(this.savePresetBtn);
+
+		this.searchPresetsBtn = ButtonWidget.builder(Text.literal("§b🔍 Presets"), b -> openSearchPresetsModal())
+			.dimensions(this.winX + 82, customY, 72, 16)
+			.tooltip(Tooltip.of(Text.literal("§b🔍 Search Saved Presets\n§7Search, preview, apply, or delete saved custom presets.")))
+			.build();
+		this.addDrawableChild(this.searchPresetsBtn);
 
 		this.customPrevBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
 			if (this.customPresetPage > 0) {
@@ -255,19 +262,19 @@ public class ChestItemFilterModalScreen extends Screen {
 				updateCustomPresetWidgets();
 			}
 		})
-			.dimensions(this.winX + 110, customY, 18, 16)
+			.dimensions(this.winX + 158, customY, 15, 16)
 			.tooltip(Tooltip.of(Text.literal("Previous Custom Presets")))
 			.build();
 		this.addDrawableChild(this.customPrevBtn);
 
-		int[] slotX = { this.winX + 131, this.winX + 256 };
+		int[] slotX = { this.winX + 176, this.winX + 279 };
 		for (int i = 0; i < CUSTOM_PRESETS_PER_PAGE; i++) {
 			final int slot = i;
 			ButtonWidget applyPresetBtn = ButtonWidget.builder(Text.empty(), b -> applyCustomPresetSlot(slot))
-				.dimensions(slotX[i], customY, 104, 16)
+				.dimensions(slotX[i], customY, 84, 16)
 				.build();
 			ButtonWidget delPresetBtn = ButtonWidget.builder(Text.literal("§c✕"), b -> deleteCustomPresetSlot(slot))
-				.dimensions(slotX[i] + 105, customY, 16, 16)
+				.dimensions(slotX[i] + 85, customY, 15, 16)
 				.build();
 			this.customApplyButtons.add(applyPresetBtn);
 			this.customDeleteButtons.add(delPresetBtn);
@@ -283,7 +290,7 @@ public class ChestItemFilterModalScreen extends Screen {
 				updateCustomPresetWidgets();
 			}
 		})
-			.dimensions(this.winX + 380, customY, 16, 16)
+			.dimensions(this.winX + 382, customY, 14, 16)
 			.tooltip(Tooltip.of(Text.literal("Next Custom Presets")))
 			.build();
 		this.addDrawableChild(this.customNextBtn);
@@ -340,6 +347,13 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.client.setScreen(new ChestPresetTitleModalScreen(this, this.selectedItems));
 	}
 
+	private void openSearchPresetsModal() {
+		if (this.client == null) {
+			return;
+		}
+		this.client.setScreen(new ChestPresetSearchModalScreen(this));
+	}
+
 	private ClientChestPresetManager.ChestPreset getVisibleCustomPreset(int slot) {
 		List<ClientChestPresetManager.ChestPreset> all = ClientChestPresetManager.getPresets();
 		int idx = this.customPresetPage * CUSTOM_PRESETS_PER_PAGE + slot;
@@ -347,7 +361,13 @@ public class ChestItemFilterModalScreen extends Screen {
 	}
 
 	private void applyCustomPresetSlot(int slot) {
-		ClientChestPresetManager.ChestPreset preset = getVisibleCustomPreset(slot);
+		applyCustomPreset(getVisibleCustomPreset(slot));
+	}
+
+	/**
+	 * Merges a saved custom preset into this screen's current item selection and displays feedback.
+	 */
+	public void applyCustomPreset(ClientChestPresetManager.ChestPreset preset) {
 		if (preset == null) return;
 		int[] counts = ClientChestPresetManager.mergePresetIntoSelection(preset, this.selectedItems);
 		int added = counts[0];
@@ -389,6 +409,15 @@ public class ChestItemFilterModalScreen extends Screen {
 		}
 
 		List<ClientChestPresetManager.ChestPreset> all = ClientChestPresetManager.getPresets();
+		if (this.searchPresetsBtn != null) {
+			boolean hasAny = !all.isEmpty();
+			this.searchPresetsBtn.active = hasAny;
+			this.searchPresetsBtn.setTooltip(Tooltip.of(Text.literal(
+				hasAny
+					? "§b🔍 Search Saved Presets (" + all.size() + ")\n§7Search by preset title or included item name."
+					: "§7No saved custom presets yet — pick items & click Save first."
+			)));
+		}
 		int totalPages = Math.max(1, (all.size() + CUSTOM_PRESETS_PER_PAGE - 1) / CUSTOM_PRESETS_PER_PAGE);
 		if (this.customPresetPage >= totalPages) {
 			this.customPresetPage = totalPages - 1;
@@ -434,7 +463,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		}
 	}
 
-	private static String buildCustomPresetTooltip(ClientChestPresetManager.ChestPreset preset) {
+	static String buildCustomPresetTooltip(ClientChestPresetManager.ChestPreset preset) {
 		StringBuilder sb = new StringBuilder("§d★ " + preset.name() + " §8(" + preset.items().size() + " items)\n§7Click to add items:");
 		int shown = 0;
 		for (Identifier id : preset.items()) {
@@ -760,7 +789,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		this.drainBtn.setMessage(Text.literal(enabled ? "§e✔ Drain ON" : "§7🪣 Drain"));
 		if (enabled) {
 			this.drainBtn.setTooltip(Tooltip.of(Text.literal(
-				"§e✔ Drain ON\n§7When you click Organize in Barrier Search, minions empty\n§7this chest into matching Filtered or non-Drain Open chests.\n§8Click to turn OFF.")));
+				"§e✔ Drain ON\n§7When you click Organize in Barrier Manage, minions empty\n§7this chest into matching Filtered or non-Drain Open chests.\n§8Click to turn OFF.")));
 		} else {
 			this.drainBtn.setTooltip(Tooltip.of(Text.literal(
 				"§7Drain OFF\n§7Mark this Take-Only or unfiltered Open chest to be emptied\n§7into matching Filtered or Open chests during Organize.")));
@@ -871,9 +900,9 @@ public class ChestItemFilterModalScreen extends Screen {
 			context.drawTextWithShadow(
 				this.textRenderer,
 				net.minecraft.util.Language.getInstance().reorder(
-					this.textRenderer.trimToWidth(Text.literal("§8No custom presets yet — pick items & click Save Preset"), WINDOW_WIDTH - 126)
+					this.textRenderer.trimToWidth(Text.literal("§8No custom presets yet — pick items & click Save"), WINDOW_WIDTH - 172)
 				),
-				this.winX + 114,
+				this.winX + 160,
 				this.winY + 79,
 				0x8899AA
 			);
@@ -944,7 +973,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		} else {
 			footerInfo = this.selectedItems.isEmpty()
 				? "§aMode: Allow Any Item §8(Unfiltered — accepts overflow deposits)"
-				: ("§bMode: Whitelist (" + this.selectedItems.size() + "/" + ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER + ") §8— Priority deposit target for matching items");
+				: ("§bMode: Allowlist (" + this.selectedItems.size() + "/" + ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER + ") §8— Priority deposit target for matching items");
 		}
 		context.drawTextWithShadow(
 			this.textRenderer,

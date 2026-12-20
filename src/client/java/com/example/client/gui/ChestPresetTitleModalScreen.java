@@ -215,13 +215,19 @@ public class ChestPresetTitleModalScreen extends Screen {
 		private static final int BOX_W = 248;
 		private static final int BOX_H = 92;
 
-		private final ChestItemFilterModalScreen parentScreen;
+		private final Screen parentScreen;
 		private final String presetName;
+		private final Runnable onDeleted;
 
 		public DeleteConfirmScreen(ChestItemFilterModalScreen parentScreen, String presetName) {
+			this(parentScreen, presetName, parentScreen != null ? parentScreen::onCustomPresetDeleted : null);
+		}
+
+		public DeleteConfirmScreen(Screen parentScreen, String presetName, Runnable onDeleted) {
 			super(Text.literal("Delete Custom Preset"));
 			this.parentScreen = parentScreen;
 			this.presetName = presetName != null ? presetName : "";
+			this.onDeleted = onDeleted;
 		}
 
 		@Override
@@ -236,8 +242,8 @@ public class ChestPresetTitleModalScreen extends Screen {
 				if (this.client != null) {
 					this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.UI_BUTTON_CLICK, 0.85F));
 				}
-				if (this.parentScreen != null) {
-					this.parentScreen.onCustomPresetDeleted();
+				if (this.onDeleted != null) {
+					this.onDeleted.run();
 				}
 				this.close();
 			}).dimensions(winX + 12, footerY, 108, 18).build());

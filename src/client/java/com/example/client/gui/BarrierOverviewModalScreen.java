@@ -133,7 +133,7 @@ public class BarrierOverviewModalScreen extends Screen {
 	private int countDraft;
 
 	public BarrierOverviewModalScreen(ItemStack scepterStack, Screen parentScreen) {
-		super(Text.literal("Barrier & Storage Overview"));
+		super(Text.literal("Barriers & Storage Manage"));
 		this.scepterStack = scepterStack == null ? ItemStack.EMPTY : scepterStack;
 		this.parentScreen = parentScreen;
 	}
@@ -822,7 +822,7 @@ public class BarrierOverviewModalScreen extends Screen {
 			this.organizeBtn.active = true;
 			this.organizeBtn.setMessage(Text.literal("§b✦ Organize"));
 			this.organizeBtn.setTooltip(Tooltip.of(Text.literal(
-					"§b✦ Organize Nearby Chests\n§7Idle Builder & Auto minions sort Drain, Open, and\n§7misplaced items into matching Filtered or Open chests.\n§8Locked chests are untouched; full destinations are skipped.")));
+					"§b✦ Organize Nearby Chests\n§7Idle Builder & Auto minions empty backpack food/items\n§7and sort Drain, Open & misplaced items into Filtered/Open.\n§8Locked chests are untouched; full destinations are skipped.")));
 		}
 	}
 
@@ -973,7 +973,7 @@ public class BarrierOverviewModalScreen extends Screen {
 		context.drawBorder(startX + 1, startY + 1, WINDOW_WIDTH - 2, 22, 0x80FFA500);
 		context.drawTextWithShadow(
 				this.textRenderer,
-				Text.literal("§6✦ Barriers & Storage Search ✦"),
+				Text.literal("§6✦ Barriers & Storage Manage ✦"),
 				startX + 12,
 				startY + 8,
 				0xFFD700);

@@ -1266,17 +1266,43 @@ public class RoadmapUpgradesAndFixesTest {
 			Assertions.assertEquals(1, counts[2], "2nd preset item must be reported as capped");
 			Assertions.assertEquals(com.example.barrier.ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER, merged.size());
 
-			// 5. Deleting persists removal cleanly
+			// 5. Searching saved presets matches both title and included item IDs (multi-token, case-insensitive)
+			Assertions.assertEquals(2, com.example.client.gui.ClientChestPresetManager.searchPresets("", tempRunDir).size());
+			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.searchPresets("logic", tempRunDir).size());
+			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.searchPresets("comparator", tempRunDir).size());
+			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.searchPresets("deepslate", tempRunDir).size());
+			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.searchPresets("redstone comparator", tempRunDir).size());
+			Assertions.assertEquals(0, com.example.client.gui.ClientChestPresetManager.searchPresets("emerald", tempRunDir).size());
+
+			// 6. Deleting persists removal cleanly
 			Assertions.assertTrue(com.example.client.gui.ClientChestPresetManager.deletePreset("REDSTONE LOGIC", tempRunDir));
 			com.example.client.gui.ClientChestPresetManager.resetForTesting();
 			Assertions.assertEquals(1, com.example.client.gui.ClientChestPresetManager.getPresets(tempRunDir).size());
 
-			// 6. Modal UI wiring contracts
+			// 7. Modal UI wiring & Manage/UI text alignment contracts
 			String filterModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
-			Assertions.assertTrue(filterModalSrc.contains("Save Preset") && filterModalSrc.contains("ChestPresetTitleModalScreen"));
+			Assertions.assertTrue(filterModalSrc.contains("Save Custom Preset") && filterModalSrc.contains("ChestPresetTitleModalScreen"));
+			Assertions.assertTrue(filterModalSrc.contains("ChestPresetSearchModalScreen") && filterModalSrc.contains("applyCustomPreset("));
 			Assertions.assertTrue(filterModalSrc.contains("onCustomPresetSaved(") && filterModalSrc.contains("DeleteConfirmScreen"));
+			Assertions.assertTrue(filterModalSrc.contains("Barrier Manage") && !filterModalSrc.contains("Barrier Search"));
+			Assertions.assertTrue(filterModalSrc.contains("Mode: Allowlist") && !filterModalSrc.contains("Mode: Whitelist"));
+
+			String searchModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestPresetSearchModalScreen.java"));
+			Assertions.assertTrue(searchModalSrc.contains("searchPresets("));
+			Assertions.assertTrue(searchModalSrc.contains("applyCustomPreset("));
+			Assertions.assertTrue(searchModalSrc.contains("protected void applyBlur("));
+			Assertions.assertTrue(searchModalSrc.contains("DeleteConfirmScreen"));
+
 			String titleModalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestPresetTitleModalScreen.java"));
 			Assertions.assertTrue(titleModalSrc.contains("savePreset(") && titleModalSrc.contains("DeleteConfirmScreen"));
+
+			String overviewSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BarrierOverviewModalScreen.java"));
+			Assertions.assertTrue(overviewSrc.contains("Barriers & Storage Manage"));
+			Assertions.assertFalse(overviewSrc.contains("Barriers & Storage Search"));
+
+			String pickerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/BlockPickerModalScreen.java"));
+			Assertions.assertTrue(pickerSrc.contains("SELECT FILL BLOCK OR ITEM"));
+			Assertions.assertTrue(pickerSrc.contains("plants & items"));
 		} finally {
 			com.example.client.gui.ClientChestPresetManager.resetForTesting();
 		}

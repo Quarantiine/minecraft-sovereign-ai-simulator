@@ -103,7 +103,7 @@ public class BlockPickerModalScreen extends Screen {
 	}
 
 	public BlockPickerModalScreen(Screen parentScreen, Consumer<Identifier> onSelectCallback, boolean areaMode) {
-		super(Text.literal("Select Replacement Block"));
+		super(Text.literal(areaMode ? "Select Fill Block or Item" : "Select Replacement Block"));
 		this.parentScreen = parentScreen;
 		this.onSelectCallback = onSelectCallback;
 		this.areaMode = areaMode;
@@ -493,7 +493,7 @@ public class BlockPickerModalScreen extends Screen {
 		context.fill(this.winX + 1, this.winY + 1, this.winX + WINDOW_WIDTH - 1, this.winY + 24, 0xDD1B2A3A);
 		context.drawCenteredTextWithShadow(
 			this.textRenderer,
-			Text.literal("§6✦ SELECT REPLACEMENT BLOCK ✦"),
+			Text.literal(this.areaMode ? "§6✦ SELECT FILL BLOCK OR ITEM ✦" : "§6✦ SELECT REPLACEMENT BLOCK ✦"),
 			this.width / 2,
 			this.winY + 7,
 			0xFFFFFF
@@ -503,7 +503,10 @@ public class BlockPickerModalScreen extends Screen {
 		context.drawTextWithShadow(this.textRenderer, escText, this.winX + WINDOW_WIDTH - this.textRenderer.getWidth(escText) - 10, this.winY + 7, 0xAAAAAA);
 
 		// Status info below header
-		String countStr = "§7Matches: §e" + this.filteredEntries.size() + "§7 placeable blocks";
+		String matchUnit = this.activeCategory == CategoryFilter.PLANTS_AND_ITEMS
+			? "plants & items"
+			: (this.areaMode ? "blocks & items" : "placeable blocks");
+		String countStr = "§7Matches: §e" + this.filteredEntries.size() + "§7 " + matchUnit;
 		context.drawTextWithShadow(this.textRenderer, Text.literal(countStr), this.winX + 16, this.winY + WINDOW_HEIGHT - 22, 0xAAAAAA);
 
 		// Search field render

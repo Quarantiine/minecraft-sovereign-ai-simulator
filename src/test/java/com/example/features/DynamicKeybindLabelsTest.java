@@ -113,7 +113,7 @@ class DynamicKeybindLabelsTest {
 		String joinedBarrier = String.join("\n", barrierLines);
 		assertTrue(joinedBarrier.contains("§eF §7Toggle Take-Only ↔ Open"), joinedBarrier);
 		assertTrue(joinedBarrier.contains("§eMB4 §7Open Chest Normally"), joinedBarrier);
-		assertTrue(joinedBarrier.contains("§bCmd+F Chest §7Filter Allowed Items"), joinedBarrier);
+		assertTrue(joinedBarrier.contains("§bCmd+F Chest §7Filter / Drain Chests"), joinedBarrier);
 
 		List<String> followLines = BuildModeControlsHudRenderer.buildControlLines(
 			CommandMode.FOLLOW,
