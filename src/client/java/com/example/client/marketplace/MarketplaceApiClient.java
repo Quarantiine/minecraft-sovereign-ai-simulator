@@ -13,7 +13,9 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -68,7 +70,7 @@ public final class MarketplaceApiClient {
 		// connect/TLS/response callbacks and deadlock into HTTP connect timeouts.
 		this.http = HttpClient.newBuilder()
 			.connectTimeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
-			.followRedirects(HttpClient.Redirect.NORMAL)
+			.followRedirects(HttpClient.Redirect.NEVER)
 			.build();
 	}
 
@@ -287,13 +289,8 @@ public final class MarketplaceApiClient {
 		}
 		return CompletableFuture.runAsync(() -> {
 			try {
-				UUID viewer = this.auth.getCurrentSessionUuidOrNull();
-				JsonObject body = new JsonObject();
-				if (viewer != null) {
-					body.addProperty("downloaderUuid", viewer.toString());
-				}
 				String url = MarketplaceConfig.getApiBaseUrl() + "/api/v1/blueprints/" + enc(blueprintId) + "/install";
-				String raw = postPublicJson(url, BlueprintJsonCodec.COMPACT_GSON.toJson(body));
+				String raw = postJsonWithOptionalBearer(url, "{}", resolveOptionalBearer(false));
 				int count = -1;
 				if (raw != null && !raw.isBlank()) {
 					JsonObject res = JsonParser.parseString(raw).getAsJsonObject();
@@ -368,16 +365,12 @@ public final class MarketplaceApiClient {
 		final long fetchStartedAtMs = this.cache.currentTimeMillis();
 		return CompletableFuture.supplyAsync(() -> {
 			try {
-				UUID viewer = this.auth.getCurrentSessionUuidOrNull();
 				StringBuilder url = new StringBuilder(MarketplaceConfig.getApiBaseUrl())
 					.append("/api/v1/creators/").append(enc(uuid));
-				if (viewer != null) {
-					url.append("?viewerUuid=").append(enc(viewer.toString()));
-				}
 				boolean ownProfile = this.auth.isOwnProfileUuid(uuid);
 				long cacheBustSeq = this.cache.getActiveEdgeCacheBustSeq();
 				if (cacheBustSeq > 0L && !ownProfile) {
-					url.append(viewer != null ? "&_r=" : "?_r=").append(cacheBustSeq);
+					url.append("?_r=").append(cacheBustSeq);
 				}
 				String raw = getWithRetry(url.toString(), resolveOptionalBearer(ownProfile));
 				JsonObject obj = JsonParser.parseString(raw).getAsJsonObject();
@@ -764,6 +757,35 @@ public final class MarketplaceApiClient {
 	// LOW-LEVEL HTTP HELPERS & JSON PARSERS
 	// -----------------------------------------------------------------------------------------
 
+	public record BoundedHttpResponse(int statusCode, String body) {}
+
+	public static BoundedHttpResponse sendBounded(HttpClient client, HttpRequest req, int maxBytes) throws IOException, InterruptedException {
+		HttpResponse<InputStream> res = client.send(req, HttpResponse.BodyHandlers.ofInputStream());
+		try (InputStream in = res.body()) {
+			String body = readBoundedUtf8(in, maxBytes);
+			return new BoundedHttpResponse(res.statusCode(), body);
+		}
+	}
+
+	public static String readBoundedUtf8(InputStream in, int maxBytes) throws IOException {
+		if (in == null) {
+			return "";
+		}
+		int limit = Math.max(1024, maxBytes);
+		ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(limit, 16_384));
+		byte[] buf = new byte[8192];
+		int total = 0;
+		int read;
+		while ((read = in.read(buf)) != -1) {
+			total += read;
+			if (total > limit) {
+				throw new IOException("HTTP response exceeds safety cap (" + limit + " bytes)");
+			}
+			out.write(buf, 0, read);
+		}
+		return out.toString(StandardCharsets.UTF_8);
+	}
+
 	private String getWithRetry(String url, String bearerToken) throws IOException, InterruptedException {
 		IOException lastErr = null;
 		final int maxAttempts = 3;
@@ -779,7 +801,7 @@ public final class MarketplaceApiClient {
 				if (bearerToken != null && !bearerToken.isBlank()) {
 					b.header("Authorization", "Bearer " + bearerToken);
 				}
-				HttpResponse<String> res = this.http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+				BoundedHttpResponse res = sendBounded(this.http, b.build(), MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES);
 				if (res.statusCode() >= 200 && res.statusCode() < 300) {
 					return res.body();
 				}
@@ -791,7 +813,7 @@ public final class MarketplaceApiClient {
 					}
 					break;
 				}
-				throw new ApiStatusException(res.statusCode(), extractServerError(res));
+				throw new ApiStatusException(res.statusCode(), extractServerError(res.statusCode(), res.body()));
 			} catch (ApiStatusException e) {
 				throw e;
 			} catch (IOException e) {
@@ -813,20 +835,22 @@ public final class MarketplaceApiClient {
 		Thread.sleep(baseMs + jitterMs);
 	}
 
-	private String postPublicJson(String url, String jsonBody) throws IOException, InterruptedException {
-		HttpRequest req = HttpRequest.newBuilder()
+	private String postJsonWithOptionalBearer(String url, String jsonBody, String bearerToken) throws IOException, InterruptedException {
+		HttpRequest.Builder b = HttpRequest.newBuilder()
 			.uri(URI.create(url))
 			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
 			.header("Content-Type", "application/json")
 			.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
 			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
-			.POST(HttpRequest.BodyPublishers.ofString(jsonBody))
-			.build();
-		HttpResponse<String> res = this.http.send(req, HttpResponse.BodyHandlers.ofString());
+			.POST(HttpRequest.BodyPublishers.ofString(jsonBody));
+		if (bearerToken != null && !bearerToken.isBlank()) {
+			b.header("Authorization", "Bearer " + bearerToken);
+		}
+		BoundedHttpResponse res = sendBounded(this.http, b.build(), MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES);
 		if (res.statusCode() >= 200 && res.statusCode() < 300) {
 			return res.body();
 		}
-		throw new ApiStatusException(res.statusCode(), extractServerError(res));
+		throw new ApiStatusException(res.statusCode(), extractServerError(res.statusCode(), res.body()));
 	}
 
 	/**
@@ -834,8 +858,8 @@ public final class MarketplaceApiClient {
 	 *
 	 * <ul>
 	 *   <li>Root-relative paths are prefixed with {@link MarketplaceConfig#getApiBaseUrl()}.</li>
-	 *   <li>Absolute URLs must already point at the configured SBM base URL; anything else is rejected so the
-	 *       SBM session JWT can never be sent to a foreign host.</li>
+	 *   <li>Absolute URLs must match the configured SBM base origin (scheme, host, port, no userinfo);
+	 *       anything else is rejected so the SBM session JWT can never be sent to a foreign host.</li>
 	 * </ul>
 	 *
 	 * @throws IOException if the target is blank, malformed, or outside the configured SBM API origin
@@ -846,6 +870,9 @@ public final class MarketplaceApiClient {
 		}
 		String base = MarketplaceConfig.getApiBaseUrl();
 		String trimmed = pathOrUrl.trim();
+		if (trimmed.startsWith("//")) {
+			throw new IOException("Refusing to send authenticated request outside the SBM API origin");
+		}
 		String resolved;
 		if (trimmed.startsWith("/")) {
 			resolved = base + trimmed;
@@ -855,12 +882,35 @@ public final class MarketplaceApiClient {
 			throw new IOException("Refusing to send authenticated request outside the SBM API origin");
 		}
 		try {
+			URI baseUri = URI.create(base);
 			URI parsed = URI.create(resolved);
-			if (parsed.getScheme() == null || parsed.getHost() == null) {
+			if (parsed.getScheme() == null || parsed.getHost() == null || baseUri.getScheme() == null || baseUri.getHost() == null) {
 				throw new IOException("Malformed SBM API URL");
+			}
+			if (parsed.getUserInfo() != null) {
+				throw new IOException("Refusing URL with embedded userinfo");
+			}
+			if (!parsed.getScheme().equalsIgnoreCase(baseUri.getScheme())
+				|| !parsed.getHost().equalsIgnoreCase(baseUri.getHost())
+				|| parsed.getPort() != baseUri.getPort()) {
+				throw new IOException("Refusing to send authenticated request outside the SBM API origin");
 			}
 		} catch (IllegalArgumentException e) {
 			throw new IOException("Malformed SBM API URL (" + compactError(e) + ")", e);
+		}
+		return resolved;
+	}
+
+	/**
+	 * Validates that a server-minted account deletion confirmation link stays on the configured
+	 * SBM web origin and points specifically to {@code /delete-account}.
+	 */
+	public static String validateFinalDeletionUrl(String rawUrl) throws IOException {
+		String resolved = resolveApiUrl(rawUrl);
+		URI uri = URI.create(resolved);
+		String path = uri.getPath();
+		if (path == null || !"/delete-account".equals(path)) {
+			throw new IOException("Unexpected account deletion confirmation path");
 		}
 		return resolved;
 	}
@@ -892,7 +942,7 @@ public final class MarketplaceApiClient {
 			} else {
 				b.method(method, HttpRequest.BodyPublishers.noBody());
 			}
-			HttpResponse<String> res = this.http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+			BoundedHttpResponse res = sendBounded(this.http, b.build(), MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES);
 			if (res.statusCode() == 401 && attempt == 0) {
 				this.auth.invalidateToken();
 				continue;
@@ -900,7 +950,7 @@ public final class MarketplaceApiClient {
 			if (res.statusCode() >= 200 && res.statusCode() < 300) {
 				return res.body();
 			}
-			throw new ApiStatusException(res.statusCode(), extractServerError(res));
+			throw new ApiStatusException(res.statusCode(), extractServerError(res.statusCode(), res.body()));
 		}
 		throw new IOException("Authorization failed");
 	}
@@ -967,8 +1017,12 @@ public final class MarketplaceApiClient {
 	}
 
 	static String extractServerError(HttpResponse<String> res) {
+		return extractServerError(res != null ? res.statusCode() : 500, res != null ? res.body() : "");
+	}
+
+	static String extractServerError(int statusCode, String body) {
 		try {
-			JsonObject obj = JsonParser.parseString(res.body()).getAsJsonObject();
+			JsonObject obj = JsonParser.parseString(body).getAsJsonObject();
 			if (obj.has("error") && !obj.get("error").isJsonNull()) {
 				return obj.get("error").getAsString();
 			}
@@ -976,7 +1030,7 @@ public final class MarketplaceApiClient {
 				return obj.get("message").getAsString();
 			}
 		} catch (Exception ignored) {}
-		return "HTTP " + res.statusCode();
+		return "HTTP " + statusCode;
 	}
 
 	private static MarketplaceModels.PagedBlueprints parsePagedBlueprints(JsonObject root, int page, int limit) {
@@ -1274,10 +1328,11 @@ public final class MarketplaceApiClient {
 				body.addProperty("action", "GET_FINAL_LINK");
 				String raw = sendAuthorized("POST", "/api/v1/creators/me/delete-request", BlueprintJsonCodec.COMPACT_GSON.toJson(body));
 				JsonObject root = JsonParser.parseString(raw).getAsJsonObject();
-				String url = str(root, "url", "");
-				if (url.isBlank()) {
+				String rawUrl = str(root, "url", "");
+				if (rawUrl.isBlank()) {
 					throw new IOException("Confirmation link URL was empty.");
 				}
+				String url = validateFinalDeletionUrl(rawUrl);
 				return new MarketplaceModels.FinalDeletionLinkResult(
 					url,
 					str(root, "tokenExpiresAt", ""),

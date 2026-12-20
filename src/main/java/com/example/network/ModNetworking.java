@@ -1132,17 +1132,30 @@ public class ModNetworking {
 	 */
 	private static final BlueprintChunkReassembler CHUNK_REASSEMBLER = new BlueprintChunkReassembler();
 	private static final java.util.Map<java.util.UUID, Long> LAST_MARKETPLACE_IMPORT_MS = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final java.util.Map<java.util.UUID, Long> LAST_CUSTOM_UPLOAD_MS = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final long NON_ADMIN_CUSTOM_UPLOAD_COOLDOWN_MS = 2_000L;
+	private static final int MAX_SERVER_CUSTOM_BLUEPRINTS_FOR_NON_ADMIN = 500;
+
+	public static boolean canDeleteServerBlueprint(ServerPlayerEntity player) {
+		if (player == null || player.getServer() == null) {
+			return false;
+		}
+		return player.getServer().isHost(player.getGameProfile())
+			|| com.example.config.SovereignPermissions.isAdmin(player);
+	}
 
 	public static void onPlayerDisconnect(java.util.UUID playerUuid) {
 		if (playerUuid != null) {
 			CHUNK_REASSEMBLER.clearPlayer(playerUuid);
 			LAST_MARKETPLACE_IMPORT_MS.remove(playerUuid);
+			LAST_CUSTOM_UPLOAD_MS.remove(playerUuid);
 		}
 	}
 
 	public static void onServerStopping() {
 		CHUNK_REASSEMBLER.clearAll();
 		LAST_MARKETPLACE_IMPORT_MS.clear();
+		LAST_CUSTOM_UPLOAD_MS.clear();
 	}
 
 	private static void rejectCustomBlueprint(ServerPlayerEntity player, String message) {
@@ -1272,6 +1285,20 @@ public class ModNetworking {
 				}
 				LAST_MARKETPLACE_IMPORT_MS.put(player.getUuid(), now);
 			}
+		} else if (!canDeleteServerBlueprint(player)) {
+			long now = System.currentTimeMillis();
+			Long prevUpload = LAST_CUSTOM_UPLOAD_MS.get(player.getUuid());
+			if (prevUpload != null && (now - prevUpload) < NON_ADMIN_CUSTOM_UPLOAD_COOLDOWN_MS) {
+				rejectCustomBlueprint(player, "§c⚠ Please wait a moment before saving another custom blueprint.");
+				return;
+			}
+			com.example.blueprint.CustomBlueprintManager mgr = com.example.blueprint.CustomBlueprintManager.getInstance();
+			if (mgr.getCustomBlueprint(blueprint.getId()) == null
+				&& mgr.getAllCustomBlueprints().size() >= MAX_SERVER_CUSTOM_BLUEPRINTS_FOR_NON_ADMIN) {
+				rejectCustomBlueprint(player, "§c⚠ Server custom blueprint catalog limit reached (" + MAX_SERVER_CUSTOM_BLUEPRINTS_FOR_NON_ADMIN + "). Ask an admin to clean up old builds.");
+				return;
+			}
+			LAST_CUSTOM_UPLOAD_MS.put(player.getUuid(), now);
 		}
 
 		net.minecraft.util.math.BlockBox box = blueprint.getBoundingBox();
@@ -1408,6 +1435,10 @@ public class ModNetworking {
 	 */
 	private static void handleDeleteCustomBlueprint(ServerPlayerEntity player, DeleteCustomBlueprintPayload payload) {
 		if (player == null || payload == null || payload.blueprintId() == null) return;
+		if (!canDeleteServerBlueprint(player)) {
+			rejectCustomBlueprint(player, "§c⚠ Only server OPs/admins can delete shared world blueprints.");
+			return;
+		}
 
 		boolean deleted = com.example.blueprint.CustomBlueprintManager.getInstance().deleteBlueprint(player.getServer(), payload.blueprintId());
 		if (deleted) {

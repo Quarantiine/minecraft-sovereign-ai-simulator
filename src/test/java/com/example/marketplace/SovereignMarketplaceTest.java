@@ -1767,6 +1767,49 @@ public class SovereignMarketplaceTest {
 			"MarketplaceScreen must clamp empty higher pages back and always drop session-deleted selections");
 	}
 
+	@Test
+	@DisplayName("22. Security Hardening: no-redirect HTTP, bounded response reads, deletion-link origin checks, JWT-only follow/install & server delete permissions")
+	void testMarketplaceSecurityHardeningContracts() throws Exception {
+		String base = MarketplaceConfig.getApiBaseUrl();
+
+		// 1. resolveApiUrl rejects protocol-relative, embedded userinfo, and port-mismatch URLs
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl("//evil.example.com/api/v1/notifications"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl(base.replace("https://", "https://attacker@") + "/api/v1/notifications"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.resolveApiUrl(base + ":8443/api/v1/notifications"));
+
+		// 2. validateFinalDeletionUrl enforces SBM origin + exact /delete-account path
+		assertEquals(base + "/delete-account?token=abc.sig",
+				MarketplaceApiClient.validateFinalDeletionUrl(base + "/delete-account?token=abc.sig"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.validateFinalDeletionUrl("https://evil.example.com/delete-account?token=abc"));
+		assertThrows(IOException.class, () -> MarketplaceApiClient.validateFinalDeletionUrl(base + "/feedback?type=APPEAL"));
+
+		// 3. readBoundedUtf8 caps oversized HTTP bodies before JSON parsing
+		byte[] okBytes = "{\"ok\":true}".getBytes(StandardCharsets.UTF_8);
+		assertEquals("{\"ok\":true}",
+				MarketplaceApiClient.readBoundedUtf8(new java.io.ByteArrayInputStream(okBytes), 1024));
+		byte[] tooLarge = new byte[2048];
+		java.util.Arrays.fill(tooLarge, (byte) 'a');
+		assertThrows(IOException.class,
+				() -> MarketplaceApiClient.readBoundedUtf8(new java.io.ByteArrayInputStream(tooLarge), 1024));
+
+		// 4. Client network & screen hardening contracts
+		String apiSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceApiClient.java"), StandardCharsets.UTF_8);
+		String authSrc = Files.readString(Path.of("src/client/java/com/example/client/marketplace/MarketplaceAuthManager.java"), StandardCharsets.UTF_8);
+		String notifSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/NotificationDetailScreen.java"), StandardCharsets.UTF_8);
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"), StandardCharsets.UTF_8);
+
+		assertTrue(apiSrc.contains("HttpClient.Redirect.NEVER"), "MarketplaceApiClient must disable HTTP redirects so JWT headers cannot leak off-origin");
+		assertFalse(apiSrc.contains("?viewerUuid="), "fetchCreatorProfile must not send unauthenticated viewerUuid query params");
+		assertFalse(apiSrc.contains("\"downloaderUuid\""), "recordInstall must not send unauthenticated downloaderUuid in request body");
+		assertTrue(apiSrc.contains("validateFinalDeletionUrl(") && notifSrc.contains("validateFinalDeletionUrl("),
+			"Both MarketplaceApiClient and NotificationDetailScreen must validate final deletion URLs before ConfirmLinkScreen");
+		assertTrue(authSrc.contains("MarketplaceApiClient.sendBounded("),
+			"MarketplaceAuthManager must use bounded HTTP response reading");
+		assertTrue(netSrc.contains("canDeleteServerBlueprint(") && netSrc.contains("SovereignPermissions.isAdmin(player)")
+				&& netSrc.contains("isHost(player.getGameProfile())"),
+			"ModNetworking must restrict shared server blueprint deletion to host or SovereignPermissions.isAdmin");
+	}
+
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {
 		return new java.net.http.HttpResponse<>() {
 			@Override public int statusCode() { return statusCode; }

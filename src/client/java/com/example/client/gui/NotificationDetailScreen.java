@@ -230,9 +230,15 @@ public class NotificationDetailScreen extends Screen {
 						this.linkStatus = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 						rebuildDeletionFooterButtons();
 					} else {
-						this.linkStatus = "§eOpened final confirmation page in browser.";
-						rebuildDeletionFooterButtons();
-						ConfirmLinkScreen.open(this, res.url(), true);
+						try {
+							String safeUrl = MarketplaceApiClient.validateFinalDeletionUrl(res.url());
+							this.linkStatus = "§eOpened final confirmation page in browser.";
+							rebuildDeletionFooterButtons();
+							ConfirmLinkScreen.open(this, safeUrl, true);
+						} catch (Exception validationEx) {
+							this.linkStatus = "§cBlocked invalid deletion link.";
+							rebuildDeletionFooterButtons();
+						}
 					}
 				});
 			});

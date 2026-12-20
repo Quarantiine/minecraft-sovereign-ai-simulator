@@ -264,7 +264,7 @@ public final class MarketplaceAuthManager {
 		String accessToken = session.getAccessToken();
 
 		// 1. Request short-lived stateless challenge nonce from Vercel API
-		String challengeUrl = baseUrl + "/api/v1/auth/challenge?username=" + URLEncoder.encode(username, StandardCharsets.UTF_8);
+		String challengeUrl = MarketplaceApiClient.resolveApiUrl("/api/v1/auth/challenge?username=" + URLEncoder.encode(username, StandardCharsets.UTF_8));
 		HttpRequest challengeReq = HttpRequest.newBuilder()
 			.uri(URI.create(challengeUrl))
 			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
@@ -272,9 +272,11 @@ public final class MarketplaceAuthManager {
 			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
 			.GET()
 			.build();
-		HttpResponse<String> challengeRes = http.send(challengeReq, HttpResponse.BodyHandlers.ofString());
+		MarketplaceApiClient.BoundedHttpResponse challengeRes = MarketplaceApiClient.sendBounded(
+			http, challengeReq, MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES
+		);
 		if (challengeRes.statusCode() < 200 || challengeRes.statusCode() >= 300) {
-			throw statusException("Auth challenge failed", challengeRes);
+			throw statusException("Auth challenge failed", challengeRes.statusCode(), challengeRes.body());
 		}
 		JsonObject challengeJson = JsonParser.parseString(challengeRes.body()).getAsJsonObject();
 		String serverId = challengeJson.get("serverId").getAsString();
@@ -291,16 +293,18 @@ public final class MarketplaceAuthManager {
 		JsonObject verifyBody = buildVerifyRequestJson(username, serverId, challengeToken, uuid);
 
 		HttpRequest verifyReq = HttpRequest.newBuilder()
-			.uri(URI.create(baseUrl + "/api/v1/auth/verify"))
+			.uri(URI.create(MarketplaceApiClient.resolveApiUrl("/api/v1/auth/verify")))
 			.timeout(Duration.ofSeconds(MarketplaceConfig.HTTP_TIMEOUT_SECONDS))
 			.header("Content-Type", "application/json")
 			.header("X-SBM-Client-Version", MarketplaceConfig.CLIENT_VERSION)
 			.header("X-MC-Version", MarketplaceConfig.MC_VERSION)
 			.POST(HttpRequest.BodyPublishers.ofString(BlueprintJsonCodec.COMPACT_GSON.toJson(verifyBody)))
 			.build();
-		HttpResponse<String> verifyRes = http.send(verifyReq, HttpResponse.BodyHandlers.ofString());
+		MarketplaceApiClient.BoundedHttpResponse verifyRes = MarketplaceApiClient.sendBounded(
+			http, verifyReq, MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES
+		);
 		if (verifyRes.statusCode() < 200 || verifyRes.statusCode() >= 300) {
-			throw statusException("Mojang session verification failed", verifyRes);
+			throw statusException("Mojang session verification failed", verifyRes.statusCode(), verifyRes.body());
 		}
 
 		JsonObject resJson = JsonParser.parseString(verifyRes.body()).getAsJsonObject();
@@ -381,8 +385,12 @@ public final class MarketplaceAuthManager {
 	 * any JSON {@code error}/{@code message} returned by the server.
 	 */
 	public static MarketplaceApiClient.ApiStatusException statusException(String fallbackPrefix, HttpResponse<String> res) {
-		String serverDetail = MarketplaceApiClient.extractServerError(res);
+		return statusException(fallbackPrefix, res != null ? res.statusCode() : 500, res != null ? res.body() : "");
+	}
+
+	public static MarketplaceApiClient.ApiStatusException statusException(String fallbackPrefix, int statusCode, String body) {
+		String serverDetail = MarketplaceApiClient.extractServerError(statusCode, body);
 		String message = serverDetail.startsWith("HTTP ") ? (fallbackPrefix + " (" + serverDetail + ")") : serverDetail;
-		return new MarketplaceApiClient.ApiStatusException(res.statusCode(), message);
+		return new MarketplaceApiClient.ApiStatusException(statusCode, message);
 	}
 }

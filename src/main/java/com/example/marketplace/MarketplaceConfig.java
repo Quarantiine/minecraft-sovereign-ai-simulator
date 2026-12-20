@@ -45,6 +45,7 @@ public final class MarketplaceConfig {
 	public static final int MAX_DISK_CACHE_FILES = 200;
 	public static final long MAX_DISK_CACHE_BYTES = 50L * 1024L * 1024L;
 	public static final long HTTP_TIMEOUT_SECONDS = 8L;
+	public static final int MAX_HTTP_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 	private MarketplaceConfig() {}
 
