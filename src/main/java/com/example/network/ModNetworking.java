@@ -1789,6 +1789,24 @@ public class ModNetworking {
 		);
 
 		java.util.Map<net.minecraft.item.Item, Integer> requiredItems = blueprint.getRequiredItems();
+		// Build one shared virtual pool across player + minions + 128x64 chests (no ingredient double-counting)
+		java.util.Map<net.minecraft.item.Item, Integer> sharedPool = new java.util.HashMap<>(containerCounts);
+		for (int i = 0; i < player.getInventory().size(); i++) {
+			ItemStack stack = player.getInventory().getStack(i);
+			if (!stack.isEmpty()) sharedPool.merge(stack.getItem(), stack.getCount(), Integer::sum);
+		}
+		long carriedFuel = 0L;
+		for (MinionEntity minion : nearbyMinions) {
+			carriedFuel += Math.max(0, minion.getFurnaceFuelTicks());
+			net.minecraft.inventory.SimpleInventory inv = minion.getInventory();
+			for (int s = 0; s < inv.size(); s++) {
+				ItemStack stack = inv.getStack(s);
+				if (!stack.isEmpty()) sharedPool.merge(stack.getItem(), stack.getCount(), Integer::sum);
+			}
+		}
+		java.util.Map<net.minecraft.item.Item, com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate> craftEstimates =
+			com.example.entity.ai.logistics.VanillaCraftabilitySolver.solveAll(world, sharedPool, carriedFuel, requiredItems);
+
 		List<ResourceEstimateEntry> entries = new ArrayList<>();
 		int totalReqBlocks = blueprint.getBlockCount();
 		int totalAvailableBlocks = 0;
@@ -1798,38 +1816,29 @@ public class ModNetworking {
 			int req = entry.getValue();
 			if (req <= 0) continue;
 
-			// Commander player inventory count
 			int playerCount = 0;
 			for (int i = 0; i < player.getInventory().size(); i++) {
 				ItemStack stack = player.getInventory().getStack(i);
-				if (!stack.isEmpty() && stack.isOf(item)) {
-					playerCount += stack.getCount();
-				}
+				if (!stack.isEmpty() && stack.isOf(item)) playerCount += stack.getCount();
 			}
-
-			// Nearby minion backpacks count within 64m
 			int minionCount = 0;
 			for (MinionEntity minion : nearbyMinions) {
 				net.minecraft.inventory.SimpleInventory inv = minion.getInventory();
 				for (int s = 0; s < inv.size(); s++) {
 					ItemStack stack = inv.getStack(s);
-					if (!stack.isEmpty() && stack.isOf(item)) {
-						minionCount += stack.getCount();
-					}
+					if (!stack.isEmpty() && stack.isOf(item)) minionCount += stack.getCount();
 				}
 			}
-
-			// Nearby containers count (chests, barrels, etc.) within 48m
 			int chestCount = containerCounts.getOrDefault(item, 0);
-
-			// Builder autonomous harvestability
 			boolean harvestable = com.example.entity.ai.logistics.MinionHarvestingHelper.isHarvestable(item);
+			com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate est =
+				craftEstimates.getOrDefault(item, com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate.NONE);
 
 			String itemId = net.minecraft.registry.Registries.ITEM.getId(item).toString();
-			entries.add(new ResourceEstimateEntry(itemId, req, playerCount, minionCount, chestCount, harvestable));
+			entries.add(new ResourceEstimateEntry(itemId, req, playerCount, minionCount, chestCount, harvestable, est.craftableCount(), est.missingHint()));
 
 			// Clamped contribution for overall percentage so surplus of 1 item doesn't mask shortages
-			int availableForItem = playerCount + minionCount + chestCount;
+			int availableForItem = playerCount + minionCount + chestCount + est.craftableCount();
 			totalAvailableBlocks += Math.min(req, availableForItem);
 		}
 

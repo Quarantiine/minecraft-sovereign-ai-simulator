@@ -21,8 +21,26 @@ public record ResourceEstimateEntry(
 	int playerCount,
 	int minionCount,
 	int chestCount,
-	boolean harvestable
+	boolean harvestable,
+	int craftableCount,
+	String missingHint
 ) {
+
+	public ResourceEstimateEntry {
+		craftableCount = Math.max(0, craftableCount);
+		missingHint = missingHint != null ? missingHint : "";
+	}
+
+	public ResourceEstimateEntry(
+		String itemId,
+		int requiredCount,
+		int playerCount,
+		int minionCount,
+		int chestCount,
+		boolean harvestable
+	) {
+		this(itemId, requiredCount, playerCount, minionCount, chestCount, harvestable, 0, "");
+	}
 
 	public ResourceEstimateEntry(
 		String itemId,
@@ -31,37 +49,55 @@ public record ResourceEstimateEntry(
 		int minionCount,
 		boolean harvestable
 	) {
-		this(itemId, requiredCount, playerCount, minionCount, 0, harvestable);
+		this(itemId, requiredCount, playerCount, minionCount, 0, harvestable, 0, "");
 	}
 
-	public static final PacketCodec<RegistryByteBuf, ResourceEstimateEntry> PACKET_CODEC = PacketCodec.tuple(
-		PacketCodecs.STRING, ResourceEstimateEntry::itemId,
-		PacketCodecs.INTEGER, ResourceEstimateEntry::requiredCount,
-		PacketCodecs.INTEGER, ResourceEstimateEntry::playerCount,
-		PacketCodecs.INTEGER, ResourceEstimateEntry::minionCount,
-		PacketCodecs.INTEGER, ResourceEstimateEntry::chestCount,
-		PacketCodecs.BOOL, ResourceEstimateEntry::harvestable,
-		ResourceEstimateEntry::new
+	public static final PacketCodec<RegistryByteBuf, ResourceEstimateEntry> PACKET_CODEC = PacketCodec.of(
+		(entry, buf) -> {
+			PacketCodecs.STRING.encode(buf, entry.itemId());
+			buf.writeInt(entry.requiredCount());
+			buf.writeInt(entry.playerCount());
+			buf.writeInt(entry.minionCount());
+			buf.writeInt(entry.chestCount());
+			buf.writeBoolean(entry.harvestable());
+			buf.writeInt(entry.craftableCount());
+			PacketCodecs.STRING.encode(buf, entry.missingHint());
+		},
+		buf -> new ResourceEstimateEntry(
+			PacketCodecs.STRING.decode(buf),
+			buf.readInt(),
+			buf.readInt(),
+			buf.readInt(),
+			buf.readInt(),
+			buf.readBoolean(),
+			buf.readInt(),
+			PacketCodecs.STRING.decode(buf)
+		)
 	);
 
 	/**
-	 * Returns the combined quantity available across the commander, nearby minions, and nearby containers.
+	 * Returns the combined direct quantity available across the commander, nearby minions, and nearby containers.
 	 */
 	public int totalAvailable() {
 		return this.playerCount + this.minionCount + this.chestCount;
+	}
+
+	/** Returns direct stock plus units craftable from the shared nearby material pool. */
+	public int totalWithCraftable() {
+		return totalAvailable() + this.craftableCount;
 	}
 
 	/**
 	 * Returns the net delta (positive/zero if satisfied, negative if deficient).
 	 */
 	public int delta() {
-		return totalAvailable() - this.requiredCount;
+		return totalWithCraftable() - this.requiredCount;
 	}
 
 	/**
-	 * Returns true if the available inventory meets or exceeds the required count.
+	 * Returns true if direct + craftable inventory meets or exceeds the required count.
 	 */
 	public boolean isSatisfied() {
-		return totalAvailable() >= this.requiredCount;
+		return totalWithCraftable() >= this.requiredCount;
 	}
 }

@@ -1091,20 +1091,34 @@ public class ConstructionManager {
 				}
 				Map<net.minecraft.item.Item, Integer> remaining = session.computeAllRemainingItemCounts(world);
 				Map<net.minecraft.item.Item, Integer> available = session.collectNearbyAvailableResourceCounts(world);
+				long carriedFuel = 0L;
+				for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(
+					com.example.entity.custom.MinionEntity.class,
+					new Box(session.getAnchorPos()).expand(64.0D),
+					m -> m != null && m.isAlive() && m.isTamed() && Objects.equals(session.getOwnerUuid(), m.getOwnerUuid())
+				)) {
+					carriedFuel += Math.max(0, m.getFurnaceFuelTicks());
+				}
+				Map<net.minecraft.item.Item, com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate> craftEstimates =
+					com.example.entity.ai.logistics.VanillaCraftabilitySolver.solveAll(world, available, carriedFuel, remaining);
 				List<com.example.network.SyncConstructionSessionDetailPayload.MissingDetailEntry> entries = new ArrayList<>();
 				for (Map.Entry<net.minecraft.item.Item, Integer> e : remaining.entrySet()) {
 					if (e.getKey() == null || e.getValue() == null || e.getValue() <= 0) continue;
 					Identifier id = net.minecraft.registry.Registries.ITEM.getId(e.getKey());
 					int avail = available.getOrDefault(e.getKey(), 0);
+					com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate est =
+						craftEstimates.getOrDefault(e.getKey(), com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate.NONE);
 					entries.add(new com.example.network.SyncConstructionSessionDetailPayload.MissingDetailEntry(
 						id,
 						e.getValue(),
-						avail
+						avail,
+						est.craftableCount(),
+						est.missingHint()
 					));
 				}
 				entries.sort((a, b) -> {
-					boolean aShort = a.availableCount() < a.missingCount();
-					boolean bShort = b.availableCount() < b.missingCount();
+					boolean aShort = (a.availableCount() + a.craftableCount()) < a.missingCount();
+					boolean bShort = (b.availableCount() + b.craftableCount()) < b.missingCount();
 					if (aShort != bShort) return aShort ? -1 : 1;
 					return Integer.compare(b.missingCount(), a.missingCount());
 				});

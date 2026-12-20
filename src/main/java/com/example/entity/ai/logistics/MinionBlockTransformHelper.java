@@ -954,7 +954,7 @@ public final class MinionBlockTransformHelper {
 	 * direct unbuilt tasks requiring {@code item} in {@code session} (prevents crafting cannibalization).
 	 */
 	public static boolean canConsumeForCraft(ConstructionSession session, Item item, int currentInInventory, int amountToConsume) {
-		if (session == null || item == null) {
+		if (session == null || item == null || VanillaCraftabilitySolver.isRenewableRawExemptFromReservation(item)) {
 			return true;
 		}
 		int reserved = session.getRemainingDirectCountForItem(item);
@@ -977,7 +977,7 @@ public final class MinionBlockTransformHelper {
 		int currentInInventory,
 		int amountToConsume
 	) {
-		if (session == null || item == null) {
+		if (session == null || item == null || VanillaCraftabilitySolver.isRenewableRawExemptFromReservation(item)) {
 			return true;
 		}
 		int reserved = session.getRemainingDirectCountForItem(item);

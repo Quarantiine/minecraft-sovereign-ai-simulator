@@ -122,7 +122,8 @@ public final class MinionLogisticsHelper {
 
 			List<ItemStack> borrowed = new ArrayList<>();
 			for (Item ing : ingredients) {
-				if (session != null && session.getRemainingDirectCountForItem(ing) > 0) {
+				if (session != null && !VanillaCraftabilitySolver.isRenewableRawExemptFromReservation(ing)
+					&& session.getRemainingDirectCountForItem(ing) > 0) {
 					int totalAvail = MinionInventoryStorageHelper.countItemInInventory(requesterInv, ing)
 						+ MinionInventoryStorageHelper.countItemInInventory(allyInv, ing);
 					if (totalAvail <= session.getRemainingDirectCountForItem(ing)) {

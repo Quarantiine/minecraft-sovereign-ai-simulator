@@ -203,6 +203,13 @@ public final class ModRecipeCraftHelper {
 		return RECIPE_INDEX_CACHE.size();
 	}
 
+	public static RecipeIndex getRecipeIndex(ServerWorld world) {
+		if (world == null || world.getRecipeManager() == null) {
+			return null;
+		}
+		return getOrBuildIndex(world.getRecipeManager(), world.getRegistryManager());
+	}
+
 	private static RecipeIndex getOrBuildIndex(RecipeManager recipeManager, RegistryWrapper.WrapperLookup registryLookup) {
 		RecipeIndex cached = RECIPE_INDEX_CACHE.get(recipeManager);
 		if (cached != null) {

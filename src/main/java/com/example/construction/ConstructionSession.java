@@ -2441,6 +2441,16 @@ public class ConstructionSession {
 	}
 
 	/**
+	 * Returns an immutable snapshot of remaining direct item counts for unfinished BUILD tasks.
+	 */
+	public synchronized Map<net.minecraft.item.Item, Integer> getRemainingDirectNeedsSnapshot() {
+		if (this.mode != SessionMode.BUILD || this.remainingCountByItem.isEmpty()) {
+			return Collections.emptyMap();
+		}
+		return new java.util.HashMap<>(this.remainingCountByItem);
+	}
+
+	/**
 	 * Registers a minion UUID as a verified contributor/worker for this session.
 	 *
 	 * @param minionUuid The minion UUID to register.

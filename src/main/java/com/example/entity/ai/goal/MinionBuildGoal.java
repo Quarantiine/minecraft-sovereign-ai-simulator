@@ -1599,24 +1599,47 @@ public class MinionBuildGoal extends Goal {
 			}
 		}
 
-		// Fallback: Pre-check full ingredient availability BEFORE withdrawing or playing chest sounds
+		// Fallback: Pre-check full ingredient availability (including Logs as Planks & multi-step vanilla chains)
 		List<Item> ingredients = com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(world, requiredItem);
+		SimpleInventory minionInv = this.minion.getInventory();
+		if (com.example.entity.ai.logistics.VanillaCraftabilitySolver.isVanillaItem(requiredItem)) {
+			java.util.Map<Item, Integer> combinedPool = new java.util.HashMap<>(storageCounts);
+			for (int s = 0; s < minionInv.size(); s++) {
+				ItemStack st = minionInv.getStack(s);
+				if (!st.isEmpty()) combinedPool.merge(st.getItem(), st.getCount(), Integer::sum);
+			}
+			java.util.Map<Item, Integer> directNeeds = this.currentSession != null ? this.currentSession.getRemainingDirectNeedsSnapshot() : java.util.Collections.emptyMap();
+			com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate est =
+				com.example.entity.ai.logistics.VanillaCraftabilitySolver.solveSingleItem(
+					world, combinedPool, this.minion.getFurnaceFuelTicks(), requiredItem, 1, directNeeds
+				);
+			if (est.craftableCount() > 0 && !est.pullableIngredients().isEmpty()) {
+				java.util.LinkedHashSet<Item> merged = new java.util.LinkedHashSet<>(est.pullableIngredients());
+				merged.addAll(ingredients);
+				ingredients = new java.util.ArrayList<>(merged);
+			}
+		}
 		if (!ingredients.isEmpty()) {
-			SimpleInventory minionInv = this.minion.getInventory();
 			if (com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.isRedstoneComponent(requiredItem)
 				&& !com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.hasRequiredRedstoneIngredients(minionInv, storageCounts, this.currentSession, requiredItem)) {
 				com.example.entity.ai.logistics.MinionLogisticsPerfCache.markNegativeScavengeCached(world, cacheCenter, ownerUuid, requiredItem);
 				return false;
 			}
 			boolean anyPulled = false;
+			boolean freedSpaceOnce = false;
 			BlockPos lastSoundPos = null;
 			for (Item ing : ingredients) {
 				boolean matchAnyPlank = ing == Items.OAK_PLANKS
 					&& (requiredItem == Items.PISTON || requiredItem == Items.DAYLIGHT_DETECTOR || requiredItem == Items.TRIPWIRE_HOOK);
 				boolean availableInStorage = storageCounts.getOrDefault(ing, 0) > 0
-					|| (matchAnyPlank && storageCounts.entrySet().stream().anyMatch(e -> e.getValue() > 0 && e.getKey().getDefaultStack().isIn(net.minecraft.registry.tag.ItemTags.PLANKS)));
+					|| (matchAnyPlank && storageCounts.entrySet().stream().anyMatch(e -> e.getValue() > 0 && com.example.entity.ai.logistics.VanillaCraftabilitySolver.plankYield(e.getKey()) > 0));
 				if (!availableInStorage) continue;
 				int room = getAvailableInventoryRoom(minionInv, ing);
+				if (room <= 0 && !freedSpaceOnce) {
+					freedSpaceOnce = true;
+					com.example.entity.ai.logistics.MinionInventoryStorageHelper.checkAndDepositExcessMaterials(this.minion, world, this.currentSession, false);
+					room = getAvailableInventoryRoom(minionInv, ing);
+				}
 				if (room <= 0) continue;
 				for (BlockPos pos : storageSet) {
 					if (!isWithinVillageRange(pos, minionPos, anchorPos, radius, verticalRadius)) continue;
@@ -1633,6 +1656,12 @@ public class MinionBuildGoal extends Goal {
 							for (int s = 0; s < containerInv.size(); s++) {
 								ItemStack st = containerInv.getStack(s);
 								if (!st.isEmpty() && st.isIn(net.minecraft.registry.tag.ItemTags.PLANKS)) { ingSlot = s; break; }
+							}
+							if (ingSlot == -1) {
+								for (int s = 0; s < containerInv.size(); s++) {
+									ItemStack st = containerInv.getStack(s);
+									if (!st.isEmpty() && com.example.entity.ai.logistics.VanillaCraftabilitySolver.plankYield(st.getItem()) > 0) { ingSlot = s; break; }
+								}
 							}
 						}
 						if (ingSlot != -1) {

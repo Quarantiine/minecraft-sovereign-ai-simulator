@@ -320,8 +320,14 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 				if (creativeMode) {
 					context.drawTextWithShadow(this.textRenderer, Text.literal("§b∞ Creative"), startX + 268, currentRowY + 6, 0x55FFFF);
 				} else if (entry.isSatisfied()) {
-					String surplus = itemDelta > 0 ? " (+" + itemDelta + ")" : "";
-					context.drawTextWithShadow(this.textRenderer, Text.literal("§a✔ Ready" + surplus), startX + 268, currentRowY + 6, 0x55FF55);
+					if (entry.craftableCount() > 0 && entry.totalAvailable() < entry.requiredCount()) {
+						context.drawTextWithShadow(this.textRenderer, Text.literal("§e⚙ +" + entry.craftableCount() + " craft"), startX + 268, currentRowY + 6, 0xFFFF55);
+					} else {
+						String surplus = itemDelta > 0 ? " (+" + itemDelta + ")" : "";
+						context.drawTextWithShadow(this.textRenderer, Text.literal("§a✔ Ready" + surplus), startX + 268, currentRowY + 6, 0x55FF55);
+					}
+				} else if (entry.craftableCount() > 0) {
+					context.drawTextWithShadow(this.textRenderer, Text.literal("§e⚙ " + entry.craftableCount() + " (" + itemDelta + ")"), startX + 268, currentRowY + 6, 0xFFCC44);
 				} else if (entry.harvestable()) {
 					context.drawTextWithShadow(this.textRenderer, Text.literal("§6⚒ Auto (" + itemDelta + ")"), startX + 268, currentRowY + 6, 0xFFA500);
 				} else {
@@ -339,8 +345,14 @@ public class BlueprintResourceEstimatorModalScreen extends Screen {
 					if (creativeMode) {
 						tooltipLines.add(Text.literal("§b✦ Creative Mode: Unlimited — no materials or chests required."));
 					} else {
-						tooltipLines.add(Text.literal("§7Total Available: " + (entry.isSatisfied() ? "§a" : "§c") + entry.totalAvailable() + " / " + entry.requiredCount()));
+						if (entry.craftableCount() > 0) {
+							tooltipLines.add(Text.literal("§e⚙ Craftable from nearby materials: §f+" + entry.craftableCount()));
+						}
+						tooltipLines.add(Text.literal("§7Total Available: " + (entry.isSatisfied() ? "§a" : "§c") + entry.totalWithCraftable() + " / " + entry.requiredCount() + (entry.craftableCount() > 0 ? " §8(incl. craftable)" : "")));
 						tooltipLines.add(Text.literal("§7Net Inventory Delta: " + (itemDelta >= 0 ? "§a+" + itemDelta + " (Surplus)" : "§c" + itemDelta + " (Deficit)")));
+						if (!entry.isSatisfied() && !entry.missingHint().isEmpty()) {
+							tooltipLines.add(Text.literal("§cMissing to craft: §f" + entry.missingHint()));
+						}
 						if (entry.harvestable()) {
 							tooltipLines.add(Text.literal("§6⚒ Harvestable: Builder minions will autonomously quarry/cultivate this."));
 						} else {

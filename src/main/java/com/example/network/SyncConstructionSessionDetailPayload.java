@@ -27,8 +27,19 @@ public record SyncConstructionSessionDetailPayload(
 	public record MissingDetailEntry(
 		Identifier itemId,
 		int missingCount,
-		int availableCount
+		int availableCount,
+		int craftableCount,
+		String missingHint
 	) {
+		public MissingDetailEntry {
+			craftableCount = Math.max(0, craftableCount);
+			missingHint = missingHint != null ? missingHint : "";
+		}
+
+		public MissingDetailEntry(Identifier itemId, int missingCount, int availableCount) {
+			this(itemId, missingCount, availableCount, 0, "");
+		}
+
 		public static final PacketCodec<RegistryByteBuf, MissingDetailEntry> PACKET_CODEC = PacketCodec.tuple(
 			Identifier.PACKET_CODEC,
 			MissingDetailEntry::itemId,
@@ -36,6 +47,10 @@ public record SyncConstructionSessionDetailPayload(
 			MissingDetailEntry::missingCount,
 			PacketCodecs.VAR_INT,
 			MissingDetailEntry::availableCount,
+			PacketCodecs.VAR_INT,
+			MissingDetailEntry::craftableCount,
+			PacketCodecs.STRING,
+			MissingDetailEntry::missingHint,
 			MissingDetailEntry::new
 		);
 	}

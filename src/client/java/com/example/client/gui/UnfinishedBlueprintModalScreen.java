@@ -282,17 +282,26 @@ public class UnfinishedBlueprintModalScreen extends Screen {
 				if (idx >= this.entries.size()) break;
 				MissingDetailEntry entry = this.entries.get(idx);
 				int rowY = listY + slot * ROW_HEIGHT;
-				boolean ready = entry.availableCount() >= entry.missingCount();
+				boolean ready = (entry.availableCount() + entry.craftableCount()) >= entry.missingCount();
 				context.fill(listX + 1, rowY + 1, listX + listW - 1, rowY + ROW_HEIGHT - 1, ready ? 0x2812291A : 0x282B1416);
 
 				Item item = Registries.ITEM.getOrEmpty(entry.itemId()).orElse(Items.AIR);
 				if (item != Items.AIR) {
 					context.drawItem(new ItemStack(item), listX + 6, rowY + 4);
 				}
-				String rightText = "§c×" + entry.missingCount() + " needed  "
-					+ (entry.availableCount() > 0
-						? ((ready ? "§a✔ " : "§e") + entry.availableCount() + " nearby")
-						: "§70 nearby");
+				String availText;
+				if (entry.availableCount() >= entry.missingCount()) {
+					availText = "§a✔ " + entry.availableCount() + " nearby";
+				} else if (entry.craftableCount() > 0) {
+					availText = (entry.availableCount() > 0 ? "§e" + entry.availableCount() + " + " : "") + "§e⚙ " + entry.craftableCount() + " craft";
+				} else if (entry.availableCount() > 0) {
+					availText = "§e" + entry.availableCount() + " nearby";
+				} else if (!entry.missingHint().isEmpty()) {
+					availText = "§7need " + entry.missingHint();
+				} else {
+					availText = "§70 nearby";
+				}
+				String rightText = "§c×" + entry.missingCount() + " needed  " + availText;
 				int rightW = this.textRenderer.getWidth(Text.literal(rightText));
 				int maxNameW = Math.max(40, listW - rightW - 36);
 				String itemName = (item != Items.AIR) ? item.getName().getString() : entry.itemId().getPath();
@@ -320,24 +329,27 @@ public class UnfinishedBlueprintModalScreen extends Screen {
 		}
 
 		super.render(context, mouseX, mouseY, delta);
-		if (hasLowerLayerBlockingHint()) {
-			int startIdx = this.page * PAGE_SIZE;
-			for (int slot = 0; slot < PAGE_SIZE; slot++) {
-				int idx = startIdx + slot;
-				if (idx >= this.entries.size()) break;
-				MissingDetailEntry entry = this.entries.get(idx);
-				int rowY = listY + slot * ROW_HEIGHT;
-				if (entry.availableCount() >= entry.missingCount()
-					&& mouseX >= listX && mouseX <= listX + listW
-					&& mouseY >= rowY && mouseY <= rowY + ROW_HEIGHT) {
-					context.drawTooltip(
-						this.textRenderer,
-						Text.literal("§eWaiting on missing lower-layer blocks before placing"),
-						mouseX,
-						mouseY
-					);
-					break;
+		int startIdx = this.page * PAGE_SIZE;
+		for (int slot = 0; slot < PAGE_SIZE; slot++) {
+			int idx = startIdx + slot;
+			if (idx >= this.entries.size()) break;
+			MissingDetailEntry entry = this.entries.get(idx);
+			int rowY = listY + slot * ROW_HEIGHT;
+			if (mouseX >= listX && mouseX <= listX + listW && mouseY >= rowY && mouseY <= rowY + ROW_HEIGHT) {
+				boolean ready = (entry.availableCount() + entry.craftableCount()) >= entry.missingCount();
+				java.util.List<Text> tips = new java.util.ArrayList<>();
+				tips.add(Text.literal("§7Direct nearby: §f" + entry.availableCount() + " §8/ §c" + entry.missingCount()));
+				if (entry.craftableCount() > 0) {
+					tips.add(Text.literal("§e⚙ Craftable from nearby materials: §f+" + entry.craftableCount()));
 				}
+				if (!ready && !entry.missingHint().isEmpty()) {
+					tips.add(Text.literal("§cMissing to craft: §f" + entry.missingHint()));
+				}
+				if (ready && hasLowerLayerBlockingHint()) {
+					tips.add(Text.literal("§eWaiting on missing lower-layer blocks before placing"));
+				}
+				context.drawTooltip(this.textRenderer, tips, mouseX, mouseY);
+				break;
 			}
 		}
 	}
@@ -347,7 +359,7 @@ public class UnfinishedBlueprintModalScreen extends Screen {
 		boolean anyShort = false;
 		boolean anyReady = false;
 		for (MissingDetailEntry entry : this.entries) {
-			if (entry.availableCount() < entry.missingCount()) anyShort = true;
+			if ((entry.availableCount() + entry.craftableCount()) < entry.missingCount()) anyShort = true;
 			else anyReady = true;
 			if (anyShort && anyReady) return true;
 		}

@@ -269,7 +269,7 @@ public final class MinionSpecialtyCraftHelper {
 	) {
 		if (!isRedstoneComponent(targetItem) || inv == null) return true;
 		java.util.Map<Item, Integer> storage = storageCounts != null ? storageCounts : java.util.Collections.emptyMap();
-		int totalPlanks = MinionInventoryStorageHelper.countPlanksInInventory(inv) + countTagInMap(storage, net.minecraft.registry.tag.ItemTags.PLANKS);
+		int totalPlanks = VanillaCraftabilitySolver.countPlanksEquivalent(inv, storage);
 		return switch (targetItem) {
 			case Item i when i == Items.PISTON -> totalPlanks >= 3
 				&& hasEnoughWithReserve(inv, storage, session, Items.COBBLESTONE, 4)
@@ -311,6 +311,9 @@ public final class MinionSpecialtyCraftHelper {
 		int needed
 	) {
 		int total = MinionInventoryStorageHelper.countItemInInventory(inv, item) + storage.getOrDefault(item, 0);
+		if (VanillaCraftabilitySolver.isRenewableRawExemptFromReservation(item)) {
+			return total >= needed;
+		}
 		int reserved = session != null ? session.getRemainingDirectCountForItem(item) : 0;
 		return total >= needed && (total - needed) >= reserved;
 	}

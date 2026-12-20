@@ -502,7 +502,24 @@ public final class ScepterWorldInteractionHelper {
 			java.util.Map<net.minecraft.item.Item, Integer> containerCounts = com.example.entity.ai.logistics.MinionHarvestingHelper.countItemsInNearbyContainers(
 				serverWorld, anchorPos, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS, null, player.getUuid()
 			);
-			for (java.util.Map.Entry<net.minecraft.item.Item, Integer> entry : blueprint.getRequiredItems().entrySet()) {
+			java.util.Map<net.minecraft.item.Item, Integer> requiredItems = blueprint.getRequiredItems();
+			java.util.Map<net.minecraft.item.Item, Integer> sharedPool = new java.util.HashMap<>(containerCounts);
+			for (int i = 0; i < player.getInventory().size(); i++) {
+				ItemStack s = player.getInventory().getStack(i);
+				if (!s.isEmpty()) sharedPool.merge(s.getItem(), s.getCount(), Integer::sum);
+			}
+			long carriedFuel = 0L;
+			for (MinionEntity m : nearbyMinions) {
+				carriedFuel += Math.max(0, m.getFurnaceFuelTicks());
+				net.minecraft.inventory.SimpleInventory inv = m.getInventory();
+				for (int s = 0; s < inv.size(); s++) {
+					ItemStack st = inv.getStack(s);
+					if (!st.isEmpty()) sharedPool.merge(st.getItem(), st.getCount(), Integer::sum);
+				}
+			}
+			java.util.Map<net.minecraft.item.Item, com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate> craftEstimates =
+				com.example.entity.ai.logistics.VanillaCraftabilitySolver.solveAll(serverWorld, sharedPool, carriedFuel, requiredItems);
+			for (java.util.Map.Entry<net.minecraft.item.Item, Integer> entry : requiredItems.entrySet()) {
 				net.minecraft.item.Item item = entry.getKey();
 				int req = entry.getValue();
 				int count = 0;
@@ -518,6 +535,7 @@ public final class ScepterWorldInteractionHelper {
 					}
 				}
 				count += containerCounts.getOrDefault(item, 0);
+				count += craftEstimates.getOrDefault(item, com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate.NONE).craftableCount();
 				totalAvail += Math.min(req, count);
 			}
 			int pct = totalReq > 0 ? (int) Math.round((double) totalAvail / (double) totalReq * 100.0D) : 100;
