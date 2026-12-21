@@ -95,7 +95,7 @@ public class StorageOrganizeAndDrainTest {
 			ProtectedStorageState loaded = ProtectedStorageState.fromNbt(saved, DynamicRegistryManager.EMPTY);
 			Assertions.assertTrue(loaded.drainData.get("minecraft:overworld").get(owner).contains(drainPos));
 
-			// Client tracker enforces LOCKED and filtered exclusions
+			// Client tracker enforces LOCKED exclusion while allowing Drain on Filtered and Take-Only chests
 			ClientProtectedStorageTracker.setStorageState(
 				List.of(lockedPos),
 				List.of(drainPos),
@@ -106,12 +106,13 @@ public class StorageOrganizeAndDrainTest {
 			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, drainPos));
 			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEligible(null, lockedPos));
 			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, lockedPos));
-			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEligible(null, filteredPos));
-			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, filteredPos));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEligible(null, filteredPos));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, filteredPos));
 
-			// Applying an item filter optimistically clears Drain
+			// Applying an item filter preserves Drain
 			ClientProtectedStorageTracker.setOptimisticItemFilter(List.of(drainPos), List.of(Identifier.ofVanilla("cobblestone")));
-			Assertions.assertFalse(ClientProtectedStorageTracker.isDrainEnabled(null, drainPos));
+			Assertions.assertTrue(ClientProtectedStorageTracker.isDrainEnabled(null, drainPos));
+			Assertions.assertEquals(StorageAccessMode.OPEN, ClientProtectedStorageTracker.getAccessMode(null, drainPos));
 
 			// Cycling OPEN -> TAKE_ONLY -> LOCKED clears Drain on LOCKED
 			BlockPos openDrain = new BlockPos(25, 70, 20);
@@ -248,6 +249,40 @@ public class StorageOrganizeAndDrainTest {
 		bagSlots.set(0, new VirtualSlot(null, 0, 64));
 		VirtualTransfer bagT2 = StorageOrganizeManager.planVirtualBackpackOffload(bagSlots, bagDests, Map.of(), new HashSet<>(), UUID.randomUUID(), 107L, null);
 		Assertions.assertNotNull(bagT2);
+
+		// 6. Filtered + Drain OPEN chest: drains BOTH allowed and disallowed items, and is NEVER chosen as a destination
+		List<VirtualSlot> filteredDrainSlots = emptySlots(27);
+		filteredDrainSlots.set(0, new VirtualSlot(oakId, 16, 64)); // Allowed by filter, but chest is marked Drain!
+		filteredDrainSlots.set(1, new VirtualSlot(dirtId, 8, 64)); // Disallowed by filter too
+		List<VirtualSlot> bulkOakSlots = emptySlots(27);
+		List<VirtualSlot> openFallbackSlots = emptySlots(27);
+		openFallbackSlots.set(0, new VirtualSlot(oakId, 4, 64)); // Should NOT route into filteredDrain!
+
+		VirtualContainer filteredDrain = new VirtualContainer(new BlockPos(30, 64, 0), StorageAccessMode.OPEN, Set.of(oakId), true, filteredDrainSlots, false, 1.0D);
+		VirtualContainer bulkOakDest = new VirtualContainer(new BlockPos(32, 64, 0), StorageAccessMode.OPEN, Set.of(oakId), false, bulkOakSlots, false, 4.0D);
+		VirtualContainer openFallback = new VirtualContainer(new BlockPos(34, 64, 0), StorageAccessMode.OPEN, Set.of(), false, openFallbackSlots, false, 9.0D);
+
+		List<VirtualContainer> filteredDrainSet = List.of(filteredDrain, bulkOakDest, openFallback);
+		VirtualTransfer fd1 = StorageOrganizeManager.planVirtualTransfer(filteredDrainSet, Map.of(), new HashSet<>(), UUID.randomUUID(), 110L);
+		Assertions.assertNotNull(fd1, "Filtered + Drain must drain its allowed Oak Planks");
+		Assertions.assertEquals(filteredDrain.pos, fd1.sourcePos());
+		Assertions.assertEquals(bulkOakDest.pos, fd1.destPos(), "Allowed items drain into matching non-Drain filtered chest first");
+		Assertions.assertEquals(oakId, fd1.plannedSlot().itemId);
+
+		filteredDrainSlots.set(0, new VirtualSlot(null, 0, 64));
+		bulkOakSlots.set(0, new VirtualSlot(oakId, 16, 64));
+		VirtualTransfer fd2 = StorageOrganizeManager.planVirtualTransfer(filteredDrainSet, Map.of(), new HashSet<>(), UUID.randomUUID(), 111L);
+		Assertions.assertNotNull(fd2, "Filtered + Drain must also drain disallowed Dirt");
+		Assertions.assertEquals(filteredDrain.pos, fd2.sourcePos());
+		Assertions.assertEquals(openFallback.pos, fd2.destPos());
+		Assertions.assertEquals(dirtId, fd2.plannedSlot().itemId);
+
+		// When only filteredDrain and openFallback exist (no other Oak chest), openFallback must NOT push Oak into filteredDrain
+		filteredDrainSlots.set(1, new VirtualSlot(null, 0, 64));
+		VirtualTransfer fdNoLoop = StorageOrganizeManager.planVirtualTransfer(
+			List.of(filteredDrain, openFallback), Map.of(), new HashSet<>(), UUID.randomUUID(), 112L
+		);
+		Assertions.assertNull(fdNoLoop, "Organize must never deposit into a Filtered + Drain chest");
 		Assertions.assertEquals(nonDrainOpenDest.pos, bagT2.destPos());
 		Assertions.assertEquals(dirtId, bagT2.plannedSlot().itemId);
 	}

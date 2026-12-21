@@ -745,9 +745,7 @@ public class ChestItemFilterModalScreen extends Screen {
 
 	private void toggleDrain() {
 		if (this.client == null || this.client.world == null) return;
-		if (!this.selectedItems.isEmpty()
-			|| ClientProtectedStorageTracker.hasItemFilter(this.client.world, this.targetPos)
-			|| !ClientProtectedStorageTracker.isDrainEligible(this.client.world, this.targetPos)) {
+		if (!ClientProtectedStorageTracker.isDrainEligible(this.client.world, this.targetPos)) {
 			updateDrainButton();
 			return;
 		}
@@ -780,18 +778,6 @@ public class ChestItemFilterModalScreen extends Screen {
 			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cLocked chests cannot be drained.\n§7Switch chest mode to Open or Take-Only first.")));
 			return;
 		}
-		if (!this.selectedItems.isEmpty()) {
-			this.drainBtn.active = false;
-			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
-			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cFiltered chests cannot be drained.\n§7Clear the filter (Allow Any) and click Apply to enable Drain.")));
-			return;
-		}
-		if (ClientProtectedStorageTracker.hasItemFilter(world, this.targetPos)) {
-			this.drainBtn.active = false;
-			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
-			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§eFilter Cleared Locally\n§7Click ✔ Apply first to save Allow Any, then toggle Drain.")));
-			return;
-		}
 		boolean enabled = ClientProtectedStorageTracker.isDrainEnabled(world, this.targetPos);
 		this.drainBtn.active = true;
 		this.drainBtn.setMessage(Text.literal(enabled ? "§e✔ Drain ON" : "§7🪣 Drain"));
@@ -800,7 +786,7 @@ public class ChestItemFilterModalScreen extends Screen {
 				"§e✔ Drain ON\n§7When you click Organize in Barrier Manage, minions empty\n§7this chest into matching Filtered or non-Drain Open chests.\n§8Click to turn OFF.")));
 		} else {
 			this.drainBtn.setTooltip(Tooltip.of(Text.literal(
-				"§7Drain OFF\n§7Mark this Take-Only or unfiltered Open chest to be emptied\n§7into matching Filtered or Open chests during Organize.")));
+				"§7Drain OFF\n§7Mark this Open, Filtered, or Take-Only chest to be emptied\n§7into matching Filtered or Open chests during Organize.")));
 		}
 	}
 
@@ -864,8 +850,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		String containerName = resolveContainerHeader();
 		net.minecraft.world.World world = this.client != null ? this.client.world : null;
 		ProtectedStorageManager.StorageAccessMode accessMode = ClientProtectedStorageTracker.getAccessMode(world, this.targetPos);
-		boolean drainOn = ClientProtectedStorageTracker.isDrainEnabled(world, this.targetPos)
-			&& this.selectedItems.isEmpty();
+		boolean drainOn = ClientProtectedStorageTracker.isDrainEnabled(world, this.targetPos);
 		String modePill = switch (accessMode) {
 			case LOCKED -> "§c🔒 Locked";
 			case TAKE_ONLY -> "§6📥 Take-Only";
@@ -873,7 +858,7 @@ public class ChestItemFilterModalScreen extends Screen {
 		};
 		String countText = this.selectedItems.isEmpty()
 			? (drainOn ? "§e🪣 Drain" : "§aAllow Any")
-			: ("§b" + this.selectedItems.size() + " Allowed");
+			: ("§b" + this.selectedItems.size() + " Allowed" + (drainOn ? " §8• §e🪣 Drain" : ""));
 		String rightStatus = modePill + " §8| " + countText;
 		int rightW = this.textRenderer.getWidth(rightStatus);
 		context.drawTextWithShadow(this.textRenderer, rightStatus, this.winX + WINDOW_WIDTH - rightW - 10, this.winY + 5, 0xFFFFFF);
@@ -890,7 +875,11 @@ public class ChestItemFilterModalScreen extends Screen {
 
 		String hintLine;
 		if (accessMode != ProtectedStorageManager.StorageAccessMode.OPEN && !this.selectedItems.isEmpty()) {
-			hintLine = "§aApply auto-opens this chest (Open Green) and clears Drain.";
+			hintLine = drainOn
+				? "§aApply auto-opens this chest (Open Green) and keeps Drain ON."
+				: "§aApply auto-opens this chest (Open Green).";
+		} else if (drainOn && !this.selectedItems.isEmpty()) {
+			hintLine = "§e🪣 Drain ON: keeps filter for deposits; Organize empties this chest.";
 		} else if (drainOn) {
 			hintLine = "§e🪣 Drain ON: Organize empties this chest into matching chests.";
 		} else {

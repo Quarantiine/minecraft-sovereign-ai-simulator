@@ -418,7 +418,7 @@ public class BarrierHologramRenderer {
 				|| hoveredHasDrain;
 			String filterHintAction;
 			if (hoveredHasFilter) {
-				filterHintAction = "Edit Filter";
+				filterHintAction = (hoveredIsLocked || hoveredIsShulker) ? "Edit Filter" : "Edit Filter / Drain";
 			} else if (hoveredIsLocked || hoveredIsShulker) {
 				filterHintAction = "Filter Items";
 			} else if (hoveredHasDrain) {

@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 > **Verified Test Suite**: `1,001` passing automated tests across `119` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
 
+#### Changed
+
+- **Open Unfinished Blueprint Modal from `BUILD -> AREA` (`ExampleModClient`, `NonBlockingConstructionAndModalTest`)**:
+  - Allowed right-clicking an active unfinished blueprint or area build's pulsing red missing-resource cell or bounding box while in **`BUILD -> AREA`** without a complete Pos1/Pos2 selection (matching `BUILD -> BLUEPRINT` with `[ ✖ Unselect ]`, preserving vanilla chest/door pass-through, and still prioritizing `BuildAreaConfirmModalScreen` whenever Pos1 and Pos2 are both set).
+- **Allow Drain Mark on Filtered Chests (`ProtectedStorageManager`, `StorageOrganizeManager`, `ClientProtectedStorageTracker`, `ChestItemFilterModalScreen`, `BarrierOverviewModalScreen`, `BarrierHologramRenderer`, `ModNetworking`, `ToggleDrainStoragePayload`, `StorageOrganizeAndDrainTest`)**:
+  - Allowed item-filtered chests (alongside `OPEN` and `TAKE_ONLY` chests) to receive and keep the **Drain** mark; `LOCKED` chests and Shulker Boxes remain excluded.
+  - Updated `StorageOrganizeManager.planVirtualTransfer` so **Filtered + Drain** chests drain **all** items (both allowed and disallowed) into matching non-Drain filtered `OPEN` chests first or non-Drain unfiltered `OPEN` chests as fallback, while remaining excluded as Organize destinations.
+  - Updated `ChestItemFilterModalScreen`, `BarrierOverviewModalScreen`, `BarrierHologramRenderer`, and `ModNetworking` tooltips/badges/status text to display and toggle Filter + Drain together cleanly.
+- **Top 3 Pinned Builds Upgrade (`CreatorProfileEditScreen`, `CreatorPinBuildsModalScreen`, `SovereignMarketplaceTest`, `MarketplaceScreenLayoutTest`)**:
+  - Replaced the hardcoded 6-build pill grid in `CreatorProfileEditScreen` (which blocked pinning builds past index 5 and could hide pinned IDs outside the first 6 so they counted toward `3/3` with no unpin control) with a **3-slot pinned strip** (`#1`, `#2`, `#3` with inline `✕` unpin, `◀`/`▶` left-to-right reordering, click-empty-slot launch, full-info hover tooltips, save-flight locking, and draft bio/handle preservation across modal navigation and window resizes) and a **`[ 📌 Choose Builds… ]`** button.
+  - Added the unblurred `CreatorPinBuildsModalScreen` picker covering a creator's entire unique active (non-archived) catalog with duplicate-ID filtering, `bundleName` backfilling from creator bundles, live title/folder search (focus-safe with `BundleDropdownWidget`), `BundleDropdownWidget` folder filtering (`All Folders`, specific folder, `Ungrouped`), `SortMode` cycling (`Installs`, `Newest`, `A-Z`, `Pinned`), pagination + mouse-wheel paging, `#1`/`#2`/`#3` reorder tray with full-info hover tooltips, and draft-only `Done` / `Cancel` behavior.
+
 #### Security
 
 - **Marketplace Client, Server & Web Hardening (`MarketplaceApiClient`, `MarketplaceAuthManager`, `MarketplaceConfig`, `NotificationDetailScreen`, `ModNetworking`, `SovereignMarketplaceTest`)**:

@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.example.blueprint.BlueprintBlock;
 import com.example.blueprint.BlueprintRegistry;
 import com.example.blueprint.StructureBlueprint;
+import com.example.client.gui.BundleDropdownWidget;
+import com.example.client.gui.CreatorPinBuildsModalScreen;
 import com.example.client.gui.CreatorProfileEditScreen;
 import com.example.client.gui.CreatorProfileScreen;
 import com.example.client.gui.CreatorFolderDeleteModalScreen;
@@ -425,6 +427,7 @@ public class SovereignMarketplaceTest {
 			MarketplaceScreen.class,
 			CreatorProfileScreen.class,
 			CreatorProfileEditScreen.class,
+			CreatorPinBuildsModalScreen.class,
 			MarketplacePublishModalScreen.class,
 			MarketplaceReportModalScreen.class,
 			RequiredModsModalScreen.class,
@@ -1808,6 +1811,110 @@ public class SovereignMarketplaceTest {
 		assertTrue(netSrc.contains("canDeleteServerBlueprint(") && netSrc.contains("SovereignPermissions.isAdmin(player)")
 				&& netSrc.contains("isHost(player.getGameProfile())"),
 			"ModNetworking must restrict shared server blueprint deletion to host or SovereignPermissions.isAdmin");
+	}
+
+	@Test
+	@DisplayName("23. Pinned Builds Picker: normalizes pins past index 6, filters by search/folder, sorts, and reorders")
+	void testPinnedBuildsPickerLogic() {
+		String author = "uuid-pin-tester";
+		List<MarketplaceModels.BlueprintSummary> catalog = List.of(
+			pinSample("bp_1", "Alpha Keep", author, 10, "2026-12-01T00:00:00Z", "f_castles", "Castles", false),
+			pinSample("bp_1", "Alpha Keep Duplicate", author, 999, "2026-12-01T00:00:00Z", "f_castles", "Castles", false),
+			pinSample("bp_2", "Bravo Gate", author, 20, "2026-12-02T00:00:00Z", "f_castles", "", false),
+			pinSample("bp_3", "Charlie Dock", author, 30, "2026-12-03T00:00:00Z", "f_ports", "Ports", false),
+			pinSample("bp_4", "Delta Mill", author, 40, "2026-12-04T00:00:00Z", "", "", false),
+			pinSample("bp_5", "Echo Spire", author, 50, "2026-12-05T00:00:00Z", "f_castles", "Castles", false),
+			pinSample("bp_6", "Foxtrot Wall", author, 60, "2026-12-06T00:00:00Z", "", "", false),
+			pinSample("bp_7", "Golf Citadel", author, 500, "2026-11-15T00:00:00Z", "f_castles", "Castles", false),
+			pinSample("bp_8", "Hotel Lantern", author, 120, "2026-12-09T00:00:00Z", "f_ports", "Ports", false),
+			pinSample("bp_arch", "Archived Fortress", author, 9999, "2026-12-10T00:00:00Z", "", "", true)
+		);
+
+		List<MarketplaceModels.BlueprintSummary> rawActive = CreatorPinBuildsModalScreen.extractPinnableBuilds(catalog);
+		assertEquals(8, rawActive.size(), "Archived and duplicate-ID builds must be excluded from pinnable list");
+		assertTrue(rawActive.stream().noneMatch(b -> "bp_arch".equals(b.id())));
+		assertEquals("Alpha Keep", rawActive.get(0).title(), "First occurrence must win on duplicate IDs");
+
+		List<MarketplaceModels.BlueprintSummary> active = CreatorPinBuildsModalScreen.enrichBundleNames(
+			rawActive,
+			List.of(new MarketplaceModels.CreatorBundle("f_castles", "Castles", 4, "2026-11-01T00:00:00Z"))
+		);
+		assertEquals("Castles", active.get(1).bundleName(), "Blank bundleName must backfill from creator bundles");
+
+		// Slot tooltip includes full title, installs, blocks, and folder (handles null safely)
+		String tip = CreatorPinBuildsModalScreen.buildPinSlotTooltip(2, active.get(1)).getString();
+		assertTrue(tip.contains("#2") && tip.contains("Bravo Gate") && tip.contains("Castles"));
+		assertTrue(CreatorPinBuildsModalScreen.buildPinSlotTooltip(1, null).getString().contains("Unavailable"));
+
+		// Pins outside the old first-6 cap remain preserved; archived/missing/duplicates are dropped; cap is 3
+		List<String> normalized = CreatorPinBuildsModalScreen.normalizePinnedIds(
+			List.of("bp_8", "bp_arch", "bp_missing", "bp_8", "bp_7", "bp_1", "bp_2"),
+			active
+		);
+		assertEquals(List.of("bp_8", "bp_7", "bp_1"), normalized);
+
+		// Reorder moves pins left/right and clamps at bounds
+		java.util.ArrayList<String> order = new java.util.ArrayList<>(normalized);
+		assertFalse(CreatorPinBuildsModalScreen.movePin(order, 0, -1));
+		assertTrue(CreatorPinBuildsModalScreen.movePin(order, 2, -1));
+		assertEquals(List.of("bp_8", "bp_1", "bp_7"), order);
+		assertTrue(CreatorPinBuildsModalScreen.movePin(order, 0, 1));
+		assertEquals(List.of("bp_1", "bp_8", "bp_7"), order);
+		assertFalse(CreatorPinBuildsModalScreen.movePin(order, 2, 1));
+
+		// Default MOST_INSTALLS sort surfaces bp_7 (index 6 in catalog) at the top
+		List<MarketplaceModels.BlueprintSummary> byInstalls = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", "", CreatorPinBuildsModalScreen.SortMode.MOST_INSTALLS, order
+		);
+		assertEquals("bp_7", byInstalls.get(0).id());
+		assertEquals("bp_8", byInstalls.get(1).id());
+
+		// NEWEST sort surfaces bp_8 first
+		List<MarketplaceModels.BlueprintSummary> byNewest = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", "", CreatorPinBuildsModalScreen.SortMode.NEWEST, order
+		);
+		assertEquals("bp_8", byNewest.get(0).id());
+
+		// TITLE sort is alphabetical
+		List<MarketplaceModels.BlueprintSummary> byTitle = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", "", CreatorPinBuildsModalScreen.SortMode.TITLE, order
+		);
+		assertEquals("bp_1", byTitle.get(0).id());
+		assertEquals("bp_8", byTitle.get(byTitle.size() - 1).id());
+
+		// PINNED_FIRST sort respects exact slot order
+		List<MarketplaceModels.BlueprintSummary> byPinned = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", "", CreatorPinBuildsModalScreen.SortMode.PINNED_FIRST, order
+		);
+		assertEquals(List.of("bp_1", "bp_8", "bp_7"), byPinned.subList(0, 3).stream().map(MarketplaceModels.BlueprintSummary::id).toList());
+
+		// Search matches title and folder name case-insensitively
+		List<MarketplaceModels.BlueprintSummary> searchHit = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "citadel", "", CreatorPinBuildsModalScreen.SortMode.MOST_INSTALLS, order
+		);
+		assertEquals(List.of("bp_7"), searchHit.stream().map(MarketplaceModels.BlueprintSummary::id).toList());
+
+		// Folder filter supports specific folder ID and ungrouped sentinel
+		List<MarketplaceModels.BlueprintSummary> portsOnly = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", "f_ports", CreatorPinBuildsModalScreen.SortMode.MOST_INSTALLS, order
+		);
+		assertEquals(List.of("bp_8", "bp_3"), portsOnly.stream().map(MarketplaceModels.BlueprintSummary::id).toList());
+
+		List<MarketplaceModels.BlueprintSummary> ungroupedOnly = CreatorPinBuildsModalScreen.filterAndSortBuilds(
+			active, "", BundleDropdownWidget.UNGROUPED_FILTER_ID, CreatorPinBuildsModalScreen.SortMode.MOST_INSTALLS, order
+		);
+		assertEquals(List.of("bp_6", "bp_4"), ungroupedOnly.stream().map(MarketplaceModels.BlueprintSummary::id).toList());
+	}
+
+	private static MarketplaceModels.BlueprintSummary pinSample(
+		String id, String title, String authorUuid, int downloads, String createdAt,
+		String bundleId, String bundleName, boolean archived
+	) {
+		return new MarketplaceModels.BlueprintSummary(
+			id, title, "Sample", "castle", List.of("survival"),
+			16, 20, 16, 120, List.of(), downloads, "1.21", false, authorUuid, "BuilderAlex", false, false,
+			createdAt, null, false, List.of(), 0, bundleId, bundleName, "", archived
+		);
 	}
 
 	private static java.net.http.HttpResponse<String> mockHttpResponse(int statusCode, String body) {

@@ -101,12 +101,12 @@ public final class ClientProtectedStorageTracker {
 		if (drains != null) {
 			drainPositions.clear();
 			for (BlockPos p : drains) {
-				if (p != null && !lockedPositions.contains(p) && !itemFilters.containsKey(p)) {
+				if (p != null && !lockedPositions.contains(p)) {
 					drainPositions.add(p.toImmutable());
 				}
 			}
 		} else {
-			drainPositions.removeIf(p -> lockedPositions.contains(p) || itemFilters.containsKey(p));
+			drainPositions.removeIf(lockedPositions::contains);
 		}
 	}
 
@@ -171,7 +171,6 @@ public final class ClientProtectedStorageTracker {
 					itemFilters.put(imm, new LinkedHashSet<>(allowedItems));
 					lockedPositions.remove(imm);
 					takeOnlyPositions.remove(imm);
-					drainPositions.remove(imm);
 				}
 			}
 		}
@@ -213,7 +212,6 @@ public final class ClientProtectedStorageTracker {
 	public static synchronized boolean isDrainEligible(net.minecraft.world.World world, BlockPos pos) {
 		if (pos == null) return false;
 		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
-		if (hasItemFilter(world, pos)) return false;
 		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
 			if (world.getBlockEntity(pos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
 				return false;

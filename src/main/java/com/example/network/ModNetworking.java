@@ -270,7 +270,7 @@ public class ModNetworking {
 				if (res == null) {
 					player.sendMessage(Text.literal("§e⚠ Target is not a valid Chest, Barrel, or modded storage block."), true);
 				} else if (!res.eligible()) {
-					player.sendMessage(Text.literal("§e⚠ Drain is only available on Take-Only or unfiltered Open chests."), true);
+					player.sendMessage(Text.literal("§e⚠ Drain is only available on Open, Filtered, or Take-Only chests."), true);
 					world.playSound(null, pos, SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 0.7F, 0.8F);
 				} else if (res.enabled()) {
 					player.sendMessage(Text.literal("§e🪣 Container Drain ON — Will empty during Organize [" + pos.toShortString() + "]"), true);

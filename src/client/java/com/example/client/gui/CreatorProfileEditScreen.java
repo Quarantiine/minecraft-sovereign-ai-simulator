@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.OrderedText;
@@ -25,13 +26,21 @@ public class CreatorProfileEditScreen extends Screen {
 
 	private static final int WINDOW_WIDTH = 408;
 	private static final int WINDOW_HEIGHT = 282;
+	private static final int PIN_SLOT_Y_OFFSET = 186;
+	private static final int PIN_SLOT_W = 124;
+	private static final int PIN_SLOT_GAP = 6;
+	private static final int PIN_SLOT_H = 34;
 
 	private final CreatorProfileScreen parentScreen;
 	private final MarketplaceModels.CreatorProfile initialProfile;
 
 	private TextFieldWidget bioField;
 	private final Map<MarketplaceSocialPlatform, TextFieldWidget> handleFields = new EnumMap<>(MarketplaceSocialPlatform.class);
+	private String draftBio;
+	private final Map<MarketplaceSocialPlatform, String> draftHandles = new EnumMap<>(MarketplaceSocialPlatform.class);
 	private final List<String> selectedPins = new ArrayList<>();
+	private final List<ButtonWidget> pinSlotButtons = new ArrayList<>();
+	private ButtonWidget choosePinsBtn;
 	private ButtonWidget saveBtn;
 	private String statusText = "";
 	private boolean saving = false;
@@ -40,20 +49,14 @@ public class CreatorProfileEditScreen extends Screen {
 		super(Text.literal("Edit Creator Profile"));
 		this.parentScreen = parentScreen;
 		this.initialProfile = profile;
+		this.draftBio = profile != null && profile.bio() != null ? profile.bio() : "";
+		if (profile != null && profile.socialHandles() != null) {
+			this.draftHandles.putAll(profile.socialHandles());
+		}
 		if (profile != null && profile.pinnedBlueprintIds() != null) {
-			List<MarketplaceModels.BlueprintSummary> activeBuilds = getPinnableBuilds();
-			for (String id : profile.pinnedBlueprintIds()) {
-				boolean isActive = false;
-				for (MarketplaceModels.BlueprintSummary b : activeBuilds) {
-					if (b.id().equals(id)) {
-						isActive = true;
-						break;
-					}
-				}
-				if (isActive && this.selectedPins.size() < MarketplaceConfig.MAX_PINNED_BUILDS) {
-					this.selectedPins.add(id);
-				}
-			}
+			this.selectedPins.addAll(
+				CreatorPinBuildsModalScreen.normalizePinnedIds(profile.pinnedBlueprintIds(), getPinnableBuilds())
+			);
 		}
 	}
 
@@ -61,26 +64,49 @@ public class CreatorProfileEditScreen extends Screen {
 		if (this.initialProfile == null || this.initialProfile.builds() == null) {
 			return List.of();
 		}
-		List<MarketplaceModels.BlueprintSummary> out = new ArrayList<>();
-		for (MarketplaceModels.BlueprintSummary b : this.initialProfile.builds()) {
-			if (!b.archived()) {
-				out.add(b);
+		return CreatorPinBuildsModalScreen.extractPinnableBuilds(this.initialProfile.builds());
+	}
+
+	private MarketplaceModels.BlueprintSummary findPinnableBuild(List<MarketplaceModels.BlueprintSummary> activeBuilds, String id) {
+		if (id == null || id.isBlank()) return null;
+		for (MarketplaceModels.BlueprintSummary b : activeBuilds) {
+			if (id.equals(b.id())) {
+				return b;
 			}
 		}
-		return out;
+		return null;
+	}
+
+	private void captureDraftInputs() {
+		if (this.bioField != null) {
+			this.draftBio = this.bioField.getText();
+		}
+		for (Map.Entry<MarketplaceSocialPlatform, TextFieldWidget> e : this.handleFields.entrySet()) {
+			String text = e.getValue().getText();
+			if (text == null || text.isBlank()) {
+				this.draftHandles.remove(e.getKey());
+			} else {
+				this.draftHandles.put(e.getKey(), text);
+			}
+		}
 	}
 
 	@Override
 	protected void init() {
 		super.init();
+		if (this.bioField != null || !this.handleFields.isEmpty()) {
+			captureDraftInputs();
+		}
 		this.handleFields.clear();
+		this.pinSlotButtons.clear();
 		int winX = (this.width - WINDOW_WIDTH) / 2;
 		int winY = (this.height - WINDOW_HEIGHT) / 2;
 
 		this.bioField = new TextFieldWidget(this.textRenderer, winX + 12, winY + 46, WINDOW_WIDTH - 24, 18, Text.literal("Bio"));
 		this.bioField.setMaxLength(MarketplaceConfig.MAX_BIO_LEN);
 		this.bioField.setPlaceholder(Text.literal("§8Describe your building style (max 240 chars)..."));
-		this.bioField.setText(this.initialProfile != null ? this.initialProfile.bio() : "");
+		this.bioField.setText(this.draftBio != null ? this.draftBio : "");
+		this.bioField.setChangedListener(s -> this.draftBio = s != null ? s : "");
 		this.addDrawableChild(this.bioField);
 
 		// 7 allowlisted social handle fields in 2 columns (never raw URLs)
@@ -94,37 +120,40 @@ public class CreatorProfileEditScreen extends Screen {
 			TextFieldWidget hf = new TextFieldWidget(this.textRenderer, fx, fy, 92, 16, Text.literal(p.getDisplayName()));
 			hf.setMaxLength(32);
 			hf.setPlaceholder(Text.literal("§8@handle"));
-			if (this.initialProfile != null && this.initialProfile.socialHandles().containsKey(p)) {
-				hf.setText(this.initialProfile.socialHandles().get(p));
+			String existing = this.draftHandles.get(p);
+			if (existing != null) {
+				hf.setText(existing);
 			}
+			hf.setChangedListener(s -> {
+				if (s == null || s.isBlank()) {
+					this.draftHandles.remove(p);
+				} else {
+					this.draftHandles.put(p, s);
+				}
+			});
 			this.handleFields.put(p, hf);
 			this.addDrawableChild(hf);
 		}
 
-		// Pin Top 3 selector pills from own active non-archived builds (first 6 builds quick toggle)
+		// Pin Top 3 header picker button + 3-slot strip
 		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
-		int maxShown = Math.min(6, ownBuilds.size());
-		for (int i = 0; i < maxShown; i++) {
-			final MarketplaceModels.BlueprintSummary b = ownBuilds.get(i);
-			int col = i % 3;
-			int row = i / 3;
-			int px = winX + 12 + col * 130;
-			int py = winY + 184 + row * 20;
-			boolean isPinned = this.selectedPins.contains(b.id());
-			String shortTitle = b.title();
-			if (this.textRenderer.getWidth(shortTitle) > 96) {
-				shortTitle = this.textRenderer.trimToWidth(shortTitle, 90) + "…";
-			}
-			final String trimmedTitle = shortTitle;
-			ButtonWidget pb = ButtonWidget.builder(Text.literal((isPinned ? "§e📌 " : "§7+ ") + trimmedTitle), btn -> {
-				togglePin(b.id(), btn, trimmedTitle);
-			}).dimensions(px, py, 124, 17).build();
-			this.addDrawableChild(pb);
-		}
+		this.choosePinsBtn = ButtonWidget.builder(Text.literal("§b📌 Choose Builds…"), b -> openPinPicker())
+			.dimensions(winX + WINDOW_WIDTH - 128, winY + 167, 116, 15)
+			.tooltip(Tooltip.of(Text.literal(
+				ownBuilds.isEmpty()
+					? "No published builds available to pin yet"
+					: "Search, filter by folder, sort, and reorder your Top 3 builds"
+			)))
+			.build();
+		this.choosePinsBtn.active = !this.saving && !ownBuilds.isEmpty();
+		this.addDrawableChild(this.choosePinsBtn);
+
+		rebuildPinSlotButtons(winX, winY);
 
 		this.saveBtn = ButtonWidget.builder(Text.literal("§a✔ Save Profile"), b -> saveChanges())
 			.dimensions(winX + WINDOW_WIDTH - 116, winY + WINDOW_HEIGHT - 26, 104, 18)
 			.build();
+		this.saveBtn.active = !this.saving;
 		this.addDrawableChild(this.saveBtn);
 
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("§7Cancel"), b -> closeScreen())
@@ -141,20 +170,90 @@ public class CreatorProfileEditScreen extends Screen {
 		}
 	}
 
-	private void togglePin(String id, ButtonWidget btn, String shortTitle) {
-		if (this.selectedPins.contains(id)) {
-			this.selectedPins.remove(id);
-			btn.setMessage(Text.literal("§7+ " + shortTitle));
-			this.statusText = "";
-		} else {
-			if (this.selectedPins.size() >= MarketplaceConfig.MAX_PINNED_BUILDS) {
-				this.statusText = "§eMax 3 builds can be pinned at once.";
-				return;
-			}
-			this.selectedPins.add(id);
-			btn.setMessage(Text.literal("§e📌 " + shortTitle));
-			this.statusText = "";
+	private void rebuildPinSlotButtons(int winX, int winY) {
+		for (ButtonWidget oldBtn : this.pinSlotButtons) {
+			this.remove(oldBtn);
 		}
+		this.pinSlotButtons.clear();
+
+		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
+		if (ownBuilds.isEmpty()) {
+			return;
+		}
+		int sy = winY + PIN_SLOT_Y_OFFSET;
+		for (int i = 0; i < this.selectedPins.size(); i++) {
+			final int slotIdx = i;
+			final String pinId = this.selectedPins.get(i);
+			int sx = winX + 12 + i * (PIN_SLOT_W + PIN_SLOT_GAP);
+
+			ButtonWidget unpinBtn = ButtonWidget.builder(Text.literal("§c✕"), b -> {
+				if (this.saving) return;
+				this.selectedPins.remove(pinId);
+				this.statusText = "";
+				rebuildPinSlotButtons(winX, winY);
+			}).dimensions(sx + PIN_SLOT_W - 17, sy + 3, 14, 13)
+				.tooltip(Tooltip.of(Text.literal("Unpin from slot #" + (slotIdx + 1))))
+				.build();
+			unpinBtn.active = !this.saving;
+			this.pinSlotButtons.add(unpinBtn);
+			this.addDrawableChild(unpinBtn);
+
+			if (this.selectedPins.size() > 1) {
+				ButtonWidget leftBtn = ButtonWidget.builder(Text.literal("§7◀"), b -> {
+					if (this.saving) return;
+					if (CreatorPinBuildsModalScreen.movePin(this.selectedPins, slotIdx, -1)) {
+						this.statusText = "";
+						rebuildPinSlotButtons(winX, winY);
+					}
+				}).dimensions(sx + PIN_SLOT_W - 32, sy + 18, 14, 13)
+					.tooltip(Tooltip.of(Text.literal("Move pin left")))
+					.build();
+				leftBtn.active = !this.saving && slotIdx > 0;
+				this.pinSlotButtons.add(leftBtn);
+				this.addDrawableChild(leftBtn);
+
+				ButtonWidget rightBtn = ButtonWidget.builder(Text.literal("§7▶"), b -> {
+					if (this.saving) return;
+					if (CreatorPinBuildsModalScreen.movePin(this.selectedPins, slotIdx, 1)) {
+						this.statusText = "";
+						rebuildPinSlotButtons(winX, winY);
+					}
+				}).dimensions(sx + PIN_SLOT_W - 17, sy + 18, 14, 13)
+					.tooltip(Tooltip.of(Text.literal("Move pin right")))
+					.build();
+				rightBtn.active = !this.saving && slotIdx + 1 < this.selectedPins.size();
+				this.pinSlotButtons.add(rightBtn);
+				this.addDrawableChild(rightBtn);
+			}
+		}
+	}
+
+	private void openPinPicker() {
+		if (this.client == null || this.saving) return;
+		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
+		if (ownBuilds.isEmpty()) return;
+		captureDraftInputs();
+		List<MarketplaceModels.CreatorBundle> bundles = this.initialProfile != null ? this.initialProfile.bundles() : List.of();
+		this.client.setScreen(new CreatorPinBuildsModalScreen(
+			this,
+			ownBuilds,
+			bundles,
+			List.copyOf(this.selectedPins),
+			updatedPins -> {
+				this.selectedPins.clear();
+				this.selectedPins.addAll(CreatorPinBuildsModalScreen.normalizePinnedIds(updatedPins, ownBuilds));
+				this.statusText = "";
+			}
+		));
+	}
+
+	private void setPinControlsActive(boolean active) {
+		if (this.choosePinsBtn != null) {
+			this.choosePinsBtn.active = active && !getPinnableBuilds().isEmpty();
+		}
+		int winX = (this.width - WINDOW_WIDTH) / 2;
+		int winY = (this.height - WINDOW_HEIGHT) / 2;
+		rebuildPinSlotButtons(winX, winY);
 	}
 
 	private void saveChanges() {
@@ -181,6 +280,7 @@ public class CreatorProfileEditScreen extends Screen {
 
 		this.saving = true;
 		this.saveBtn.active = false;
+		setPinControlsActive(false);
 		this.statusText = "§7Saving via Mojang session...";
 		MarketplaceAuthManager.getInstance().refreshBanStatusOnWriteRetry();
 		String bio = this.bioField != null ? this.bioField.getText().trim() : "";
@@ -190,6 +290,7 @@ public class CreatorProfileEditScreen extends Screen {
 			this.client.execute(() -> {
 				this.saving = false;
 				this.saveBtn.active = true;
+				setPinControlsActive(true);
 				if (err != null) {
 					this.statusText = "§c" + MarketplaceApiClient.formatFetchErrorMessage(err);
 				} else {
@@ -204,6 +305,26 @@ public class CreatorProfileEditScreen extends Screen {
 		if (this.client != null) {
 			this.client.setScreen(this.parentScreen);
 		}
+	}
+
+	@Override
+	public boolean mouseClicked(double mouseX, double mouseY, int button) {
+		if (button == GLFW.GLFW_MOUSE_BUTTON_1 && !this.saving) {
+			List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
+			if (!ownBuilds.isEmpty()) {
+				int winX = (this.width - WINDOW_WIDTH) / 2;
+				int winY = (this.height - WINDOW_HEIGHT) / 2;
+				int sy = winY + PIN_SLOT_Y_OFFSET;
+				for (int i = this.selectedPins.size(); i < MarketplaceConfig.MAX_PINNED_BUILDS; i++) {
+					int sx = winX + 12 + i * (PIN_SLOT_W + PIN_SLOT_GAP);
+					if (mouseX >= sx && mouseX < sx + PIN_SLOT_W && mouseY >= sy && mouseY < sy + PIN_SLOT_H) {
+						openPinPicker();
+						return true;
+					}
+				}
+			}
+		}
+		return super.mouseClicked(mouseX, mouseY, button);
 	}
 
 	@Override
@@ -258,9 +379,9 @@ public class CreatorProfileEditScreen extends Screen {
 		List<MarketplaceModels.BlueprintSummary> ownBuilds = getPinnableBuilds();
 		if (ownBuilds.isEmpty()) {
 			int pinEmptyX = winX + 12;
-			int pinEmptyY = winY + 184;
+			int pinEmptyY = winY + PIN_SLOT_Y_OFFSET;
 			int pinEmptyW = WINDOW_WIDTH - 24;
-			int pinEmptyH = 38;
+			int pinEmptyH = PIN_SLOT_H;
 			context.fill(pinEmptyX, pinEmptyY, pinEmptyX + pinEmptyW, pinEmptyY + pinEmptyH, 0x440D141F);
 			context.drawBorder(pinEmptyX, pinEmptyY, pinEmptyW, pinEmptyH, 0xFF1E2D3E);
 			List<OrderedText> emptyLines = this.textRenderer.wrapLines(
@@ -277,6 +398,42 @@ public class CreatorProfileEditScreen extends Screen {
 				context.drawTextWithShadow(this.textRenderer, line, lx, startY + i * lineStep, 0x888888);
 			}
 			context.disableScissor();
+		} else {
+			int sy = winY + PIN_SLOT_Y_OFFSET;
+			for (int i = 0; i < MarketplaceConfig.MAX_PINNED_BUILDS; i++) {
+				int sx = winX + 12 + i * (PIN_SLOT_W + PIN_SLOT_GAP);
+				if (i < this.selectedPins.size()) {
+					MarketplaceModels.BlueprintSummary pb = findPinnableBuild(ownBuilds, this.selectedPins.get(i));
+					context.fill(sx, sy, sx + PIN_SLOT_W, sy + PIN_SLOT_H, 0x661B2D44);
+					context.drawBorder(sx, sy, PIN_SLOT_W, PIN_SLOT_H, 0xFF00A3CC);
+
+					String title = pb != null ? pb.title() : "Unknown";
+					String line1 = "§e#" + (i + 1) + " §f" + title;
+					int maxTitleW = PIN_SLOT_W - 24;
+					if (this.textRenderer.getWidth(line1) > maxTitleW) {
+						line1 = this.textRenderer.trimToWidth(line1, Math.max(12, maxTitleW - 6)) + "…";
+					}
+					context.drawTextWithShadow(this.textRenderer, Text.literal(line1), sx + 4, sy + 5, 0xFFFFFF);
+
+					if (pb != null) {
+						String stat = "§b📥 " + MarketplaceModels.formatCompactCount(pb.downloads());
+						int maxStatW = this.selectedPins.size() > 1 ? PIN_SLOT_W - 40 : PIN_SLOT_W - 10;
+						if (this.textRenderer.getWidth(stat) > maxStatW) {
+							stat = this.textRenderer.trimToWidth(stat, Math.max(12, maxStatW - 6)) + "…";
+						}
+						context.drawTextWithShadow(this.textRenderer, Text.literal(stat), sx + 4, sy + 20, 0xCCCCCC);
+					}
+				} else {
+					boolean hovered = !this.saving && mouseX >= sx && mouseX < sx + PIN_SLOT_W && mouseY >= sy && mouseY < sy + PIN_SLOT_H;
+					context.fill(sx, sy, sx + PIN_SLOT_W, sy + PIN_SLOT_H, hovered ? 0x551A2B3D : 0x440D141F);
+					context.drawBorder(sx, sy, PIN_SLOT_W, PIN_SLOT_H, hovered ? 0xFF00A3CC : 0xFF1E2D3E);
+					context.drawCenteredTextWithShadow(
+						this.textRenderer,
+						Text.literal((hovered ? "§b+ Pick #" : "§8#") + (i + 1) + (hovered ? "" : " Empty")),
+						sx + PIN_SLOT_W / 2, sy + 13, hovered ? 0x70D0FF : 0x777777
+					);
+				}
+			}
 		}
 
 		if (!this.statusText.isEmpty()) {
@@ -291,5 +448,21 @@ public class CreatorProfileEditScreen extends Screen {
 			context.disableScissor();
 		}
 		super.render(context, mouseX, mouseY, delta);
+
+		if (!ownBuilds.isEmpty()) {
+			int sy = winY + PIN_SLOT_Y_OFFSET;
+			for (int i = 0; i < this.selectedPins.size(); i++) {
+				int sx = winX + 12 + i * (PIN_SLOT_W + PIN_SLOT_GAP);
+				if (mouseX >= sx && mouseX < sx + PIN_SLOT_W && mouseY >= sy && mouseY < sy + PIN_SLOT_H) {
+					boolean overUnpin = mouseX >= sx + PIN_SLOT_W - 17 && mouseX < sx + PIN_SLOT_W - 3 && mouseY >= sy + 3 && mouseY < sy + 16;
+					boolean overReorder = this.selectedPins.size() > 1 && mouseX >= sx + PIN_SLOT_W - 32 && mouseX < sx + PIN_SLOT_W - 3 && mouseY >= sy + 18 && mouseY < sy + 31;
+					if (!overUnpin && !overReorder) {
+						MarketplaceModels.BlueprintSummary pb = findPinnableBuild(ownBuilds, this.selectedPins.get(i));
+						context.drawTooltip(this.textRenderer, CreatorPinBuildsModalScreen.buildPinSlotTooltip(i + 1, pb), mouseX, mouseY);
+					}
+					break;
+				}
+			}
+		}
 	}
 }

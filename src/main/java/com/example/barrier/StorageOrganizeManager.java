@@ -47,11 +47,11 @@ import net.minecraft.world.chunk.WorldChunk;
  *   <li>Blocked while the owner has any active build (blueprint/area) or mining session in {@link ConstructionManager}.</li>
  *   <li>Preempted immediately if the owner starts a build or mining session (requires clicking Organize again later).</li>
  *   <li>{@code LOCKED} containers and Shulker Boxes are never modified.</li>
- *   <li>Filtered {@code OPEN} containers keep allowed items and eject disallowed items.</li>
- *   <li>Unfiltered non-Drain {@code OPEN} containers export items that fit into a matching filtered {@code OPEN} container,
+ *   <li>Filtered non-Drain {@code OPEN} containers keep allowed items and eject disallowed items.</li>
+ *   <li>Unfiltered non-Drain {@code OPEN} containers export items that fit into a matching filtered non-Drain {@code OPEN} container,
  *       and accept fallback items from Drain or disallowed filtered containers.</li>
- *   <li>{@code Drain}-marked containers ({@code TAKE_ONLY} or unfiltered {@code OPEN}) empty their contents into matching
- *       filtered {@code OPEN} containers first, then non-Drain unfiltered {@code OPEN} containers.</li>
+ *   <li>{@code Drain}-marked containers ({@code TAKE_ONLY}, unfiltered {@code OPEN}, or filtered {@code OPEN}) empty all their contents
+ *       into matching non-Drain filtered {@code OPEN} containers first, then non-Drain unfiltered {@code OPEN} containers.</li>
  *   <li>If a destination container is full (or no destination has space), items are left in place without creating new chests.</li>
  * </ul>
  */
@@ -1102,7 +1102,7 @@ public final class StorageOrganizeManager {
 
 				Identifier itemId = stack.itemId;
 				boolean disallowedInFiltered = srcHasFilter && !src.allowedItems.contains(itemId);
-				if (srcHasFilter && !disallowedInFiltered) {
+				if (srcHasFilter && !srcIsDrain && !disallowedInFiltered) {
 					continue;
 				}
 

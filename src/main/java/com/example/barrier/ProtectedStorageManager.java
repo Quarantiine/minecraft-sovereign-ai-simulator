@@ -348,8 +348,9 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Toggles the per-container Organize Drain flag on {@code pos} (and paired double-chest half).
-	 * Drain is strictly allowed only on {@link StorageAccessMode#TAKE_ONLY} or unfiltered {@link StorageAccessMode#OPEN}
-	 * containers. Returns {@code null} if {@code pos} is not a valid storage container.
+	 * Drain is allowed on {@link StorageAccessMode#TAKE_ONLY} and {@link StorageAccessMode#OPEN}
+	 * (unfiltered or filtered) containers, excluding {@link StorageAccessMode#LOCKED} and Shulker Boxes.
+	 * Returns {@code null} if {@code pos} is not a valid storage container.
 	 */
 	public synchronized ToggleDrainResult toggleContainerDrain(
 		ServerWorld world,
@@ -422,8 +423,9 @@ public class ProtectedStorageManager {
 	 * <p>
 	 * When a non-empty allowlist is applied, the player's own {@code LOCKED} or {@code TAKE_ONLY} access mode
 	 * on that container (and paired double-chest half) is automatically switched to {@link StorageAccessMode#OPEN}
-	 * so minions can immediately store the allowed items. Clearing a filter (empty list) preserves any existing
-	 * lock/take-only state, and toggling {@code LOCKED}/{@code TAKE_ONLY} later preserves the saved filter.
+	 * so minions can immediately store the allowed items. Any existing Drain flag is preserved on filtered
+	 * containers. Clearing a filter (empty list) preserves any existing lock/take-only/drain state, and toggling
+	 * {@code LOCKED}/{@code TAKE_ONLY} later preserves the saved filter.
 	 *
 	 * @return The sanitized set of allowed item IDs, or {@code null} if {@code pos} is not a valid container.
 	 */
@@ -488,7 +490,6 @@ public class ProtectedStorageManager {
 					}
 				}
 			}
-			clearDrainPositionsForOwner(dim, owner, targets);
 		}
 
 		markDirty();
@@ -708,12 +709,12 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Returns true if {@code pos} may be marked as Drain during Organize
-	 * (strictly {@link StorageAccessMode#TAKE_ONLY} or unfiltered {@link StorageAccessMode#OPEN}).
+	 * ({@link StorageAccessMode#TAKE_ONLY} or {@link StorageAccessMode#OPEN}, unfiltered or filtered;
+	 * excludes {@link StorageAccessMode#LOCKED} and Shulker Boxes).
 	 */
 	public boolean isDrainEligible(World world, BlockPos pos) {
 		if (world == null || pos == null) return false;
 		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
-		if (hasItemFilter(world, pos)) return false;
 		if (world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
 			BlockEntity be = world.getBlockEntity(pos);
 			if (be instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
@@ -746,7 +747,7 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Returns all Drain-enabled positions configured by {@code ownerUuid} in {@code world},
-	 * pruning stale entries in loaded chunks or entries that became ineligible (locked/filtered).
+	 * pruning stale entries in loaded chunks or entries that became ineligible (locked or shulker).
 	 */
 	public synchronized List<BlockPos> getDrainPositionsForPlayer(World world, UUID ownerUuid) {
 		if (world == null || ownerUuid == null) return List.of();

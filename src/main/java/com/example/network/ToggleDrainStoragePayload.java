@@ -7,8 +7,8 @@ import net.minecraft.util.Identifier;
 import net.minecraft.util.math.BlockPos;
 
 /**
- * C2S payload toggling whether a {@code TAKE_ONLY} or unfiltered {@code OPEN} storage container
- * is marked to be drained during an Organize pass.
+ * C2S payload toggling whether a {@code TAKE_ONLY} or {@code OPEN} (unfiltered or filtered)
+ * storage container is marked to be drained during an Organize pass.
  */
 public record ToggleDrainStoragePayload(BlockPos pos) implements CustomPayload {
 

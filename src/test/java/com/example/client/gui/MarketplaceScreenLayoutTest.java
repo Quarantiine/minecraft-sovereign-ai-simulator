@@ -190,6 +190,18 @@ public class MarketplaceScreenLayoutTest {
 			editSrc.contains("int statusY = winY + 228;") && editSrc.contains("context.enableScissor(statusX, winY + 226"),
 			"CreatorProfileEditScreen must render wrapped/scissored statusText above Cancel/Save buttons"
 		);
+		Assertions.assertTrue(
+			editSrc.contains("openPinPicker()") && editSrc.contains("CreatorPinBuildsModalScreen")
+				&& editSrc.contains("captureDraftInputs()") && !editSrc.contains("Math.min(6, ownBuilds.size())"),
+			"CreatorProfileEditScreen must use the 3-slot strip + dedicated picker modal without the 6-build cap and preserve unsaved bio/handles"
+		);
+		String pickerSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/CreatorPinBuildsModalScreen.java"), StandardCharsets.UTF_8);
+		Assertions.assertTrue(
+			pickerSrc.contains("BundleDropdownWidget") && pickerSrc.contains("SortMode")
+				&& pickerSrc.contains("movePin(") && pickerSrc.contains("renderOverlay(")
+				&& pickerSrc.contains("protected void applyBlur(float delta)"),
+			"CreatorPinBuildsModalScreen must support folder filtering, sorting, pin reordering, overlay rendering, and unblurred rendering"
+		);
 	}
 
 	@Test

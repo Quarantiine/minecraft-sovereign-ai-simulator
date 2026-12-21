@@ -80,8 +80,10 @@ public class NonBlockingConstructionAndModalTest {
 
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientSrc.contains("tryOpenUnfinishedBlueprintModal("));
+		Assertions.assertTrue(clientSrc.contains("hasCompleteBuildAreaSelection(stack)"),
+			"BUILD -> AREA without complete Pos1/Pos2 must also allow right-clicking unfinished builds");
 		Assertions.assertTrue(clientSrc.contains("isInteractiveVanillaBlock(world, hitResult.getBlockPos())"),
-			"Unselected BUILD -> BLUEPRINT must keep chests/doors passing through to vanilla");
+			"Unselected BUILD -> BLUEPRINT / AREA must keep chests/doors passing through to vanilla");
 
 		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/UnfinishedBlueprintModalScreen.java"));
 		Assertions.assertTrue(modalSrc.contains("dimensions(startX + 12, footerY, 102, 20)"));

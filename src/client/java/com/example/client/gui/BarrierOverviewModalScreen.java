@@ -478,8 +478,8 @@ public class BarrierOverviewModalScreen extends Screen {
 			String drainSub = drainOn ? " §8• §eDrain ON" : "";
 			String title = "§a🔓 " + label + (filterSummary.isEmpty() ? "" : " §b⚙") + drainTag;
 			String statusText = hasLoadedContainer
-					? (filterSummary.isEmpty() ? (" §8• §aOpen: take + store (32m)" + drainSub) : (" §8• §aOpen" + filterSummary))
-					: (" §8• §7Chunk unloaded" + filterSummary);
+					? (filterSummary.isEmpty() ? (" §8• §aOpen: take + store (32m)" + drainSub) : (" §8• §aOpen" + filterSummary + drainSub))
+					: (" §8• §7Chunk unloaded" + filterSummary + drainSub);
 			String subtitle = "§7Pos: §f" + pos.getX() + ", " + pos.getY() + ", " + pos.getZ() + statusText;
 			StringBuilder groupCoords = new StringBuilder();
 			if (hasLoadedContainer && this.client != null && this.client.world != null) {
@@ -645,11 +645,14 @@ public class BarrierOverviewModalScreen extends Screen {
 				? ClientProtectedStorageTracker.getAllowedItems(world, entry.pos())
 				: Set.of();
 		boolean hasFilter = !allowed.isEmpty();
-		boolean drainOn = entry.pos() != null && !hasFilter && ClientProtectedStorageTracker.isDrainEnabled(world, entry.pos());
+		boolean drainOn = entry.pos() != null && ClientProtectedStorageTracker.isDrainEnabled(world, entry.pos());
 		rw.filterBtn.setMessage(Text.literal(hasFilter ? "§b⚙" : (drainOn ? "§e⚙" : "§7⚙")));
 		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		if (!entry.chunkLoaded()) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal("§eMove closer (chunk must be loaded) to edit chest filter & Drain.")));
+		} else if (hasFilter && drainOn) {
+			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
+					"§b⚙ Chest Filter (" + allowed.size() + " allowed) §8• §e🪣 Drain ON\n§7Click to edit allowed deposit items or toggle Drain.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
 		} else if (hasFilter) {
 			rw.filterBtn.setTooltip(Tooltip.of(Text.literal(
 					"§b⚙ Chest Filter (" + allowed.size() + " allowed)\n§7Click to edit allowed deposit items or Drain setting.\n§8In-world: " + keys.modKey() + " + " + keys.attackFull() + " chest.")));
