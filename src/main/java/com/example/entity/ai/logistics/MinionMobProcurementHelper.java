@@ -744,7 +744,7 @@ public final class MinionMobProcurementHelper {
 			}
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) >= 8) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 8);
-				inv.addStack(new ItemStack(Items.FURNACE, 1));
+				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.FURNACE, 1));
 				return true;
 			}
 		}
@@ -756,7 +756,7 @@ public final class MinionMobProcurementHelper {
 				if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) >= 8) {
 					MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 8);
 				}
-				inv.addStack(new ItemStack(Items.BLAST_FURNACE, 1));
+				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.BLAST_FURNACE, 1));
 				return true;
 			}
 		}
@@ -765,7 +765,7 @@ public final class MinionMobProcurementHelper {
 		if (targetItem == Items.SMOKER) {
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) >= 8) {
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 8);
-				inv.addStack(new ItemStack(Items.SMOKER, 1));
+				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.SMOKER, 1));
 				return true;
 			}
 		}

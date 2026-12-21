@@ -1069,7 +1069,9 @@ public class MinionLogisticsAndHarvestingTest {
 			+ "\n"
 			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"))
 			+ "\n"
-			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"))
+			+ "\n"
+			+ Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionFurnaceWorkstationHelper.java"));
 
 		// Quarry resources
 		Assertions.assertTrue(source.contains("public static boolean isQuarryResource(Item item)"),
@@ -1101,9 +1103,10 @@ public class MinionLogisticsAndHarvestingTest {
 		// Multi-tier tool blocks & workstation interactions
 		Assertions.assertTrue(source.contains("findNearbyToolBlock"),
 			"MinionHarvestingHelper must scan for nearby tool blocks");
-		Assertions.assertTrue(source.contains("Blocks.FURNACE"), "Must support furnace workstations");
-		Assertions.assertTrue(source.contains("Blocks.BLAST_FURNACE"), "Must support blast furnaces");
-		Assertions.assertTrue(source.contains("Blocks.SMOKER"), "Must support smoker workstations");
+		Assertions.assertTrue(source.contains("AbstractFurnaceBlockEntity"), "Must support all furnace block entities (Furnace, Blast Furnace, Smoker, and modded subclasses)");
+		Assertions.assertTrue(source.contains("Items.FURNACE"), "Must support furnace workstations");
+		Assertions.assertTrue(source.contains("Items.BLAST_FURNACE"), "Must support blast furnaces");
+		Assertions.assertTrue(source.contains("Items.SMOKER"), "Must support smoker workstations");
 		Assertions.assertTrue(source.contains("Blocks.CRAFTING_TABLE"), "Must support crafting tables");
 		Assertions.assertTrue(source.contains("Blocks.STONECUTTER"), "Must support stonecutter workstations");
 
@@ -1849,6 +1852,67 @@ public class MinionLogisticsAndHarvestingTest {
 			"Leaf clearing must protect sealed barriers and active/completed blueprints");
 		Assertions.assertTrue(treeSrc.contains("MinionWorldGatheringHelper.hasAdjacentLava(world, current)"),
 			"Leaf clearing must skip leaves adjacent to lava");
+	}
+
+	@Test
+	@DisplayName("Shared furnace workstation lookup uses cached 128x64 BlockEntity scans, respects barriers/blueprints, and prevents duplicates")
+	void testSharedFurnaceWorkstationContractsAndBounds() throws IOException {
+		// Village radius alignment (128 X/Z, 64 Y)
+		Assertions.assertEquals(128, com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.FURNACE_SEARCH_RADIUS);
+		Assertions.assertEquals(64, com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.FURNACE_VERTICAL_RADIUS);
+
+		net.minecraft.util.math.BlockPos center = new net.minecraft.util.math.BlockPos(0, 64, 0);
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isWithinFurnaceSearchBounds(center, center.add(128, 64, -128)));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isWithinFurnaceSearchBounds(center, center.add(129, 0, 0)));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isWithinFurnaceSearchBounds(center, center.add(0, 65, 0)));
+
+		// Furnace item classification
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isFurnaceItemId("minecraft:furnace"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isFurnaceItemId("minecraft:blast_furnace"));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isFurnaceItemId("minecraft:smoker"));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.isFurnaceItemId("minecraft:cobblestone"));
+
+		// Cobblestone blueprint reservation guard
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.canCraftFallbackFurnace(8, 1));
+		Assertions.assertFalse(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.canCraftFallbackFurnace(20, 15));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.canCraftFallbackFurnace(8, 0));
+		Assertions.assertTrue(com.example.entity.ai.logistics.MinionFurnaceWorkstationHelper.canCraftFallbackFurnace(23, 15));
+
+		// TTL cache hit, expiry, and invalidation
+		String cacheKey = "minecraft:overworld|0,4,0|test-owner";
+		com.example.entity.ai.logistics.MinionLogisticsPerfCache.invalidateStorageCache();
+		Assertions.assertNull(com.example.entity.ai.logistics.MinionLogisticsPerfCache.getFurnaceList(cacheKey, 100L));
+		com.example.entity.ai.logistics.MinionLogisticsPerfCache.putFurnaceList(cacheKey, 100L, List.of(center));
+		Assertions.assertEquals(List.of(center), com.example.entity.ai.logistics.MinionLogisticsPerfCache.getFurnaceList(cacheKey, 120L));
+		Assertions.assertNull(com.example.entity.ai.logistics.MinionLogisticsPerfCache.getFurnaceList(cacheKey, 150L));
+		com.example.entity.ai.logistics.MinionLogisticsPerfCache.putFurnaceList(cacheKey, 200L, List.of(center));
+		com.example.entity.ai.logistics.MinionLogisticsPerfCache.invalidateStorageCache();
+		Assertions.assertNull(com.example.entity.ai.logistics.MinionLogisticsPerfCache.getFurnaceList(cacheKey, 201L));
+
+		// Source-level performance & safety invariants
+		String furnaceSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionFurnaceWorkstationHelper.java"));
+		String transformSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionBlockTransformHelper.java"));
+		String storageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		String procSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionMobProcurementHelper.java"));
+
+		Assertions.assertTrue(furnaceSrc.contains("AbstractFurnaceBlockEntity") && furnaceSrc.contains("chunk.getBlockEntities()"),
+			"Furnace lookup must scan loaded chunk BlockEntity maps for AbstractFurnaceBlockEntity instead of full-volume BlockPos iteration");
+		Assertions.assertFalse(furnaceSrc.contains("iterateOutwards"),
+			"Furnace lookup must never call BlockPos.iterateOutwards across 128x64x128");
+		Assertions.assertTrue(furnaceSrc.contains("isPositionProtectedByOtherOwner"),
+			"Furnace lookup must skip furnaces inside foreign players' sealed Sovereign Barriers");
+		Assertions.assertTrue(furnaceSrc.contains("getRemainingDirectCountForItem"),
+			"Blueprint cobblestone reservation check must use O(1) remainingCountByItem lookup");
+		Assertions.assertTrue(furnaceSrc.contains("pullFurnaceFromNearbyContainers") && furnaceSrc.contains("hasNearbyAllyWithFurnace"),
+			"Furnace helper must withdraw from chests and share allied builders' furnaces before crafting");
+		Assertions.assertTrue(transformSrc.contains("findSharedFurnaceBlock") && transformSrc.contains("ensureFurnaceWorkstation"),
+			"executeSmelt must reuse shared furnace before consuming fuel or smelting");
+		Assertions.assertTrue(storageSrc.contains("MinionFurnaceWorkstationHelper.isFurnaceItem(item)"),
+			"isExcessItem must keep furnace workstations from auto-offloading during builds that require smelting");
+		Assertions.assertTrue(procSrc.contains("giveOrDropItem(minion, new ItemStack(Items.FURNACE, 1))")
+				&& procSrc.contains("giveOrDropItem(minion, new ItemStack(Items.BLAST_FURNACE, 1))")
+				&& procSrc.contains("giveOrDropItem(minion, new ItemStack(Items.SMOKER, 1))"),
+			"MinionMobProcurementHelper must use giveOrDropItem so full backpacks never silently lose furnace crafting materials");
 	}
 }
 

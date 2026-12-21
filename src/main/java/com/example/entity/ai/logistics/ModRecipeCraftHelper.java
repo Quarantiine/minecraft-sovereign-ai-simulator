@@ -1228,17 +1228,9 @@ public final class ModRecipeCraftHelper {
 					BlockPos cutter = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.STONECUTTER);
 					MinionToolCraftingHelper.playStonecutterFeedback(minion, world, cutter);
 				}
-				case SMELTING -> {
-					BlockPos furnace = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER);
+				case SMELTING, BLASTING, SMOKING -> {
+					BlockPos furnace = MinionFurnaceWorkstationHelper.findNearbyFurnaceBlock(world, pos, minion.getOwnerUuid());
 					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, furnace);
-				}
-				case BLASTING -> {
-					BlockPos blast = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.BLAST_FURNACE, Blocks.FURNACE);
-					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, blast);
-				}
-				case SMOKING -> {
-					BlockPos smoker = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.SMOKER, Blocks.FURNACE);
-					MinionToolCraftingHelper.playSmeltingFeedback(minion, world, smoker);
 				}
 				case SMITHING -> {
 					BlockPos smith = MinionBlockTransformHelper.findNearbyToolBlock(world, pos, 16, Blocks.SMITHING_TABLE);

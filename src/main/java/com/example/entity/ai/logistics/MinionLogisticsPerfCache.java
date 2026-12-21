@@ -18,6 +18,7 @@ import net.minecraft.util.math.BlockPos;
 public final class MinionLogisticsPerfCache {
 
 	public static final long STORAGE_CACHE_TTL_TICKS = 50L;
+	public static final long FURNACE_CACHE_TTL_TICKS = 50L;
 	public static final long NEGATIVE_HARVEST_CACHE_TICKS = 60L;
 	public static final long NEGATIVE_SCAVENGE_CACHE_TICKS = 40L;
 	public static final int MAX_GLOBAL_TREES_PER_TICK = 1;
@@ -25,6 +26,7 @@ public final class MinionLogisticsPerfCache {
 	public static final long SESSION_TREE_COOLDOWN_TICKS = 30L;
 
 	private static final Map<String, CachedStorageList> STORAGE_LIST_CACHE = new ConcurrentHashMap<>();
+	private static final Map<String, CachedStorageList> FURNACE_LIST_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, CachedItemCounts> ITEM_COUNT_CACHE = new ConcurrentHashMap<>();
 	private static final Map<Block, Boolean> PROCESSED_BLOCK_CACHE = new ConcurrentHashMap<>();
 	private static final Map<String, Long> NEGATIVE_HARVEST_CACHE = new ConcurrentHashMap<>();
@@ -44,8 +46,35 @@ public final class MinionLogisticsPerfCache {
 
 	public static void invalidateStorageCache() {
 		STORAGE_LIST_CACHE.clear();
+		FURNACE_LIST_CACHE.clear();
 		ITEM_COUNT_CACHE.clear();
 		NEGATIVE_SCAVENGE_CACHE.clear();
+	}
+
+	public static String furnaceCacheKey(ServerWorld world, BlockPos center, UUID ownerUuid) {
+		return world.getRegistryKey().getValue()
+			+ "|" + (center.getX() >> 4) + "," + (center.getY() >> 4) + "," + (center.getZ() >> 4)
+			+ "|" + (ownerUuid != null ? ownerUuid : "none");
+	}
+
+	public static List<BlockPos> getFurnaceList(String key, long worldTime) {
+		CachedStorageList entry = FURNACE_LIST_CACHE.get(key);
+		if (entry == null) return null;
+		if (worldTime >= entry.expiryTick()) {
+			FURNACE_LIST_CACHE.remove(key, entry);
+			return null;
+		}
+		return entry.positions();
+	}
+
+	public static void putFurnaceList(String key, long worldTime, List<BlockPos> positions) {
+		if (FURNACE_LIST_CACHE.size() > 512) {
+			FURNACE_LIST_CACHE.entrySet().removeIf(e -> worldTime >= e.getValue().expiryTick());
+			if (FURNACE_LIST_CACHE.size() > 512) {
+				FURNACE_LIST_CACHE.clear();
+			}
+		}
+		FURNACE_LIST_CACHE.put(key, new CachedStorageList(worldTime + FURNACE_CACHE_TTL_TICKS, List.copyOf(positions)));
 	}
 
 	/** Invalidates only item-count & negative-scavenge caches (e.g. when a player closes a storage container). */

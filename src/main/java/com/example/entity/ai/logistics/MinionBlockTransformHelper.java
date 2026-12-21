@@ -87,6 +87,10 @@ public final class MinionBlockTransformHelper {
 		if (MinionInventoryStorageHelper.countItemInInventory(inv, inputItem) < inputCount) {
 			return false;
 		}
+		BlockPos furnacePos = MinionFurnaceWorkstationHelper.findSharedFurnaceBlock(world, minion, session);
+		if (furnacePos == null && !MinionFurnaceWorkstationHelper.ensureFurnaceWorkstation(minion, world, session)) {
+			return false;
+		}
 		if (!ensureSmeltingFuel(minion, world, session)) {
 			return false;
 		}
@@ -96,31 +100,10 @@ public final class MinionBlockTransformHelper {
 		}
 		minion.setFurnaceFuelTicks(fuelBudget[0]);
 
-		BlockPos furnacePos = findNearbyToolBlock(world, minion.getBlockPos(), 16, Blocks.FURNACE, Blocks.BLAST_FURNACE, Blocks.SMOKER);
-		if (furnacePos == null) {
-			ensureFurnaceWorkstation(minion, world, session);
-		}
-
 		MinionInventoryStorageHelper.consumeItemFromInventory(inv, inputItem, inputCount);
 		MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(outputItem, outputCount));
 		MinionToolCraftingHelper.playSmeltingFeedback(minion, world, furnacePos);
 		return true;
-	}
-
-	private static boolean ensureFurnaceWorkstation(MinionEntity minion, ServerWorld world, ConstructionSession session) {
-		SimpleInventory inv = minion.getInventory();
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.FURNACE) >= 1 || MinionInventoryStorageHelper.countItemInInventory(inv, Items.BLAST_FURNACE) >= 1 || MinionInventoryStorageHelper.countItemInInventory(inv, Items.SMOKER) >= 1) {
-			return true;
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) < 8) {
-			MinionWorldGatheringHelper.quarryNaturalStone(minion, world, Items.COBBLESTONE, 8, session);
-		}
-		if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COBBLESTONE) >= 8) {
-			MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.COBBLESTONE, 8);
-			inv.addStack(new ItemStack(Items.FURNACE, 1));
-			return true;
-		}
-		return false;
 	}
 
 	static boolean executeStonecut(

@@ -650,7 +650,8 @@ public final class MinionInventoryStorageHelper {
 					}
 				}
 			}
-			if (hasSmeltableRequirement && ModRecipeCraftHelper.getFuelBurnTicks(item.getDefaultStack()) > 0) {
+			if (hasSmeltableRequirement && (ModRecipeCraftHelper.getFuelBurnTicks(item.getDefaultStack()) > 0
+				|| MinionFurnaceWorkstationHelper.isFurnaceItem(item))) {
 				return false;
 			}
 		}
