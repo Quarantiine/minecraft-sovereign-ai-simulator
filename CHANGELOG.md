@@ -10,8 +10,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
-- **Open Unfinished Blueprint Modal from `BUILD -> AREA` (`ExampleModClient`, `NonBlockingConstructionAndModalTest`)**:
-  - Allowed right-clicking an active unfinished blueprint or area build's pulsing red missing-resource cell or bounding box while in **`BUILD -> AREA`** without a complete Pos1/Pos2 selection (matching `BUILD -> BLUEPRINT` with `[ ✖ Unselect ]`, preserving vanilla chest/door pass-through, and still prioritizing `BuildAreaConfirmModalScreen` whenever Pos1 and Pos2 are both set).
+- **Open Unfinished Blueprint Modal from `BUILD -> AREA` (`ExampleModClient`, `ModNetworking`, `NonBlockingConstructionAndModalTest`)**:
+  - Allowed right-clicking directly on an active unfinished blueprint or area build's pulsing red missing-resource cell or bounding box in **`BUILD -> AREA`** (whether or not `Pos1`/`Pos2` are selected) to open **`UnfinishedBlueprintModalScreen`**, while right-clicking anywhere else acts as normal by opening `BuildAreaConfirmModalScreen` to submit the selected area (and keeping vanilla chest/door pass-through when unselected).
+  - Cleared `buildCorners` on the server's held Command Scepter inside `ModNetworking.handleStartBuildArea` and `handleStartCustomAreaEdit` so stale `Pos1`/`Pos2` NBT never resyncs back after starting an area build.
 - **Allow Drain Mark on Filtered Chests (`ProtectedStorageManager`, `StorageOrganizeManager`, `ClientProtectedStorageTracker`, `ChestItemFilterModalScreen`, `BarrierOverviewModalScreen`, `BarrierHologramRenderer`, `ModNetworking`, `ToggleDrainStoragePayload`, `StorageOrganizeAndDrainTest`)**:
   - Allowed item-filtered chests (alongside `OPEN` and `TAKE_ONLY` chests) to receive and keep the **Drain** mark; `LOCKED` chests and Shulker Boxes remain excluded.
   - Updated `StorageOrganizeManager.planVirtualTransfer` so **Filtered + Drain** chests drain **all** items (both allowed and disallowed) into matching non-Drain filtered `OPEN` chests first or non-Drain unfiltered `OPEN` chests as fallback, while remaining excluded as Organize destinations.

@@ -80,10 +80,13 @@ public class NonBlockingConstructionAndModalTest {
 
 		String clientSrc = Files.readString(Path.of("src/client/java/com/example/client/ExampleModClient.java"));
 		Assertions.assertTrue(clientSrc.contains("tryOpenUnfinishedBlueprintModal("));
-		Assertions.assertTrue(clientSrc.contains("hasCompleteBuildAreaSelection(stack)"),
-			"BUILD -> AREA without complete Pos1/Pos2 must also allow right-clicking unfinished builds");
+		Assertions.assertTrue(clientSrc.contains("CommandScepterItem.BUILD_MODAL_OPENER = (player, hand, stack, p1, p2) -> {\n\t\t\tMinecraftClient client = MinecraftClient.getInstance();\n\t\t\tif (tryOpenUnfinishedBlueprintModal(client, player, stack)) {"),
+			"BUILD -> AREA must check unfinished builds first when clicking directly on an unfinished build, falling back to Area Confirm otherwise");
 		Assertions.assertTrue(clientSrc.contains("isInteractiveVanillaBlock(world, hitResult.getBlockPos())"),
 			"Unselected BUILD -> BLUEPRINT / AREA must keep chests/doors passing through to vanilla");
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertTrue(netSrc.contains("clearServerBuildCorners(player)"),
+			"Server must clear scepter build corners when starting an area build so stale Pos1/Pos2 cannot resync");
 
 		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/UnfinishedBlueprintModalScreen.java"));
 		Assertions.assertTrue(modalSrc.contains("dimensions(startX + 12, footerY, 102, 20)"));

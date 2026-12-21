@@ -1614,6 +1614,7 @@ public class ModNetworking {
 			com.example.construction.ConstructionSession session = com.example.construction.ConstructionManager.getInstance()
 				.startAreaBuildSession(world, pos1, pos2, fillState, player);
 			if (session != null && session.isActive()) {
+				clearServerBuildCorners(player);
 				world.playSound(
 					null, player.getX(), player.getY(), player.getZ(),
 					SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.0F
@@ -1736,6 +1737,7 @@ public class ModNetworking {
 				);
 			}
 			if (!removeBlocks.isEmpty() || !placeBlocks.isEmpty()) {
+				clearServerBuildCorners(player);
 				world.playSound(
 					null, player.getX(), player.getY(), player.getZ(),
 					SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 1.0F, 1.0F
@@ -1743,6 +1745,18 @@ public class ModNetworking {
 			}
 		} catch (Exception e) {
 			player.sendMessage(Text.literal("§c⚠ Failed to start custom area build: " + e.getMessage()), true);
+		}
+	}
+
+	private static void clearServerBuildCorners(ServerPlayerEntity player) {
+		if (player == null) return;
+		ItemStack main = player.getMainHandStack();
+		if (main.isOf(ModItems.COMMAND_SCEPTER)) {
+			com.example.item.custom.CommandScepterItem.clearBuildCorners(main);
+		}
+		ItemStack off = player.getOffHandStack();
+		if (off.isOf(ModItems.COMMAND_SCEPTER)) {
+			com.example.item.custom.CommandScepterItem.clearBuildCorners(off);
 		}
 	}
 

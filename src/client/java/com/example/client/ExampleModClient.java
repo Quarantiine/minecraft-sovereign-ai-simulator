@@ -141,6 +141,10 @@ public class ExampleModClient implements ClientModInitializer {
 
 		// Register the Build Area Confirm Modal opener callback for CommandScepterItem right-click in BUILD AREA mode
 		CommandScepterItem.BUILD_MODAL_OPENER = (player, hand, stack, p1, p2) -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			if (tryOpenUnfinishedBlueprintModal(client, player, stack)) {
+				return;
+			}
 			if (com.example.client.renderer.ClientBuildCaptureTracker.hasCompleteSelection()) {
 				p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
 				p2 = com.example.client.renderer.ClientBuildCaptureTracker.getPos2();
@@ -148,11 +152,8 @@ public class ExampleModClient implements ClientModInitializer {
 				if (p1 == null) p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
 				if (p2 == null) p2 = com.example.client.renderer.ClientBuildCaptureTracker.getPos2();
 			}
-			MinecraftClient client = MinecraftClient.getInstance();
 			if (p1 != null && p2 != null) {
 				client.setScreen(new com.example.client.gui.BuildAreaConfirmModalScreen(p1, p2, stack, null));
-			} else if (tryOpenUnfinishedBlueprintModal(client, player, stack)) {
-				return;
 			} else if (player != null) {
 				String atk = ClientKeybindLabels.get().attackFull();
 				player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
@@ -596,9 +597,8 @@ public class ExampleModClient implements ClientModInitializer {
 				return ActionResult.PASS;
 			}
 			if (CommandScepterItem.getMode(stack) == CommandMode.BUILD
-				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA
-				&& !hasCompleteBuildAreaSelection(stack)) {
-				if (hitResult != null && isInteractiveVanillaBlock(world, hitResult.getBlockPos())) {
+				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA) {
+				if (!hasCompleteBuildAreaSelection(stack) && hitResult != null && isInteractiveVanillaBlock(world, hitResult.getBlockPos())) {
 					return ActionResult.PASS;
 				}
 				if (!player.getItemCooldownManager().isCoolingDown(stack.getItem())
@@ -734,6 +734,10 @@ public class ExampleModClient implements ClientModInitializer {
 
 			if (mode == CommandMode.BUILD) {
 				if (CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA) {
+					MinecraftClient client = MinecraftClient.getInstance();
+					if (tryOpenUnfinishedBlueprintModal(client, player, stack)) {
+						return TypedActionResult.success(stack);
+					}
 					BlockPos p1 = CommandScepterItem.getBuildPos1(stack);
 					if (p1 == null) p1 = com.example.client.renderer.ClientBuildCaptureTracker.getPos1();
 					BlockPos p2 = CommandScepterItem.getBuildPos2(stack);
@@ -742,15 +746,12 @@ public class ExampleModClient implements ClientModInitializer {
 						if (CommandScepterItem.BUILD_MODAL_OPENER != null) {
 							CommandScepterItem.BUILD_MODAL_OPENER.openBuildModal(player, hand, stack, p1, p2);
 						} else {
-							MinecraftClient.getInstance().setScreen(new com.example.client.gui.BuildAreaConfirmModalScreen(p1, p2, stack, null));
+							client.setScreen(new com.example.client.gui.BuildAreaConfirmModalScreen(p1, p2, stack, null));
 						}
 						player.getItemCooldownManager().set(stack.getItem(), 4);
 						player.swingHand(hand);
 						return TypedActionResult.success(stack);
 					} else {
-						if (tryOpenUnfinishedBlueprintModal(MinecraftClient.getInstance(), player, stack)) {
-							return TypedActionResult.success(stack);
-						}
 						String atk = ClientKeybindLabels.get().attackFull();
 						player.sendMessage(Text.literal("§c✦ " + atk + " two blocks to set Pos1 and Pos2 before confirming area fill!§r"), true);
 						player.getItemCooldownManager().set(stack.getItem(), 4);
