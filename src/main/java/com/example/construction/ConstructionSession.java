@@ -624,6 +624,66 @@ public class ConstructionSession {
 		return false;
 	}
 
+	/**
+	 * Returns true when a DISMANTLE session has finished every queued task (no pending or claimed tasks)
+	 * and either the world bounding box is empty or only refilled fluid blocks (water/lava) remain.
+	 * Prevents miners from freezing indefinitely when removing water from an infinite lake or river.
+	 */
+	public synchronized boolean isDismantleCompleteOrOnlyRefilledFluids(World world) {
+		if (this.mode != SessionMode.DISMANTLE || this.completedCount < this.tasks.size()) {
+			return false;
+		}
+		if (world == null || !hasRemainingBlocksInWorld(world)) {
+			return true;
+		}
+		if (!this.pendingByLayerAndSector.isEmpty() || !this.claimedTasks.isEmpty()) {
+			return false;
+		}
+		return !hasRemainingNonFluidBlocksInWorld(world);
+	}
+
+	private boolean hasRemainingNonFluidBlocksInWorld(World world) {
+		if (isTargetedExactDismantle()) {
+			for (BlueprintBlock bpBlock : this.blueprint.getBlocks()) {
+				BlockPos pos = this.anchorPos.add(bpBlock.offset().getX(), bpBlock.offset().getY(), bpBlock.offset().getZ());
+				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return true;
+				BlockState state = world.getBlockState(pos);
+				if (!state.isAir() && !isIndestructible(state, world, pos) && !isFluid(state)) {
+					return true;
+				}
+			}
+			return false;
+		}
+		BlockPos.Mutable mut = new BlockPos.Mutable();
+		int minX = this.worldBoundingBox.getMinX(), maxX = this.worldBoundingBox.getMaxX();
+		int minY = this.worldBoundingBox.getMinY(), maxY = this.worldBoundingBox.getMaxY();
+		int minZ = this.worldBoundingBox.getMinZ(), maxZ = this.worldBoundingBox.getMaxZ();
+		for (int y = minY; y <= maxY; y++) {
+			for (int x = minX; x <= maxX; x++) {
+				int cx = x >> 4;
+				for (int z = minZ; z <= maxZ; z++) {
+					if (world instanceof ServerWorld sw) {
+						net.minecraft.world.chunk.WorldChunk chunk = sw.getChunk(cx, z >> 4);
+						int sectionIdx = chunk.getSectionIndex(y);
+						net.minecraft.world.chunk.ChunkSection[] sections = chunk.getSectionArray();
+						if (sectionIdx >= 0 && sectionIdx < sections.length) {
+							net.minecraft.world.chunk.ChunkSection section = sections[sectionIdx];
+							if (section == null || section.isEmpty()) continue;
+						}
+					}
+					mut.set(x, y, z);
+					BlockState state = world.getBlockState(mut);
+					if (!state.isAir() && !isIndestructible(state, world, mut) && !isFluid(state)) {
+						if (this.curatedBlockIds.isEmpty() || this.curatedBlockIds.contains(net.minecraft.registry.Registries.BLOCK.getId(state.getBlock()))) {
+							return true;
+						}
+					}
+				}
+			}
+		}
+		return false;
+	}
+
 	public Set<Identifier> getCuratedBlockIds() {
 		return this.curatedBlockIds;
 	}
@@ -1006,7 +1066,7 @@ public class ConstructionSession {
 								bucket.set(i, bucket.get(lastIdx));
 								bucket.remove(lastIdx);
 								if (this.completedCount >= this.tasks.size()) {
-									if (!hasRemainingBlocksInWorld(world)) {
+									if (isDismantleCompleteOrOnlyRefilledFluids(world)) {
 										this.status = SessionStatus.COMPLETED;
 										if (world instanceof ServerWorld serverWorld) {
 											ConstructionManager.getInstance().completeSession(this, serverWorld);
@@ -1923,7 +1983,7 @@ public class ConstructionSession {
 			// Only run full-world bounding-box verification when task count hits 100%, never on every single mined block
 			boolean allDone = this.completedCount >= this.tasks.size();
 			if (allDone && this.mode == SessionMode.DISMANTLE) {
-				allDone = !hasRemainingBlocksInWorld(world);
+				allDone = isDismantleCompleteOrOnlyRefilledFluids(world);
 			} else if (allDone && this.mode == SessionMode.BUILD) {
 				if (reopenBrokenSupportDependentTasks(world) > 0) {
 					allDone = false;
@@ -2331,14 +2391,9 @@ public class ConstructionSession {
 			}
 			return Collections.emptyList();
 		}
-		java.util.Iterator<Map.Entry<net.minecraft.item.Item, Long>> expiryIt = this.missingResourceExpiryTicks.entrySet().iterator();
 		boolean preserveWhileStalled = this.awaitingResources || this.stallWaitStartTick >= 0L;
-		while (expiryIt.hasNext()) {
-			if (!preserveWhileStalled && currentTick > expiryIt.next().getValue()) {
-				expiryIt.remove();
-			} else {
-				expiryIt.next();
-			}
+		if (!preserveWhileStalled) {
+			this.missingResourceExpiryTicks.entrySet().removeIf(entry -> currentTick > entry.getValue());
 		}
 		if (this.missingResourceExpiryTicks.isEmpty()) {
 			return Collections.emptyList();

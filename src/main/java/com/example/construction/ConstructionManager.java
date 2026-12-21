@@ -1799,7 +1799,7 @@ public class ConstructionManager {
 					session.rescanDismantleTasksIfNeeded(world);
 					// Only run full-world bounding-box verification when tasks hit 100% or every 100 ticks as fallback
 					if (session.getCompletedBlocks() >= session.getTotalBlocks() || currentTick % 100L == 0L) {
-						if (!session.hasRemainingBlocksInWorld(world)) {
+						if (session.isDismantleCompleteOrOnlyRefilledFluids(world) || !session.hasRemainingBlocksInWorld(world)) {
 							finishedDismantle.add(session);
 						}
 					}

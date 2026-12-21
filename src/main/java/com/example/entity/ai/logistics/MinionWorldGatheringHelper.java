@@ -378,24 +378,26 @@ public final class MinionWorldGatheringHelper {
 	public static boolean withdrawBucketFromNearbyContainers(MinionEntity minion, ServerWorld world, int radius) {
 		if (minion == null || world == null) return false;
 		BlockPos minionPos = minion.getBlockPos();
-		for (BlockPos pos : BlockPos.iterateOutwards(minionPos, radius, 16, radius)) {
-			BlockEntity be = world.getBlockEntity(pos);
-			if (!MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
-				continue;
-			}
-			if (MinionInventoryStorageHelper.isAllowedVanillaStorage(be) && be instanceof Inventory container) {
+		UUID ownerUuid = minion.getOwnerUuid();
+		if (MinionLogisticsPerfCache.isNegativeScavengeCached(world, minionPos, ownerUuid, Items.BUCKET)) return false;
+		if (MinionInventoryStorageHelper.countItemsInNearbyContainersCached(world, minionPos, radius, 16, ownerUuid).getOrDefault(Items.BUCKET, 0) <= 0) {
+			MinionLogisticsPerfCache.markNegativeScavengeCached(world, minionPos, ownerUuid, Items.BUCKET);
+			return false;
+		}
+		for (BlockPos pos : MinionInventoryStorageHelper.findNearbyStorageBlocks(world, minionPos, radius, ownerUuid)) {
+			if (Math.abs(pos.getY() - minionPos.getY()) > 16 || !world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+			Inventory container = MinionInventoryStorageHelper.getContainerInventory(world, pos);
+			if (container != null) {
 				for (int i = 0; i < container.size(); i++) {
 					ItemStack stack = container.getStack(i);
-					if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {
-						container.removeStack(i, 1);
-						be.markDirty();
-						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.BUCKET, 1));
-						world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.4F, 1.2F);
-						world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
-						return true;
-					}
+					if (stack.isEmpty() || !stack.isOf(Items.BUCKET)) continue;
+					container.removeStack(i, 1); container.markDirty();
+					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.BUCKET, 1));
+					world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.4F, 1.2F);
+					world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
+					return true;
 				}
-			} else if (be != null && ModStorageCompat.isModdedStorage(world, pos, be)) {
+			} else if (MinionInventoryStorageHelper.isAccessibleStorage(world, pos, world.getBlockEntity(pos)) && ModStorageCompat.isModdedStorage(world, pos, world.getBlockEntity(pos))) {
 				ItemStack bucket = ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
 				if (!bucket.isEmpty()) {
 					MinionInventoryStorageHelper.giveOrDropItem(minion, bucket);
@@ -405,6 +407,7 @@ public final class MinionWorldGatheringHelper {
 				}
 			}
 		}
+		MinionLogisticsPerfCache.markNegativeScavengeCached(world, minionPos, ownerUuid, Items.BUCKET);
 		return false;
 	}
 

@@ -1521,14 +1521,14 @@ public class MinionBuildGoal extends Goal {
 				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
 				BlockEntity be = world.getBlockEntity(pos);
 				if (be == null || !com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) continue;
-				if (be instanceof Inventory containerInv
-						&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
+				Inventory containerInv = com.example.entity.ai.logistics.MinionInventoryStorageHelper.getContainerInventory(world, pos);
+				if (containerInv != null) {
 					int slot = hasDirectInStorage ? findItemSlot(containerInv, requiredItem) : -1;
 					if (slot != -1) {
 						ItemStack stackInSlot = containerInv.getStack(slot);
 						int totalCount = stackInSlot.getCount();
 						containerInv.removeStack(slot, 1);
-						be.markDirty();
+						containerInv.markDirty();
 						if (isFilledFluidBucket(requiredItem)) {
 							ItemStack emptyBucket = new ItemStack(Items.BUCKET);
 							if (!this.minion.getInventory().addStack(emptyBucket).isEmpty()) this.minion.dropStack(emptyBucket);
@@ -1539,7 +1539,7 @@ public class MinionBuildGoal extends Goal {
 							int toRestock = Math.min(room, Math.min(15, totalCount - 1));
 							if (toRestock > 0) {
 								ItemStack restockStack = containerInv.removeStack(slot, toRestock);
-								be.markDirty();
+								containerInv.markDirty();
 								minionInv.addStack(restockStack);
 								minionInv.markDirty();
 							}
@@ -1553,7 +1553,7 @@ public class MinionBuildGoal extends Goal {
 						if (bucketSlot != -1) {
 							canTryWaterBucket = false;
 							ItemStack bStack = containerInv.removeStack(bucketSlot, 1);
-							be.markDirty();
+							containerInv.markDirty();
 							this.minion.getInventory().addStack(bStack);
 							this.minion.getInventory().markDirty();
 							if (com.example.entity.ai.logistics.MinionHarvestingHelper.gatherWaterBucket(this.minion, world, this.currentSession)) {
@@ -1655,8 +1655,8 @@ public class MinionBuildGoal extends Goal {
 					room = getAvailableInventoryRoom(minionInv, ing);
 					if (room <= 0) break;
 					ItemStack withdrawn = ItemStack.EMPTY;
-					if (be instanceof Inventory containerInv
-							&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
+					Inventory containerInv = com.example.entity.ai.logistics.MinionInventoryStorageHelper.getContainerInventory(world, pos);
+					if (containerInv != null) {
 						int ingSlot = findItemSlot(containerInv, ing);
 						if (ingSlot == -1 && matchAnyPlank) {
 							for (int s = 0; s < containerInv.size(); s++) {
@@ -1675,7 +1675,7 @@ public class MinionBuildGoal extends Goal {
 							int withdrawCount = Math.min(stack.getMaxCount(), Math.min(room, stack.getCount()));
 							if (withdrawCount > 0) {
 								withdrawn = containerInv.removeStack(ingSlot, withdrawCount);
-								be.markDirty();
+								containerInv.markDirty();
 							}
 						}
 					} else if (com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
@@ -2836,14 +2836,25 @@ public class MinionBuildGoal extends Goal {
 
 	private boolean withdrawBucketFromNearbyContainer(ServerWorld world, int radius) {
 		BlockPos center = this.minion.getBlockPos();
+		java.util.UUID ownerUuid = this.minion.getOwnerUuid();
+		if (ownerUuid == null && this.currentSession != null) {
+			ownerUuid = this.currentSession.getOwnerUuid();
+		}
+		if (com.example.entity.ai.logistics.MinionLogisticsPerfCache.isNegativeScavengeCached(world, center, ownerUuid, Items.BUCKET)) {
+			return false;
+		}
 		int verticalRadius = 8;
-		for (BlockPos pos : BlockPos.iterateOutwards(center, radius, verticalRadius, radius)) {
-			BlockEntity be = world.getBlockEntity(pos);
-			if (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)) {
-				continue;
-			}
-			if (be instanceof Inventory containerInv
-					&& com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)) {
+		java.util.Map<Item, Integer> counts = com.example.entity.ai.logistics.MinionInventoryStorageHelper
+			.countItemsInNearbyContainersCached(world, center, radius, verticalRadius, ownerUuid);
+		if (counts.getOrDefault(Items.BUCKET, 0) <= 0) {
+			com.example.entity.ai.logistics.MinionLogisticsPerfCache.markNegativeScavengeCached(world, center, ownerUuid, Items.BUCKET);
+			return false;
+		}
+		for (BlockPos pos : com.example.entity.ai.logistics.MinionInventoryStorageHelper.findNearbyStorageBlocks(world, center, radius, ownerUuid)) {
+			if (Math.abs(pos.getY() - center.getY()) > verticalRadius) continue;
+			if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+			Inventory containerInv = com.example.entity.ai.logistics.MinionInventoryStorageHelper.getContainerInventory(world, pos);
+			if (containerInv != null) {
 				for (int i = 0; i < containerInv.size(); i++) {
 					ItemStack stack = containerInv.getStack(i);
 					if (!stack.isEmpty() && stack.isOf(Items.BUCKET)) {
@@ -2855,16 +2866,21 @@ public class MinionBuildGoal extends Goal {
 						return true;
 					}
 				}
-			} else if (be != null && com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
-				ItemStack bucket = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
-				if (!bucket.isEmpty()) {
-					com.example.entity.ai.logistics.MinionHarvestingHelper.giveOrDropItem(this.minion, bucket);
-					world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
-					world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
-					return true;
+			} else {
+				BlockEntity be = world.getBlockEntity(pos);
+				if (be != null && com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAccessibleStorage(world, pos, be)
+						&& com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+					ItemStack bucket = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
+					if (!bucket.isEmpty()) {
+						com.example.entity.ai.logistics.MinionHarvestingHelper.giveOrDropItem(this.minion, bucket);
+						world.playSound(null, pos, SoundEvents.BLOCK_CHEST_OPEN, SoundCategory.BLOCKS, 0.5F, 1.2F);
+						world.spawnParticles(ParticleTypes.CLOUD, pos.getX() + 0.5D, pos.getY() + 0.8D, pos.getZ() + 0.5D, 4, 0.1D, 0.1D, 0.1D, 0.02D);
+						return true;
+					}
 				}
 			}
 		}
+		com.example.entity.ai.logistics.MinionLogisticsPerfCache.markNegativeScavengeCached(world, center, ownerUuid, Items.BUCKET);
 		return false;
 	}
 

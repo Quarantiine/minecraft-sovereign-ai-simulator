@@ -227,5 +227,11 @@ public class OptimizationAndFixesTest {
 		int firstReset = cmSrc.indexOf("b.resetBuildCooldowns();");
 		Assertions.assertTrue(firstReset > 0 && cmSrc.indexOf("b.resetBuildCooldowns();", firstReset + 1) > firstReset, "Both CONTINUE and auto-wakeup must reset builder cooldowns");
 		Assertions.assertTrue(sessionSrc.contains("VanillaCraftabilitySolver.solveSingleItem(world, available, carriedFuel, req, 1, directNeeds)"), "hasAvailableMaterialForAnyReadyTask must use VanillaCraftabilitySolver for multi-step vanilla wakeups");
+		Assertions.assertFalse(sessionSrc.contains("expiryIt.next();"), "computeMissingResourcesSnapshot must use removeIf instead of manual double-advancing iterator");
+		int firstDoubleInv = buildGoalSrc.indexOf("getContainerInventory(world, pos)");
+		Assertions.assertTrue(firstDoubleInv > 0 && buildGoalSrc.indexOf("getContainerInventory(world, pos)", firstDoubleInv + 1) > firstDoubleInv, "scavengeNearbyContainers must resolve full 54-slot DoubleInventory for both direct and crafting-ingredient pulls (including Drain-marked double chests)");
+		Assertions.assertTrue(buildGoalSrc.contains("MinionInventoryStorageHelper.findNearbyStorageBlocks(world, center, radius, ownerUuid)"), "withdrawBucketFromNearbyContainer must use cached storage list instead of 71,825-block iterateOutwards");
+		Assertions.assertTrue(gatherSrc.contains("MinionInventoryStorageHelper.findNearbyStorageBlocks(world, minionPos, radius, ownerUuid)"), "withdrawBucketFromNearbyContainers must use cached storage list instead of 549,153-block iterateOutwards");
+		Assertions.assertTrue(sessionSrc.contains("isDismantleCompleteOrOnlyRefilledFluids"), "Completed water-mining sessions must finish cleanly instead of freezing miners on refilled fluids");
 	}
 }
