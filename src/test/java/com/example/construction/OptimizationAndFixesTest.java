@@ -215,5 +215,17 @@ public class OptimizationAndFixesTest {
 		Assertions.assertTrue(scepterHelperSrc.contains("VILLAGE_CONTAINER_VERTICAL_RADIUS, null, player.getUuid()"), "Placement readiness storage scan must exclude foreign-owner sealed barriers");
 		String screenMixinSrc = Files.readString(Path.of("src/main/java/com/example/mixin/ScreenHandlerMixin.java"));
 		Assertions.assertTrue(screenMixinSrc.contains("invalidateItemCounts()"), "Closing a storage container must invalidate item-count & negative-scavenge caches immediately");
+		Assertions.assertTrue(buildGoalSrc.contains("nextCraftAttemptTick"), "Step 1.5 crafting must use its own cooldown separate from nextAutonomousHarvestTick to prevent silent livelocks");
+		Assertions.assertFalse(buildGoalSrc.contains("this.nextAutonomousHarvestTick = Math.max(this.nextAutonomousHarvestTick, serverWorld.getTime() + 10L);"), "Step 1.5 must never push nextAutonomousHarvestTick forward before step 4");
+		// Audit edge-case fixes: no empty-bucket drain loop, no blocked-redstone harvest wait, reset cooldowns on CONTINUE & auto-wakeup, multi-step wakeup solver
+		int firstWater = buildGoalSrc.indexOf("canTryWaterBucket = false;");
+		Assertions.assertTrue(firstWater > 0 && buildGoalSrc.indexOf("canTryWaterBucket = false;", firstWater + 1) > firstWater, "Both vanilla and modded bucket branches must stop after the first failed water-scoop attempt");
+		Assertions.assertTrue(buildGoalSrc.contains("public void resetCooldowns()"), "MinionBuildGoal must expose resetCooldowns() for CONTINUE / auto-wakeup");
+		Assertions.assertTrue(buildGoalSrc.contains("boolean redstoneBlocked = !hasResources"), "Blocked redstone checks must happen before the harvestDelay/nextAutonomousHarvestTick wait gate");
+		Assertions.assertTrue(minionSrc.contains("public void resetBuildCooldowns()"), "MinionEntity must expose resetBuildCooldowns()");
+		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		int firstReset = cmSrc.indexOf("b.resetBuildCooldowns();");
+		Assertions.assertTrue(firstReset > 0 && cmSrc.indexOf("b.resetBuildCooldowns();", firstReset + 1) > firstReset, "Both CONTINUE and auto-wakeup must reset builder cooldowns");
+		Assertions.assertTrue(sessionSrc.contains("VanillaCraftabilitySolver.solveSingleItem(world, available, carriedFuel, req, 1, directNeeds)"), "hasAvailableMaterialForAnyReadyTask must use VanillaCraftabilitySolver for multi-step vanilla wakeups");
 	}
 }

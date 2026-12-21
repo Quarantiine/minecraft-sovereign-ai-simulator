@@ -2126,14 +2126,22 @@ public class ConstructionSession {
 			return false;
 		}
 		Map<net.minecraft.item.Item, Integer> available = new java.util.HashMap<>(
-			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainersCached(world, this.anchorPos, 48, 32, this.ownerUuid)
+			com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainersCached(
+				world,
+				this.anchorPos,
+				com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+				com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
+				this.ownerUuid
+			)
 		);
 		net.minecraft.util.math.Box minionBox = new net.minecraft.util.math.Box(this.anchorPos).expand(64.0D);
+		long carriedFuel = 0L;
 		for (com.example.entity.custom.MinionEntity m : world.getEntitiesByClass(
 			com.example.entity.custom.MinionEntity.class,
 			minionBox,
 			m -> m != null && m.isAlive() && m.isTamed() && Objects.equals(this.ownerUuid, m.getOwnerUuid())
 		)) {
+			carriedFuel += Math.max(0, m.getFurnaceFuelTicks());
 			net.minecraft.inventory.SimpleInventory inv = m.getInventory();
 			if (inv == null) continue;
 			for (int i = 0; i < inv.size(); i++) {
@@ -2161,13 +2169,22 @@ public class ConstructionSession {
 		if (hasAnyAvailableItemInPool(readyRequired, available)) {
 			return true;
 		}
-		int sig = available.hashCode() ^ readyRequired.hashCode();
+		int sig = available.hashCode() ^ readyRequired.hashCode() ^ Long.hashCode(carriedFuel);
 		if (sig != this.lastStallProbeSignature) {
 			this.lastStallProbeSignature = sig;
+			Map<net.minecraft.item.Item, Integer> directNeeds = getRemainingDirectNeedsSnapshot();
 			for (net.minecraft.item.Item req : readyRequired) {
-				for (net.minecraft.item.Item ing : com.example.entity.ai.logistics.MinionBlockTransformHelper.getCraftingIngredients(req)) {
-					if (ing != null && available.getOrDefault(ing, 0) > 0) {
+				if (com.example.entity.ai.logistics.VanillaCraftabilitySolver.isVanillaItem(req)) {
+					com.example.entity.ai.logistics.VanillaCraftabilitySolver.CraftEstimate est =
+						com.example.entity.ai.logistics.VanillaCraftabilitySolver.solveSingleItem(world, available, carriedFuel, req, 1, directNeeds);
+					if (est.craftableCount() > 0) {
 						return true;
+					}
+				} else {
+					for (net.minecraft.item.Item ing : com.example.entity.ai.logistics.MinionBlockTransformHelper.getCraftingIngredients(req)) {
+						if (ing != null && available.getOrDefault(ing, 0) > 0) {
+							return true;
+						}
 					}
 				}
 			}

@@ -158,6 +158,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private boolean activelyOrganizing = false;
 	private boolean activelyHealing = false;
 	private SentinelHealAllyGoal sentinelHealGoal = null;
+	private MinionBuildGoal buildGoal = null;
 	private boolean exitingBuilding = false;
 	private Vec3d structureExitVec = null;
 	private BlockBox lastStructureBox = null;
@@ -821,6 +822,13 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	/**
 	 * @return true if this minion is actively engaged in building/dismantling via MinionBuildGoal.
 	 */
+	/** Clears cached build/craft/harvest retry cooldowns so CONTINUE or auto-wakeup retries immediately. */
+	public void resetBuildCooldowns() {
+		if (this.buildGoal != null) {
+			this.buildGoal.resetCooldowns();
+		}
+	}
+
 	public boolean isActivelyBuilding() {
 		return this.activelyBuilding;
 	}
@@ -1861,7 +1869,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.sentinelHealGoal = new SentinelHealAllyGoal(this);
 		this.goalSelector.add(3, this.sentinelHealGoal);
 		this.goalSelector.add(3, new SentinelGuardGoal(this));
-		this.goalSelector.add(3, new MinionBuildGoal(this));
+		this.buildGoal = new MinionBuildGoal(this);
+		this.goalSelector.add(3, this.buildGoal);
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionOrganizeGoal(this));
 		this.goalSelector.add(3, new WaypointHoldGoal(this));
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionPatrolGoal(this));

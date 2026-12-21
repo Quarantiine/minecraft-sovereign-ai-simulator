@@ -121,9 +121,7 @@ public final class VanillaCraftabilitySolver {
 			Item item = e.getKey();
 			int count = e.getValue() != null ? e.getValue() : 0;
 			if (item == null || count <= 0) continue;
-			// Count dedicated fuels so crafting Planks/Logs aren't double-counted as furnace fuel
-			if (item == Items.COAL || item == Items.CHARCOAL || item == Items.COAL_BLOCK
-				|| item == Items.BLAZE_ROD || item == Items.DRIED_KELP_BLOCK || item == Items.LAVA_BUCKET) {
+			if (isDedicatedFuel(item)) {
 				int reserved = directNeeds != null ? directNeeds.getOrDefault(item, 0) : 0;
 				int spendable = Math.max(0, count - reserved);
 				if (spendable > 0) {
@@ -135,6 +133,22 @@ public final class VanillaCraftabilitySolver {
 			}
 		}
 		return total;
+	}
+
+	private static boolean isDedicatedFuel(Item item) {
+		return item == Items.COAL || item == Items.CHARCOAL || item == Items.COAL_BLOCK
+			|| item == Items.BLAZE_ROD || item == Items.DRIED_KELP_BLOCK || item == Items.LAVA_BUCKET;
+	}
+
+	private static Item findFirstDedicatedFuel(Map<Item, Integer> pool) {
+		if (pool == null || pool.isEmpty()) return null;
+		Item[] order = { Items.COAL, Items.CHARCOAL, Items.COAL_BLOCK, Items.DRIED_KELP_BLOCK, Items.BLAZE_ROD, Items.LAVA_BUCKET };
+		for (Item candidate : order) {
+			if (pool.getOrDefault(candidate, 0) > 0) {
+				return candidate;
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -187,7 +201,8 @@ public final class VanillaCraftabilitySolver {
 			}
 		}
 
-		long[] fuelBox = new long[] { computeAvailableFuelTicks(pool, carriedFuelTicks, directNeeds) };
+		// Pool already has finite directNeeds subtracted above; pass null to avoid double-subtracting fuel reserves.
+		long[] fuelBox = new long[] { computeAvailableFuelTicks(pool, carriedFuelTicks, null) };
 		Map<Item, CraftEstimate> results = new HashMap<>();
 
 		// Sort deterministically: redstone/specialty mechanisms first, then largest shortfall
@@ -203,7 +218,7 @@ public final class VanillaCraftabilitySolver {
 				results.put(target, CraftEstimate.NONE);
 				continue;
 			}
-			CraftEstimate est = solveSingleItem(index, lookup, pool, fuelBox, target, needed);
+			CraftEstimate est = solveSingleItem(index, lookup, pool, fuelBox, carriedFuelTicks, target, needed);
 			results.put(target, est);
 		}
 		return results;
@@ -211,7 +226,8 @@ public final class VanillaCraftabilitySolver {
 
 	/**
 	 * Checks whether {@code maxNeeded} (typically {@code 1}) of {@code targetItem} can be crafted
-	 * recursively from {@code pool} + {@code fuelTicks} and collects raw ingredients to pull from chests.
+	 * recursively from {@code pool} + {@code fuelTicks} and collects raw ingredients (including fuel
+	 * when smelting exceeds carried ticks) to pull from chests.
 	 */
 	public static CraftEstimate solveSingleItem(
 		ServerWorld world,
@@ -237,8 +253,9 @@ public final class VanillaCraftabilitySolver {
 				}
 			}
 		}
-		long[] fuelBox = new long[] { computeAvailableFuelTicks(working, carriedFuelTicks, directNeeds) };
-		return solveSingleItem(index, world.getRegistryManager(), working, fuelBox, targetItem, maxNeeded);
+		// Working already has finite directNeeds subtracted; pass null to avoid double-subtracting fuel reserves.
+		long[] fuelBox = new long[] { computeAvailableFuelTicks(working, carriedFuelTicks, null) };
+		return solveSingleItem(index, world.getRegistryManager(), working, fuelBox, carriedFuelTicks, targetItem, maxNeeded);
 	}
 
 	private static CraftEstimate solveSingleItem(
@@ -246,9 +263,12 @@ public final class VanillaCraftabilitySolver {
 		RegistryWrapper.WrapperLookup lookup,
 		Map<Item, Integer> pool,
 		long[] fuelBox,
+		long carriedFuelTicks,
 		Item target,
 		int maxNeeded
 	) {
+		long initialFuel = fuelBox[0];
+		Item fallbackFuel = findFirstDedicatedFuel(pool);
 		int produced = 0;
 		Set<Item> pulled = new LinkedHashSet<>();
 		String lastHint = "";
@@ -275,6 +295,10 @@ public final class VanillaCraftabilitySolver {
 				pool.merge(target, leftover, Integer::sum);
 			}
 			produced += used;
+		}
+		long fuelConsumed = Math.max(0L, initialFuel - fuelBox[0]);
+		if (produced > 0 && fuelConsumed > Math.max(0L, carriedFuelTicks) && fallbackFuel != null) {
+			pulled.add(fallbackFuel);
 		}
 		return new CraftEstimate(produced, produced >= cap ? "" : formatShortHint(lastHint), pulled);
 	}

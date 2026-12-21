@@ -79,6 +79,7 @@ public class MinionBuildGoal extends Goal {
 	private int workTicks = 0;
 	private long failureCooldownUntilTick = 0L;
 	private long nextAutonomousHarvestTick = 0L;
+	private long nextCraftAttemptTick = 0L;
 	private long claimRetryCooldownUntilTick = 0L;
 	private long lastFailedSessionTaskVersion = -1L;
 	private UUID lastFailedClaimSessionId = null;
@@ -304,6 +305,7 @@ public class MinionBuildGoal extends Goal {
 		this.approachStallTicks = 0;
 		this.lastApproachDist = Double.MAX_VALUE;
 		this.nextAutonomousHarvestTick = 0L;
+		this.nextCraftAttemptTick = 0L;
 		this.claimRetryCooldownUntilTick = 0L;
 		this.lastFailedSessionTaskVersion = -1L;
 		this.lastFailedClaimSessionId = null;
@@ -871,8 +873,8 @@ public class MinionBuildGoal extends Goal {
 					}
 				}
 
-				// 1.5 Craft on-demand from existing blocks in minion inventory (respect harvest cooldown to avoid repeated quarry stalls)
-				if (!hasResources && serverWorld.getTime() >= this.nextAutonomousHarvestTick) {
+				// 1.5 Craft on-demand from existing blocks in minion inventory (use dedicated cooldown so step 4 never livelocks)
+				if (!hasResources && serverWorld.getTime() >= this.nextCraftAttemptTick) {
 					boolean crafted = com.example.entity.ai.logistics.MinionHarvestingHelper.tryCraftBlockFromInventory(this.minion, serverWorld, requiredItem, this.currentSession);
 					if (crafted) {
 						int craftedSlot = findItemSlot(minionInv, requiredItem);
@@ -881,7 +883,7 @@ public class MinionBuildGoal extends Goal {
 							hasResources = true;
 						}
 					} else {
-						this.nextAutonomousHarvestTick = Math.max(this.nextAutonomousHarvestTick, serverWorld.getTime() + 10L);
+						this.nextCraftAttemptTick = serverWorld.getTime() + 10L;
 					}
 				}
 			}
@@ -906,7 +908,24 @@ public class MinionBuildGoal extends Goal {
 			int harvestPct = com.example.config.SovereignServerConfig.getInstance().getMinionHarvestSpeedPercent();
 			int harvestDelayTicks = getScaledHarvestDelayTicks();
 			boolean needsHarvestCheck = com.example.entity.ai.logistics.MinionHarvestingHelper.isNaturallyOccurringWorldResource(requiredItem);
-			if (!hasResources && (needsHarvestCheck || !com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(serverWorld, requiredItem).isEmpty())) {
+			boolean redstoneBlocked = !hasResources
+				&& com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.isRedstoneComponent(requiredItem)
+				&& !com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.hasRequiredRedstoneIngredients(
+					minionInv,
+					com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainersCached(
+						serverWorld,
+						this.minion.getBlockPos(),
+						com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
+						com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
+						this.minion.getOwnerUuid()
+					),
+					this.currentSession,
+					requiredItem
+				);
+			List<Item> craftIngredients = (!hasResources && !redstoneBlocked)
+				? com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(serverWorld, requiredItem)
+				: java.util.Collections.emptyList();
+			if (!hasResources && (needsHarvestCheck || !craftIngredients.isEmpty())) {
 				if (this.workTicks < harvestDelayTicks || serverWorld.getTime() < this.nextAutonomousHarvestTick) {
 					return;
 				}
@@ -925,23 +944,7 @@ public class MinionBuildGoal extends Goal {
 			}
 
 			// 4.5 Harvest naturally-occurring raw crafting ingredients and retry multi-step survival crafting
-			if (!hasResources) {
-				boolean redstoneBlocked = com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.isRedstoneComponent(requiredItem)
-					&& !com.example.entity.ai.logistics.MinionSpecialtyCraftHelper.hasRequiredRedstoneIngredients(
-						minionInv,
-						com.example.entity.ai.logistics.MinionInventoryStorageHelper.countItemsInNearbyContainersCached(
-							serverWorld,
-							this.minion.getBlockPos(),
-							com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS,
-							com.example.entity.ai.logistics.MinionHarvestingHelper.VILLAGE_CONTAINER_VERTICAL_RADIUS,
-							this.minion.getOwnerUuid()
-						),
-						this.currentSession,
-						requiredItem
-					);
-				List<Item> craftIngredients = redstoneBlocked
-					? java.util.Collections.emptyList()
-					: com.example.entity.ai.logistics.MinionHarvestingHelper.getCraftingIngredients(serverWorld, requiredItem);
+			if (!hasResources && !craftIngredients.isEmpty()) {
 				int harvestAttempts = 0;
 				for (Item ing : craftIngredients) {
 					if (harvestAttempts >= 3) break;
@@ -1425,6 +1428,7 @@ public class MinionBuildGoal extends Goal {
 
 		// Reset work and navigation counters
 		this.workTicks = 0;
+		this.nextCraftAttemptTick = 0L;
 		this.ticksNavigating = 0;
 		this.stallCollisionTicks = 0;
 		this.groundNavigationForced = false;
@@ -1547,6 +1551,7 @@ public class MinionBuildGoal extends Goal {
 					if (canTryWaterBucket) {
 						int bucketSlot = findItemSlot(containerInv, Items.BUCKET);
 						if (bucketSlot != -1) {
+							canTryWaterBucket = false;
 							ItemStack bStack = containerInv.removeStack(bucketSlot, 1);
 							be.markDirty();
 							this.minion.getInventory().addStack(bStack);
@@ -1584,6 +1589,7 @@ public class MinionBuildGoal extends Goal {
 					if (canTryWaterBucket) {
 						ItemStack bStack = com.example.entity.ai.logistics.ModStorageCompat.extractItemFromStorage(world, pos, Items.BUCKET, 1);
 						if (!bStack.isEmpty()) {
+							canTryWaterBucket = false;
 							minionInv.addStack(bStack);
 							minionInv.markDirty();
 							if (com.example.entity.ai.logistics.MinionHarvestingHelper.gatherWaterBucket(this.minion, world, this.currentSession)) {
@@ -1793,7 +1799,18 @@ public class MinionBuildGoal extends Goal {
 		this.minion.fallDistance = 0.0F;
 
 		// 10-tick brief cooldown before checking if other ready tasks can be claimed in this session
+		this.nextCraftAttemptTick = 0L;
 		this.failureCooldownUntilTick = world.getTime() + 10L;
+	}
+
+	/** Clears all per-minion retry, craft, harvest, and claim cooldowns (used on explicit CONTINUE / auto-wakeup). */
+	public void resetCooldowns() {
+		this.failureCooldownUntilTick = 0L;
+		this.nextAutonomousHarvestTick = 0L;
+		this.nextCraftAttemptTick = 0L;
+		this.claimRetryCooldownUntilTick = 0L;
+		this.lastFailedSessionTaskVersion = -1L;
+		this.lastFailedClaimSessionId = null;
 	}
 	/**
 	 * Checks if solid ceiling blocks exist directly above the minion within checkBlocks height.
@@ -2741,6 +2758,7 @@ public class MinionBuildGoal extends Goal {
 
 		// Reset work and navigation counters
 		this.workTicks = 0;
+		this.nextCraftAttemptTick = 0L;
 		this.ticksNavigating = 0;
 		this.stallCollisionTicks = 0;
 		this.groundNavigationForced = false;

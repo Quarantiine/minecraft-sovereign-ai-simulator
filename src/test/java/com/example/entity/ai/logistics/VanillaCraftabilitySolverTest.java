@@ -40,10 +40,14 @@ public class VanillaCraftabilitySolverTest {
 			Assertions.assertFalse(exemptFn.contains(finite), finite + " must stay protected by blueprint reservations");
 		}
 		// Dedicated fuels only (no double-counting Planks/Logs as furnace fuel)
-		String fuelFn = solver.substring(solver.indexOf("computeAvailableFuelTicks"), solver.indexOf("solveAll"));
-		Assertions.assertTrue(fuelFn.contains("Items.COAL") && fuelFn.contains("Items.CHARCOAL") && fuelFn.contains("Items.LAVA_BUCKET"));
+		String fuelFn = solver.substring(solver.indexOf("computeAvailableFuelTicks"), solver.indexOf("isDedicatedFuel"));
+		Assertions.assertTrue(solver.contains("Items.COAL") && solver.contains("Items.CHARCOAL") && solver.contains("Items.LAVA_BUCKET"));
 		Assertions.assertFalse(fuelFn.contains("ItemTags.PLANKS"), "Planks must not be double-counted as furnace fuel");
 		Assertions.assertFalse(fuelFn.contains("ItemTags.LOGS"), "Logs must not be double-counted as furnace fuel");
+		// No double-subtraction of reserved fuels in solveAll / solveSingleItem, and smelting pulls dedicated fuel when needed
+		Assertions.assertTrue(solver.contains("computeAvailableFuelTicks(pool, carriedFuelTicks, null)"), "solveAll must not double-subtract reserved fuel");
+		Assertions.assertTrue(solver.contains("computeAvailableFuelTicks(working, carriedFuelTicks, null)"), "solveSingleItem must not double-subtract reserved fuel");
+		Assertions.assertTrue(solver.contains("findFirstDedicatedFuel"), "solveSingleItem must add dedicated fuel to pullableIngredients when smelting exceeds carried ticks");
 		// Null-safe runtime behavior (headless safe)
 		Assertions.assertFalse(VanillaCraftabilitySolver.isRenewableRawExemptFromReservation(null));
 		Assertions.assertEquals(0, VanillaCraftabilitySolver.plankYield(null));

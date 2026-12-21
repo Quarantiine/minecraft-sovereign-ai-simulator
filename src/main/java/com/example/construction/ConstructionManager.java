@@ -1150,6 +1150,7 @@ public class ConstructionManager {
 					b.clearBuildingEgress();
 					b.setSitting(false);
 					b.setGuardAnchorPos(null);
+					b.resetBuildCooldowns();
 				}
 				player.sendMessage(Text.literal("§a✦ Resuming §f" + bpName + " §a— Builders dispatched!"), true);
 				world.playSound(null, player.getBlockPos(), SoundEvents.BLOCK_AMETHYST_BLOCK_CHIME, SoundCategory.PLAYERS, 0.85F, 1.2F);
@@ -1832,6 +1833,20 @@ public class ConstructionManager {
 				if (session.hasAvailableMaterialForAnyReadyTask(world)) {
 					boolean wasAwaiting = session.isAwaitingResources();
 					session.resumeFromResourceWait(currentTick);
+					com.example.entity.ai.logistics.MinionInventoryStorageHelper.invalidateStorageCache();
+					BlockPos wakeAnchor = session.getAnchorPos();
+					Box wakeBox = new Box(
+						wakeAnchor.getX() - 128.0D, wakeAnchor.getY() - 128.0D, wakeAnchor.getZ() - 128.0D,
+						wakeAnchor.getX() + 128.0D, wakeAnchor.getY() + 128.0D, wakeAnchor.getZ() + 128.0D
+					);
+					for (com.example.entity.custom.MinionEntity b : world.getEntitiesByClass(
+						com.example.entity.custom.MinionEntity.class,
+						wakeBox,
+						m -> m.isAlive() && m.isTamed() && Objects.equals(session.getOwnerUuid(), m.getOwnerUuid())
+							&& m.matchesRole(MinionRole.BUILDER)
+					)) {
+						b.resetBuildCooldowns();
+					}
 					if (session.getOwnerUuid() != null) {
 						com.example.barrier.StorageOrganizeManager.getInstance().cancelForConstructionStart(session.getOwnerUuid(), world);
 						if (wasAwaiting && world.getServer() != null) {

@@ -640,7 +640,7 @@ public class RoadmapUpgradesAndFixesTest {
 			"SentinelGuardGoal must share WaypointHoldGoal.tickMoveToAnchor");
 
 		String minionSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
-		int buildIdx = minionSrc.indexOf("this.goalSelector.add(3, new MinionBuildGoal(this));");
+		int buildIdx = minionSrc.indexOf("this.goalSelector.add(3, this.buildGoal);");
 		int waypointIdx = minionSrc.indexOf("this.goalSelector.add(3, new WaypointHoldGoal(this));");
 		Assertions.assertTrue(buildIdx > 0 && waypointIdx > buildIdx,
 			"MinionEntity.initGoals must register MinionBuildGoal before WaypointHoldGoal at priority 3");
