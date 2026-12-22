@@ -7,7 +7,7 @@ import net.minecraft.util.math.Box;
 /**
  * Client-side singleton tracker for in-world spatial capture corner selections in DESIGN mode.
  * Stores the two selected bounding corners (Pos1 and Pos2), computes cuboid dimensions and bounding boxes,
- * and validates volume safety limits (<= 64 blocks on any dimension, <= 65536 voxels total).
+ * and validates volume safety limits (<= 64x96x64, <= 393216 voxels total).
  */
 public class ClientDesignCaptureTracker {
 

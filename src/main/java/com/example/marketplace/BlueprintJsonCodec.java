@@ -480,7 +480,7 @@ public final class BlueprintJsonCodec {
 				}
 
 				// Reject extreme/corrupt coordinates cleanly
-				if (Math.abs(x) > MarketplaceConfig.MAX_DIM * 2 || Math.abs(y) > MarketplaceConfig.MAX_DIM * 2 || Math.abs(z) > MarketplaceConfig.MAX_DIM * 2) {
+				if (Math.abs(x) > MarketplaceConfig.MAX_DIM * 2 || Math.abs(y) > MarketplaceConfig.MAX_HEIGHT * 2 || Math.abs(z) > MarketplaceConfig.MAX_DIM * 2) {
 					continue;
 				}
 				BlockPos pos = new BlockPos(x, y, z);
@@ -518,9 +518,9 @@ public final class BlueprintJsonCodec {
 
 		if (totalSourceBlocks > 0) {
 			if ((rawMaxX - rawMinX + 1) > MarketplaceConfig.MAX_DIM
-				|| (rawMaxY - rawMinY + 1) > MarketplaceConfig.MAX_DIM
+				|| (rawMaxY - rawMinY + 1) > MarketplaceConfig.MAX_HEIGHT
 				|| (rawMaxZ - rawMinZ + 1) > MarketplaceConfig.MAX_DIM) {
-				throw new IllegalArgumentException("Blueprint dimensions exceed 64x64x64 safety limit");
+				throw new IllegalArgumentException("Blueprint dimensions exceed 64x96x64 safety limit");
 			}
 		}
 
@@ -533,9 +533,9 @@ public final class BlueprintJsonCodec {
 		if (!parsedBlocks.isEmpty()) {
 			BlockBox box = built.getBoundingBox();
 			if (box.getBlockCountX() > MarketplaceConfig.MAX_DIM
-				|| box.getBlockCountY() > MarketplaceConfig.MAX_DIM
+				|| box.getBlockCountY() > MarketplaceConfig.MAX_HEIGHT
 				|| box.getBlockCountZ() > MarketplaceConfig.MAX_DIM) {
-				throw new IllegalArgumentException("Blueprint dimensions exceed 64x64x64 safety limit");
+				throw new IllegalArgumentException("Blueprint dimensions exceed 64x96x64 safety limit");
 			}
 		}
 		return new DecodedBlueprintResult(
@@ -687,7 +687,7 @@ public final class BlueprintJsonCodec {
 	}
 
 	/**
-	 * Validates a blueprint before publishing to SBM cloud: checks bounds ({@code <= 64x64x64}),
+	 * Validates a blueprint before publishing to SBM cloud: checks bounds ({@code <= 64x96x64}),
 	 * block count ({@code 15..25000}), survival-safe blocks, and automatically detects required mods.
 	 */
 	public static PublishValidationResult validateForPublish(StructureBlueprint blueprint) {
@@ -734,11 +734,11 @@ public final class BlueprintJsonCodec {
 		}
 		BlockBox box = blueprint.getBoundingBox();
 		if (box.getBlockCountX() > MarketplaceConfig.MAX_DIM
-			|| box.getBlockCountY() > MarketplaceConfig.MAX_DIM
+			|| box.getBlockCountY() > MarketplaceConfig.MAX_HEIGHT
 			|| box.getBlockCountZ() > MarketplaceConfig.MAX_DIM) {
 			return new PublishValidationResult(
 				false,
-				"Max dimensions are 64×64×64 (this build is " + box.getBlockCountX() + "×" + box.getBlockCountY() + "×" + box.getBlockCountZ() + ").",
+				"Max dimensions are 64×96×64 (this build is " + box.getBlockCountX() + "×" + box.getBlockCountY() + "×" + box.getBlockCountZ() + ").",
 				List.of(),
 				List.of(),
 				0,

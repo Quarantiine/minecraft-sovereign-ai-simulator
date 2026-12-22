@@ -1315,9 +1315,9 @@ public class ModNetworking {
 
 		net.minecraft.util.math.BlockBox box = blueprint.getBoundingBox();
 		if (box != null && (box.getBlockCountX() > com.example.marketplace.MarketplaceConfig.MAX_DIM
-			|| box.getBlockCountY() > com.example.marketplace.MarketplaceConfig.MAX_DIM
+			|| box.getBlockCountY() > com.example.marketplace.MarketplaceConfig.MAX_HEIGHT
 			|| box.getBlockCountZ() > com.example.marketplace.MarketplaceConfig.MAX_DIM)) {
-			rejectCustomBlueprint(player, "§c⚠ Blueprint rejected: dimensions exceed 64×64×64 safety limit.");
+			rejectCustomBlueprint(player, "§c⚠ Blueprint rejected: dimensions exceed 64×96×64 safety limit.");
 			return;
 		}
 

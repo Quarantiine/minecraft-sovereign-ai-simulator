@@ -1768,7 +1768,7 @@ The **In-World Spatial Blueprint Capture** system (`CommandMode.DESIGN`, `Bluepr
                  • Filters out air/void voxels
                  • Normalizes coordinates: Min Corner (minX, minY, minZ) -> (0, 0, 0)
                  • Deterministic Bottom-Up Topological Sorting
-                 • Volume Limits Safeguard: Max 64x64x64 & 65,536 blocks
+                 • Volume Limits Safeguard: Max 64x96x64 & 393,216 blocks
                                            │
                                            ▼
                  [Global Sync & Native World Save Persistence]
@@ -2929,7 +2929,7 @@ Sovereign AI Simulator includes an integrated **Blueprint Marketplace (`Marketpl
 ### 37.3 Lossless Blueprint JSON Codec & Local `.blueprint.json` Exchange
 
 - **Compact Palette-Indexed Encoding (`BlueprintJsonCodec`) & Safe Local File Deletion (`BlueprintFileIO`)**: Stores unique blockstates once in a `"palette"` array (plus `"paletteColors"` hex map colors for web 3D previews) and positions as compact `[x, y, z, stateIndex]` integer tuples, preserving stair/slab/log/door orientation properties while resetting `BedBlock.OCCUPIED` to `false`. Under `📂 Local` in `MarketplaceScreen`, players can delete `.blueprint.json` files from `<gameDir>/blueprints/` via the **`🗑`** button + confirmation modal (`BlueprintFileIO.deleteLocalBlueprint`, enforcing strict directory containment and `.blueprint.json` extension checks without removing copies already added to a world).
-- **Resilient Decoding & Safety Bounds**: `decodeBlueprintWithReport` tracks missing/uninstalled block IDs and namespaces cleanly without crashing (including 100%-modded builds), computes deterministic SHA-256 `contentHash` digests for clone detection, enforces `15..25,000` block publish rules, `64×64×64` spatial bounds, and `<= 32` required mods, and pairs with hardened server validation in `ModNetworking.handleCreateCustomBlueprint`.
+- **Resilient Decoding & Safety Bounds**: `decodeBlueprintWithReport` tracks missing/uninstalled block IDs and namespaces cleanly without crashing (including 100%-modded builds), computes deterministic SHA-256 `contentHash` digests for clone detection, enforces `15..25,000` block publish rules, `64×96×64` spatial bounds, and `<= 32` required mods, and pairs with hardened server validation in `ModNetworking.handleCreateCustomBlueprint`.
 - **Automatic Mod Detection & Restricted-Block Cleanup**: `validateForPublish` automatically extracts `isModded`, `requiredMods` (excluding Sovereign Simulator's own namespace), and `moddedBlockCount` without stripping modded blocks, while still blocking creative/unbreakable/restricted blocks (`stripRestrictedBlocks`).
 
 ### 37.4 Text-Only Creator Profiles, Badges, Allowlisted Handles & Top 3 Pins

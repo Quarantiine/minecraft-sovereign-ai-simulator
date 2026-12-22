@@ -22,6 +22,7 @@ public final class MarketplaceConfig {
 	public static final int MC_COMPAT_TIER = 12100;
 
 	public static final int MAX_DIM = 64;
+	public static final int MAX_HEIGHT = 96;
 	public static final int MIN_PUBLISH_BLOCKS = 15;
 	public static final int MAX_BLOCKS = 25000;
 	public static final int MAX_REQUIRED_MODS = 32;

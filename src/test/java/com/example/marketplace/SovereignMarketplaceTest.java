@@ -149,6 +149,7 @@ public class SovereignMarketplaceTest {
 		assertEquals(MarketplaceConfig.MC_COMPAT_TIER, MarketplaceConfig.resolveCompatTier(null));
 
 		assertEquals(64, MarketplaceConfig.MAX_DIM);
+		assertEquals(96, MarketplaceConfig.MAX_HEIGHT);
 		assertEquals(15, MarketplaceConfig.MIN_PUBLISH_BLOCKS);
 		assertEquals(25000, MarketplaceConfig.MAX_BLOCKS);
 		assertEquals(4, MarketplaceConfig.MAX_SECONDARY_TAGS);
@@ -261,7 +262,7 @@ public class SovereignMarketplaceTest {
 		assertEquals(20, decoded.getBlockCount());
 		assertEquals(stairState, decoded.getBlocks().stream().filter(b -> b.offset().equals(new BlockPos(0, 0, 0))).findFirst().orElseThrow().state());
 
-		// 64x64x64 bounds rejection
+		// 64x96x64 bounds validation: reject X > 64 and Y > 96, accept Y == 96
 		JsonObject oversized = new JsonObject();
 		JsonArray p2 = new JsonArray();
 		p2.add("minecraft:stone_bricks");
@@ -275,6 +276,26 @@ public class SovereignMarketplaceTest {
 		oversized.add("blocks", b2);
 		assertThrows(IllegalArgumentException.class, () ->
 			BlueprintJsonCodec.decodeBlueprint(oversized, "big", "Big", "", decoder, s -> s != null));
+
+		JsonObject tallValid = new JsonObject();
+		tallValid.add("palette", p2);
+		JsonArray bTallValid = new JsonArray();
+		JsonArray tvA = new JsonArray(); tvA.add(0); tvA.add(0); tvA.add(0); tvA.add(0);
+		JsonArray tvB = new JsonArray(); tvB.add(0); tvB.add(95); tvB.add(0); tvB.add(0);
+		bTallValid.add(tvA); bTallValid.add(tvB);
+		tallValid.add("blocks", bTallValid);
+		StructureBlueprint tallDecoded = BlueprintJsonCodec.decodeBlueprint(tallValid, "tall_ok", "Tall", "", decoder, s -> s != null);
+		assertEquals(96, tallDecoded.getBoundingBox().getBlockCountY());
+
+		JsonObject tallInvalid = new JsonObject();
+		tallInvalid.add("palette", p2);
+		JsonArray bTallInvalid = new JsonArray();
+		JsonArray tiA = new JsonArray(); tiA.add(0); tiA.add(0); tiA.add(0); tiA.add(0);
+		JsonArray tiB = new JsonArray(); tiB.add(0); tiB.add(96); tiB.add(0); tiB.add(0);
+		bTallInvalid.add(tiA); bTallInvalid.add(tiB);
+		tallInvalid.add("blocks", bTallInvalid);
+		assertThrows(IllegalArgumentException.class, () ->
+			BlueprintJsonCodec.decodeBlueprint(tallInvalid, "tall_bad", "TooTall", "", decoder, s -> s != null));
 
 		// Deterministic SHA-256 content hash across different block insertion order
 		StructureBlueprint bpA = StructureBlueprint.builder("a", "N1")
@@ -453,6 +474,7 @@ public class SovereignMarketplaceTest {
 		assertTrue(modNet.contains("BlueprintBlock.isSurvivalPlaceableBlock"), "Server packet handler must sanitize blocks");
 		assertTrue(modNet.contains("MarketplaceConfig.MAX_BLOCKS"), "Server packet handler must enforce MAX_BLOCKS");
 		assertTrue(modNet.contains("MarketplaceConfig.MAX_DIM"), "Server packet handler must enforce MAX_DIM");
+		assertTrue(modNet.contains("MarketplaceConfig.MAX_HEIGHT"), "Server packet handler must enforce MAX_HEIGHT");
 		assertTrue(modNet.contains("ChunkedBlueprintUploadPayload.ID"), "ModNetworking must register chunked upload C2S payload");
 		assertTrue(modNet.contains("MarketplaceServerConfig"), "ModNetworking must enforce server admin kill switches");
 	}

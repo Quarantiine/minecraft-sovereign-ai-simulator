@@ -32,7 +32,7 @@ import org.junit.jupiter.api.Test;
  * 1. In-world spatial capture (corner bounds, air block exclusion, BlockView sampling).
  * 2. Corner normalization (negative coordinates, inverted corner selection pos1 vs pos2, origin shifting to 0,0,0).
  * 3. Topological sorting (bottom-up construction ordering, hanging block dependencies, Manhattan core expansion, and reverse top-down dismantling).
- * 4. Spatial safeguards (maximum dimension 64x64x64 and volume limit 65,536).
+ * 4. Spatial safeguards (maximum dimension 64x96x64 and volume limit 393,216).
  * 5. Network payload serialization roundtrips for DESIGN mode and custom blueprints.
  */
 public class SpatialBlueprintCaptureAndSortingTest {
