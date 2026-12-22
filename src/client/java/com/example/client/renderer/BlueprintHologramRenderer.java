@@ -262,7 +262,9 @@ public class BlueprintHologramRenderer {
 			if (bp != null && bp.getBlockCount() > 0) {
 				StructureBlueprint rotatedBp = bp.rotate(sessionData.rotation());
 				if (sessionData.isDismantle()) {
-					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 1.0F, 0.35F, 0.10F, 0.85F, true, client.world, true, true, null, null);
+					if (showActiveBlueprintGrid) {
+						renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 1.0F, 0.35F, 0.10F, 0.85F, true, client.world, true, true, null, null);
+					}
 				} else if (showActiveBlueprintGrid) {
 					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), rotatedBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, true, missingData, targetedPosForSession);
 				} else if (hasMissing) {
@@ -271,32 +273,38 @@ public class BlueprintHologramRenderer {
 			} else if (sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0
 					&& (sessionData.blueprintId() == null || !sessionData.blueprintId().startsWith("blueprint_interior_clear_"))) {
 				// Persistent fiery quarry wireframe outline & ghost grid for active area mining sessions
-				int minX = sessionData.anchorPos().getX();
-				int minY = sessionData.anchorPos().getY();
-				int minZ = sessionData.anchorPos().getZ();
-				int maxX = minX + sessionData.sizeX() - 1;
-				int maxY = minY + sessionData.sizeY() - 1;
-				int maxZ = minZ + sessionData.sizeZ() - 1;
-				Box quarryBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
-				renderMiningBoundingBox(matrices, buffer, quarryBox, 1.0F, 0.45F, 0.05F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
-				renderMiningGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, sessionData.curatedBlockIds());
+				if (showActiveBlueprintGrid) {
+					int minX = sessionData.anchorPos().getX();
+					int minY = sessionData.anchorPos().getY();
+					int minZ = sessionData.anchorPos().getZ();
+					int maxX = minX + sessionData.sizeX() - 1;
+					int maxY = minY + sessionData.sizeY() - 1;
+					int maxZ = minZ + sessionData.sizeZ() - 1;
+					Box quarryBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
+					renderMiningBoundingBox(matrices, buffer, quarryBox, 1.0F, 0.45F, 0.05F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
+					renderMiningGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, sessionData.curatedBlockIds());
+				}
 			} else if (!sessionData.isDismantle() && sessionData.sizeX() > 0 && sessionData.sizeY() > 0 && sessionData.sizeZ() > 0) {
 				// Persistent cyan/aqua wireframe & ghost grid for active area construction sessions
 				StructureBlueprint areaBp = ClientConstructionTracker.getAreaBlueprint(sessionData.sessionId());
 				if (areaBp != null && areaBp.getBlockCount() > 0) {
-					boolean onlySurfaceBlocks = isAllSurfaceRestrictedBlueprint(areaBp);
-					if (!onlySurfaceBlocks) {
-						int minX = sessionData.anchorPos().getX();
-						int minY = sessionData.anchorPos().getY();
-						int minZ = sessionData.anchorPos().getZ();
-						int maxX = minX + sessionData.sizeX() - 1;
-						int maxY = minY + sessionData.sizeY() - 1;
-						int maxZ = minZ + sessionData.sizeZ() - 1;
-						Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
-						renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
+					if (showActiveBlueprintGrid) {
+						boolean onlySurfaceBlocks = isAllSurfaceRestrictedBlueprint(areaBp);
+						if (!onlySurfaceBlocks) {
+							int minX = sessionData.anchorPos().getX();
+							int minY = sessionData.anchorPos().getY();
+							int minZ = sessionData.anchorPos().getZ();
+							int maxX = minX + sessionData.sizeX() - 1;
+							int maxY = minY + sessionData.sizeY() - 1;
+							int maxZ = minZ + sessionData.sizeZ() - 1;
+							Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
+							renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
+						}
+						renderStructureHologram(matrices, buffer, sessionData.anchorPos(), areaBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, true, missingData, targetedPosForSession);
+					} else if (hasMissing) {
+						renderStructureHologram(matrices, buffer, sessionData.anchorPos(), areaBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, false, missingData, targetedPosForSession);
 					}
-					renderStructureHologram(matrices, buffer, sessionData.anchorPos(), areaBp, 0.0F, 0.85F, 1.0F, 0.85F, true, client.world, false, true, missingData, targetedPosForSession);
-				} else {
+				} else if (showActiveBlueprintGrid) {
 					int minX = sessionData.anchorPos().getX();
 					int minY = sessionData.anchorPos().getY();
 					int minZ = sessionData.anchorPos().getZ();
@@ -306,6 +314,14 @@ public class BlueprintHologramRenderer {
 					Box buildBox = new Box(minX, minY, minZ, maxX + 1.0D, maxY + 1.0D, maxZ + 1.0D);
 					renderBuildBoundingBox(matrices, buffer, buildBox, 0.0F, 0.85F, 1.0F, 0.85F, sessionData.anchorPos(), new BlockPos(maxX, maxY, maxZ));
 					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, null, true, missingData, targetedPosForSession);
+				} else if (hasMissing) {
+					int minX = sessionData.anchorPos().getX();
+					int minY = sessionData.anchorPos().getY();
+					int minZ = sessionData.anchorPos().getZ();
+					int maxX = minX + sessionData.sizeX() - 1;
+					int maxY = minY + sessionData.sizeY() - 1;
+					int maxZ = minZ + sessionData.sizeZ() - 1;
+					renderBuildGhostGrid(matrices, buffer, client.world, minX, minY, minZ, maxX, maxY, maxZ, 1.0F, null, false, missingData, targetedPosForSession);
 				}
 			}
 		}

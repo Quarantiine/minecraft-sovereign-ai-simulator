@@ -633,9 +633,12 @@ public class MinionTargetFilterModalScreen extends Screen {
 	}
 
 	public void saveCurrentAsPreset(String title) {
-		String cleanTitle = (title != null && !title.trim().isEmpty())
-			? title.trim()
-			: (!this.searchQuery.isEmpty() ? this.searchQuery : "Preset " + (TargetFilterPresetManager.getInstance().getUserPresets().size() + 1));
+		String cleanTitle = TargetPresetTitleModalScreen.normalizeTitle(title);
+		if (cleanTitle.isEmpty()) {
+			this.duplicatePresetWarning = "§cPreset title is required!";
+			this.duplicateWarningTicks = 80;
+			return;
+		}
 		TargetFilterPresetManager manager = TargetFilterPresetManager.getInstance();
 		java.util.Optional<String> duplicate = manager.findDuplicateTitleOrSelection(cleanTitle, this.allowedIds, this.candidateIds);
 		if (duplicate.isPresent()) {
@@ -823,24 +826,17 @@ public class MinionTargetFilterModalScreen extends Screen {
 		.build();
 		this.addDrawableChild(this.presetCycleButton);
 
-		// 3. Save current preset button
+		// 3. Save current preset button (opens required custom title modal)
 		this.savePresetButton = ButtonWidget.builder(
 			Text.literal("§a💾 Save"),
 			b -> {
-				int beforeCount = TargetFilterPresetManager.getInstance().getUserPresets().size();
-				saveCurrentAsPreset(this.searchField != null ? this.searchField.getText() : null);
-				int afterCount = TargetFilterPresetManager.getInstance().getUserPresets().size();
 				if (this.client != null) {
-					if (afterCount > beforeCount) {
-						this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_CHIME.value(), 1.4F));
-					} else {
-						this.client.getSoundManager().play(PositionedSoundInstance.master(SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), 0.7F));
-					}
+					this.client.setScreen(new TargetPresetTitleModalScreen(this, this.allowedIds, this.candidateIds));
 				}
 			}
 		)
 		.dimensions(this.winX + 270, controlsY, 50, 18)
-		.tooltip(Tooltip.of(Text.literal("§aSave current selection as a preset\n§7Uses search box as title if typed")))
+		.tooltip(Tooltip.of(Text.literal("§aSave current selection as a preset\n§7Enter a required custom title")))
 		.build();
 		this.addDrawableChild(this.savePresetButton);
 

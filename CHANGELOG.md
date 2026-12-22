@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- **Apply `▦ Grid: OFF` (`Cmd/Ctrl + G`) to All Active Session Modes (`BlueprintHologramRenderer`, `CommandScepterScreen`, `KeyboardMixin`, `ClientBlueprintGridConfigTest`)**: Extended `ClientBlueprintGridConfig.isShowActiveBuildGrid()` gating beyond active Blueprint Build jobs to also hide bounding boxes and ghost grid boxes for active **Blueprint Dismantle**, **Area Mining**, and **Area Build** sessions (keeping pulsing red missing-resource cells visible on builds when `hasMissing` is true, and leaving placement/selection previews visible). Updated the Command Hub tooltip and `Cmd/Ctrl + G` action bar text accordingly.
 - **Open Unfinished Blueprint Modal from `BUILD -> AREA` (`ExampleModClient`, `ModNetworking`, `NonBlockingConstructionAndModalTest`)**:
   - Allowed right-clicking directly on an active unfinished blueprint or area build's pulsing red missing-resource cell or bounding box in **`BUILD -> AREA`** (whether or not `Pos1`/`Pos2` are selected) to open **`UnfinishedBlueprintModalScreen`**, while right-clicking anywhere else acts as normal by opening `BuildAreaConfirmModalScreen` to submit the selected area (and keeping vanilla chest/door pass-through when unselected).
   - Cleared `buildCorners` on the server's held Command Scepter inside `ModNetworking.handleStartBuildArea` and `handleStartCustomAreaEdit` so stale `Pos1`/`Pos2` NBT never resyncs back after starting an area build.
@@ -27,6 +28,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Disabled automatic HTTP redirects (`HttpClient.Redirect.NEVER`), enforced a `2 MB` bounded HTTP response size ceiling (`MarketplaceConfig.MAX_HTTP_RESPONSE_BYTES` via `MarketplaceApiClient.sendBounded` / `readBoundedUtf8`) across both `MarketplaceApiClient` and `MarketplaceAuthManager`, tightened `resolveApiUrl` (rejecting protocol-relative paths, embedded userinfo, and port/scheme/host mismatches), and added `validateFinalDeletionUrl` before opening `ConfirmLinkScreen` on `/delete-account` confirmation links.
   - Stopped sending unauthenticated `?viewerUuid=` and body `downloaderUuid` fields from `MarketplaceApiClient.fetchCreatorProfile` and `recordInstall`, relying strictly on verified Bearer JWTs when signed in.
   - Restricted `ModNetworking.handleDeleteCustomBlueprint` on shared server catalogs to the world host (`isHost`) or `SovereignPermissions.isAdmin` (OP level 2 / `sovereign.admin`), reconciling client catalogs via `rejectCustomBlueprint` when denied, and added a `2s` non-admin custom upload cooldown and `500`-build catalog limit in `handleVerifiedCustomBlueprint`.
+
+#### Added
+
+- **Required Custom Title Modal for Target Filter Presets (`TargetPresetTitleModalScreen`, `MinionTargetFilterModalScreen`, `TargetFilterPresetManager`, `MinionTargetFilterModalScreenTest`)**: Clicking **`[ 💾 Save ]`** on the Mobs tab of `MinionTargetFilterModalScreen` now opens **`TargetPresetTitleModalScreen`** (matching `ChestPresetTitleModalScreen`), requiring a unique custom title (up to `32` chars) instead of reusing the search box or auto-generating `"Preset N"`. Strips formatting/control characters, collapses internal whitespace, auto-focuses the input, preserves draft checkboxes/tab state across open/cancel/resize, distinguishes duplicate-selection vs. duplicate-title conflicts live, and updates `saveCurrentAsPreset` to reject blank/formatting-only titles.
 
 #### Fixed
 

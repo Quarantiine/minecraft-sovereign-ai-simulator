@@ -59,13 +59,18 @@ public class ClientBlueprintGridConfigTest {
 	}
 
 	@Test
-	@DisplayName("Source Invariant: Option B BLUEPRINT-only scoping, Cmd/Ctrl+G keybind, and CommandScepterScreen toggle exist")
+	@DisplayName("Source Invariant: All active session modes honor Grid toggle, Cmd/Ctrl+G keybind, and CommandScepterScreen toggle exist")
 	void testActiveGridToggleWiringInvariants() throws IOException {
 		String renderer = Files.readString(Path.of("src/client/java/com/example/client/renderer/BlueprintHologramRenderer.java"));
 		Assertions.assertTrue(renderer.contains("boolean showActiveBlueprintGrid = ClientBlueprintGridConfig.isShowActiveBuildGrid();"),
 			"BlueprintHologramRenderer must read ClientBlueprintGridConfig.isShowActiveBuildGrid()");
+		int gridGateCount = renderer.split("showActiveBlueprintGrid", -1).length - 1;
+		Assertions.assertTrue(gridGateCount >= 6,
+			"Active grid toggle must gate Blueprint Build, Blueprint Dismantle, Area Mining, and Area Build (both areaBp and fallback) while keeping missing-resource alerts visible");
 		Assertions.assertTrue(renderer.contains("else if (showActiveBlueprintGrid)"),
-			"Active blueprint grid toggle must gate only non-dismantle blueprint sessions (leaving Area Fill and previews untouched)");
+			"Active build grid toggle must gate active non-dismantle blueprint sessions");
+		Assertions.assertTrue(renderer.contains("} else if (showActiveBlueprintGrid) {"),
+			"Active Area Build fallback must gate grid boxes behind showActiveBlueprintGrid");
 
 		String keyboardMixin = Files.readString(Path.of("src/client/java/com/example/mixin/client/KeyboardMixin.java"));
 		Assertions.assertTrue(keyboardMixin.contains("GLFW_KEY_G") && keyboardMixin.contains("isPlatformCommandOrCtrlDown"),

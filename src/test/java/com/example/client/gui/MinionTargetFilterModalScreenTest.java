@@ -217,6 +217,46 @@ public class MinionTargetFilterModalScreenTest {
 	}
 
 	@Test
+	@DisplayName("TargetPresetTitleModalScreen enforces required sanitized custom titles and rejects duplicates")
+	void testTargetPresetTitleRequiredAndValidation() throws Exception {
+		Assertions.assertEquals("", TargetPresetTitleModalScreen.normalizeTitle(null));
+		Assertions.assertEquals("", TargetPresetTitleModalScreen.normalizeTitle("   "));
+		Assertions.assertEquals("", TargetPresetTitleModalScreen.normalizeTitle("§c§l"));
+		Assertions.assertEquals("Night Patrol", TargetPresetTitleModalScreen.normalizeTitle("  §6Night\t  Patrol\n "));
+		Assertions.assertTrue(
+			TargetPresetTitleModalScreen.normalizeTitle("A".repeat(60)).length() <= TargetPresetTitleModalScreen.MAX_PRESET_NAME_LENGTH
+		);
+
+		MinionTargetFilterModalScreen modal = new MinionTargetFilterModalScreen(null, CANDIDATES, Set.of(CREEPER, SKELETON));
+		int before = TargetFilterPresetManager.getInstance().getUserPresets().size();
+		modal.saveCurrentAsPreset(null);
+		modal.saveCurrentAsPreset("");
+		modal.saveCurrentAsPreset("   ");
+		modal.saveCurrentAsPreset("§c");
+		Assertions.assertEquals(before, TargetFilterPresetManager.getInstance().getUserPresets().size(),
+			"Blank, whitespace, or formatting-only titles must never auto-generate Preset N or save");
+
+		modal.saveCurrentAsPreset("  Night   Patrol ");
+		Assertions.assertTrue(TargetFilterPresetManager.getInstance().getUserPreset("Night Patrol").isPresent());
+		Assertions.assertTrue(
+			TargetPresetTitleModalScreen.validatePresetTitle("night  patrol", Set.of(ZOMBIE), CANDIDATES).isPresent(),
+			"Duplicate title check must collapse internal whitespace and ignore case"
+		);
+		Assertions.assertTrue(
+			TargetPresetTitleModalScreen.validatePresetTitle("All Hostiles", Set.of(ZOMBIE), CANDIDATES).isPresent(),
+			"Built-in preset titles must be rejected"
+		);
+
+		String modalSrc = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/client/java/com/example/client/gui/MinionTargetFilterModalScreen.java")
+		);
+		Assertions.assertTrue(modalSrc.contains("new TargetPresetTitleModalScreen("),
+			"Save Preset button must open TargetPresetTitleModalScreen");
+		Assertions.assertFalse(modalSrc.contains("\"Preset \" +"),
+			"Save Preset must not silently fall back to auto-generated Preset N names");
+	}
+
+	@Test
 	@DisplayName("Custom submit consumer is invoked with computed disabled mob IDs")
 	void testCustomSubmitCallback() {
 		List<Identifier> captured = new java.util.ArrayList<>();

@@ -55,7 +55,7 @@ public class KeyboardMixin {
 				client.runDirectory != null ? client.runDirectory.toPath() : null
 			);
 			client.player.sendMessage(
-				Text.literal("§b✦ Active Blueprint Grid: " + (visible ? "§aVISIBLE" : "§cHIDDEN")),
+				Text.literal("§b✦ Active Build & Mine Grid: " + (visible ? "§aVISIBLE" : "§cHIDDEN")),
 				true
 			);
 			client.player.playSound(SoundEvents.BLOCK_NOTE_BLOCK_HAT.value(), 0.6F, visible ? 1.3F : 0.85F);

@@ -2939,10 +2939,10 @@ public class CommandScepterScreen extends Screen {
 		boolean visible = com.example.client.renderer.ClientBlueprintGridConfig.isShowActiveBuildGrid();
 		String shortcut = MinecraftClient.IS_SYSTEM_MAC ? "Cmd + G" : "Ctrl + G";
 		return Tooltip.of(Text.literal(
-				"§b▦ Active Blueprint Build Grid: " + (visible ? "§aON" : "§cOFF") + "\n" +
-						"§7Toggles the 3D hologram & ghost grid strictly for\n" +
-						"§7blueprints currently being built by minions.\n" +
-						"§8Placement previews & Area Fill stay visible.\n" +
+				"§b▦ Active Build & Mine Grid: " + (visible ? "§aON" : "§cOFF") + "\n" +
+						"§7Toggles the 3D hologram & ghost grid boxes for all\n" +
+						"§7active Blueprint, Area Build, and Mining jobs.\n" +
+						"§8Placement previews & pulsing red missing cells stay visible.\n" +
 						"§eShortcut: §f" + shortcut));
 	}
 

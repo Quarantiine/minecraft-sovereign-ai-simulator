@@ -125,10 +125,10 @@ public class TargetFilterPresetManager {
 		Set<Identifier> allowedIds,
 		List<Identifier> candidateIds
 	) {
-		String cleanTitle = title != null ? title.trim() : "";
+		String cleanTitle = title != null ? title.trim().replaceAll("\\s+", " ") : "";
 		Set<Identifier> normalized = allowedIds != null ? Set.copyOf(allowedIds) : Set.of();
 		for (TargetFilterPreset existing : this.userPresets.values()) {
-			if (!cleanTitle.isEmpty() && existing.title().equalsIgnoreCase(cleanTitle)) {
+			if (!cleanTitle.isEmpty() && existing.title().trim().replaceAll("\\s+", " ").equalsIgnoreCase(cleanTitle)) {
 				return Optional.of(existing.title());
 			}
 			if (existing.allowedIds().equals(normalized)) {
@@ -137,7 +137,7 @@ public class TargetFilterPresetManager {
 		}
 		if (candidateIds != null) {
 			for (TargetFilterPreset builtIn : getBuiltInPresets(candidateIds)) {
-				if (!cleanTitle.isEmpty() && builtIn.title().equalsIgnoreCase(cleanTitle)) {
+				if (!cleanTitle.isEmpty() && builtIn.title().trim().replaceAll("\\s+", " ").equalsIgnoreCase(cleanTitle)) {
 					return Optional.of(builtIn.title());
 				}
 				if (builtIn.allowedIds().equals(normalized)) {
