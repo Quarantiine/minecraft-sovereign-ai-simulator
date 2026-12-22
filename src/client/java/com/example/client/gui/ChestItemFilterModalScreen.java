@@ -53,6 +53,134 @@ public class ChestItemFilterModalScreen extends Screen {
 
 	public record ItemEntry(Identifier id, Item item, ItemStack stack, String displayName, String searchKey) {}
 
+	/** Visual grid row: either a full-width world section header or up to {@link #COLUMNS} item slots. */
+	public record DisplayRow(boolean isHeader, String headerLabel, int accentColor, List<ItemEntry> items) {}
+
+	private static final Set<String> NETHER_ITEM_EXACT_PATHS = Set.of(
+		"netherrack", "nether_bricks", "nether_brick", "nether_brick_fence", "nether_brick_slab",
+		"nether_brick_stairs", "nether_brick_wall", "chiseled_nether_bricks", "cracked_nether_bricks",
+		"red_nether_bricks", "red_nether_brick_slab", "red_nether_brick_stairs", "red_nether_brick_wall",
+		"nether_gold_ore", "nether_quartz_ore", "quartz", "quartz_block", "quartz_bricks", "quartz_pillar",
+		"quartz_slab", "quartz_stairs", "chiseled_quartz_block", "smooth_quartz", "smooth_quartz_slab",
+		"smooth_quartz_stairs", "nether_sprouts", "nether_star", "nether_wart", "nether_wart_block",
+		"soul_sand", "soul_soil", "soul_torch", "soul_lantern", "soul_campfire",
+		"basalt", "polished_basalt", "smooth_basalt",
+		"blackstone", "blackstone_slab", "blackstone_stairs", "blackstone_wall",
+		"polished_blackstone", "polished_blackstone_bricks", "polished_blackstone_brick_slab",
+		"polished_blackstone_brick_stairs", "polished_blackstone_brick_wall", "polished_blackstone_button",
+		"polished_blackstone_pressure_plate", "polished_blackstone_slab", "polished_blackstone_stairs",
+		"polished_blackstone_wall", "chiseled_polished_blackstone", "cracked_polished_blackstone_bricks",
+		"gilded_blackstone", "glowstone", "glowstone_dust", "shroomlight",
+		"magma_block", "magma_cream", "blaze_rod", "blaze_powder", "ghast_tear",
+		"ancient_debris", "netherite_scrap", "netherite_ingot", "netherite_block",
+		"netherite_upgrade_smithing_template", "respawn_anchor", "lodestone",
+		"weeping_vines", "twisting_vines", "crimson_fungus", "warped_fungus",
+		"warped_fungus_on_a_stick", "warped_wart_block", "crimson_roots", "warped_roots",
+		"music_disc_pigstep", "snout_armor_trim_smithing_template", "rib_armor_trim_smithing_template",
+		"piglin_head", "piglin_banner_pattern", "piglin_spawn_egg", "piglin_brute_spawn_egg",
+		"hoglin_spawn_egg", "zoglin_spawn_egg", "zombified_piglin_spawn_egg",
+		"blaze_spawn_egg", "ghast_spawn_egg", "magma_cube_spawn_egg", "strider_spawn_egg",
+		"wither_skeleton_skull", "wither_skeleton_spawn_egg", "wither_rose"
+	);
+
+	private static final Set<String> END_ITEM_EXACT_PATHS = Set.of(
+		"end_stone", "end_stone_bricks", "end_stone_brick_slab", "end_stone_brick_stairs", "end_stone_brick_wall",
+		"end_rod", "end_crystal", "ender_pearl", "ender_eye", "ender_chest",
+		"purpur_block", "purpur_pillar", "purpur_slab", "purpur_stairs",
+		"chorus_plant", "chorus_flower", "chorus_fruit", "popped_chorus_fruit",
+		"shulker_shell", "shulker_box", "shulker_spawn_egg",
+		"enderman_spawn_egg", "endermite_spawn_egg", "ender_dragon_spawn_egg",
+		"dragon_egg", "dragon_head", "dragon_breath", "elytra",
+		"spire_armor_trim_smithing_template"
+	);
+
+	/**
+	 * Classifies an item ID into its primary world section ({@code Overworld}, {@code The Nether},
+	 * {@code The End}, or {@code Modded / Other}), matching {@link MinionTargetFilterModalScreen}.
+	 */
+	public static MinionTargetFilterModalScreen.WorldSection classifyWorldSection(Identifier id) {
+		if (id == null || !"minecraft".equals(id.getNamespace())) {
+			return MinionTargetFilterModalScreen.WorldSection.OTHER;
+		}
+		String path = id.getPath();
+		if (path == null) {
+			return MinionTargetFilterModalScreen.WorldSection.OVERWORLD;
+		}
+		if (END_ITEM_EXACT_PATHS.contains(path) || path.endsWith("_shulker_box")) {
+			return MinionTargetFilterModalScreen.WorldSection.END;
+		}
+		if (NETHER_ITEM_EXACT_PATHS.contains(path)
+			|| path.startsWith("crimson_")
+			|| path.startsWith("warped_")
+			|| path.startsWith("netherite_")
+			|| path.startsWith("polished_blackstone")
+			|| path.startsWith("red_nether_brick")) {
+			return MinionTargetFilterModalScreen.WorldSection.NETHER;
+		}
+		return MinionTargetFilterModalScreen.WorldSection.OVERWORLD;
+	}
+
+	/**
+	 * Builds ordered visual grid rows grouped by world section ({@code Overworld}, {@code The Nether},
+	 * {@code The End}, {@code Modded / Other}), optionally pinning currently selected items at the top.
+	 */
+	public static List<DisplayRow> buildDisplayRows(
+		List<ItemEntry> entries,
+		Set<Identifier> selectedItems,
+		boolean pinSelectedFirst
+	) {
+		List<DisplayRow> rows = new ArrayList<>();
+		if (entries == null || entries.isEmpty()) {
+			return rows;
+		}
+
+		List<ItemEntry> pinned = new ArrayList<>();
+		List<ItemEntry> overworld = new ArrayList<>();
+		List<ItemEntry> nether = new ArrayList<>();
+		List<ItemEntry> end = new ArrayList<>();
+		List<ItemEntry> other = new ArrayList<>();
+
+		for (ItemEntry entry : entries) {
+			if (pinSelectedFirst && selectedItems != null && selectedItems.contains(entry.id())) {
+				pinned.add(entry);
+				continue;
+			}
+			switch (classifyWorldSection(entry.id())) {
+				case NETHER -> nether.add(entry);
+				case END -> end.add(entry);
+				case OTHER -> other.add(entry);
+				default -> overworld.add(entry);
+			}
+		}
+
+		if (!pinned.isEmpty()) {
+			appendSectionRows(rows, "§b✔ Selected", 0xFF0E7490, pinned);
+		}
+		appendSectionRows(rows, MinionTargetFilterModalScreen.WorldSection.OVERWORLD, overworld);
+		appendSectionRows(rows, MinionTargetFilterModalScreen.WorldSection.NETHER, nether);
+		appendSectionRows(rows, MinionTargetFilterModalScreen.WorldSection.END, end);
+		appendSectionRows(rows, MinionTargetFilterModalScreen.WorldSection.OTHER, other);
+		return rows;
+	}
+
+	private static void appendSectionRows(
+		List<DisplayRow> out,
+		MinionTargetFilterModalScreen.WorldSection section,
+		List<ItemEntry> items
+	) {
+		appendSectionRows(out, section.styledHeader(), section.accentColor(), items);
+	}
+
+	private static void appendSectionRows(List<DisplayRow> out, String label, int accentColor, List<ItemEntry> items) {
+		if (items.isEmpty()) {
+			return;
+		}
+		out.add(new DisplayRow(true, label + " §8(" + items.size() + ")", accentColor, List.of()));
+		for (int i = 0; i < items.size(); i += COLUMNS) {
+			out.add(new DisplayRow(false, "", 0, items.subList(i, Math.min(items.size(), i + COLUMNS))));
+		}
+	}
+
 	private static List<ItemEntry> cachedAllItems = null;
 
 	private final BlockPos targetPos;
@@ -62,6 +190,7 @@ public class ChestItemFilterModalScreen extends Screen {
 	private String searchQuery = "";
 	private boolean selectedOnly = false;
 	private final List<ItemEntry> filteredEntries = new ArrayList<>();
+	private final List<DisplayRow> displayRows = new ArrayList<>();
 
 	private TextFieldWidget searchField;
 	private ButtonWidget clearSearchBtn;
@@ -723,15 +852,11 @@ public class ChestItemFilterModalScreen extends Screen {
 			}
 		}
 
-		// Surface already-selected items first when no search text is typed so edits are immediate
-		if (q.isEmpty() && !this.selectedOnly && !this.selectedItems.isEmpty()) {
-			this.filteredEntries.sort((a, b) -> {
-				boolean sa = this.selectedItems.contains(a.id());
-				boolean sb = this.selectedItems.contains(b.id());
-				if (sa != sb) return sa ? -1 : 1;
-				return a.displayName().compareToIgnoreCase(b.displayName());
-			});
-		}
+		// Group items cleanly by World section (Overworld, The Nether, The End, Modded / Other),
+		// surfacing already-selected items in a pinned group at the top when no search query is active.
+		boolean pinSelected = q.isEmpty() && !this.selectedOnly && !this.selectedItems.isEmpty();
+		this.displayRows.clear();
+		this.displayRows.addAll(buildDisplayRows(this.filteredEntries, this.selectedItems, pinSelected));
 
 		if (this.selectedOnlyBtn != null) {
 			this.selectedOnlyBtn.setMessage(getSelectedOnlyText());
@@ -783,7 +908,7 @@ public class ChestItemFilterModalScreen extends Screen {
 	}
 
 	private int getTotalRows() {
-		return (this.filteredEntries.size() + COLUMNS - 1) / COLUMNS;
+		return this.displayRows.size();
 	}
 
 	private double getMaxScrollRows() {
@@ -906,13 +1031,32 @@ public class ChestItemFilterModalScreen extends Screen {
 
 		for (int row = 0; row < VISIBLE_ROWS; row++) {
 			int dataRow = firstRow + row;
-			for (int col = 0; col < COLUMNS; col++) {
-				int idx = dataRow * COLUMNS + col;
-				if (idx >= this.filteredEntries.size()) break;
+			if (dataRow < 0 || dataRow >= this.displayRows.size()) break;
 
-				ItemEntry entry = this.filteredEntries.get(idx);
+			DisplayRow displayRow = this.displayRows.get(dataRow);
+			int rowY = this.gridY + row * SLOT_SIZE;
+			if (displayRow.isHeader()) {
+				int accent = displayRow.accentColor();
+				int tint = (0x33 << 24) | (accent & 0x00FFFFFF);
+				context.fill(this.gridX + 1, rowY + 3, this.gridX + this.gridW - 1, rowY + SLOT_SIZE - 3, tint);
+				context.fill(this.gridX + 1, rowY + 3, this.gridX + 4, rowY + SLOT_SIZE - 3, accent);
+				context.drawTextWithShadow(
+					this.textRenderer,
+					net.minecraft.util.Language.getInstance().reorder(
+						this.textRenderer.trimToWidth(Text.literal(displayRow.headerLabel()), this.gridW - 16)
+					),
+					this.gridX + 9,
+					rowY + 8,
+					0xFFFFFF
+				);
+				continue;
+			}
+
+			List<ItemEntry> rowItems = displayRow.items();
+			for (int col = 0; col < rowItems.size(); col++) {
+				ItemEntry entry = rowItems.get(col);
 				int sx = this.gridX + col * SLOT_SIZE;
-				int sy = this.gridY + row * SLOT_SIZE;
+				int sy = rowY;
 				boolean selected = this.selectedItems.contains(entry.id());
 				boolean hovered = mouseX >= sx && mouseX < sx + SLOT_SIZE && mouseY >= sy && mouseY < sy + SLOT_SIZE;
 
@@ -1004,24 +1148,28 @@ public class ChestItemFilterModalScreen extends Screen {
 			if (mouseX >= this.gridX && mouseX < this.gridX + this.gridW && mouseY >= this.gridY && mouseY < this.gridY + this.gridH) {
 				int col = (int) ((mouseX - this.gridX) / SLOT_SIZE);
 				int row = (int) ((mouseY - this.gridY) / SLOT_SIZE);
-				int idx = ((int) Math.floor(this.scrollOffset) + row) * COLUMNS + col;
-				if (idx >= 0 && idx < this.filteredEntries.size()) {
-					ItemEntry entry = this.filteredEntries.get(idx);
-					if (this.selectedItems.contains(entry.id())) {
-						this.selectedItems.remove(entry.id());
-						playClickSound(0.9F);
-					} else if (this.selectedItems.size() < ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER) {
-						this.selectedItems.add(entry.id());
-						playClickSound(1.25F);
-					}
-					if (this.selectedOnlyBtn != null) {
-						this.selectedOnlyBtn.setMessage(getSelectedOnlyText());
-					}
-					if (this.savePresetBtn != null) {
-						updateCustomPresetWidgets();
-					}
-					if (this.selectedOnly) {
-						applyFilter();
+				int dataRow = (int) Math.floor(this.scrollOffset) + row;
+				if (dataRow >= 0 && dataRow < this.displayRows.size()) {
+					DisplayRow displayRow = this.displayRows.get(dataRow);
+					if (!displayRow.isHeader() && col >= 0 && col < displayRow.items().size()) {
+						ItemEntry entry = displayRow.items().get(col);
+						if (this.selectedItems.contains(entry.id())) {
+							this.selectedItems.remove(entry.id());
+							playClickSound(0.9F);
+						} else if (this.selectedItems.size() < ProtectedStorageManager.MAX_FILTER_ITEMS_PER_CONTAINER) {
+							this.selectedItems.add(entry.id());
+							playClickSound(1.25F);
+						}
+						if (this.selectedOnlyBtn != null) {
+							this.selectedOnlyBtn.setMessage(getSelectedOnlyText());
+						}
+						if (this.savePresetBtn != null) {
+							updateCustomPresetWidgets();
+						}
+						if (this.selectedOnly) {
+							applyFilter();
+						}
+						return true;
 					}
 					return true;
 				}

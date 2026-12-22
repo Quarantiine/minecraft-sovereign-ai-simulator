@@ -650,4 +650,62 @@ public class StorageOrganizeAndDrainTest {
 		String orgSrc = Files.readString(Path.of("src/main/java/com/example/barrier/StorageOrganizeManager.java"));
 		Assertions.assertFalse(orgSrc.contains("if (be instanceof ShulkerBoxBlockEntity) {\n\t\t\t\t\t\tcontinue;\n\t\t\t\t\t}"));
 	}
+
+	@Test
+	@DisplayName("ChestItemFilterModalScreen groups items by World (Overworld, Nether, End, Modded) and MinionEntity auto-clears SELECTED on sit/guard")
+	void testChestFilterWorldSectionsAndSelectedAutoClear() throws Exception {
+		// Exercises Set.of(...) initialization + classification for all 4 world sections
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.OVERWORLD,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.ofVanilla("cobblestone"))
+		);
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.NETHER,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.ofVanilla("netherrack"))
+		);
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.NETHER,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.ofVanilla("crimson_planks"))
+		);
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.END,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.ofVanilla("end_stone"))
+		);
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.END,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.ofVanilla("red_shulker_box"))
+		);
+		Assertions.assertEquals(
+			com.example.client.gui.MinionTargetFilterModalScreen.WorldSection.OTHER,
+			com.example.client.gui.ChestItemFilterModalScreen.classifyWorldSection(Identifier.of("create", "andesite_alloy"))
+		);
+
+		List<com.example.client.gui.ChestItemFilterModalScreen.ItemEntry> sample = List.of(
+			new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(Identifier.ofVanilla("cobblestone"), null, null, "Cobblestone", "cobblestone"),
+			new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(Identifier.ofVanilla("netherrack"), null, null, "Netherrack", "netherrack"),
+			new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(Identifier.ofVanilla("end_stone"), null, null, "End Stone", "end_stone"),
+			new com.example.client.gui.ChestItemFilterModalScreen.ItemEntry(Identifier.of("create", "andesite_alloy"), null, null, "Andesite Alloy", "andesite alloy")
+		);
+		List<com.example.client.gui.ChestItemFilterModalScreen.DisplayRow> rows =
+			com.example.client.gui.ChestItemFilterModalScreen.buildDisplayRows(
+				sample,
+				Set.of(Identifier.ofVanilla("end_stone")),
+				true
+			);
+		// Selected header + item row, then Overworld header + row, Nether header + row, Modded header + row
+		Assertions.assertEquals(8, rows.size());
+		Assertions.assertTrue(rows.get(0).isHeader() && rows.get(0).headerLabel().contains("Selected"));
+		Assertions.assertEquals(Identifier.ofVanilla("end_stone"), rows.get(1).items().get(0).id());
+		Assertions.assertTrue(rows.get(2).isHeader() && rows.get(2).headerLabel().contains("Overworld"));
+		Assertions.assertTrue(rows.get(4).isHeader() && rows.get(4).headerLabel().contains("Nether"));
+		Assertions.assertTrue(rows.get(6).isHeader() && rows.get(6).headerLabel().contains("Modded"));
+
+		String minionSrc = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		int guardIdx = minionSrc.indexOf("public void setGuardAnchorPos(BlockPos guardAnchorPos)");
+		Assertions.assertTrue(guardIdx > 0 && minionSrc.substring(guardIdx, guardIdx + 320).contains("this.dataTracker.set(SELECTED, false);"),
+			"setGuardAnchorPos(non-null) must auto-clear SELECTED");
+		int sitIdx = minionSrc.indexOf("public void setSitting(boolean sitting)");
+		Assertions.assertTrue(sitIdx > 0 && minionSrc.substring(sitIdx, sitIdx + 420).contains("this.dataTracker.set(SELECTED, false);"),
+			"setSitting(true) must auto-clear SELECTED");
+	}
 }

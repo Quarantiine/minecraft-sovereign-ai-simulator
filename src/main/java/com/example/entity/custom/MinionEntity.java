@@ -1654,6 +1654,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.guardAnchorPos = guardAnchorPos;
 		this.dataTracker.set(GUARDING, guardAnchorPos != null);
 		if (guardAnchorPos != null) {
+			if (this.isSelected()) {
+				this.dataTracker.set(SELECTED, false);
+			}
 			this.postWorkAnchorPos = null;
 			this.clearAssaultTargets();
 		}
@@ -3605,6 +3608,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.setActivelyBuilding(false);
 		this.setActivelyOrganizing(false);
 		if (sitting) {
+			if (this.isSelected()) {
+				this.dataTracker.set(SELECTED, false);
+			}
 			this.clearAssaultTargets();
 			this.clearProcurement();
 			this.setTarget(null);
