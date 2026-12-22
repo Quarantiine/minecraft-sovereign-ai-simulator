@@ -1945,7 +1945,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		this.goalSelector.add(3, this.buildGoal);
 		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionOrganizeGoal(this));
 		this.goalSelector.add(3, new WaypointHoldGoal(this));
-		this.goalSelector.add(3, new com.example.entity.ai.goal.MinionPatrolGoal(this));
+		this.goalSelector.add(4, new com.example.entity.ai.goal.MinionPatrolGoal(this));
 		this.goalSelector.add(4, new MinionRangedAttackGoal(this, 1.25D, 20));
 		this.goalSelector.add(5, new MeleeAttackGoal(this, 1.35D, true) {
 			private int unpathableChaseTicks = 0;

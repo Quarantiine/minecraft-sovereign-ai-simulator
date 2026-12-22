@@ -61,7 +61,7 @@ public class BuilderNoCombatTest {
 			"tryAttack must return false without swinging or damaging if matchesRole(MinionRole.BUILDER)"
 		);
 		Assertions.assertTrue(
-			content.contains("if (this.matchesRole(MinionRole.BUILDER)) {\n\t\t\treturn;\n\t\t}\n\t\tItemStack weapon = this.getMainHandStack();"),
+			content.contains("if (this.matchesRole(MinionRole.BUILDER)) {\n\t\t\treturn;\n\t\t}\n\t\tHand weaponHand = Hand.MAIN_HAND;\n\t\tItemStack weapon = this.getMainHandStack();"),
 			"shootAt must return early without shooting if matchesRole(MinionRole.BUILDER)"
 		);
 

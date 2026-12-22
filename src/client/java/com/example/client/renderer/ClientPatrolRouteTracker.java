@@ -238,12 +238,71 @@ public class ClientPatrolRouteTracker {
 		return sealDraftAndGetRoute(targetRouteId, customName, patrolMode, createNew) != null;
 	}
 
+	public static int countOverlappingPendingNodes(int targetRouteId, boolean createNew) {
+		int finalId = createNew ? -1 : targetRouteId;
+		int overlaps = 0;
+		synchronized (ACTIVE_ROUTES) {
+			for (BlockPos p : pendingNodes) {
+				if (p == null) continue;
+				BlockPos imm = p.toImmutable();
+				for (PatrolRoute other : ACTIVE_ROUTES.values()) {
+					if (other != null && other.routeId() != finalId && other.waypoints().contains(imm)) {
+						overlaps++;
+						break;
+					}
+				}
+			}
+		}
+		return overlaps;
+	}
+
+	public static int countUniqueValidPendingNodes(int targetRouteId, boolean createNew) {
+		int finalId = createNew ? -1 : targetRouteId;
+		List<BlockPos> unique = new ArrayList<>();
+		synchronized (ACTIVE_ROUTES) {
+			for (BlockPos p : pendingNodes) {
+				if (p == null) continue;
+				BlockPos imm = p.toImmutable();
+				boolean usedByOtherRoute = false;
+				for (PatrolRoute other : ACTIVE_ROUTES.values()) {
+					if (other != null && other.routeId() != finalId && other.waypoints().contains(imm)) {
+						usedByOtherRoute = true;
+						break;
+					}
+				}
+				if (!usedByOtherRoute && !unique.contains(imm)) {
+					unique.add(imm);
+				}
+			}
+		}
+		return unique.size();
+	}
+
 	public static synchronized PatrolRoute sealDraftAndGetRoute(
 		int targetRouteId,
 		String customName,
 		PatrolRoute.PatrolMode patrolMode,
 		boolean createNew
 	) {
+		return sealDraftAndGetRoute(targetRouteId, customName, -1, patrolMode, createNew);
+	}
+
+	public static synchronized PatrolRoute sealDraftAndGetRoute(
+		int targetRouteId,
+		String customName,
+		int colorRgb,
+		PatrolRoute.PatrolMode patrolMode,
+		boolean createNew
+	) {
+		// Never silently overwrite an existing route that already has waypoints.
+		// Users delete the existing route first or seal as a brand-new route (or splice in-world).
+		if (!createNew) {
+			PatrolRoute target = getRoute(targetRouteId);
+			if (target != null && !target.waypoints().isEmpty()) {
+				return null;
+			}
+		}
+
 		int finalId = createNew ? findNextAvailableClientRouteId() : targetRouteId;
 		PatrolRoute existing = createNew ? null : getRoute(finalId);
 		List<BlockPos> nodes = new ArrayList<>();
@@ -269,9 +328,11 @@ public class ClientPatrolRouteTracker {
 		String finalName = (customName != null && !customName.isBlank())
 			? customName.trim()
 			: (existing != null ? existing.name() : ("Patrol Route #" + (finalId + 1)));
-		int finalColor = existing != null
-			? existing.colorRgb()
-			: PatrolRoute.CHANNEL_COLORS[Math.floorMod(finalId, PatrolRoute.CHANNEL_COLORS.length)];
+		int finalColor = colorRgb >= 0
+			? (colorRgb & 0xFFFFFF)
+			: (existing != null
+				? existing.colorRgb()
+				: PatrolRoute.CHANNEL_COLORS[Math.floorMod(finalId, PatrolRoute.CHANNEL_COLORS.length)]);
 		PatrolRoute.PatrolMode finalMode = patrolMode != null
 			? patrolMode
 			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.LOOP);

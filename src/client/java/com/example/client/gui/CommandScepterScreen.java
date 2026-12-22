@@ -723,9 +723,9 @@ public class CommandScepterScreen extends Screen {
 		this.pathwayWidgets.add(this.prevPathwayPageBtn);
 		this.addDrawableChild(this.prevPathwayPageBtn);
 
-		this.addRouteBtn = ButtonWidget.builder(Text.literal("§a+ New Patrol Route"), b -> openAddRouteModal())
+		this.addRouteBtn = ButtonWidget.builder(Text.literal("§a+ Add New Route"), b -> openAddRouteModal())
 				.dimensions(startX + 204, workspaceFooterY, 188, 18)
-				.tooltip(Tooltip.of(Text.literal("§a+ Add New Patrol Route\n§7Create a new custom pathway with custom hex color.")))
+				.tooltip(Tooltip.of(Text.literal("§a+ Add New Route\n§7Create a new custom pathway with custom hex color.")))
 				.build();
 		this.pathwayWidgets.add(this.addRouteBtn);
 		this.addDrawableChild(this.addRouteBtn);

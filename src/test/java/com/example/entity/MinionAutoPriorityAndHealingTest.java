@@ -248,12 +248,18 @@ public class MinionAutoPriorityAndHealingTest {
 
 		String patrolSource = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionPatrolGoal.java"));
 		Assertions.assertTrue(
-			patrolSource.contains("this.minion.matchesRole(MinionRole.BUILDER)"),
-			"MinionPatrolGoal must yield immediately when minion adapts to BUILDER"
+			patrolSource.contains("this.minion.isActivelyBuilding()")
+				&& patrolSource.contains("this.minion.isActivelyOrganizing()")
+				&& patrolSource.contains("isMinionEngagedInConstruction(this.minion)"),
+			"MinionPatrolGoal must yield immediately when minion is actively building, organizing, or engaged in construction"
 		);
 
-		// 2. MinionEntity evaluates AUTO role before post-combat owner return
+		// 2. MinionEntity evaluates AUTO role before post-combat owner return and places MinionPatrolGoal below build/organize priority
 		String minionSource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		Assertions.assertTrue(
+			minionSource.contains("this.goalSelector.add(4, new com.example.entity.ai.goal.MinionPatrolGoal(this));"),
+			"MinionPatrolGoal must run at priority 4 so priority-3 build/organize/heal goals preempt patrol immediately"
+		);
 		Assertions.assertTrue(
 			minionSource.contains("if (this.getRole() == MinionRole.AUTO) {\n\t\t\t\t\t\tthis.evaluateAutoRole();\n\t\t\t\t\t}\n\t\t\t\t\treturnToOwnerPostCombat();"),
 			"MinionEntity.tick must update AUTO role before post-combat return navigation"

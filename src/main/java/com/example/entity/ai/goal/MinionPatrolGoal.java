@@ -76,8 +76,8 @@ public class MinionPatrolGoal extends Goal {
 			return false;
 		}
 
-		// Yield during active builder role, construction engagement, or healing
-		if (this.minion.matchesRole(MinionRole.BUILDER) || this.minion.isActivelyBuilding() || this.minion.isActivelyHealing()
+		// Yield during active construction, organizing, or healing (idle Builders patrol their assigned route)
+		if (this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing() || this.minion.isActivelyHealing()
 				|| this.minion.isReadyOrChannelingMedicHeal()
 				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			this.wasInterrupted = true;
@@ -115,7 +115,7 @@ public class MinionPatrolGoal extends Goal {
 			return false;
 		}
 
-		if (this.minion.hasLeader() || this.minion.matchesRole(MinionRole.BUILDER) || this.minion.isActivelyBuilding()
+		if (this.minion.hasLeader() || this.minion.isActivelyBuilding() || this.minion.isActivelyOrganizing()
 				|| this.minion.isActivelyHealing() || this.minion.isReadyOrChannelingMedicHeal()
 				|| com.example.construction.ConstructionManager.getInstance().isMinionEngagedInConstruction(this.minion)) {
 			this.wasInterrupted = true;

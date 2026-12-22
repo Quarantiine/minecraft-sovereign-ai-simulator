@@ -1326,7 +1326,41 @@ public class PatrolRouteAndHierarchyTest {
 		// Drafting overlapping node + insufficient unique points returns null cleanly from sealDraftAndGetRoute
 		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(r0a);
 		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(50, 64, 50));
+		Assertions.assertEquals(1, com.example.client.renderer.ClientPatrolRouteTracker.countOverlappingPendingNodes(0, true));
+		Assertions.assertEquals(1, com.example.client.renderer.ClientPatrolRouteTracker.countUniqueValidPendingNodes(0, true));
 		Assertions.assertNull(com.example.client.renderer.ClientPatrolRouteTracker.sealDraftAndGetRoute(0, "Invalid", PatrolRoute.PatrolMode.LOOP, true));
+
+		// Never silently overwrite an existing route that already has waypoints
+		com.example.client.renderer.ClientPatrolRouteTracker.clearPendingNodes();
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(60, 64, 60));
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(70, 64, 70));
+		Assertions.assertNull(
+			com.example.client.renderer.ClientPatrolRouteTracker.sealDraftAndGetRoute(r0.routeId(), "Overwrite", 0x00FF66, PatrolRoute.PatrolMode.PING_PONG, false),
+			"sealDraftAndGetRoute must refuse overwriting an existing route that already has waypoints"
+		);
+
+		// Sealing as a new route applies explicit hex color & mode without touching existing route
+		PatrolRoute created = com.example.client.renderer.ClientPatrolRouteTracker.sealDraftAndGetRoute(
+			r0.routeId(), "Fresh Route", 0x00FF66, PatrolRoute.PatrolMode.PING_PONG, true
+		);
+		Assertions.assertNotNull(created);
+		Assertions.assertNotEquals(r0.routeId(), created.routeId());
+		Assertions.assertEquals(0x00FF66, created.colorRgb());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, created.patrolMode());
+		Assertions.assertEquals(r0.waypoints(), com.example.client.renderer.ClientPatrolRouteTracker.getRoute(r0.routeId()).waypoints());
+
+		// Sealing into an EMPTY existing route populates it with custom color & mode
+		PatrolRoute emptyRoute = PatrolRoute.createCustom(9, "Empty Slot", 0xFFD700);
+		com.example.client.renderer.ClientPatrolRouteTracker.updateRoute(emptyRoute);
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(80, 64, 80));
+		com.example.client.renderer.ClientPatrolRouteTracker.addPendingNode(new BlockPos(90, 64, 90));
+		PatrolRoute filled = com.example.client.renderer.ClientPatrolRouteTracker.sealDraftAndGetRoute(
+			9, "Filled Slot", 0xB300FF, PatrolRoute.PatrolMode.LOOP, false
+		);
+		Assertions.assertNotNull(filled);
+		Assertions.assertEquals(9, filled.routeId());
+		Assertions.assertEquals(0xB300FF, filled.colorRgb());
+		Assertions.assertEquals(2, filled.waypoints().size());
 		com.example.client.renderer.ClientPatrolRouteTracker.clear();
 	}
 
