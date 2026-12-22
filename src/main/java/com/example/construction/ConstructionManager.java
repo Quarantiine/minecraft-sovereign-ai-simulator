@@ -2085,7 +2085,9 @@ public class ConstructionManager {
 					resolveSyncAreaBlocks(session, blueprint)
 				);
 				ServerPlayNetworking.send(player, syncPayload);
-				if (!session.isDismantle() && session.hasTrackedMissingResources()) {
+				if (!session.isDismantle()
+					&& Objects.equals(session.getOwnerUuid(), player.getUuid())
+					&& session.hasTrackedMissingResources()) {
 					List<ConstructionSession.MissingResourceSummary> summaries =
 						session.computeMissingResourcesSnapshot(player.getServerWorld(), player.getServerWorld().getTime());
 					if (!summaries.isEmpty()) {

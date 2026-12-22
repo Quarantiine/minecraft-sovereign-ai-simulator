@@ -873,8 +873,12 @@ public final class StorageOrganizeManager {
 					if (mode == ProtectedStorageManager.StorageAccessMode.LOCKED) {
 						continue;
 					}
-					Set<Identifier> allowed = storageMgr.getAllowedItems(world, canonical);
-					boolean drain = storageMgr.isDrainEnabled(world, canonical);
+					// Never let one player's Organize eject items from or sort items into another player's filtered chest
+					if (ownerUuid != null && storageMgr.hasItemFilterForOtherOwner(world, canonical, ownerUuid)) {
+						continue;
+					}
+					Set<Identifier> allowed = storageMgr.getAllowedItems(world, canonical, ownerUuid);
+					boolean drain = storageMgr.isDrainEnabled(world, canonical, ownerUuid);
 					Inventory inv = MinionInventoryStorageHelper.getRawVanillaContainerInventory(world, canonical);
 					boolean modded = (inv == null) && ModStorageCompat.isModdedStorage(world, canonical, be);
 					if (inv == null && !modded) {

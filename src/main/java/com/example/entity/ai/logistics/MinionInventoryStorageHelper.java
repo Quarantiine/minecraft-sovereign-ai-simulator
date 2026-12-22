@@ -96,10 +96,21 @@ public final class MinionInventoryStorageHelper {
 	 * (must be {@code OPEN} and either unfiltered or explicitly allowing {@code item}).
 	 */
 	public static boolean canStoreItemInStorage(ServerWorld world, BlockPos pos, BlockEntity be, Item item) {
+		return canStoreItemInStorage(world, pos, be, item, null);
+	}
+
+	/**
+	 * Owner-aware variant of {@link #canStoreItemInStorage(ServerWorld, BlockPos, BlockEntity, Item)}.
+	 */
+	public static boolean canStoreItemInStorage(ServerWorld world, BlockPos pos, BlockEntity be, Item item, UUID ownerUuid) {
 		if (!canStoreInStorage(world, pos, be)) {
 			return false;
 		}
-		return world == null || pos == null || com.example.barrier.ProtectedStorageManager.getInstance().canStoreItem(world, pos, item);
+		if (world != null && pos != null && ownerUuid != null
+			&& com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, ownerUuid)) {
+			return false;
+		}
+		return world == null || pos == null || com.example.barrier.ProtectedStorageManager.getInstance().canStoreItem(world, pos, item, ownerUuid);
 	}
 
 	/**
@@ -268,7 +279,7 @@ public final class MinionInventoryStorageHelper {
 		for (int slotIndex : excessSlots) {
 			ItemStack stack = inv.getStack(slotIndex);
 			if (stack.isEmpty()) continue;
-			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, nearbyStorages);
+			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, nearbyStorages, ownerUuid);
 			if (depositedPos != null) {
 				lastDepositedPos = depositedPos;
 				if (stack.isEmpty()) {
@@ -291,7 +302,7 @@ public final class MinionInventoryStorageHelper {
 						boolean depositedNew = false;
 						for (int slotIndex : excessSlots) {
 							ItemStack stack = inv.getStack(slotIndex);
-							if (!stack.isEmpty() && canStoreItemInStorage(world, newChestPos, be, stack.getItem())
+							if (!stack.isEmpty() && canStoreItemInStorage(world, newChestPos, be, stack.getItem(), ownerUuid)
 									&& depositStackIntoInventory(stack, containerInv)) {
 								depositedNew = true;
 								lastDepositedPos = newChestPos;
@@ -513,6 +524,17 @@ public final class MinionInventoryStorageHelper {
 		int verticalRadius,
 		List<ItemStack> sampleStacks
 	) {
+		return findNearbyChestWithSpace(world, center, horizontalRadius, verticalRadius, sampleStacks, null);
+	}
+
+	public static BlockPos findNearbyChestWithSpace(
+		ServerWorld world,
+		BlockPos center,
+		int horizontalRadius,
+		int verticalRadius,
+		List<ItemStack> sampleStacks,
+		UUID ownerUuid
+	) {
 		if (world == null || center == null) return null;
 		int minChunkX = (center.getX() - horizontalRadius) >> 4;
 		int maxChunkX = (center.getX() + horizontalRadius) >> 4;
@@ -538,18 +560,25 @@ public final class MinionInventoryStorageHelper {
 						|| Math.abs(pos.getZ() - center.getZ()) > horizontalRadius) {
 						continue;
 					}
+					if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, ownerUuid)) {
+						continue;
+					}
 					if (!canStoreInStorage(world, pos, be)) {
 						continue;
 					}
-					boolean isFiltered = storageMgr.hasItemFilter(world, pos);
-					if (isFiltered && !hasSamples) {
+					boolean isAnyFiltered = storageMgr.hasItemFilter(world, pos);
+					if (isAnyFiltered && !hasSamples) {
+						continue;
+					}
+					boolean isFiltered = storageMgr.hasItemFilter(world, pos, ownerUuid);
+					if (ownerUuid != null && !isFiltered && storageMgr.hasItemFilterForOtherOwner(world, pos, ownerUuid)) {
 						continue;
 					}
 					List<ItemStack> allowedSamples = null;
 					if (hasSamples) {
 						allowedSamples = new ArrayList<>(sampleStacks.size());
 						for (ItemStack sample : sampleStacks) {
-							if (sample != null && !sample.isEmpty() && storageMgr.canStoreItem(world, pos, sample.getItem())) {
+							if (sample != null && !sample.isEmpty() && storageMgr.canStoreItem(world, pos, sample.getItem(), ownerUuid)) {
 								allowedSamples.add(sample);
 							}
 						}
@@ -823,6 +852,15 @@ public final class MinionInventoryStorageHelper {
 
 	/** Deposits stack with 2-pass priority: matching filtered OPEN containers first, then unfiltered OPEN containers. */
 	public static BlockPos tryDepositStackIntoPrioritizedStorages(ItemStack stack, ServerWorld world, List<BlockPos> storagePositions) {
+		return tryDepositStackIntoPrioritizedStorages(stack, world, storagePositions, null);
+	}
+
+	/**
+	 * Owner-aware variant of {@link #tryDepositStackIntoPrioritizedStorages(ItemStack, ServerWorld, List)}:
+	 * prioritizes only {@code ownerUuid}'s own matching filtered OPEN chests, and never dumps into any owner's
+	 * filtered chest on the unfiltered fallback pass.
+	 */
+	public static BlockPos tryDepositStackIntoPrioritizedStorages(ItemStack stack, ServerWorld world, List<BlockPos> storagePositions, UUID ownerUuid) {
 		if (stack == null || stack.isEmpty() || world == null || storagePositions == null || storagePositions.isEmpty()) return null;
 		com.example.barrier.ProtectedStorageManager storageMgr = com.example.barrier.ProtectedStorageManager.getInstance();
 		Item item = stack.getItem();
@@ -833,8 +871,13 @@ public final class MinionInventoryStorageHelper {
 				if (stack.isEmpty()) return lastModified;
 				BlockEntity be = world.getBlockEntity(containerPos);
 				if (!canStoreInStorage(world, containerPos, be)) continue;
-				boolean hasFilter = storageMgr.hasItemFilter(world, containerPos);
-				if (wantFilteredPass != hasFilter || (hasFilter && !storageMgr.canStoreItem(world, containerPos, item))) continue;
+				if (ownerUuid != null && com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, containerPos, ownerUuid)) continue;
+				if (wantFilteredPass) {
+					if (!storageMgr.hasItemFilter(world, containerPos, ownerUuid)
+						|| !storageMgr.canStoreItem(world, containerPos, item, ownerUuid)) continue;
+				} else {
+					if (storageMgr.hasItemFilter(world, containerPos)) continue;
+				}
 				Inventory containerInv = getContainerInventory(world, containerPos);
 				if (containerInv != null) {
 					if (depositStackIntoInventory(stack, containerInv)) {
@@ -861,7 +904,7 @@ public final class MinionInventoryStorageHelper {
 		}
 
 		List<BlockPos> storagePositions = findNearbyStorageBlocks(world, searchCenter, MinionHarvestingHelper.VILLAGE_CONTAINER_SEARCH_RADIUS, ownerUuid);
-		BlockPos lastModified = tryDepositStackIntoPrioritizedStorages(stack, world, storagePositions);
+		BlockPos lastModified = tryDepositStackIntoPrioritizedStorages(stack, world, storagePositions, ownerUuid);
 		if (lastModified != null) {
 			world.playSound(null, lastModified, SoundEvents.BLOCK_CHEST_CLOSE, SoundCategory.BLOCKS, 0.6F, 1.0F);
 		}
@@ -894,7 +937,7 @@ public final class MinionInventoryStorageHelper {
 		for (int slot = 0; slot < inv.size(); slot++) {
 			ItemStack stack = inv.getStack(slot);
 			if (stack.isEmpty() || !isMinedMaterial(stack)) continue;
-			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, storagePositions);
+			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, storagePositions, ownerUuid);
 			if (depositedPos != null) {
 				anyDeposited = true;
 				lastContainerPos = depositedPos;
@@ -1053,7 +1096,7 @@ public final class MinionInventoryStorageHelper {
 		for (int i = 0; i < inv.size(); i++) {
 			ItemStack stack = inv.getStack(i);
 			if (!shouldOffloadForHygiene(inv, stack, protectedCraftingInputs)) continue;
-			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, accessibleStorages);
+			BlockPos depositedPos = tryDepositStackIntoPrioritizedStorages(stack, world, accessibleStorages, ownerUuid);
 			if (depositedPos != null) {
 				lastContainerPos = depositedPos;
 				if (stack.isEmpty()) inv.setStack(i, ItemStack.EMPTY);

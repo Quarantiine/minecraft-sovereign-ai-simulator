@@ -61,9 +61,10 @@ public final class ModStorageCompat {
 
 	/**
 	 * Returns true if the block entity is a non-vanilla storage block exposed via Fabric Transfer API.
+	 * Rejects stateless blocks with no {@link BlockEntity} (such as Composters) to match server storage validation.
 	 */
 	public static boolean isModdedStorage(net.minecraft.world.World world, BlockPos pos, BlockEntity be) {
-		if (world == null || pos == null || be instanceof Inventory) {
+		if (world == null || pos == null || be == null || be instanceof Inventory) {
 			return false;
 		}
 		return findItemStorage(world, pos) != null;

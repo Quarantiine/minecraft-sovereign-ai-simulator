@@ -495,4 +495,43 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertFalse(orgBody.contains("isMinedMaterial(stack)"),
 			"isOrganizeOffloadableBackpackItem must offload food items like potatoes/bread into chests rather than skipping FOOD");
 	}
+
+	@Test
+	@DisplayName("Multiplayer isolation: owner-only missing-resource sync, owner-scoped Drain/filters, and foreign barrier edit guards")
+	void testMultiplayerStorageAndMissingSyncIsolation() throws Exception {
+		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+		Assertions.assertTrue(
+			cmSrc.contains("Objects.equals(session.getOwnerUuid(), player.getUuid())"),
+			"ConstructionManager.syncToPlayer must send missing-resource payloads only to the session owner"
+		);
+
+		String psmSrc = Files.readString(Path.of("src/main/java/com/example/barrier/ProtectedStorageManager.java"));
+		Assertions.assertTrue(psmSrc.contains("public synchronized Set<Identifier> getAllowedItems(World world, BlockPos pos, UUID ownerUuid)"));
+		Assertions.assertTrue(psmSrc.contains("public synchronized boolean hasItemFilterForOtherOwner(World world, BlockPos pos, UUID ownerUuid)"));
+		Assertions.assertTrue(psmSrc.contains("public boolean canStoreItem(World world, BlockPos pos, Item item, UUID ownerUuid)"));
+		Assertions.assertTrue(psmSrc.contains("public synchronized boolean isDrainEnabled(World world, BlockPos pos, UUID ownerUuid)"));
+		Assertions.assertTrue(psmSrc.contains("!hasItemFilterForOtherOwner(world, pos, ownerUuid)"),
+			"canStoreItem must refuse dumping into a container filtered exclusively by another owner");
+
+		String orgSrc = Files.readString(Path.of("src/main/java/com/example/barrier/StorageOrganizeManager.java"));
+		Assertions.assertTrue(orgSrc.contains("storageMgr.hasItemFilterForOtherOwner(world, canonical, ownerUuid)"),
+			"StorageOrganizeManager must skip containers filtered by another player");
+		Assertions.assertTrue(orgSrc.contains("storageMgr.getAllowedItems(world, canonical, ownerUuid)"));
+		Assertions.assertTrue(orgSrc.contains("storageMgr.isDrainEnabled(world, canonical, ownerUuid)"));
+
+		String goalSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionOrganizeGoal.java"));
+		Assertions.assertTrue(goalSrc.contains("canStoreItemInStorage(world, destPos, destBe, this.carryingStack.getItem(), this.minion.getOwnerUuid())"),
+			"MinionOrganizeGoal must pass the minion owner UUID when validating deposit destination");
+
+		String helperSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionInventoryStorageHelper.java"));
+		Assertions.assertTrue(helperSrc.contains("public static boolean canStoreItemInStorage(ServerWorld world, BlockPos pos, BlockEntity be, Item item, UUID ownerUuid)"));
+		Assertions.assertTrue(helperSrc.contains("tryDepositStackIntoPrioritizedStorages(ItemStack stack, ServerWorld world, List<BlockPos> storagePositions, UUID ownerUuid)"));
+		Assertions.assertTrue(helperSrc.contains("isPositionProtectedByOtherOwner(world, pos, ownerUuid)"),
+			"findNearbyChestWithSpace must skip containers inside another player's sealed Sovereign Barrier");
+
+		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		int barrierGuardCount = netSrc.split("isPositionProtectedByOtherOwner\\(world, pos, player\\.getUuid\\(\\)\\)", -1).length - 1;
+		Assertions.assertTrue(barrierGuardCount >= 3,
+			"ModNetworking must block foreign edits/content reads on storage locks, filters/matchContents, and drain inside another player's sealed barrier");
+	}
 }

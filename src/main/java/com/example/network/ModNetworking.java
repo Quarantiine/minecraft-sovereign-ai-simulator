@@ -189,11 +189,15 @@ public class ModNetworking {
 		ServerPlayNetworking.registerGlobalReceiver(ToggleProtectedStoragePayload.ID, (payload, context) -> {
 			ServerPlayerEntity player = context.player();
 			context.server().execute(() -> {
-				if (player == null || payload == null || payload.pos() == null) return;
+				if (player == null || payload == null || payload.pos() == null || player.isSpectator()) return;
 				ServerWorld world = player.getServerWorld();
 				BlockPos pos = payload.pos();
 				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
 				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				if (com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, player.getUuid())) {
+					player.sendMessage(Text.literal("§c⚠ This container is inside another player's Sovereign Barrier."), true);
 					return;
 				}
 				com.example.barrier.ProtectedStorageManager.StorageAccessMode mode =
@@ -220,6 +224,10 @@ public class ModNetworking {
 				BlockPos pos = payload.pos();
 				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
 				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				if (com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, player.getUuid())) {
+					player.sendMessage(Text.literal("§c⚠ This container is inside another player's Sovereign Barrier."), true);
 					return;
 				}
 				com.example.barrier.ProtectedStorageManager manager = com.example.barrier.ProtectedStorageManager.getInstance();
@@ -263,6 +271,10 @@ public class ModNetworking {
 				BlockPos pos = payload.pos();
 				if (!world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) return;
 				if (player.squaredDistanceTo(pos.getX() + 0.5D, pos.getY() + 0.5D, pos.getZ() + 0.5D) > 128.0D * 128.0D) {
+					return;
+				}
+				if (com.example.barrier.BarrierManager.getInstance().isPositionProtectedByOtherOwner(world, pos, player.getUuid())) {
+					player.sendMessage(Text.literal("§c⚠ This container is inside another player's Sovereign Barrier."), true);
 					return;
 				}
 				com.example.barrier.ProtectedStorageManager.ToggleDrainResult res =

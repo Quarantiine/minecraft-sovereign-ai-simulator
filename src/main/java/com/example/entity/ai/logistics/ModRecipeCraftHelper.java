@@ -258,36 +258,9 @@ public final class ModRecipeCraftHelper {
 			fuelBudget
 		);
 		if (craftedKind == null) {
-			// Prepare any tool-transformed intermediate ingredients (e.g., Stripped Logs for Hanging Signs, Carved Pumpkin for Jack o' Lantern)
-			List<Item> directCandidates = collectCandidateIngredients(index, targetItem);
-			boolean transformedAny = false;
-			for (Item candidate : directCandidates) {
-				if (MinionToolTransformHelper.isToolTransformableItem(candidate)) {
-					for (int attempt = 0; attempt < 6; attempt++) {
-						int beforeCount = MinionInventoryStorageHelper.countItemInInventory(minion.getInventory(), candidate);
-						if (!MinionToolTransformHelper.tryTransformBlockWithTool(minion, world, candidate, session, beforeCount + 1)) {
-							break;
-						}
-						transformedAny = true;
-						craftedKind = tryCraftRecursive(
-							minion.getInventory(),
-							index,
-							registryLookup,
-							targetItem,
-							0,
-							new HashSet<>(),
-							fuelBudget
-						);
-						if (craftedKind != null) {
-							break;
-						}
-					}
-					if (craftedKind != null) {
-						break;
-					}
-				}
-			}
-			if (craftedKind == null && transformedAny) {
+			// Prepare only strictly required tool-transformed direct ingredients (e.g., Stripped Logs for Hanging Signs,
+			// Carved Pumpkin for Jack o' Lantern) — never eagerly strip logs for tag-based recipes like #minecraft:logs.
+			if (tryPrepareRequiredToolTransformedIngredients(minion, world, index, registryLookup, targetItem, session, fuelBudget)) {
 				craftedKind = tryCraftRecursive(
 					minion.getInventory(),
 					index,
@@ -305,6 +278,308 @@ public final class ModRecipeCraftHelper {
 			return true;
 		}
 		return false;
+	}
+
+	private record DirectRecipeCandidate(Recipe<?> recipe, boolean requiresFuel) {}
+
+	/**
+	 * Inspects only direct recipes of {@code targetItem} and invokes {@link MinionToolTransformHelper#tryTransformBlockWithTool}
+	 * strictly for ingredient slots where every valid matching item requires an in-world tool transformation
+	 * (such as Hanging Signs requiring {@code stripped_*_log} or Jack o' Lanterns requiring {@code carved_pumpkin}),
+	 * and only after verifying the recipe's non-transformed slots and fuel are already satisfiable.
+	 * <p>
+	 * Tag-based ingredients that include a normal non-transformed item (e.g. {@code #minecraft:logs} containing
+	 * raw {@code oak_log}) are never treated as requiring stripping.
+	 */
+	private static boolean tryPrepareRequiredToolTransformedIngredients(
+		MinionEntity minion,
+		ServerWorld world,
+		RecipeIndex index,
+		RegistryWrapper.WrapperLookup registryLookup,
+		Item targetItem,
+		ConstructionSession session,
+		int[] fuelBudget
+	) {
+		if (minion == null || world == null || index == null || targetItem == null || targetItem == Items.AIR) {
+			return false;
+		}
+		List<DirectRecipeCandidate> directRecipes = new ArrayList<>();
+		for (StonecuttingRecipe r : index.getStonecutting(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, false));
+		}
+		for (CraftingRecipe r : index.getCrafting(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, false));
+		}
+		for (BlastingRecipe r : index.getBlasting(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, true));
+		}
+		for (SmeltingRecipe r : index.getSmelting(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, true));
+		}
+		for (SmokingRecipe r : index.getSmoking(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, true));
+		}
+		for (SmithingRecipe r : index.getSmithing(targetItem)) {
+			directRecipes.add(new DirectRecipeCandidate(r, false));
+		}
+		if (directRecipes.isEmpty()) {
+			return false;
+		}
+
+		SimpleInventory inv = minion.getInventory();
+		boolean transformedAny = false;
+		for (DirectRecipeCandidate candidate : directRecipes) {
+			List<Ingredient> rawIngredients = extractRecipeIngredients(candidate.recipe());
+			List<Ingredient> required = new ArrayList<>();
+			for (Ingredient ing : rawIngredients) {
+				if (ing != null && !ing.isEmpty()) {
+					required.add(ing);
+				}
+			}
+			if (required.isEmpty()) {
+				continue;
+			}
+
+			int[] simulatedCounts = new int[inv.size()];
+			for (int i = 0; i < inv.size(); i++) {
+				ItemStack s = inv.getStack(i);
+				simulatedCounts[i] = s.isEmpty() ? 0 : s.getCount();
+			}
+
+			List<Ingredient> nonTransformMissing = new ArrayList<>();
+			List<List<Item>> strictTransformMissing = new ArrayList<>();
+
+			for (Ingredient ing : required) {
+				int existingSlot = findSimulatedSlot(inv, simulatedCounts, ing);
+				if (existingSlot != -1) {
+					simulatedCounts[existingSlot]--;
+					continue;
+				}
+				List<Item> matchingItems = collectDistinctMatchingItems(ing, targetItem);
+				if (matchingItems.isEmpty()) {
+					nonTransformMissing.add(ing);
+					continue;
+				}
+				boolean hasNonTransformedOption = false;
+				for (Item matchItem : matchingItems) {
+					if (!MinionToolTransformHelper.isToolTransformableItem(matchItem)) {
+						hasNonTransformedOption = true;
+						break;
+					}
+				}
+				if (hasNonTransformedOption) {
+					nonTransformMissing.add(ing);
+				} else {
+					strictTransformMissing.add(matchingItems);
+				}
+			}
+
+			if (strictTransformMissing.isEmpty()) {
+				continue;
+			}
+
+			// Verify every non-transformed missing slot (and fuel, if thermal) is actually satisfiable
+			// before consuming raw items, pulling from chests, or damaging tools.
+			if (!canSatisfyNonTransformRequirements(
+				inv, simulatedCounts, index, registryLookup, targetItem,
+				nonTransformMissing, candidate.recipe(), candidate.requiresFuel(), fuelBudget[0]
+			)) {
+				continue;
+			}
+
+			// Aggregate exact missing counts per preferred tool-transformed candidate.
+			Map<Item, Integer> extraNeededByItem = new java.util.LinkedHashMap<>();
+			Map<Item, List<Item>> altOptionsByPreferred = new java.util.LinkedHashMap<>();
+			for (List<Item> options : strictTransformMissing) {
+				Item preferred = choosePreferredToolTransformCandidate(options, inv);
+				if (preferred != null) {
+					extraNeededByItem.merge(preferred, 1, Integer::sum);
+					altOptionsByPreferred.putIfAbsent(preferred, options);
+				}
+			}
+			if (extraNeededByItem.isEmpty()) {
+				continue;
+			}
+
+			boolean recipeTransformedAny = false;
+			for (Map.Entry<Item, Integer> entry : extraNeededByItem.entrySet()) {
+				Item preferred = entry.getKey();
+				int missing = Math.min(64, Math.max(1, entry.getValue()));
+				int beforeCount = MinionInventoryStorageHelper.countItemInInventory(inv, preferred);
+				boolean produced = MinionToolTransformHelper.tryTransformBlockWithTool(
+					minion, world, preferred, session, beforeCount + missing
+				);
+				if (MinionInventoryStorageHelper.countItemInInventory(inv, preferred) > beforeCount) {
+					recipeTransformedAny = true;
+					transformedAny = true;
+				} else if (!produced) {
+					// Fall back to any alternate tool-transformable item in the same slot (e.g. stripped wood/log variant)
+					List<Item> altOptions = altOptionsByPreferred.getOrDefault(preferred, Collections.emptyList());
+					for (Item alt : altOptions) {
+						if (alt == preferred || alt == null || alt == Items.AIR) {
+							continue;
+						}
+						int altBefore = MinionInventoryStorageHelper.countItemInInventory(inv, alt);
+						MinionToolTransformHelper.tryTransformBlockWithTool(
+							minion, world, alt, session, altBefore + missing
+						);
+						if (MinionInventoryStorageHelper.countItemInInventory(inv, alt) > altBefore) {
+							recipeTransformedAny = true;
+							transformedAny = true;
+							break;
+						}
+					}
+				}
+			}
+
+			if (recipeTransformedAny) {
+				List<ItemStack> checkSnap = snapshotInventory(inv);
+				int savedFuel = fuelBudget[0];
+				if (tryCraftRecursive(inv, index, registryLookup, targetItem, 0, new HashSet<>(), fuelBudget) != null) {
+					// Restore so caller's tryCraftRecursive commits once and plays feedback cleanly
+					restoreInventory(inv, checkSnap);
+					fuelBudget[0] = savedFuel;
+					return true;
+				}
+				restoreInventory(inv, checkSnap);
+				fuelBudget[0] = savedFuel;
+			}
+		}
+		return transformedAny;
+	}
+
+	private static List<Item> collectDistinctMatchingItems(Ingredient ing, Item excludeTarget) {
+		if (ing == null || ing.isEmpty()) {
+			return Collections.emptyList();
+		}
+		ItemStack[] matching = ing.getMatchingStacks();
+		if (matching == null || matching.length == 0) {
+			return Collections.emptyList();
+		}
+		Set<Item> distinct = new LinkedHashSet<>();
+		for (ItemStack stack : matching) {
+			if (stack == null || stack.isEmpty()) continue;
+			Item item = stack.getItem();
+			if (item != null && item != Items.AIR && item != excludeTarget) {
+				distinct.add(item);
+			}
+		}
+		return distinct.isEmpty() ? Collections.emptyList() : new ArrayList<>(distinct);
+	}
+
+	private static Item choosePreferredToolTransformCandidate(List<Item> options, SimpleInventory inv) {
+		if (options == null || options.isEmpty()) {
+			return null;
+		}
+		// 1. Prefer an option whose direct raw stripped source (exact 1:1) is already in the backpack
+		for (Item option : options) {
+			Item directStrippedSrc = MinionToolTransformHelper.resolveStrippedSourceItem(option);
+			if (directStrippedSrc != null && MinionInventoryStorageHelper.countItemInInventory(inv, directStrippedSrc) > 0) {
+				return option;
+			}
+		}
+		// 2. Prefer an option whose other tool-transform source is already in the minion's backpack
+		for (Item option : options) {
+			for (Item src : MinionToolTransformHelper.getToolTransformSourceItems(option)) {
+				if (MinionInventoryStorageHelper.countItemInInventory(inv, src) > 0) {
+					return option;
+				}
+			}
+		}
+		// 2. Prefer direct raw log/stem/bamboo stripped blocks over 4->3 wood/hyphae stripped variants
+		for (Item option : options) {
+			Item strippedSrc = MinionToolTransformHelper.resolveStrippedSourceItem(option);
+			if (strippedSrc != null && MinionToolTransformHelper.resolveWoodLogPrecursorItem(strippedSrc) == null) {
+				return option;
+			}
+		}
+		// 3. Fallback to first matching option
+		return options.get(0);
+	}
+
+	private static boolean canSatisfyNonTransformRequirements(
+		SimpleInventory inv,
+		int[] remainingCounts,
+		RecipeIndex index,
+		RegistryWrapper.WrapperLookup registryLookup,
+		Item targetItem,
+		List<Ingredient> nonTransformMissing,
+		Recipe<?> recipe,
+		boolean requiresFuel,
+		int currentFuelTicks
+	) {
+		SimpleInventory dryRun = new SimpleInventory(inv.size());
+		for (int i = 0; i < inv.size(); i++) {
+			int rem = remainingCounts[i];
+			if (rem > 0) {
+				ItemStack copy = inv.getStack(i).copy();
+				copy.setCount(rem);
+				dryRun.setStack(i, copy);
+			}
+		}
+		int[] dryFuel = new int[] { currentFuelTicks };
+		int[] dryCounts = new int[dryRun.size()];
+		for (int i = 0; i < dryRun.size(); i++) {
+			ItemStack s = dryRun.getStack(i);
+			dryCounts[i] = s.isEmpty() ? 0 : s.getCount();
+		}
+
+		Set<Item> visited = new HashSet<>();
+		visited.add(targetItem);
+
+		for (Ingredient ing : nonTransformMissing) {
+			int existing = findSimulatedSlot(dryRun, dryCounts, ing);
+			if (existing != -1) {
+				dryCounts[existing]--;
+				continue;
+			}
+			boolean craftedOne = false;
+			for (Item matchItem : collectDistinctMatchingItems(ing, targetItem)) {
+				if (visited.contains(matchItem)) continue;
+				List<ItemStack> snap = snapshotInventory(dryRun);
+				int savedFuel = dryFuel[0];
+				if (tryCraftRecursive(dryRun, index, registryLookup, matchItem, 1, visited, dryFuel) != null) {
+					resyncSimulatedCounts(dryRun, snap, dryCounts);
+					int afterSlot = findSimulatedSlot(dryRun, dryCounts, ing);
+					if (afterSlot != -1) {
+						dryCounts[afterSlot]--;
+						craftedOne = true;
+						break;
+					}
+				}
+				restoreInventory(dryRun, snap);
+				dryFuel[0] = savedFuel;
+			}
+			if (!craftedOne) {
+				return false;
+			}
+		}
+
+		if (requiresFuel) {
+			int smeltCost = getThermalCostTicks(recipe);
+			if (dryFuel[0] < smeltCost && findFuelSlot(dryRun, dryCounts) == -1) {
+				Item[] craftableFuels = { Items.CHARCOAL, Items.STICK, Items.OAK_PLANKS };
+				boolean hasFuel = false;
+				for (Item fuelItem : craftableFuels) {
+					if (visited.contains(fuelItem)) continue;
+					List<ItemStack> snap = snapshotInventory(dryRun);
+					int savedFuel = dryFuel[0];
+					if (tryCraftRecursive(dryRun, index, registryLookup, fuelItem, 1, visited, dryFuel) != null) {
+						resyncSimulatedCounts(dryRun, snap, dryCounts);
+						if (dryFuel[0] >= smeltCost || findFuelSlot(dryRun, dryCounts) != -1) {
+							hasFuel = true;
+							break;
+						}
+					}
+					restoreInventory(dryRun, snap);
+					dryFuel[0] = savedFuel;
+				}
+				if (!hasFuel) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -464,7 +739,9 @@ public final class ModRecipeCraftHelper {
 			collectFromRecipeList(blastList, current, hop);
 			collectFromRecipeList(smokeList, current, hop);
 			collectFromRecipeList(index.getSmithing(current), current, hop);
-			hop.addAll(MinionToolTransformHelper.getToolTransformSourceItems(current));
+			if (depth == 0 || MinionToolTransformHelper.isStrictToolTransformIngredient(current)) {
+				hop.addAll(MinionToolTransformHelper.getToolTransformSourceItems(current));
+			}
 
 			for (Item ing : hop) {
 				if (ing == null || ing == Items.AIR || ing == targetItem) continue;

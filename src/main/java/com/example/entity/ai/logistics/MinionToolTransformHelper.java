@@ -27,6 +27,7 @@ import net.minecraft.item.Items;
 import net.minecraft.item.ShearsItem;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
+import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.sound.SoundCategory;
 import net.minecraft.sound.SoundEvent;
@@ -63,7 +64,24 @@ public final class MinionToolTransformHelper {
 	}
 
 	/**
-	 * Resolves the raw unstripped {@link Item} for a {@code stripped_*} block item (vanilla or modded), or {@code null}.
+	 * Pure wood-family guard ensuring {@code resolveStrippedSourceItem} only treats real wood/log/stem/hyphae/bamboo
+	 * blocks as axe-strippable (avoiding false positives on unrelated modded {@code stripped_*} blocks).
+	 */
+	public static boolean isLikelyStrippableWoodPath(String basePath) {
+		if (basePath == null || basePath.isEmpty()) {
+			return false;
+		}
+		return basePath.equals("bamboo_block")
+			|| basePath.endsWith("_bamboo_block")
+			|| basePath.endsWith("_log")
+			|| basePath.endsWith("_wood")
+			|| basePath.endsWith("_stem")
+			|| basePath.endsWith("_hyphae");
+	}
+
+	/**
+	 * Resolves the raw unstripped {@link Item} for a {@code stripped_*} wood/log/stem/hyphae/bamboo block item
+	 * (vanilla or modded), or {@code null}.
 	 */
 	public static Item resolveStrippedSourceItem(Item targetItem) {
 		if (!(targetItem instanceof BlockItem blockItem)) {
@@ -85,8 +103,28 @@ public final class MinionToolTransformHelper {
 		if (baseBlock == null || baseBlock == Blocks.AIR) {
 			return null;
 		}
+		if (!isLikelyStrippableWoodPath(basePath)) {
+			try {
+				if (!baseBlock.getDefaultState().isIn(BlockTags.LOGS) && !targetBlock.getDefaultState().isIn(BlockTags.LOGS)) {
+					return null;
+				}
+			} catch (Throwable ignored) {
+				return null;
+			}
+		}
 		Item baseItem = baseBlock.asItem();
 		return (baseItem != null && baseItem != Items.AIR && baseItem != targetItem) ? baseItem : null;
+	}
+
+	/**
+	 * Returns true for items that are strictly produced via tool transforms (stripped wood/logs/stems/hyphae/bamboo
+	 * and carved pumpkins) rather than generic blocks that merely happen to have an alternate tool source (like dirt or copper).
+	 */
+	public static boolean isStrictToolTransformIngredient(Item targetItem) {
+		if (targetItem == null || targetItem == Items.AIR) {
+			return false;
+		}
+		return targetItem == Items.CARVED_PUMPKIN || resolveStrippedSourceItem(targetItem) != null;
 	}
 
 	/**
@@ -250,7 +288,8 @@ public final class MinionToolTransformHelper {
 			int safetyCap = Math.min(64, desired - MinionInventoryStorageHelper.countItemInInventory(inv, targetItem));
 			for (int step = 0; step < safetyCap && MinionInventoryStorageHelper.countItemInInventory(inv, targetItem) < desired; step++) {
 				int before = MinionInventoryStorageHelper.countItemInInventory(inv, targetItem);
-				if (!tryTransformBlockWithToolInternal(minion, world, targetItem, session, inv)) {
+				int remainingNeeded = Math.max(1, desired - before);
+				if (!tryTransformBlockWithToolInternal(minion, world, targetItem, session, inv, remainingNeeded)) {
 					break;
 				}
 				if (MinionInventoryStorageHelper.countItemInInventory(inv, targetItem) <= before) {
@@ -268,13 +307,16 @@ public final class MinionToolTransformHelper {
 		ServerWorld world,
 		Item targetItem,
 		ConstructionSession session,
-		SimpleInventory inv
+		SimpleInventory inv,
+		int remainingNeeded
 	) {
+		int pullHint = Math.min(16, Math.max(1, remainingNeeded));
 		// 1. Axe stripping: raw log / wood / stem / hyphae / bamboo -> stripped_*
+		// Check required tool BEFORE pulling from chests, requesting from allies, or crafting intermediate wood.
 		Item strippedSource = resolveStrippedSourceItem(targetItem);
 		if (strippedSource != null) {
-			if (ensureSourceItemAvailable(minion, world, strippedSource, session, targetItem, 1, true)
-				&& MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)
+			if (MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)
+				&& ensureSourceItemAvailable(minion, world, strippedSource, session, targetItem, 1, pullHint, true)
 				&& MinionInventoryStorageHelper.countItemInInventory(inv, strippedSource) > 0) {
 				ensureRoomForOutputItem(minion, world, targetItem, strippedSource, session);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, strippedSource, 1);
@@ -286,8 +328,8 @@ public final class MinionToolTransformHelper {
 
 		// 2. Shears carving: Pumpkin -> Carved Pumpkin (+4 Pumpkin Seeds)
 		if (targetItem == Items.CARVED_PUMPKIN) {
-			if (ensureSourceItemAvailable(minion, world, Items.PUMPKIN, session, targetItem, 1, false)
-				&& MinionToolCraftingHelper.ensureTool(minion, world, ShearsItem.class, session)) {
+			if (MinionToolCraftingHelper.ensureTool(minion, world, ShearsItem.class, session)
+				&& ensureSourceItemAvailable(minion, world, Items.PUMPKIN, session, targetItem, 1, pullHint, false)) {
 				ensureRoomForOutputItem(minion, world, Items.CARVED_PUMPKIN, Items.PUMPKIN, session);
 				MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.PUMPKIN, 1);
 				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.CARVED_PUMPKIN, 1));
@@ -307,8 +349,8 @@ public final class MinionToolTransformHelper {
 					Block waxedBlock = unwaxedToWaxed.get(targetBlock);
 					if (waxedBlock != null && waxedBlock.asItem() != Items.AIR) {
 						Item waxedItem = waxedBlock.asItem();
-						if (ensureSourceItemAvailable(minion, world, waxedItem, session, targetItem, 1, false)
-							&& MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)) {
+						if (MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)
+							&& ensureSourceItemAvailable(minion, world, waxedItem, session, targetItem, 1, pullHint, false)) {
 							ensureRoomForOutputItem(minion, world, targetItem, waxedItem, session);
 							MinionInventoryStorageHelper.consumeItemFromInventory(inv, waxedItem, 1);
 							MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(targetItem, 1));
@@ -328,8 +370,8 @@ public final class MinionToolTransformHelper {
 					cursor = moreOxidized.get();
 					Item oxItem = cursor.asItem();
 					if (oxItem != null && oxItem != Items.AIR
-						&& ensureSourceItemAvailable(minion, world, oxItem, session, targetItem, 1, false)
-						&& MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)) {
+						&& MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)
+						&& ensureSourceItemAvailable(minion, world, oxItem, session, targetItem, 1, pullHint, false)) {
 						ensureRoomForOutputItem(minion, world, targetItem, oxItem, session);
 						MinionInventoryStorageHelper.consumeItemFromInventory(inv, oxItem, 1);
 						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(targetItem, 1));
@@ -344,8 +386,8 @@ public final class MinionToolTransformHelper {
 					Block unwaxedBlock = waxedToUnwaxed.get(targetBlock);
 					if (unwaxedBlock != null && unwaxedBlock.asItem() != Items.AIR) {
 						Item unwaxedItem = unwaxedBlock.asItem();
-						if (ensureSourceItemAvailable(minion, world, unwaxedItem, session, targetItem, 1, true)
-							&& ensureSourceItemAvailable(minion, world, Items.HONEYCOMB, session, targetItem, 1, false)) {
+						if (ensureSourceItemAvailable(minion, world, unwaxedItem, session, targetItem, 1, pullHint, true)
+							&& ensureSourceItemAvailable(minion, world, Items.HONEYCOMB, session, targetItem, 1, pullHint, false)) {
 							ensureRoomForOutputItem(minion, world, targetItem, unwaxedItem, session);
 							MinionInventoryStorageHelper.consumeItemFromInventory(inv, unwaxedItem, 1);
 							MinionInventoryStorageHelper.consumeItemFromInventory(inv, Items.HONEYCOMB, 1);
@@ -361,25 +403,27 @@ public final class MinionToolTransformHelper {
 
 		// 4. Hoe de-coarsing: Coarse Dirt / Rooted Dirt -> Dirt (from backpack or unlocked chests)
 		if (targetItem == Items.DIRT) {
-			Item sourceDirt = null;
-			if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COARSE_DIRT) > 0) {
-				sourceDirt = Items.COARSE_DIRT;
-			} else if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.ROOTED_DIRT) > 0) {
-				sourceDirt = Items.ROOTED_DIRT;
-			} else if (pullSourceFromUnlockedContainers(minion, world, Items.COARSE_DIRT, session, Items.DIRT, 1)) {
-				sourceDirt = Items.COARSE_DIRT;
-			} else if (pullSourceFromUnlockedContainers(minion, world, Items.ROOTED_DIRT, session, Items.DIRT, 1)) {
-				sourceDirt = Items.ROOTED_DIRT;
-			}
-			if (sourceDirt != null && MinionToolCraftingHelper.ensureTool(minion, world, HoeItem.class, session)) {
-				ensureRoomForOutputItem(minion, world, Items.DIRT, sourceDirt, session);
-				MinionInventoryStorageHelper.consumeItemFromInventory(inv, sourceDirt, 1);
-				MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.DIRT, 1));
-				if (sourceDirt == Items.ROOTED_DIRT) {
-					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.HANGING_ROOTS, 1));
+			if (MinionToolCraftingHelper.ensureTool(minion, world, HoeItem.class, session)) {
+				Item sourceDirt = null;
+				if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.COARSE_DIRT) > 0) {
+					sourceDirt = Items.COARSE_DIRT;
+				} else if (MinionInventoryStorageHelper.countItemInInventory(inv, Items.ROOTED_DIRT) > 0) {
+					sourceDirt = Items.ROOTED_DIRT;
+				} else if (pullSourceFromUnlockedContainers(minion, world, Items.COARSE_DIRT, session, Items.DIRT, pullHint)) {
+					sourceDirt = Items.COARSE_DIRT;
+				} else if (pullSourceFromUnlockedContainers(minion, world, Items.ROOTED_DIRT, session, Items.DIRT, pullHint)) {
+					sourceDirt = Items.ROOTED_DIRT;
 				}
-				damageEquippedToolAndPlayFeedback(minion, world, HoeItem.class, 1, SoundEvents.ITEM_HOE_TILL);
-				return true;
+				if (sourceDirt != null) {
+					ensureRoomForOutputItem(minion, world, Items.DIRT, sourceDirt, session);
+					MinionInventoryStorageHelper.consumeItemFromInventory(inv, sourceDirt, 1);
+					MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.DIRT, 1));
+					if (sourceDirt == Items.ROOTED_DIRT) {
+						MinionInventoryStorageHelper.giveOrDropItem(minion, new ItemStack(Items.HANGING_ROOTS, 1));
+					}
+					damageEquippedToolAndPlayFeedback(minion, world, HoeItem.class, 1, SoundEvents.ITEM_HOE_TILL);
+					return true;
+				}
 			}
 		}
 
@@ -399,13 +443,14 @@ public final class MinionToolTransformHelper {
 		ConstructionSession session,
 		Item eventualTarget,
 		int minNeeded,
+		int pullDesired,
 		boolean allowRecipeCrafting
 	) {
 		SimpleInventory inv = minion.getInventory();
 		if (MinionInventoryStorageHelper.countItemInInventory(inv, sourceItem) >= minNeeded) {
 			return true;
 		}
-		if (pullSourceFromUnlockedContainers(minion, world, sourceItem, session, eventualTarget, minNeeded)) {
+		if (pullSourceFromUnlockedContainers(minion, world, sourceItem, session, eventualTarget, Math.max(minNeeded, pullDesired))) {
 			if (MinionInventoryStorageHelper.countItemInInventory(inv, sourceItem) >= minNeeded) {
 				return true;
 			}
@@ -464,11 +509,12 @@ public final class MinionToolTransformHelper {
 		int emptySlots = countEmptySlots(minionInv);
 		boolean hasTargetRoom = eventualTarget != null && hasPartialStackRoom(minionInv, eventualTarget);
 		boolean hasSourceRoom = hasPartialStackRoom(minionInv, sourceItem);
-		// If backpack has only 1 empty slot and no existing stack for source/target, pull exact minNeeded
+		// If backpack has only 1 empty slot and no existing stack for source/target, pull exact 1
 		// so consuming the source immediately frees that slot for the transformed output instead of dropping it.
+		// Otherwise pull only the exact minNeeded count requested by the transform step (never over-draining chests).
 		int desiredBatch = (emptySlots <= 1 && !hasTargetRoom && !hasSourceRoom)
-			? Math.max(1, minNeeded)
-			: Math.max(16, minNeeded);
+			? 1
+			: Math.min(16, Math.max(1, minNeeded));
 
 		Set<BlockPos> storages = new LinkedHashSet<>(
 			MinionInventoryStorageHelper.findNearbyStorageBlocks(

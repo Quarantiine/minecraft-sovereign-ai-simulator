@@ -93,6 +93,21 @@ class DynamicProximityAndToolTransformTest {
 	}
 
 	@Test
+	@DisplayName("isLikelyStrippableWoodPath limits axe stripping to real wood/log/stem/hyphae/bamboo families")
+	void testIsLikelyStrippableWoodPath() {
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("oak_log"));
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("spruce_wood"));
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("crimson_stem"));
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("warped_hyphae"));
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("bamboo_block"));
+		assertTrue(MinionToolTransformHelper.isLikelyStrippableWoodPath("giant_bamboo_block"));
+		assertFalse(MinionToolTransformHelper.isLikelyStrippableWoodPath("copper_wire"));
+		assertFalse(MinionToolTransformHelper.isLikelyStrippableWoodPath("oak_planks"));
+		assertFalse(MinionToolTransformHelper.isLikelyStrippableWoodPath(""));
+		assertFalse(MinionToolTransformHelper.isLikelyStrippableWoodPath(null));
+	}
+
+	@Test
 	@DisplayName("Source contracts wire dynamic proximity commuting, double-chest tool/source lookup, multi-unit stripping, and Survival mainhand preservation")
 	void testSourceContracts() throws Exception {
 		String sessionSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionSession.java"));
@@ -115,6 +130,8 @@ class DynamicProximityAndToolTransformTest {
 		assertTrue(toolHelperSrc.contains("ITEM_HONEYCOMB_WAX_ON"));
 		assertTrue(toolHelperSrc.contains("BLOCK_PUMPKIN_CARVE"));
 		assertTrue(toolHelperSrc.contains("ACTIVE_TRANSFORMS"));
+		assertTrue(toolHelperSrc.contains("isLikelyStrippableWoodPath"));
+		assertTrue(toolHelperSrc.contains("isStrictToolTransformIngredient"));
 		assertTrue(toolHelperSrc.contains("getContainerInventory(world, pos)"),
 			"Source chest lookup must use getContainerInventory to inspect both halves of double chests");
 		assertTrue(toolHelperSrc.contains("resolveWoodLogPrecursorItem"),
@@ -123,6 +140,12 @@ class DynamicProximityAndToolTransformTest {
 			"Multi-unit tool transform must support producing >1 unit without early-returning at count == 1");
 		assertTrue(toolHelperSrc.contains("ensureRoomForOutputItem"),
 			"Full 9-slot backpacks must offload/size pulls so transformed outputs stay in backpack instead of dropping");
+		assertTrue(toolHelperSrc.contains("Math.min(16, Math.max(1, minNeeded))"),
+			"Source chest pull must size to exact needed count instead of always draining 16 logs");
+		int axeToolIdx = toolHelperSrc.indexOf("MinionToolCraftingHelper.ensureTool(minion, world, AxeItem.class, session)", toolHelperSrc.indexOf("// 1. Axe stripping:"));
+		int axeSourceIdx = toolHelperSrc.indexOf("ensureSourceItemAvailable(minion, world, strippedSource", toolHelperSrc.indexOf("// 1. Axe stripping:"));
+		assertTrue(axeToolIdx > 0 && axeSourceIdx > axeToolIdx,
+			"Axe stripping must verify/obtain an axe before pulling logs from chests or crafting wood");
 
 		String toolCraftSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionToolCraftingHelper.java"));
 		assertTrue(toolCraftSrc.contains("pullToolFromNearbyContainers"));
@@ -145,8 +168,14 @@ class DynamicProximityAndToolTransformTest {
 
 		String recipeCraftSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModRecipeCraftHelper.java"));
 		assertTrue(recipeCraftSrc.contains("MinionToolTransformHelper.tryTransformBlockWithTool"));
-		assertTrue(recipeCraftSrc.contains("beforeCount + 1"),
-			"RecipeManager tool-transform loop must request beforeCount + 1 so multi-log recipes like stripped wood and hanging signs succeed");
+		assertTrue(recipeCraftSrc.contains("beforeCount + missing"),
+			"RecipeManager tool-transform loop must request exact missing count (beforeCount + missing) for multi-log recipes like stripped wood and hanging signs");
+		assertTrue(recipeCraftSrc.contains("tryPrepareRequiredToolTransformedIngredients"),
+			"RecipeManager must only trigger tool transforms for direct recipe slots that strictly require transformed items");
+		assertTrue(recipeCraftSrc.contains("canSatisfyNonTransformRequirements"),
+			"RecipeManager must verify non-transformed slots and fuel are satisfiable before stripping logs or damaging tools");
+		assertTrue(recipeCraftSrc.contains("isStrictToolTransformIngredient"),
+			"BFS ingredient scavenging must only expand tool-transform sources at depth 0 or for strict transformed ingredients");
 		assertTrue(recipeCraftSrc.contains("MinionToolTransformHelper.getToolTransformSourceItems"));
 
 		String gatheringSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/MinionWorldGatheringHelper.java"));
@@ -154,5 +183,13 @@ class DynamicProximityAndToolTransformTest {
 			"isProtectedBlock solidity check must apply only to quarryable stone/earth, never standing trees or air planting spots");
 		assertTrue(gatheringSrc.contains("TREE_HARVEST_SEARCH_RADIUS"),
 			"harvestWoodOrAgroForestry must search up to 32 blocks outside chest/build buffers for matching trees");
+		assertTrue(gatheringSrc.contains("resolveStrippedSourceItem(item) == null"),
+			"isNaturallyOccurringWorldResource must exclude stripped_* logs so minions harvest raw trees instead of hunting wild stripped trees");
+		assertTrue(gatheringSrc.contains("Item logItem = stack.getItem();"),
+			"convertLogsToPlanks must capture logItem before decrementing so last bamboo block yields 2 planks, not 4");
+
+		String modStorageSrc = Files.readString(Path.of("src/main/java/com/example/entity/ai/logistics/ModStorageCompat.java"));
+		assertTrue(modStorageSrc.contains("if (world == null || pos == null || be == null || be instanceof Inventory)"),
+			"ModStorageCompat.isModdedStorage must reject null BlockEntities (such as Composters) to match server storage validation");
 	}
 }

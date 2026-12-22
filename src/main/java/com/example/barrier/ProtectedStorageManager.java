@@ -653,10 +653,19 @@ public class ProtectedStorageManager {
 	}
 
 	/**
-	 * Returns all allowed item IDs configured for {@code pos} (unioned across paired double-chest halves).
+	 * Returns all allowed item IDs configured for {@code pos} across all owners (unioned across paired double-chest halves).
 	 * An empty set means no item filter is configured ("Allow Any").
 	 */
 	public synchronized Set<Identifier> getAllowedItems(World world, BlockPos pos) {
+		return getAllowedItems(world, pos, null);
+	}
+
+	/**
+	 * Returns allowed item IDs configured for {@code pos} (unioned across paired double-chest halves).
+	 * When {@code ownerUuid} is non-null, returns only that owner's filter entries; when {@code null},
+	 * merges filters across all owners.
+	 */
+	public synchronized Set<Identifier> getAllowedItems(World world, BlockPos pos, UUID ownerUuid) {
 		if (world == null || pos == null) return Set.of();
 		String dim = dimKey(world);
 		Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.get(dim);
@@ -664,12 +673,26 @@ public class ProtectedStorageManager {
 
 		List<BlockPos> candidates = resolveContainerPositions(world, pos);
 		Set<Identifier> merged = new LinkedHashSet<>();
-		for (Map<BlockPos, Set<Identifier>> ownerMap : dimMap.values()) {
-			synchronized (ownerMap) {
-				for (BlockPos candidate : candidates) {
-					Set<Identifier> configured = ownerMap.get(candidate);
-					if (configured != null && !configured.isEmpty()) {
-						merged.addAll(configured);
+		if (ownerUuid != null) {
+			Map<BlockPos, Set<Identifier>> ownerMap = dimMap.get(ownerUuid);
+			if (ownerMap != null) {
+				synchronized (ownerMap) {
+					for (BlockPos candidate : candidates) {
+						Set<Identifier> configured = ownerMap.get(candidate);
+						if (configured != null && !configured.isEmpty()) {
+							merged.addAll(configured);
+						}
+					}
+				}
+			}
+		} else {
+			for (Map<BlockPos, Set<Identifier>> ownerMap : dimMap.values()) {
+				synchronized (ownerMap) {
+					for (BlockPos candidate : candidates) {
+						Set<Identifier> configured = ownerMap.get(candidate);
+						if (configured != null && !configured.isEmpty()) {
+							merged.addAll(configured);
+						}
 					}
 				}
 			}
@@ -677,8 +700,39 @@ public class ProtectedStorageManager {
 		return merged.isEmpty() ? Set.of() : Collections.unmodifiableSet(merged);
 	}
 
+	/**
+	 * Returns true if any owner <em>other</em> than {@code ownerUuid} has configured a non-empty item filter
+	 * on {@code pos} (or its paired double-chest partner).
+	 */
+	public synchronized boolean hasItemFilterForOtherOwner(World world, BlockPos pos, UUID ownerUuid) {
+		if (world == null || pos == null || ownerUuid == null) return false;
+		String dim = dimKey(world);
+		Map<UUID, Map<BlockPos, Set<Identifier>>> dimMap = this.filtersByDim.get(dim);
+		if (dimMap == null || dimMap.isEmpty()) return false;
+
+		List<BlockPos> candidates = resolveContainerPositions(world, pos);
+		for (Map.Entry<UUID, Map<BlockPos, Set<Identifier>>> entry : dimMap.entrySet()) {
+			if (ownerUuid.equals(entry.getKey())) continue;
+			Map<BlockPos, Set<Identifier>> ownerMap = entry.getValue();
+			if (ownerMap == null) continue;
+			synchronized (ownerMap) {
+				for (BlockPos candidate : candidates) {
+					Set<Identifier> configured = ownerMap.get(candidate);
+					if (configured != null && !configured.isEmpty()) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
 	public boolean hasItemFilter(World world, BlockPos pos) {
 		return !getAllowedItems(world, pos).isEmpty();
+	}
+
+	public boolean hasItemFilter(World world, BlockPos pos, UUID ownerUuid) {
+		return !getAllowedItems(world, pos, ownerUuid).isEmpty();
 	}
 
 	/**
@@ -686,12 +740,21 @@ public class ProtectedStorageManager {
 	 * requires {@link StorageAccessMode#OPEN} and either no item filter or {@code item}'s registry ID in the allowlist.
 	 */
 	public boolean canStoreItem(World world, BlockPos pos, Item item) {
+		return canStoreItem(world, pos, item, null);
+	}
+
+	/**
+	 * Owner-aware variant of {@link #canStoreItem(World, BlockPos, Item)}:
+	 * enforces global {@code LOCKED}/{@code TAKE_ONLY} modes, uses only {@code ownerUuid}'s own filter when present,
+	 * and refuses dumping into a container filtered exclusively by another owner.
+	 */
+	public boolean canStoreItem(World world, BlockPos pos, Item item, UUID ownerUuid) {
 		if (!canStore(world, pos)) {
 			return false;
 		}
-		Set<Identifier> allowed = getAllowedItems(world, pos);
+		Set<Identifier> allowed = getAllowedItems(world, pos, ownerUuid);
 		if (allowed.isEmpty()) {
-			return true;
+			return ownerUuid == null || !hasItemFilterForOtherOwner(world, pos, ownerUuid);
 		}
 		if (item == null || item == Items.AIR) {
 			return false;
@@ -725,14 +788,35 @@ public class ProtectedStorageManager {
 	}
 
 	/**
-	 * Returns true if {@code pos} (or its paired double-chest half) has Drain enabled and is currently eligible.
+	 * Returns true if {@code pos} (or its paired double-chest half) has Drain enabled by any owner and is currently eligible.
 	 */
 	public synchronized boolean isDrainEnabled(World world, BlockPos pos) {
+		return isDrainEnabled(world, pos, null);
+	}
+
+	/**
+	 * Owner-scoped Drain check: when {@code ownerUuid} is non-null, returns true only if {@code ownerUuid}
+	 * marked {@code pos} (or its paired double-chest half) as Drain and the container is currently eligible.
+	 */
+	public synchronized boolean isDrainEnabled(World world, BlockPos pos, UUID ownerUuid) {
 		if (!isDrainEligible(world, pos)) return false;
 		String dim = dimKey(world);
 		Map<UUID, Set<BlockPos>> dimMap = this.drainByDim.get(dim);
 		if (dimMap == null || dimMap.isEmpty()) return false;
 		List<BlockPos> candidates = resolveContainerPositions(world, pos);
+		if (ownerUuid != null) {
+			Set<BlockPos> ownerSet = dimMap.get(ownerUuid);
+			if (ownerSet != null) {
+				synchronized (ownerSet) {
+					for (BlockPos candidate : candidates) {
+						if (ownerSet.contains(candidate)) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
 		for (Set<BlockPos> ownerSet : dimMap.values()) {
 			synchronized (ownerSet) {
 				for (BlockPos candidate : candidates) {

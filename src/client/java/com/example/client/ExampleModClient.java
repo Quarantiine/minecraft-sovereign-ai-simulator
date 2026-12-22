@@ -1424,7 +1424,8 @@ public class ExampleModClient implements ClientModInitializer {
 			|| block instanceof net.minecraft.block.GrindstoneBlock
 			|| block instanceof net.minecraft.block.LecternBlock
 			|| block instanceof net.minecraft.block.BellBlock
-			|| block instanceof net.minecraft.block.NoteBlock;
+			|| block instanceof net.minecraft.block.NoteBlock
+			|| block instanceof net.minecraft.block.ComposterBlock;
 	}
 
 	private static void handleClientBlueprintRightClick(

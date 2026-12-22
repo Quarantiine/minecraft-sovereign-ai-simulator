@@ -340,7 +340,7 @@ public class MinionOrganizeGoal extends Goal {
 		}
 
 		BlockEntity destBe = world.getBlockEntity(destPos);
-		if (MinionInventoryStorageHelper.canStoreItemInStorage(world, destPos, destBe, this.carryingStack.getItem())) {
+		if (MinionInventoryStorageHelper.canStoreItemInStorage(world, destPos, destBe, this.carryingStack.getItem(), this.minion.getOwnerUuid())) {
 			Inventory destInv = MinionInventoryStorageHelper.getContainerInventory(world, destPos);
 			if (destInv != null) {
 				depositedAny = MinionInventoryStorageHelper.depositStackIntoInventory(this.carryingStack, destInv);

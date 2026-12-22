@@ -851,14 +851,15 @@ public final class MinionWorldGatheringHelper {
 		for (int i = 0; i < inv.size(); i++) {
 			ItemStack stack = inv.getStack(i);
 			if (!stack.isEmpty() && isLogOrStem(stack.getItem()) && stack.getCount() > 0) {
+				Item logItem = stack.getItem();
 				Item outputPlanks = (requiredPlanks != null && isPlanksItem(requiredPlanks))
 					? requiredPlanks
-					: resolvePlanksForLog(stack.getItem());
+					: resolvePlanksForLog(logItem);
 				stack.decrement(1);
 				if (stack.isEmpty()) {
 					inv.setStack(i, ItemStack.EMPTY);
 				}
-				int yield = (stack.isOf(Items.BAMBOO_BLOCK) || stack.isOf(Items.STRIPPED_BAMBOO_BLOCK)) ? 2 : 4;
+				int yield = (logItem == Items.BAMBOO_BLOCK || logItem == Items.STRIPPED_BAMBOO_BLOCK) ? 2 : 4;
 				inv.addStack(new ItemStack(outputPlanks, yield));
 				inv.markDirty();
 				return;
@@ -954,7 +955,8 @@ public final class MinionWorldGatheringHelper {
 	public static boolean isNaturallyOccurringWorldResource(Item item) {
 		if (item == null) return false;
 		if (item.getDefaultStack().isIn(ItemTags.LOGS)) {
-			return true;
+			// Stripped logs/wood/stems do not generate as wild trees; procurement resolves them from raw unstripped logs.
+			return MinionToolTransformHelper.resolveStrippedSourceItem(item) == null;
 		}
 		if (item == Items.WATER_BUCKET) {
 			return true;
