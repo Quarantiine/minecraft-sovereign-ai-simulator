@@ -494,6 +494,18 @@ public class StorageOrganizeAndDrainTest {
 			"isOrganizeOffloadableBackpackItem must reuse base equipment protection");
 		Assertions.assertFalse(orgBody.contains("isMinedMaterial(stack)"),
 			"isOrganizeOffloadableBackpackItem must offload food items like potatoes/bread into chests rather than skipping FOOD");
+		int baseEquipIdx = helperSrc.indexOf("private static boolean isProtectedBaseEquipment(ItemStack stack)");
+		int minedIdx = helperSrc.indexOf("public static boolean isMinedMaterial(ItemStack stack)");
+		Assertions.assertTrue(baseEquipIdx > 0 && minedIdx > baseEquipIdx);
+		String baseEquipBody = helperSrc.substring(baseEquipIdx, minedIdx);
+		Assertions.assertFalse(baseEquipBody.contains("Items.TORCH") || baseEquipBody.contains("Items.LANTERN"),
+			"isProtectedBaseEquipment must not block Organize from offloading torches and lanterns");
+		String minedBody = helperSrc.substring(minedIdx, orgIdx);
+		Assertions.assertTrue(
+			minedBody.contains("Items.TORCH") && minedBody.contains("Items.SOUL_TORCH")
+				&& minedBody.contains("Items.LANTERN") && minedBody.contains("Items.SOUL_LANTERN"),
+			"isMinedMaterial must still preserve torches and lanterns during mining/build offloads"
+		);
 	}
 
 	@Test
