@@ -708,4 +708,29 @@ public class StorageOrganizeAndDrainTest {
 		Assertions.assertTrue(sitIdx > 0 && minionSrc.substring(sitIdx, sitIdx + 420).contains("this.dataTracker.set(SELECTED, false);"),
 			"setSitting(true) must auto-clear SELECTED");
 	}
+
+	@Test
+	@DisplayName("Composters and non-storage blocks cannot keep or render Drain marks")
+	void testCompostersRejectedFromDrainEligibilityAndRendering() throws Exception {
+		String psmSrc = Files.readString(Path.of("src/main/java/com/example/barrier/ProtectedStorageManager.java"));
+		int psmIdx = psmSrc.indexOf("public boolean isDrainEligible(World world, BlockPos pos)");
+		Assertions.assertTrue(psmIdx > 0);
+		String psmBody = psmSrc.substring(psmIdx, Math.min(psmSrc.length(), psmIdx + 700));
+		Assertions.assertTrue(psmBody.contains("ComposterBlock") && psmBody.contains("isAllowedStorageBlockEntity"),
+			"ProtectedStorageManager.isDrainEligible must reject ComposterBlock and non-storage blocks (auto-pruning legacy Drain marks)");
+
+		String trackerSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/ClientProtectedStorageTracker.java"));
+		int trackerIdx = trackerSrc.indexOf("public static synchronized boolean isDrainEligible(");
+		Assertions.assertTrue(trackerIdx > 0);
+		String trackerBody = trackerSrc.substring(trackerIdx, Math.min(trackerSrc.length(), trackerIdx + 650));
+		Assertions.assertTrue(trackerBody.contains("ComposterBlock") && trackerBody.contains("isAllowedVanillaStorage"),
+			"ClientProtectedStorageTracker.isDrainEligible must reject ComposterBlock and non-storage blocks");
+
+		String rendererSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/BarrierHologramRenderer.java"));
+		int loopIdx = rendererSrc.indexOf("for (BlockPos drainPos : ClientProtectedStorageTracker.getDrainPositions())");
+		Assertions.assertTrue(loopIdx > 0);
+		String loopHead = rendererSrc.substring(loopIdx, Math.min(rendererSrc.length(), loopIdx + 420));
+		Assertions.assertTrue(loopHead.contains("if (!ClientProtectedStorageTracker.isDrainEnabled(client.world, drainPos)) {\n\t\t\t\tcontinue;\n\t\t\t}"),
+			"BarrierHologramRenderer must gate both drainOpenContainers badge and drainIconRoots funnel behind isDrainEnabled");
+	}
 }

@@ -211,7 +211,19 @@ public final class ClientProtectedStorageTracker {
 
 	public static synchronized boolean isDrainEligible(net.minecraft.world.World world, BlockPos pos) {
 		if (pos == null) return false;
-		return getAccessMode(world, pos) != StorageAccessMode.LOCKED;
+		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
+		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
+			if (world.getBlockState(pos).getBlock() instanceof net.minecraft.block.ComposterBlock) {
+				return false;
+			}
+			net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(pos);
+			if (be == null
+				|| (!com.example.entity.ai.logistics.MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+					&& !com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	public static synchronized boolean isDrainEnabled(net.minecraft.world.World world, BlockPos pos) {

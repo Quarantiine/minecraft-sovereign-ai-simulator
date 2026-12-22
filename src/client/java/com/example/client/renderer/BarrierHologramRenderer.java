@@ -265,12 +265,15 @@ public class BarrierHologramRenderer {
 			if (client.world == null || client.world.getChunkManager().getWorldChunk(drainPos.getX() >> 4, drainPos.getZ() >> 4, false) == null) {
 				continue;
 			}
+			if (!ClientProtectedStorageTracker.isDrainEnabled(client.world, drainPos)) {
+				continue;
+			}
 			for (BlockPos resolved : com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, drainPos)) {
 				if (!lockedContainers.contains(resolved) && !takeOnlyContainers.contains(resolved) && !filteredContainers.contains(resolved)) {
 					drainOpenContainers.add(resolved);
 				}
 			}
-			if (!seenDrainIcons.contains(drainPos) && ClientProtectedStorageTracker.isDrainEnabled(client.world, drainPos)) {
+			if (!seenDrainIcons.contains(drainPos)) {
 				java.util.List<BlockPos> group = com.example.barrier.ProtectedStorageManager.resolveContainerPositions(client.world, drainPos);
 				seenDrainIcons.addAll(group);
 				drainIconRoots.add(drainPos);

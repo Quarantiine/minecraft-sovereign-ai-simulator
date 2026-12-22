@@ -777,7 +777,23 @@ public class ProtectedStorageManager {
 	 */
 	public boolean isDrainEligible(World world, BlockPos pos) {
 		if (world == null || pos == null) return false;
-		return getAccessMode(world, pos) != StorageAccessMode.LOCKED;
+		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
+		if (world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
+			if (world.getBlockState(pos).getBlock() instanceof net.minecraft.block.ComposterBlock) {
+				return false;
+			}
+			BlockEntity be = world.getBlockEntity(pos);
+			if (world instanceof ServerWorld serverWorld) {
+				if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(serverWorld, pos, be)) {
+					return false;
+				}
+			} else if (be == null
+				|| (!MinionInventoryStorageHelper.isAllowedVanillaStorage(be)
+					&& !com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be))) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**

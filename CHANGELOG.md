@@ -43,6 +43,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Fixed
 
+- **Remove & Auto-Prune Drain Marks on Composters (`ProtectedStorageManager`, `ClientProtectedStorageTracker`, `BarrierHologramRenderer`, `StorageOrganizeAndDrainTest`)**: Rejected `ComposterBlock` and non-storage blocks (missing `BlockEntity` or disallowed vanilla/modded storage) inside both server and client `isDrainEligible(...)` (automatically pruning any legacy saved Composter Drain entries on load/sync and marking save state dirty), and gated `BarrierHologramRenderer`'s `drainOpenContainers` badge and `drainIconRoots` funnel behind `ClientProtectedStorageTracker.isDrainEnabled(...)` so Composters never render Drain badges or animated funnels.
 - **Auto-Clear `SELECTED` Outline on Sit/Guard & World-Grouped Chest Filter Grid (`MinionEntity`, `ChestItemFilterModalScreen`, `StorageOrganizeAndDrainTest`)**:
   - Updated `MinionEntity.setSitting(true)` and `setGuardAnchorPos(non-null)` to auto-clear `SELECTED` as a safety net so stationed/sitting minions (and stale saves) never retain a lingering permanent squad-glow outline after being deselected or stationed.
   - Organized `ChestItemFilterModalScreen` items and blocks into **World Sections** (`Overworld`, `The Nether`, `The End`, `Modded / Other`, reusing `MinionTargetFilterModalScreen.WorldSection` with a pinned `✔ Selected` group at the top when no search query is active) while preserving exact slot layout, live search, presets, and `Drain`.
