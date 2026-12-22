@@ -468,7 +468,7 @@ public class StorageOrganizeAndDrainTest {
 		String cmSrc = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
 		int completeIdx = cmSrc.indexOf("public void completeSession(");
 		Assertions.assertTrue(completeIdx > 0);
-		String completeBody = cmSrc.substring(completeIdx, Math.min(cmSrc.length(), completeIdx + 450));
+		String completeBody = cmSrc.substring(completeIdx, Math.min(cmSrc.length(), completeIdx + 650));
 		Assertions.assertTrue(
 			completeBody.contains("StorageOrganizeManager.syncBlockedStatusToOwner("),
 			"completeSession must immediately sync unblocked Organize state to the session owner"
@@ -545,5 +545,109 @@ public class StorageOrganizeAndDrainTest {
 		int barrierGuardCount = netSrc.split("isPositionProtectedByOtherOwner\\(world, pos, player\\.getUuid\\(\\)\\)", -1).length - 1;
 		Assertions.assertTrue(barrierGuardCount >= 3,
 			"ModNetworking must block foreign edits/content reads on storage locks, filters/matchContents, and drain inside another player's sealed barrier");
+	}
+
+	@Test
+	@DisplayName("Shulker Boxes support Drain and Organize as both sources and destinations without nesting shulker items")
+	void testShulkerBoxesEnabledForDrainAndOrganizeWithoutNesting() throws Exception {
+		Identifier shulkerItem = Identifier.ofVanilla("red_shulker_box");
+		Identifier cobble = Identifier.ofVanilla("cobblestone");
+
+		// Drain Shulker source with both a regular item and a shulker item
+		List<StorageOrganizeManager.VirtualSlot> srcSlots = List.of(
+			new StorageOrganizeManager.VirtualSlot(cobble, 16, 64),
+			new StorageOrganizeManager.VirtualSlot(shulkerItem, 1, 1)
+		);
+		StorageOrganizeManager.VirtualContainer shulkerSrc = new StorageOrganizeManager.VirtualContainer(
+			new BlockPos(0, 64, 0),
+			ProtectedStorageManager.StorageAccessMode.OPEN,
+			Set.of(),
+			true,
+			srcSlots,
+			false,
+			1.0D,
+			true
+		);
+		StorageOrganizeManager.VirtualContainer shulkerDest = new StorageOrganizeManager.VirtualContainer(
+			new BlockPos(2, 64, 0),
+			ProtectedStorageManager.StorageAccessMode.OPEN,
+			Set.of(),
+			false,
+			List.of(new StorageOrganizeManager.VirtualSlot(null, 0, 64)),
+			false,
+			4.0D,
+			true
+		);
+		StorageOrganizeManager.VirtualContainer chestDest = new StorageOrganizeManager.VirtualContainer(
+			new BlockPos(5, 64, 0),
+			ProtectedStorageManager.StorageAccessMode.OPEN,
+			Set.of(),
+			false,
+			List.of(new StorageOrganizeManager.VirtualSlot(null, 0, 64)),
+			false,
+			25.0D,
+			false
+		);
+
+		// Shulker destination accepts regular items, rejects shulker box items
+		Assertions.assertEquals(16, StorageOrganizeManager.computeVirtualInsertableCount(
+			shulkerDest, new StorageOrganizeManager.VirtualSlot(cobble, 16, 64), List.of()));
+		Assertions.assertEquals(0, StorageOrganizeManager.computeVirtualInsertableCount(
+			shulkerDest, new StorageOrganizeManager.VirtualSlot(shulkerItem, 1, 1), List.of()));
+		// Chest destination accepts shulker box items normally
+		Assertions.assertEquals(1, StorageOrganizeManager.computeVirtualInsertableCount(
+			chestDest, new StorageOrganizeManager.VirtualSlot(shulkerItem, 1, 1), List.of()));
+
+		// Regular item routes into closer Shulker Box destination
+		StorageOrganizeManager.VirtualTransfer regularTransfer = StorageOrganizeManager.planVirtualTransfer(
+			List.of(shulkerSrc, shulkerDest, chestDest),
+			Map.of(),
+			new HashSet<>(),
+			UUID.randomUUID(),
+			10L,
+			null
+		);
+		Assertions.assertNotNull(regularTransfer);
+		Assertions.assertEquals(shulkerDest.pos, regularTransfer.destPos());
+		Assertions.assertEquals(cobble, regularTransfer.plannedSlot().itemId);
+
+		// Shulker item skips Shulker Box destination and routes into Chest destination
+		StorageOrganizeManager.VirtualContainer shulkerOnlySrc = new StorageOrganizeManager.VirtualContainer(
+			new BlockPos(0, 64, 0),
+			ProtectedStorageManager.StorageAccessMode.OPEN,
+			Set.of(),
+			true,
+			List.of(new StorageOrganizeManager.VirtualSlot(shulkerItem, 1, 1)),
+			false,
+			1.0D,
+			true
+		);
+		StorageOrganizeManager.VirtualTransfer shulkerTransfer = StorageOrganizeManager.planVirtualTransfer(
+			List.of(shulkerOnlySrc, shulkerDest, chestDest),
+			Map.of(),
+			new HashSet<>(),
+			UUID.randomUUID(),
+			11L,
+			null
+		);
+		Assertions.assertNotNull(shulkerTransfer);
+		Assertions.assertEquals(chestDest.pos, shulkerTransfer.destPos());
+		Assertions.assertEquals(shulkerItem, shulkerTransfer.plannedSlot().itemId);
+
+		// Source contracts confirm Shulker exclusions are removed across Drain & Organize UI/managers
+		String psmSrc = Files.readString(Path.of("src/main/java/com/example/barrier/ProtectedStorageManager.java"));
+		Assertions.assertFalse(psmSrc.contains("be instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity"));
+
+		String trackerSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/ClientProtectedStorageTracker.java"));
+		Assertions.assertFalse(trackerSrc.contains("ShulkerBoxBlockEntity"));
+
+		String modalSrc = Files.readString(Path.of("src/client/java/com/example/client/gui/ChestItemFilterModalScreen.java"));
+		Assertions.assertFalse(modalSrc.contains("Shulker Boxes cannot be drained."));
+
+		String rendererSrc = Files.readString(Path.of("src/client/java/com/example/client/renderer/BarrierHologramRenderer.java"));
+		Assertions.assertFalse(rendererSrc.contains("hoveredIsShulker"));
+
+		String orgSrc = Files.readString(Path.of("src/main/java/com/example/barrier/StorageOrganizeManager.java"));
+		Assertions.assertFalse(orgSrc.contains("if (be instanceof ShulkerBoxBlockEntity) {\n\t\t\t\t\t\tcontinue;\n\t\t\t\t\t}"));
 	}
 }

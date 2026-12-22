@@ -329,4 +329,29 @@ public class MinionAssaultTargetChainingTest {
 			"markTargetTemporarilyUnreachable must immediately chain to any remaining reachable assault target before falling back to BUILDER"
 		);
 	}
+
+	@Test
+	@DisplayName("Explicit Mass Assault targets chain past passive filter, DEFENSIVE is excluded, and melee resets chase tracking")
+	void testExplicitAssaultChainingAndMeleeResetContracts() throws IOException {
+		String minionSource = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		String chargeSource = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java"));
+		String directiveSource = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterCommandDirectiveHelper.java"));
+
+		Assertions.assertTrue(
+			minionSource.contains("explicitAssaultTargetIds")
+				&& minionSource.contains("public boolean isExplicitAssaultTargetAllowed(LivingEntity target)")
+				&& minionSource.contains("this.isExplicitAssaultTargetAllowed(t)"),
+			"MinionEntity must track explicit ordered assault target UUIDs so chaining does not drop DEFAULT_DISABLED or unchecked mob types"
+		);
+		Assertions.assertTrue(
+			minionSource.contains("if (target != this.trackedTarget)")
+				&& minionSource.contains("double maxChaseDistSq = MinionEntity.this.hasAssaultTargets() ? 2304.0D : 576.0D;"),
+			"MeleeAttackGoal must reset chase progress when switching targets and extend chase range to 48m during active Mass Assault"
+		);
+		Assertions.assertTrue(
+			chargeSource.contains("MinionCombatPolicy.DEFENSIVE")
+				&& directiveSource.contains("MinionCombatPolicy.DEFENSIVE"),
+			"ScepterChargeAttackHelper and ScepterCommandDirectiveHelper must exclude DEFENSIVE minions consistently"
+		);
+	}
 }

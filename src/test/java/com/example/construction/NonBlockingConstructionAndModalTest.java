@@ -82,7 +82,7 @@ public class NonBlockingConstructionAndModalTest {
 		Assertions.assertTrue(clientSrc.contains("tryOpenUnfinishedBlueprintModal("));
 		Assertions.assertTrue(clientSrc.contains("CommandScepterItem.BUILD_MODAL_OPENER = (player, hand, stack, p1, p2) -> {\n\t\t\tMinecraftClient client = MinecraftClient.getInstance();\n\t\t\tif (tryOpenUnfinishedBlueprintModal(client, player, stack)) {"),
 			"BUILD -> AREA must check unfinished builds first when clicking directly on an unfinished build, falling back to Area Confirm otherwise");
-		Assertions.assertTrue(clientSrc.contains("isInteractiveVanillaBlock(world, hitResult.getBlockPos())"),
+		Assertions.assertTrue(clientSrc.contains("ScepterWorldInteractionHelper.isInteractiveBlock(world, hitResult.getBlockPos())"),
 			"Unselected BUILD -> BLUEPRINT / AREA must keep chests/doors passing through to vanilla");
 		String netSrc = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
 		Assertions.assertTrue(netSrc.contains("clearServerBuildCorners(player)"),

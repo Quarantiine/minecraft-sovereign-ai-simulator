@@ -543,7 +543,8 @@ public final class ScepterCommandDirectiveHelper {
 				);
 			}
 			minions.removeIf(m -> m.matchesRole(MinionRole.BUILDER));
-			minions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE);
+			minions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE
+				|| m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.DEFENSIVE);
 
 			// Query nearby clustered hostiles or same-owner rival forces around the pinged target (within 16 blocks)
 			Box clusterBox = target.getBoundingBox().expand(16.0D, 8.0D, 16.0D);

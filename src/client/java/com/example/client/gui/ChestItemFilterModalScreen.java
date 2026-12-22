@@ -764,14 +764,6 @@ public class ChestItemFilterModalScreen extends Screen {
 		if (this.drainBtn == null) return;
 		net.minecraft.world.World world = this.client != null ? this.client.world : null;
 		ProtectedStorageManager.StorageAccessMode mode = ClientProtectedStorageTracker.getAccessMode(world, this.targetPos);
-		boolean isShulker = world != null
-			&& world.getBlockEntity(this.targetPos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity;
-		if (isShulker) {
-			this.drainBtn.active = false;
-			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));
-			this.drainBtn.setTooltip(Tooltip.of(Text.literal("§cShulker Boxes cannot be drained.")));
-			return;
-		}
 		if (mode == ProtectedStorageManager.StorageAccessMode.LOCKED) {
 			this.drainBtn.active = false;
 			this.drainBtn.setMessage(Text.literal("§8🪣 Drain"));

@@ -211,7 +211,7 @@ src/main/java/com/example/
 ├── item/custom/
 │   ├── CommandScepterItem.java       # Modularized tactical relic facade + state, area selection, charge, world interaction, targeting & directive helpers
 │   └── ScepterKeybindLabels.java     # Common-safe live keybind snapshot & fallback contract for tooltips & actionbars
-├── mixin/                            # Common mixins (`ProjectileEntityMixin`, `ProjectileEntityAccessor`, `ScreenHandlerMixin`, `SmithingTransformRecipeAccessor`, `TridentEntityMixin`)
+├── mixin/                            # Common mixins (`ProjectileEntityMixin`, `ProjectileEntityAccessor`, `PlayerEntityMixin`, `ScreenHandlerMixin`, `SmithingTransformRecipeAccessor`, `TridentEntityMixin`)
 ├── marketplace/                      # SBM lossless JSON codec, local .blueprint.json I/O, curated categories & models
 ├── network/                          # Fabric Networking API (Custom payloads, chunked sync & client-server state)
 ├── sound/                            # Custom SFX (amethyst chimes, war horns, bells, arcane resonance)
@@ -310,7 +310,7 @@ We maintain an extensive automated unit and invariant test suite located in `src
 - **Construction, Curation & Dismantling**: `MinionStrictFifoJobQueueTest`, `NonBlockingConstructionAndModalTest`, `StructureDismantlingTest`, `MiningChainingEgressTest`, `MiningCurationTest`, `MiningCurationModalScreenTest`, `BedrockAndCeilingSafeguardTest`, `SpatialBlueprintCaptureAndSortingTest`, `StagedBlueprintPlacementTest`, `ClientBlueprintGridConfigTest`, `UndergroundSupportDependencyTest`, `DynamicKeybindLabelsTest`
 - **3D Voxel Viewers**: `VoxelPreviewRenderHelperTest` (`[-0.5, +0.5]` slabs/stairs, `BakedQuad` & `FabricBakedModel` non-full extraction, `isFullCubeOutline` shape-aware opacity, neutral Overworld biome tinting, AO, and idle projection caching)
 - **Sovereign Barriers & Pathways**: `BarrierZoneTest`, `StorageOrganizeAndDrainTest`, `PatrolRouteAndHierarchyTest`
-- **Targeting, Config & Admin Governance**: `MinionPlayerTargetingTest`, `MinionTargetFilterManagerTest`, `MinionTargetFilterModalScreenTest`, `SovereignServerConfigAndAdminTest`, `RoadmapUpgradesAndFixesTest`
+- **Targeting, Config & Admin Governance**: `MinionPlayerTargetingTest`, `MinionTargetFilterManagerTest`, `MinionTargetFilterModalScreenTest`, `SovereignServerConfigAndAdminTest`, `ScepterFlightAndSneakInteractTest`, `RoadmapUpgradesAndFixesTest`
 - **Blueprint UI & Palette Remapping**: `BlueprintPaletteRemapModalTest`, `BlueprintCaptureModalScreenTest`, `BlueprintResourceEstimatorModalScreenTest`, `GuiBlurRemovalTest`
 - **Ordnance & Physics**: `FrostGrenadeTest`
 - **Recipes & Multi-Version Compatibility**: `ModRecipeJsonValidationTest`, `CommandScepterTooltipAndComponentsTest`, `FabricVersionPredicateTest`

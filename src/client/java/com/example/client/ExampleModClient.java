@@ -283,6 +283,10 @@ public class ExampleModClient implements ClientModInitializer {
 
 		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_COMMAND_MODIFIER_CHECKER =
 			() -> isCommandOrControlModifierDown(MinecraftClient.getInstance());
+		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_FLIGHT_ALLOWED_CHECKER =
+			com.example.client.config.ClientServerConfigTracker::isFlightAllowed;
+		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_FLIGHT_ACTIVE_CHECKER =
+			BuildFlightManager::isFlightActive;
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_MODE_ACTIVE =
 			com.example.client.renderer.ClientProtectedStorageTracker::isLockChestsMode;
 		com.example.item.custom.ScepterWorldInteractionHelper.STORAGE_LOCK_PAUSED_MESSAGE_SUPPLIER = () -> {
@@ -598,7 +602,7 @@ public class ExampleModClient implements ClientModInitializer {
 			}
 			if (CommandScepterItem.getMode(stack) == CommandMode.BUILD
 				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.AREA) {
-				if (!hasCompleteBuildAreaSelection(stack) && hitResult != null && isInteractiveVanillaBlock(world, hitResult.getBlockPos())) {
+				if (!hasCompleteBuildAreaSelection(stack) && hitResult != null && com.example.item.custom.ScepterWorldInteractionHelper.isInteractiveBlock(world, hitResult.getBlockPos())) {
 					return ActionResult.PASS;
 				}
 				if (!player.getItemCooldownManager().isCoolingDown(stack.getItem())
@@ -611,7 +615,7 @@ public class ExampleModClient implements ClientModInitializer {
 				&& CommandScepterItem.getBuildingMode(stack) == com.example.component.BuildingMode.BLUEPRINT) {
 				String bpId = CommandScepterItem.getBlueprintId(stack);
 				if ((bpId == null || bpId.isBlank()) && !ClientStagedBlueprintTracker.isActiveForPlayer(player)) {
-					if (hitResult != null && isInteractiveVanillaBlock(world, hitResult.getBlockPos())) {
+					if (hitResult != null && com.example.item.custom.ScepterWorldInteractionHelper.isInteractiveBlock(world, hitResult.getBlockPos())) {
 						return ActionResult.PASS;
 					}
 					if (!player.getItemCooldownManager().isCoolingDown(stack.getItem())
@@ -1397,35 +1401,6 @@ public class ExampleModClient implements ClientModInitializer {
 		}
 		client.setScreen(new com.example.client.gui.UnfinishedBlueprintModalScreen(targetSession));
 		return true;
-	}
-
-	private static boolean isInteractiveVanillaBlock(net.minecraft.world.World world, BlockPos pos) {
-		if (world == null || pos == null) return false;
-		net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(pos);
-		if (be instanceof net.minecraft.inventory.Inventory
-			|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
-			return true;
-		}
-		net.minecraft.block.Block block = world.getBlockState(pos).getBlock();
-		return block instanceof net.minecraft.block.DoorBlock
-			|| block instanceof net.minecraft.block.TrapdoorBlock
-			|| block instanceof net.minecraft.block.FenceGateBlock
-			|| block instanceof net.minecraft.block.ButtonBlock
-			|| block instanceof net.minecraft.block.LeverBlock
-			|| block instanceof net.minecraft.block.CraftingTableBlock
-			|| block instanceof net.minecraft.block.AnvilBlock
-			|| block instanceof net.minecraft.block.BedBlock
-			|| block instanceof net.minecraft.block.AbstractFurnaceBlock
-			|| block instanceof net.minecraft.block.EnchantingTableBlock
-			|| block instanceof net.minecraft.block.StonecutterBlock
-			|| block instanceof net.minecraft.block.LoomBlock
-			|| block instanceof net.minecraft.block.CartographyTableBlock
-			|| block instanceof net.minecraft.block.SmithingTableBlock
-			|| block instanceof net.minecraft.block.GrindstoneBlock
-			|| block instanceof net.minecraft.block.LecternBlock
-			|| block instanceof net.minecraft.block.BellBlock
-			|| block instanceof net.minecraft.block.NoteBlock
-			|| block instanceof net.minecraft.block.ComposterBlock;
 	}
 
 	private static void handleClientBlueprintRightClick(

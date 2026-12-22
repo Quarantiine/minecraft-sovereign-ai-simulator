@@ -591,6 +591,7 @@ public class ConstructionManager {
 		Objects.requireNonNull(world, "world cannot be null");
 
 		session.markCompleted();
+		Map<UUID, UUID> engagedSnapshot = new java.util.HashMap<>(this.engagedMinionToSession);
 		this.engagedMinionToSession.values().removeIf(session.getId()::equals);
 		removeSession(session);
 		com.example.barrier.StorageOrganizeManager.syncBlockedStatusToOwner(world.getServer(), session.getOwnerUuid());
@@ -665,6 +666,11 @@ public class ConstructionManager {
 				}
 				// Non-builder roles (Warriors, Sentinels) are NEVER affected by construction completion
 				if (!m.matchesRole(MinionRole.BUILDER) && m.getRole() != MinionRole.AUTO) {
+					return false;
+				}
+				// Never hijack a minion currently engaged in a DIFFERENT active construction/mining session
+				UUID engagedSessionId = engagedSnapshot.get(m.getUuid());
+				if (engagedSessionId != null && !session.getId().equals(engagedSessionId)) {
 					return false;
 				}
 				// If participants are tracked, minion MUST be a recorded participant
@@ -762,6 +768,21 @@ public class ConstructionManager {
 		int minionIdx = 0;
 
 		for (com.example.entity.custom.MinionEntity minion : nearbyMinions) {
+			boolean insideStructure = minion.isInsideStructure(box);
+			boolean engagedInThisSession = session.getId().equals(engagedSnapshot.get(minion.getUuid()));
+			boolean stationedOrBusyElsewhere = minion.isSitting() || minion.getPatrolRouteId() >= 0 || minion.hasLeader();
+			boolean needsCompletionHandling = insideStructure || (engagedInThisSession && minion.isArcaneLevitating());
+
+			// Do not teleport or disrupt participants that already left, are standing safely outside,
+			// are sitting/guarding/patrolling/escorting, or are no longer working on this completed build.
+			if (!needsCompletionHandling && stationedOrBusyElsewhere) {
+				if (engagedInThisSession) {
+					minion.setActivelyBuilding(false);
+					minion.finishBuildingEgress(world);
+				}
+				continue;
+			}
+
 			// Check if the minion has another active blueprint session in their vicinity (<= 128 blocks)
 			Optional<ConstructionSession> nextSession = findNearestSessionForMinion(
 				world,
@@ -770,6 +791,9 @@ public class ConstructionManager {
 				128.0D,
 				minion.getEffectiveRole()
 			);
+			if (stationedOrBusyElsewhere) {
+				nextSession = Optional.empty();
+			}
 
 			if (nextSession.isPresent()) {
 				// Minion has another pending blueprint/mining session nearby!
@@ -784,6 +808,17 @@ public class ConstructionManager {
 			}
 
 			minion.setActivelyBuilding(false);
+
+			// Only teleport minions that are actually inside the completed structure (or still hovering
+			// while actively finishing this session). Participants already safely on the ground outside
+			// stay exactly where they are instead of getting warped onto the blueprint perimeter.
+			if (!needsCompletionHandling) {
+				if (engagedInThisSession) {
+					minion.getNavigation().stop();
+					minion.finishBuildingEgress(world);
+				}
+				continue;
+			}
 
 			if (!perimeterWaypoints.isEmpty()) {
 				int ringSize = perimeterWaypoints.size();

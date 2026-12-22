@@ -412,14 +412,13 @@ public class BarrierHologramRenderer {
 			boolean hoveredHasFilter = ClientProtectedStorageTracker.hasItemFilter(client.world, hoveredStoragePos);
 			boolean hoveredHasDrain = ClientProtectedStorageTracker.isDrainEnabled(client.world, hoveredStoragePos);
 			boolean hoveredIsLocked = hoveredStorageMode == com.example.barrier.ProtectedStorageManager.StorageAccessMode.LOCKED;
-			boolean hoveredIsShulker = client.world.getBlockEntity(hoveredStoragePos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity;
 			boolean hoveredHasStaticBadge = hoveredStorageMode != com.example.barrier.ProtectedStorageManager.StorageAccessMode.OPEN
 				|| hoveredHasFilter
 				|| hoveredHasDrain;
 			String filterHintAction;
 			if (hoveredHasFilter) {
-				filterHintAction = (hoveredIsLocked || hoveredIsShulker) ? "Edit Filter" : "Edit Filter / Drain";
-			} else if (hoveredIsLocked || hoveredIsShulker) {
+				filterHintAction = hoveredIsLocked ? "Edit Filter" : "Edit Filter / Drain";
+			} else if (hoveredIsLocked) {
 				filterHintAction = "Filter Items";
 			} else if (hoveredHasDrain) {
 				filterHintAction = "Filter / Edit Drain";

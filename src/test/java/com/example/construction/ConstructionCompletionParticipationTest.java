@@ -86,6 +86,21 @@ public class ConstructionCompletionParticipationTest {
 	}
 
 	@Test
+	@DisplayName("ConstructionManager completeSession only teleports trapped or actively-hovering participants")
+	void testCompleteSessionSkipsOutsideAndOtherSessionMinions() throws IOException {
+		String source = Files.readString(Path.of("src/main/java/com/example/construction/ConstructionManager.java"));
+
+		Assertions.assertTrue(source.contains("Map<UUID, UUID> engagedSnapshot = new java.util.HashMap<>(this.engagedMinionToSession);"),
+			"completeSession must snapshot engagedMinionToSession before removing the finished session");
+		Assertions.assertTrue(source.contains("if (engagedSessionId != null && !session.getId().equals(engagedSessionId))"),
+			"completeSession must never hijack minions currently engaged in a different active session");
+		Assertions.assertTrue(source.contains("boolean needsCompletionHandling = insideStructure || (engagedInThisSession && minion.isArcaneLevitating());"),
+			"completeSession must only teleport minions actually inside the structure or hovering while finishing this session");
+		Assertions.assertTrue(source.contains("boolean stationedOrBusyElsewhere = minion.isSitting() || minion.getPatrolRouteId() >= 0 || minion.hasLeader();"),
+			"completeSession must preserve sitting, patrolling, and escort minions");
+	}
+
+	@Test
 	@DisplayName("Simulation: Only participating builders pass candidate completion filter")
 	void testParticipationFilterSimulation() {
 		UUID ownerUuid = UUID.randomUUID();

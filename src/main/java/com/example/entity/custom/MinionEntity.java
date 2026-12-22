@@ -153,6 +153,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private int previewGlowTicks = 0;
 	private BlockPos guardAnchorPos = null;
 	private final List<LivingEntity> assaultTargets = new ArrayList<>();
+	private final Set<UUID> explicitAssaultTargetIds = new java.util.HashSet<>();
 	private Vec3d activeTraversalDestination = null;
 	private boolean activelyBuilding = false;
 	private boolean activelyOrganizing = false;
@@ -1666,7 +1667,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	public void setAssaultTargets(Collection<? extends LivingEntity> targets) {
 		this.assaultTargets.clear();
-		if (this.matchesRole(MinionRole.BUILDER)) {
+		this.explicitAssaultTargetIds.clear();
+		if (this.matchesRole(MinionRole.BUILDER) || this.getCombatPolicy() == MinionCombatPolicy.PASSIVE
+				|| this.getCombatPolicy() == MinionCombatPolicy.DEFENSIVE) {
 			return;
 		}
 		if (targets != null) {
@@ -1675,6 +1678,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					this.clearUnreachableTarget(target);
 					if (!this.assaultTargets.contains(target)) {
 						this.assaultTargets.add(target);
+						this.explicitAssaultTargetIds.add(target.getUuid());
 					}
 				}
 			}
@@ -1691,7 +1695,8 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @param targets Collection of hostile targets to append.
 	 */
 	public void addAssaultTargets(Collection<? extends LivingEntity> targets) {
-		if (this.matchesRole(MinionRole.BUILDER)) {
+		if (this.matchesRole(MinionRole.BUILDER) || this.getCombatPolicy() == MinionCombatPolicy.PASSIVE
+				|| this.getCombatPolicy() == MinionCombatPolicy.DEFENSIVE) {
 			return;
 		}
 		if (targets != null) {
@@ -1700,6 +1705,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					this.clearUnreachableTarget(target);
 					if (!this.assaultTargets.contains(target)) {
 						this.assaultTargets.add(target);
+						this.explicitAssaultTargetIds.add(target.getUuid());
 					}
 				}
 			}
@@ -1709,6 +1715,50 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 	}
 
+	private void pruneDeadAssaultTargets() {
+		this.assaultTargets.removeIf(e -> {
+			boolean invalid = e == null || !e.isAlive() || e.isRemoved() || e.getWorld() != this.getWorld();
+			if (invalid && e != null) {
+				this.explicitAssaultTargetIds.remove(e.getUuid());
+			}
+			return invalid;
+		});
+		if (this.assaultTargets.isEmpty()) {
+			this.explicitAssaultTargetIds.clear();
+		}
+	}
+
+	/**
+	 * Returns true if {@code target} may be engaged from the active assault queue.
+	 * Explicit player-ordered targets (e.g. 90° Mass Assault or clicked clusters) bypass the
+	 * passive {@code Targets} mob-type opt-out list, while still enforcing role, policy, PvP,
+	 * ally, villager, and golem protections.
+	 */
+	public boolean isExplicitAssaultTargetAllowed(LivingEntity target) {
+		if (target == null || !target.isAlive() || target.isRemoved() || target.getWorld() != this.getWorld()) {
+			return false;
+		}
+		if (this.matchesRole(MinionRole.BUILDER)) {
+			return false;
+		}
+		MinionCombatPolicy policy = this.getCombatPolicy();
+		if (policy == MinionCombatPolicy.PASSIVE || policy == MinionCombatPolicy.DEFENSIVE) {
+			return false;
+		}
+		if (target == this.getOwner() || this.isAlliedTeammate(target)
+				|| target instanceof net.minecraft.entity.passive.MerchantEntity
+				|| target instanceof net.minecraft.entity.passive.IronGolemEntity) {
+			return false;
+		}
+		if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
+			return com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, true);
+		}
+		if (this.explicitAssaultTargetIds.contains(target.getUuid())) {
+			return true;
+		}
+		return isTargetEntityAllowed(target);
+	}
+
 	/**
 	 * Checks whether the minion has active assault targets remaining in its queue.
 	 * Prunes dead, removed, or out-of-world targets.
@@ -1716,7 +1766,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @return true if at least one alive assault target remains.
 	 */
 	public boolean hasAssaultTargets() {
-		this.assaultTargets.removeIf(e -> e == null || !e.isAlive() || e.isRemoved() || e.getWorld() != this.getWorld());
+		this.pruneDeadAssaultTargets();
 		return !this.assaultTargets.isEmpty();
 	}
 
@@ -1726,7 +1776,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 * @return Unmodifiable list of alive assault targets.
 	 */
 	public List<LivingEntity> getAssaultTargets() {
-		this.assaultTargets.removeIf(e -> e == null || !e.isAlive() || e.isRemoved() || e.getWorld() != this.getWorld());
+		this.pruneDeadAssaultTargets();
 		return Collections.unmodifiableList(this.assaultTargets);
 	}
 
@@ -1735,6 +1785,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	 */
 	public void clearAssaultTargets() {
 		this.assaultTargets.clear();
+		this.explicitAssaultTargetIds.clear();
 	}
 
 	/**
@@ -1743,10 +1794,22 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	public void pruneAssaultTargetsForUncheckedPlayers() {
 		UUID selfOwner = this.getOwnerUuid();
 		this.assaultTargets.removeIf(e -> {
-			if (e == null || !e.isAlive() || e.isRemoved()) return true;
+			if (e == null || !e.isAlive() || e.isRemoved()) {
+				if (e != null) {
+					this.explicitAssaultTargetIds.remove(e.getUuid());
+				}
+				return true;
+			}
 			UUID targetOwner = com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(e);
-			return targetOwner != null && !targetOwner.equals(selfOwner) && !this.isPlayerTargeted(targetOwner);
+			boolean drop = targetOwner != null && !targetOwner.equals(selfOwner) && !this.isPlayerTargeted(targetOwner);
+			if (drop) {
+				this.explicitAssaultTargetIds.remove(e.getUuid());
+			}
+			return drop;
 		});
+		if (this.assaultTargets.isEmpty()) {
+			this.explicitAssaultTargetIds.clear();
+		}
 	}
 
 	/**
@@ -1758,10 +1821,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	public LivingEntity acquireNextAssaultTarget() {
 		MinionCombatPolicy policy = this.getCombatPolicy();
 		if (policy == MinionCombatPolicy.PASSIVE || policy == MinionCombatPolicy.DEFENSIVE) {
-			this.assaultTargets.clear();
+			this.clearAssaultTargets();
 			return null;
 		}
-		this.assaultTargets.removeIf(e -> e == null || !e.isAlive() || e.isRemoved() || e.getWorld() != this.getWorld());
+		this.pruneDeadAssaultTargets();
 		this.pruneAssaultTargetsForUncheckedPlayers();
 		if (this.assaultTargets.isEmpty()) {
 			return null;
@@ -1771,7 +1834,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		LivingEntity nextTarget = this.assaultTargets.stream()
 			.filter(t -> !this.isTemporarilyUnreachable(t)
 				&& this.squaredDistanceTo(t) <= 2304.0D
-				&& this.isTargetEntityAllowed(t)) // 48 blocks squared
+				&& this.isExplicitAssaultTargetAllowed(t)) // 48 blocks squared
 			.min(Comparator.comparingDouble(this::squaredDistanceTo))
 			.orElse(null);
 
@@ -1885,6 +1948,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			private int unpathableChaseTicks = 0;
 			private int noProgressTicks = 0;
 			private double bestChaseDistSq = Double.MAX_VALUE;
+			private LivingEntity trackedTarget = null;
 			private int scaledMeleeCooldown = 0;
 
 			@Override
@@ -1893,6 +1957,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				this.unpathableChaseTicks = 0;
 				this.noProgressTicks = 0;
 				this.bestChaseDistSq = Double.MAX_VALUE;
+				this.trackedTarget = MinionEntity.this.getTarget();
 				this.scaledMeleeCooldown = 0;
 				MinionEntity.this.setArcaneLevitating(false);
 				if (!MinionEntity.this.hasVehicle()) {
@@ -1949,8 +2014,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 				// Recover from vanilla MeleeAttackGoal 20-tick / findPathTo==null lockouts mid-fight
 				LivingEntity target = MinionEntity.this.getTarget();
+				double maxChaseDistSq = MinionEntity.this.hasAssaultTargets() ? 2304.0D : 576.0D;
 				return target != null && target.isAlive() && !MinionEntity.this.isSitting()
-					&& MinionEntity.this.squaredDistanceTo(target) <= 576.0D
+					&& MinionEntity.this.squaredDistanceTo(target) <= maxChaseDistSq
 					&& (!(target instanceof PlayerEntity p) || (!p.isCreative() && !p.isSpectator()));
 			}
 
@@ -1977,8 +2043,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 				// Do not stall/abort mid-fight merely because pathfinder became temporarily idle on ledges/crowding
 				LivingEntity target = MinionEntity.this.getTarget();
+				double maxChaseDistSq = MinionEntity.this.hasAssaultTargets() ? 2304.0D : 576.0D;
 				if (target == null || !target.isAlive() || MinionEntity.this.isSitting()
-						|| MinionEntity.this.squaredDistanceTo(target) > 576.0D
+						|| MinionEntity.this.squaredDistanceTo(target) > maxChaseDistSq
 						|| (target instanceof PlayerEntity p && (p.isCreative() || p.isSpectator()))) {
 					return false;
 				}
@@ -1999,6 +2066,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 				super.tick();
 				LivingEntity target = MinionEntity.this.getTarget();
+				if (target != this.trackedTarget) {
+					this.trackedTarget = target;
+					this.unpathableChaseTicks = 0;
+					this.noProgressTicks = 0;
+					this.bestChaseDistSq = Double.MAX_VALUE;
+				}
 				if (target != null && target.isAlive()) {
 					MinionEntity.this.getLookControl().lookAt(target, 30.0F, 30.0F);
 					if (!MinionEntity.this.isInAttackRange(target)) {
@@ -3126,7 +3199,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == this.getWorld()
 					&& !this.isTemporarilyUnreachable(target)
 					&& this.squaredDistanceTo(target) <= 2304.0D
-					&& this.isTargetEntityAllowed(target)) {
+					&& this.isExplicitAssaultTargetAllowed(target)) {
 				return true;
 			}
 		}
@@ -3141,11 +3214,17 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			if (target != null && target.isAlive() && !target.isRemoved() && target.getWorld() == serverWorld
 					&& !this.isTemporarilyUnreachable(target)
 					&& this.squaredDistanceTo(target) <= 2304.0D) {
+				if (target == this.getOwner() || this.isAlliedTeammate(target)
+						|| target instanceof net.minecraft.entity.passive.MerchantEntity
+						|| target instanceof net.minecraft.entity.passive.IronGolemEntity) {
+					continue;
+				}
 				if (com.example.targeting.MinionPvpTargetingHelper.resolveOwnerPlayerUuid(target) != null) {
 					if (com.example.targeting.MinionPvpTargetingHelper.canEngageRivalEntity(this, target, true)) {
 						return true;
 					}
-				} else if (this.isEntityTypeAllowedByPolicy(target.getType())) {
+				} else if (this.explicitAssaultTargetIds.contains(target.getUuid())
+						|| this.isEntityTypeAllowedByPolicy(target.getType())) {
 					return true;
 				}
 			}

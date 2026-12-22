@@ -349,7 +349,7 @@ public class ProtectedStorageManager {
 	/**
 	 * Toggles the per-container Organize Drain flag on {@code pos} (and paired double-chest half).
 	 * Drain is allowed on {@link StorageAccessMode#TAKE_ONLY} and {@link StorageAccessMode#OPEN}
-	 * (unfiltered or filtered) containers, excluding {@link StorageAccessMode#LOCKED} and Shulker Boxes.
+	 * (unfiltered or filtered) containers—including Shulker Boxes—excluding {@link StorageAccessMode#LOCKED}.
 	 * Returns {@code null} if {@code pos} is not a valid storage container.
 	 */
 	public synchronized ToggleDrainResult toggleContainerDrain(
@@ -772,19 +772,12 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Returns true if {@code pos} may be marked as Drain during Organize
-	 * ({@link StorageAccessMode#TAKE_ONLY} or {@link StorageAccessMode#OPEN}, unfiltered or filtered;
-	 * excludes {@link StorageAccessMode#LOCKED} and Shulker Boxes).
+	 * ({@link StorageAccessMode#TAKE_ONLY} or {@link StorageAccessMode#OPEN}, unfiltered or filtered,
+	 * including Shulker Boxes; excludes {@link StorageAccessMode#LOCKED}).
 	 */
 	public boolean isDrainEligible(World world, BlockPos pos) {
 		if (world == null || pos == null) return false;
-		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
-		if (world.isChunkLoaded(pos.getX() >> 4, pos.getZ() >> 4)) {
-			BlockEntity be = world.getBlockEntity(pos);
-			if (be instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
-				return false;
-			}
-		}
-		return true;
+		return getAccessMode(world, pos) != StorageAccessMode.LOCKED;
 	}
 
 	/**
@@ -831,7 +824,7 @@ public class ProtectedStorageManager {
 
 	/**
 	 * Returns all Drain-enabled positions configured by {@code ownerUuid} in {@code world},
-	 * pruning stale entries in loaded chunks or entries that became ineligible (locked or shulker).
+	 * pruning stale entries in loaded chunks or entries that became ineligible (e.g. locked).
 	 */
 	public synchronized List<BlockPos> getDrainPositionsForPlayer(World world, UUID ownerUuid) {
 		if (world == null || ownerUuid == null) return List.of();

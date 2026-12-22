@@ -100,7 +100,8 @@ public final class ScepterChargeAttackHelper {
 			SquadGroup targetSquad = getTargetSquad(stack);
 			return targetSquad.matches(minion.getSquad())
 				&& !minion.matchesRole(MinionRole.BUILDER)
-				&& minion.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE;
+				&& minion.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+				&& minion.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE;
 		}
 		return mode == CommandMode.PATHWAY || minion.getPatrolRouteId() < 0;
 	}
@@ -505,10 +506,13 @@ public final class ScepterChargeAttackHelper {
 			if (!enclosedHostiles.isEmpty()) {
 				// MASS ASSAULT: Distribute combat tasks across active forces
 				// Gather combat minions:
-				// 1. Minions enclosed in the forward 90° sector (matching squad, non-builder, non-passive)
+				// 1. Minions enclosed in the forward 90° sector (matching squad, non-builder, non-passive, non-defensive)
 				LinkedHashSet<MinionEntity> attackMinionsSet = new LinkedHashSet<>();
 				for (MinionEntity m : enclosedMinions) {
-					if (targetSquad.matches(m.getSquad()) && !m.matchesRole(MinionRole.BUILDER) && m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE) {
+					if (targetSquad.matches(m.getSquad())
+							&& !m.matchesRole(MinionRole.BUILDER)
+							&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+							&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE) {
 						attackMinionsSet.add(m);
 					}
 				}
@@ -519,7 +523,9 @@ public final class ScepterChargeAttackHelper {
 					MinionEntity.class,
 					searchBox,
 					m -> m.isAlive() && m.isOwner(player) && m.isSelected() && targetSquad.matches(m.getSquad())
-						&& !m.matchesRole(MinionRole.BUILDER) && m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+						&& !m.matchesRole(MinionRole.BUILDER)
+						&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+						&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE
 				);
 				attackMinionsSet.addAll(selectedMinions);
 
@@ -530,14 +536,17 @@ public final class ScepterChargeAttackHelper {
 						MinionEntity.class,
 						searchBox,
 						m -> m.isAlive() && m.isOwner(player) && targetSquad.matches(m.getSquad())
-							&& !m.matchesRole(MinionRole.BUILDER) && m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+							&& !m.matchesRole(MinionRole.BUILDER)
+							&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.PASSIVE
+							&& m.getCombatPolicy() != com.example.entity.custom.MinionCombatPolicy.DEFENSIVE
 					);
 					attackMinionsSet.addAll(nearbyMinions);
 				}
 
 				List<MinionEntity> attackMinions = new ArrayList<>(attackMinionsSet);
 				attackMinions.removeIf(m -> m.matchesRole(MinionRole.BUILDER));
-				attackMinions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE);
+				attackMinions.removeIf(m -> m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.PASSIVE
+					|| m.getCombatPolicy() == com.example.entity.custom.MinionCombatPolicy.DEFENSIVE);
 
 				// Sort hostiles by proximity to player (frontline to backline)
 				enclosedHostiles.sort(Comparator.comparingDouble(h -> h.squaredDistanceTo(player)));

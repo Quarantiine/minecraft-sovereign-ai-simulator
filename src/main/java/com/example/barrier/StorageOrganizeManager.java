@@ -46,7 +46,8 @@ import net.minecraft.world.chunk.WorldChunk;
  * <ul>
  *   <li>Blocked while the owner has any active build (blueprint/area) or mining session in {@link ConstructionManager}.</li>
  *   <li>Preempted immediately if the owner starts a build or mining session (requires clicking Organize again later).</li>
- *   <li>{@code LOCKED} containers and Shulker Boxes are never modified.</li>
+ *   <li>{@code LOCKED} containers are never modified.</li>
+ *   <li>Shulker Boxes participate as both Organize sources and destinations (never nesting Shulker Box items inside another Shulker Box).</li>
  *   <li>Filtered non-Drain {@code OPEN} containers keep allowed items and eject disallowed items.</li>
  *   <li>Unfiltered non-Drain {@code OPEN} containers export items that fit into a matching filtered non-Drain {@code OPEN} container,
  *       and accept fallback items from Drain or disallowed filtered containers.</li>
@@ -125,6 +126,7 @@ public final class StorageOrganizeManager {
 		public final List<VirtualSlot> slots;
 		public final boolean modded;
 		public final double distSqToCenter;
+		public final boolean shulkerBox;
 
 		public VirtualContainer(
 			BlockPos pos,
@@ -135,6 +137,19 @@ public final class StorageOrganizeManager {
 			boolean modded,
 			double distSqToCenter
 		) {
+			this(pos, mode, allowedItems, drain, slots, modded, distSqToCenter, false);
+		}
+
+		public VirtualContainer(
+			BlockPos pos,
+			ProtectedStorageManager.StorageAccessMode mode,
+			Set<Identifier> allowedItems,
+			boolean drain,
+			List<VirtualSlot> slots,
+			boolean modded,
+			double distSqToCenter,
+			boolean shulkerBox
+		) {
 			this.pos = pos;
 			this.mode = mode == null ? ProtectedStorageManager.StorageAccessMode.OPEN : mode;
 			this.allowedItems = allowedItems == null ? Set.of() : allowedItems;
@@ -142,6 +157,7 @@ public final class StorageOrganizeManager {
 			this.slots = slots;
 			this.modded = modded;
 			this.distSqToCenter = distSqToCenter;
+			this.shulkerBox = shulkerBox;
 		}
 
 		public boolean hasFilter() {
@@ -828,8 +844,8 @@ public final class StorageOrganizeManager {
 	}
 
 	/**
-	 * Collects all deduplicated, loaded, non-locked, non-shulker, barrier-permitted storage containers
-	 * within the Organize radius around {@code center}.
+	 * Collects all deduplicated, loaded, non-locked, barrier-permitted storage containers
+	 * (including Shulker Boxes) within the Organize radius around {@code center}.
 	 */
 	public static List<PlanContainer> collectOrganizableContainers(ServerWorld world, BlockPos center, UUID ownerUuid) {
 		if (world == null || center == null) return List.of();
@@ -855,10 +871,6 @@ public final class StorageOrganizeManager {
 						continue;
 					}
 					if (!MinionInventoryStorageHelper.isAllowedStorageBlockEntity(world, rawPos, be)) {
-						continue;
-					}
-					// Exclude Shulker Boxes so packed travel shulkers are never unpacked or mixed
-					if (be instanceof ShulkerBoxBlockEntity) {
 						continue;
 					}
 					BlockPos canonical = ProtectedStorageManager.getCanonicalContainerPos(world, rawPos).toImmutable();
@@ -993,8 +1005,21 @@ public final class StorageOrganizeManager {
 		);
 	}
 
+	private static boolean isShulkerBoxSlot(VirtualSlot slot) {
+		if (slot == null || slot.isEmpty()) return false;
+		if (slot.variantToken instanceof ItemStack st) {
+			return net.minecraft.block.Block.getBlockFromItem(st.getItem()) instanceof net.minecraft.block.ShulkerBoxBlock;
+		}
+		if (slot.itemId != null) {
+			String path = slot.itemId.getPath();
+			return path != null && path.endsWith("shulker_box");
+		}
+		return false;
+	}
+
 	private static VirtualContainer toVirtualContainer(PlanContainer c) {
 		List<VirtualSlot> slots = null;
+		boolean isShulkerBox = c.inventory instanceof ShulkerBoxBlockEntity;
 		if (c.inventory != null) {
 			int size = c.inventory.size();
 			int maxPerInv = c.inventory.getMaxCountPerStack();
@@ -1008,7 +1033,7 @@ public final class StorageOrganizeManager {
 				}
 			}
 		}
-		return new VirtualContainer(c.pos, c.mode, c.allowedItems, c.drain, slots, c.modded, c.distSqToCenter);
+		return new VirtualContainer(c.pos, c.mode, c.allowedItems, c.drain, slots, c.modded, c.distSqToCenter, isShulkerBox);
 	}
 
 	private static VirtualSlot toVirtualSlot(ItemStack st, int maxPerInv) {
@@ -1266,6 +1291,8 @@ public final class StorageOrganizeManager {
 		List<VirtualSlot> pendingIncoming
 	) {
 		if (dest == null || dest.slots == null || sample == null || sample.isEmpty()) return 0;
+		// Prevent nesting Shulker Box items inside placed Shulker Box destinations
+		if (dest.shulkerBox && isShulkerBoxSlot(sample)) return 0;
 		int size = dest.slots.size();
 		VirtualSlot[] simSlots = new VirtualSlot[size];
 		for (int i = 0; i < size; i++) {

@@ -74,8 +74,100 @@ public final class ScepterWorldInteractionHelper {
 	public static java.util.function.Predicate<BlockPos> STORAGE_LOCK_HANDLER = null;
 	/** Optional client-side supplier reporting whether Cmd/Ctrl reset/action modifier is held during left-clicks. */
 	public static java.util.function.BooleanSupplier CLIENT_COMMAND_MODIFIER_CHECKER = null;
+	/** Optional client-side predicate reporting whether server config permits Sovereign flight for a mode. */
+	public static java.util.function.Predicate<CommandMode> CLIENT_FLIGHT_ALLOWED_CHECKER = null;
+	/** Optional client-side supplier reporting whether local BuildFlightManager survival flight is active. */
+	public static java.util.function.BooleanSupplier CLIENT_FLIGHT_ACTIVE_CHECKER = null;
 
 	private ScepterWorldInteractionHelper() {}
+
+	/**
+	 * Pure helper evaluating whether vanilla's 5x airborne block-breaking penalty should be waived
+	 * for the given state flags (shared by {@link com.example.mixin.PlayerEntityMixin} and headless tests).
+	 */
+	public static boolean isAirborneMiningPenaltyWaived(
+		boolean isCreativeOrSpectator,
+		boolean isSubmergedInWater,
+		boolean isFlightMode,
+		boolean flightPermitted,
+		boolean isFlyingOrTracked
+	) {
+		return !isCreativeOrSpectator
+			&& !isSubmergedInWater
+			&& isFlightMode
+			&& flightPermitted
+			&& isFlyingOrTracked;
+	}
+
+	/**
+	 * Returns true when {@code player} is actively using Sovereign Arcane Flight in a flight-enabled
+	 * scepter mode ({@code BUILD}, {@code MINE}, {@code DESIGN}) outside water, so client and server
+	 * agree on normal ground block-breaking speed without rubber-banding.
+	 */
+	public static boolean shouldIgnoreAirborneMiningPenalty(PlayerEntity player) {
+		if (player == null) {
+			return false;
+		}
+		boolean creativeOrSpec = player.isCreative() || player.isSpectator();
+		if (creativeOrSpec || player.isSubmergedIn(net.minecraft.registry.tag.FluidTags.WATER)) {
+			return false;
+		}
+		ItemStack held = CommandScepterItem.getHeldScepter(player);
+		if (held.isEmpty()) {
+			return false;
+		}
+		CommandMode mode = getMode(held);
+		boolean isFlightMode = mode == CommandMode.BUILD || mode == CommandMode.MINE || mode == CommandMode.DESIGN;
+		if (!isFlightMode) {
+			return false;
+		}
+		boolean flightPermitted;
+		boolean isFlyingOrTracked;
+		if (player instanceof ServerPlayerEntity serverPlayer) {
+			flightPermitted = com.example.config.SovereignPermissions.canUseFlight(serverPlayer, mode);
+			isFlyingOrTracked = serverPlayer.getAbilities().flying || ACTIVE_SERVER_BUILD_FLIERS.contains(serverPlayer.getUuid());
+		} else {
+			flightPermitted = CLIENT_FLIGHT_ALLOWED_CHECKER == null || CLIENT_FLIGHT_ALLOWED_CHECKER.test(mode);
+			isFlyingOrTracked = player.getAbilities().flying
+				|| (CLIENT_FLIGHT_ACTIVE_CHECKER != null && CLIENT_FLIGHT_ACTIVE_CHECKER.getAsBoolean());
+		}
+		return isAirborneMiningPenaltyWaived(creativeOrSpec, false, isFlightMode, flightPermitted, isFlyingOrTracked);
+	}
+
+	/**
+	 * Returns true if the block at {@code pos} is an interactive storage container, door, redstone switch,
+	 * workstation, or utility block that players should still be able to open/use when crouching with the scepter.
+	 */
+	public static boolean isInteractiveBlock(World world, BlockPos pos) {
+		if (world == null || pos == null) {
+			return false;
+		}
+		net.minecraft.block.entity.BlockEntity be = world.getBlockEntity(pos);
+		if (be instanceof net.minecraft.inventory.Inventory
+			|| com.example.entity.ai.logistics.ModStorageCompat.isModdedStorage(world, pos, be)) {
+			return true;
+		}
+		net.minecraft.block.Block block = world.getBlockState(pos).getBlock();
+		return block instanceof net.minecraft.block.DoorBlock
+			|| block instanceof net.minecraft.block.TrapdoorBlock
+			|| block instanceof net.minecraft.block.FenceGateBlock
+			|| block instanceof net.minecraft.block.ButtonBlock
+			|| block instanceof net.minecraft.block.LeverBlock
+			|| block instanceof net.minecraft.block.CraftingTableBlock
+			|| block instanceof net.minecraft.block.AnvilBlock
+			|| block instanceof net.minecraft.block.BedBlock
+			|| block instanceof net.minecraft.block.AbstractFurnaceBlock
+			|| block instanceof net.minecraft.block.EnchantingTableBlock
+			|| block instanceof net.minecraft.block.StonecutterBlock
+			|| block instanceof net.minecraft.block.LoomBlock
+			|| block instanceof net.minecraft.block.CartographyTableBlock
+			|| block instanceof net.minecraft.block.SmithingTableBlock
+			|| block instanceof net.minecraft.block.GrindstoneBlock
+			|| block instanceof net.minecraft.block.LecternBlock
+			|| block instanceof net.minecraft.block.BellBlock
+			|| block instanceof net.minecraft.block.NoteBlock
+			|| block instanceof net.minecraft.block.ComposterBlock;
+	}
 
 	/**
 	 * Checks if the player is currently touching deep water or flying directly above deep water.
@@ -265,8 +357,18 @@ public final class ScepterWorldInteractionHelper {
 		CommandMode mode = getMode(stack);
 		SquadGroup squad = getTargetSquad(stack);
 
-		// Sneak + Right-Click: Open Command Hub GUI on client (matching Barrier & all other modes)
+		// Sneak + Right-Click: Preserve normal opening/toggling on interactive blocks (doors, chests, etc.);
+		// otherwise open the Command Hub GUI on client (matching Barrier & all other modes).
 		if (player.isSneaking()) {
+			if (!player.isSpectator() && isInteractiveBlock(world, clickedPos)) {
+				BlockHitResult hit = new BlockHitResult(context.getHitPos(), side, clickedPos, context.hitsInsideBlock());
+				ActionResult blockResult = world.getBlockState(clickedPos).onUse(world, player, hit);
+				if (blockResult.isAccepted()) {
+					return blockResult;
+				}
+				// Prevent falling through to Item.use() (which would open the Command Hub on e.g. Iron Doors)
+				return ActionResult.CONSUME;
+			}
 			if (world.isClient() && SCREEN_OPENER != null) {
 				SCREEN_OPENER.openScreen(player, context.getHand(), stack);
 			}

@@ -211,13 +211,7 @@ public final class ClientProtectedStorageTracker {
 
 	public static synchronized boolean isDrainEligible(net.minecraft.world.World world, BlockPos pos) {
 		if (pos == null) return false;
-		if (getAccessMode(world, pos) == StorageAccessMode.LOCKED) return false;
-		if (world != null && world.getChunkManager().getWorldChunk(pos.getX() >> 4, pos.getZ() >> 4, false) != null) {
-			if (world.getBlockEntity(pos) instanceof net.minecraft.block.entity.ShulkerBoxBlockEntity) {
-				return false;
-			}
-		}
-		return true;
+		return getAccessMode(world, pos) != StorageAccessMode.LOCKED;
 	}
 
 	public static synchronized boolean isDrainEnabled(net.minecraft.world.World world, BlockPos pos) {
