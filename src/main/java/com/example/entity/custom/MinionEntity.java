@@ -178,6 +178,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 	private int shieldDisableCooldownTicks = 0;
 	private int shieldAttackDropTicks = 0;
 	private int furnaceFuelTicks = 0;
+	private int riptideCooldownTicks = 0;
+	private ItemStack thrownLoyaltyTrident = ItemStack.EMPTY;
+	private EquipmentSlot thrownLoyaltySlot = null;
+	private UUID thrownLoyaltyEntityUuid = null;
+	private UUID brokenLoyaltyEntityUuid = null;
+	private int thrownLoyaltyFlightTicks = 0;
 
 	public MinionEntity(EntityType<? extends TameableEntity> entityType, World world) {
 		super(entityType, world);
@@ -2238,6 +2244,12 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		if (this.shieldAttackDropTicks > 0) {
 			this.shieldAttackDropTicks--;
 		}
+		if (this.riptideCooldownTicks > 0) {
+			this.riptideCooldownTicks--;
+		}
+		if (this.isUsingRiptide()) {
+			this.fallDistance = 0.0F;
+		}
 
 		// Builder block phasing: allow passage through blocks only while actively building or exiting building
 		boolean phasing = this.isPhasingBlocks();
@@ -2343,9 +2355,27 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				}
 			}
 
-			// Active Shield Blocking stance in combat
+			// Active Shield Blocking stance, Loyalty trident catch/return, and idle Crossbow preload
 			if (this.getWorld() instanceof ServerWorld serverWorld) {
+				if (this.hasThrownLoyaltyTrident()) {
+					this.tickThrownLoyaltyTrident(serverWorld);
+				}
 				this.tickShieldBlocking(serverWorld);
+				if (this.age % 20 == 0
+					&& this.isAlive()
+					&& this.isTamed()
+					&& !this.isSitting()
+					&& !this.matchesRole(MinionRole.BUILDER)
+					&& !this.isActivelyBuilding()
+					&& !this.isActivelyOrganizing()
+					&& !this.isUsingItem()
+					&& !this.isBlocking()
+					&& (this.getTarget() == null || !this.getTarget().isAlive())) {
+					ItemStack main = this.getMainHandStack();
+					if (MinionCombatWeaponsHelper.isCrossbow(main) && !MinionCombatWeaponsHelper.isCrossbowCharged(main)) {
+						MinionCombatWeaponsHelper.chargeCrossbow(serverWorld, this, Hand.MAIN_HAND, main);
+					}
+				}
 				if (this.age % 40 == 0 && this.isAlive() && this.isTamed()) {
 					this.applyNearbyBeaconEffects(serverWorld);
 				}
@@ -3229,24 +3259,196 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 	}
 
+	public boolean canTriggerRiptide() {
+		return this.riptideCooldownTicks <= 0 && !this.isUsingRiptide();
+	}
+
+	public void startRiptideSpin(int ticks, float damage, ItemStack stack, int cooldownTicks) {
+		this.riptideTicks = Math.max(1, ticks);
+		this.riptideAttackDamage = Math.max(0.0F, damage);
+		this.riptideStack = stack != null ? stack.copy() : ItemStack.EMPTY;
+		this.riptideCooldownTicks = Math.max(0, cooldownTicks);
+		this.setLivingFlag(USING_RIPTIDE_FLAG, true);
+	}
+
+	public boolean hasThrownLoyaltyTrident() {
+		return this.thrownLoyaltyTrident != null && !this.thrownLoyaltyTrident.isEmpty();
+	}
+
+	public EquipmentSlot getThrownLoyaltySlot() {
+		return this.thrownLoyaltySlot;
+	}
+
+	public boolean isTrackedLoyaltyEntity(UUID uuid) {
+		return uuid != null && this.hasThrownLoyaltyTrident() && uuid.equals(this.thrownLoyaltyEntityUuid);
+	}
+
+	public boolean isBrokenLoyaltyEntity(UUID uuid) {
+		return uuid != null && uuid.equals(this.brokenLoyaltyEntityUuid);
+	}
+
+	public void catchThrownLoyaltyTrident(TridentEntity trident) {
+		if (!this.hasThrownLoyaltyTrident()) {
+			return;
+		}
+		if (trident != null) {
+			if (this.getWorld() instanceof ServerWorld serverWorld) {
+				serverWorld.spawnParticles(ParticleTypes.PORTAL, trident.getX(), trident.getY() + 0.5D, trident.getZ(), 8, 0.2D, 0.2D, 0.2D, 0.05D);
+			}
+			trident.discard();
+		}
+		if (this.getWorld() instanceof ServerWorld serverWorld) {
+			this.restoreThrownLoyaltyTrident(serverWorld, true);
+		}
+	}
+
+	private void tickThrownLoyaltyTrident(ServerWorld serverWorld) {
+		if (!this.hasThrownLoyaltyTrident()) {
+			return;
+		}
+		this.thrownLoyaltyFlightTicks++;
+		Entity live = this.thrownLoyaltyEntityUuid != null ? serverWorld.getEntity(this.thrownLoyaltyEntityUuid) : null;
+		if (live instanceof TridentEntity trident) {
+			if (trident.getWorld() != serverWorld || trident.getY() < serverWorld.getBottomY() - 16) {
+				trident.discard();
+				this.restoreThrownLoyaltyTrident(serverWorld, true);
+				return;
+			}
+			if (this.thrownLoyaltyFlightTicks >= MinionCombatWeaponsHelper.LOYALTY_MIN_FLIGHT_TICKS
+				&& trident.squaredDistanceTo(this) <= MinionCombatWeaponsHelper.LOYALTY_CATCH_DISTANCE_SQ) {
+				trident.discard();
+				this.restoreThrownLoyaltyTrident(serverWorld, true);
+				return;
+			}
+			if (this.thrownLoyaltyFlightTicks >= MinionCombatWeaponsHelper.LOYALTY_TIMEOUT_RESTORE_TICKS) {
+				trident.discard();
+				this.restoreThrownLoyaltyTrident(serverWorld, true);
+			}
+		} else if (this.thrownLoyaltyFlightTicks >= MinionCombatWeaponsHelper.LOYALTY_UNLOADED_RESTORE_TICKS) {
+			this.restoreThrownLoyaltyTrident(serverWorld, false);
+		}
+	}
+
+	private void restoreThrownLoyaltyTrident(ServerWorld serverWorld, boolean playReturnSound) {
+		if (!this.hasThrownLoyaltyTrident()) {
+			return;
+		}
+		ItemStack returning = this.thrownLoyaltyTrident.copy();
+		EquipmentSlot targetSlot = this.thrownLoyaltySlot != null ? this.thrownLoyaltySlot : EquipmentSlot.MAINHAND;
+		this.thrownLoyaltyTrident = ItemStack.EMPTY;
+		this.thrownLoyaltySlot = null;
+		this.thrownLoyaltyEntityUuid = null;
+		this.thrownLoyaltyFlightTicks = 0;
+
+		if (this.getEquippedStack(targetSlot).isEmpty()) {
+			this.equipStack(targetSlot, returning);
+		} else {
+			ItemStack remainder = this.inventory.addStack(returning);
+			if (!remainder.isEmpty()) {
+				this.dropStack(remainder);
+			}
+			this.inventory.markDirty();
+		}
+		if (playReturnSound) {
+			serverWorld.playSound(null, this.getX(), this.getY(), this.getZ(), SoundEvents.ITEM_TRIDENT_RETURN, SoundCategory.PLAYERS, 1.0F, 1.0F);
+		}
+	}
+
+	@Override
+	protected void tickRiptide(Box a, Box b) {
+		Box spinBox = a.union(b);
+		List<Entity> hits = this.getWorld().getOtherEntities(this, spinBox);
+		if (!hits.isEmpty()) {
+			for (Entity hit : hits) {
+				if (hit instanceof LivingEntity living && living.isAlive()
+					&& !MinionCombatWeaponsHelper.isProtectedFriendlyEntity(this, living)) {
+					this.attackLivingEntity(living);
+					this.riptideTicks = 0;
+					this.setVelocity(this.getVelocity().multiply(-0.2D));
+					break;
+				}
+			}
+		} else if (this.horizontalCollision) {
+			this.riptideTicks = 0;
+		}
+		if (this.riptideTicks <= 0) {
+			this.setLivingFlag(USING_RIPTIDE_FLAG, false);
+			this.riptideAttackDamage = 0.0F;
+			this.riptideStack = ItemStack.EMPTY;
+		}
+	}
+
 	@Override
 	public void shootAt(LivingEntity target, float pullProgress) {
 		if (this.matchesRole(MinionRole.BUILDER)) {
 			return;
 		}
+		Hand weaponHand = Hand.MAIN_HAND;
 		ItemStack weapon = this.getMainHandStack();
 		if (!isRangedWeapon(weapon)) {
 			ItemStack offhand = this.getOffHandStack();
 			if (isRangedWeapon(offhand)) {
 				weapon = offhand;
+				weaponHand = Hand.OFF_HAND;
 			}
 		}
 
+		// Crossbow: fire charged projectiles (Multishot, Piercing, Fireworks) or charge if uncharged
+		if (MinionCombatWeaponsHelper.isCrossbow(weapon) && this.getWorld() instanceof ServerWorld serverWorld) {
+			if (!MinionCombatWeaponsHelper.isCrossbowCharged(weapon)) {
+				MinionCombatWeaponsHelper.chargeCrossbow(serverWorld, this, weaponHand, weapon);
+			}
+			MinionCombatWeaponsHelper.fireChargedCrossbow(serverWorld, this, target, weapon, weaponHand);
+			return;
+		}
+
 		if (weapon.isOf(Items.TRIDENT) || weapon.getItem() instanceof TridentItem) {
+			// Never throw a Riptide trident
+			if (MinionCombatWeaponsHelper.hasRiptide(weapon, this)) {
+				return;
+			}
+			int loyalty = (this.getWorld() instanceof ServerWorld sw)
+				? MinionCombatWeaponsHelper.getLoyaltyLevel(sw, weapon, this)
+				: 0;
+			EquipmentSlot handSlot = weaponHand == Hand.OFF_HAND ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
+			ItemStack thrownCopy = weapon.copy();
+
+			if (loyalty > 0) {
+				// Prevent throwing while a previous Loyalty trident is still in flight
+				if (this.hasThrownLoyaltyTrident()) {
+					return;
+				}
+				if (weapon.isDamageable()) {
+					weapon.damage(1, this, handSlot);
+				}
+				// Copy AFTER durability check; if it broke on throw, do not restore a broken copy
+				ItemStack surviving = weapon.isEmpty() ? ItemStack.EMPTY : weapon.copy();
+				TridentEntity tridentEntity = new TridentEntity(this.getWorld(), this, thrownCopy);
+				tridentEntity.pickupType = PersistentProjectileEntity.PickupPermission.DISALLOWED;
+				double dx = target.getX() - this.getX();
+				double dy = target.getBodyY(0.3333333333333333D) - tridentEntity.getY();
+				double dz = target.getZ() - this.getZ();
+				double distance = Math.sqrt(dx * dx + dz * dz);
+				tridentEntity.setVelocity(dx, dy + distance * 0.20000000298023224D, dz, 1.6F, (float) (14 - this.getWorld().getDifficulty().getId() * 4));
+				this.playSound(SoundEvents.ITEM_TRIDENT_THROW.value(), 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
+				this.equipStack(handSlot, ItemStack.EMPTY);
+				if (!surviving.isEmpty()) {
+					this.thrownLoyaltyTrident = surviving;
+					this.thrownLoyaltySlot = handSlot;
+					this.thrownLoyaltyEntityUuid = tridentEntity.getUuid();
+					this.brokenLoyaltyEntityUuid = null;
+					this.thrownLoyaltyFlightTicks = 0;
+				} else {
+					this.brokenLoyaltyEntityUuid = tridentEntity.getUuid();
+				}
+				this.getWorld().spawnEntity(tridentEntity);
+				return;
+			}
+
 			TridentEntity tridentEntity = new TridentEntity(
 				this.getWorld(),
 				this,
-				weapon.isEmpty() ? new ItemStack(Items.TRIDENT) : weapon
+				weapon.isEmpty() ? new ItemStack(Items.TRIDENT) : thrownCopy
 			);
 			if (this.isTamed()) {
 				tridentEntity.pickupType = PersistentProjectileEntity.PickupPermission.DISALLOWED;
@@ -3259,6 +3461,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			this.playSound(SoundEvents.ITEM_TRIDENT_THROW.value(), 1.0F, 1.0F / (this.getRandom().nextFloat() * 0.4F + 0.8F));
 			this.getWorld().spawnEntity(tridentEntity);
 		} else if (weapon.isOf(ModItems.FROST_GRENADE_STICK) || weapon.getItem() instanceof FrostGrenadeStickItem) {
+			if (this.getWorld() instanceof ServerWorld serverWorld
+				&& !MinionCombatWeaponsHelper.isFrostShotSafe(serverWorld, this, target)) {
+				return;
+			}
 			FrostGrenadeEntity grenade = new FrostGrenadeEntity(this.getWorld(), this);
 			grenade.setItem(weapon);
 			double dx = target.getX() - this.getX();
@@ -3271,6 +3477,10 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		} else if (weapon.isOf(ModItems.TNT_STICK) || weapon.getItem() instanceof TntStickItem) {
 			if (!com.example.config.SovereignServerConfig.getInstance().isAllowTntProjectiles()
 					|| (this.getOwner() instanceof ServerPlayerEntity sp && !com.example.config.SovereignPermissions.canUseTnt(sp))) {
+				return;
+			}
+			if (this.getWorld() instanceof ServerWorld serverWorld
+				&& !MinionCombatWeaponsHelper.isTntShotSafe(serverWorld, this, target)) {
 				return;
 			}
 			TntProjectileEntity tnt = new TntProjectileEntity(this.getWorld(), this);
@@ -3324,6 +3534,21 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 	@Override
 	public void onDeath(DamageSource damageSource) {
+		if (!this.getWorld().isClient() && this.hasThrownLoyaltyTrident()) {
+			if (this.getWorld() instanceof ServerWorld serverWorld && this.thrownLoyaltyEntityUuid != null) {
+				Entity live = serverWorld.getEntity(this.thrownLoyaltyEntityUuid);
+				if (live instanceof TridentEntity trident) {
+					trident.discard();
+				}
+			}
+			if (!MinionCombatWeaponsHelper.isCurseOfVanishing(this.thrownLoyaltyTrident)) {
+				this.dropStack(this.thrownLoyaltyTrident.copy());
+			}
+			this.thrownLoyaltyTrident = ItemStack.EMPTY;
+			this.thrownLoyaltySlot = null;
+			this.thrownLoyaltyEntityUuid = null;
+			this.thrownLoyaltyFlightTicks = 0;
+		}
 		super.onDeath(damageSource);
 		this.clearAssaultTargets();
 		this.clearProcurement();
@@ -4098,7 +4323,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 				|| preferredSlot == EquipmentSlot.CHEST
 				|| preferredSlot == EquipmentSlot.LEGS
 				|| preferredSlot == EquipmentSlot.FEET) {
-				if (this.getEquippedStack(preferredSlot).isEmpty()) {
+				if (this.getEquippedStack(preferredSlot).isEmpty() && !MinionCombatWeaponsHelper.isCurseOfBinding(stack)) {
 					ItemStack toEquip = stack.split(1);
 					this.equipStack(preferredSlot, toEquip);
 					if (stack.isEmpty()) {
@@ -4111,7 +4336,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 
 			// 2. Sentinel Offhand Priority: Sentinels specifically seek shields in offhand
-			if (role == MinionRole.SENTINEL && isShield(stack)) {
+			boolean lockMainhand = this.hasThrownLoyaltyTrident() && this.thrownLoyaltySlot == EquipmentSlot.MAINHAND;
+			boolean lockOffhand = this.hasThrownLoyaltyTrident() && this.thrownLoyaltySlot == EquipmentSlot.OFFHAND;
+			if (!lockOffhand && role == MinionRole.SENTINEL && isShield(stack)) {
 				ItemStack currentOffhand = this.getEquippedStack(EquipmentSlot.OFFHAND);
 				if (!isShield(currentOffhand)) {
 					ItemStack toEquip = stack.split(1);
@@ -4132,7 +4359,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 
 			// 3. Mainhand Auto-Equip based on Role
 			ItemStack currentMainhand = this.getEquippedStack(EquipmentSlot.MAINHAND);
-			if (currentMainhand.isEmpty()) {
+			if (!lockMainhand && currentMainhand.isEmpty()) {
 				if (canRoleAutoEquipMainhand(role, stack)) {
 					ItemStack toEquip = stack.split(1);
 					this.equipStack(EquipmentSlot.MAINHAND, toEquip);
@@ -4143,7 +4370,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					this.playSound(SoundEvents.ITEM_ARMOR_EQUIP_GENERIC.value(), 0.8F, 1.2F);
 					continue;
 				}
-			} else if (isPreferredMainhandWeapon(role, stack, currentMainhand)) {
+			} else if (!lockMainhand && isPreferredMainhandWeapon(role, stack, currentMainhand)) {
 				ItemStack toEquip = stack.split(1);
 				this.equipStack(EquipmentSlot.MAINHAND, toEquip);
 				if (stack.isEmpty()) {
@@ -4160,7 +4387,7 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			}
 
 			// 4. Offhand Auto-Equip (Shield / Totem) when offhand is empty
-			if (MinionScreenHandler.isShieldOrTotem(stack) && this.getEquippedStack(EquipmentSlot.OFFHAND).isEmpty()) {
+			if (!lockOffhand && MinionScreenHandler.isShieldOrTotem(stack) && this.getEquippedStack(EquipmentSlot.OFFHAND).isEmpty()) {
 				ItemStack toEquip = stack.split(1);
 				this.equipStack(EquipmentSlot.OFFHAND, toEquip);
 				if (stack.isEmpty()) {
@@ -4232,6 +4459,16 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		}
 		if (this.furnaceFuelTicks > 0) {
 			nbt.putInt("FurnaceFuelTicks", this.furnaceFuelTicks);
+		}
+		if (this.hasThrownLoyaltyTrident()) {
+			nbt.put("ThrownLoyaltyTrident", this.thrownLoyaltyTrident.encode(this.getRegistryManager()));
+			if (this.thrownLoyaltySlot != null) {
+				nbt.putString("ThrownLoyaltySlot", this.thrownLoyaltySlot.getName());
+			}
+			if (this.thrownLoyaltyEntityUuid != null) {
+				nbt.putUuid("ThrownLoyaltyEntityUuid", this.thrownLoyaltyEntityUuid);
+			}
+			nbt.putInt("ThrownLoyaltyFlightTicks", this.thrownLoyaltyFlightTicks);
 		}
 	}
 
@@ -4490,6 +4727,22 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		} else {
 			this.setGuardAnchorPos(null);
 		}
+		if (nbt.contains("ThrownLoyaltyTrident", NbtElement.COMPOUND_TYPE)) {
+			this.thrownLoyaltyTrident = ItemStack.fromNbtOrEmpty(this.getRegistryManager(), nbt.getCompound("ThrownLoyaltyTrident"));
+			if (nbt.contains("ThrownLoyaltySlot", NbtElement.STRING_TYPE)) {
+				String slotName = nbt.getString("ThrownLoyaltySlot");
+				this.thrownLoyaltySlot = EquipmentSlot.OFFHAND.getName().equals(slotName) ? EquipmentSlot.OFFHAND : EquipmentSlot.MAINHAND;
+			} else {
+				this.thrownLoyaltySlot = EquipmentSlot.MAINHAND;
+			}
+			this.thrownLoyaltyEntityUuid = nbt.containsUuid("ThrownLoyaltyEntityUuid") ? nbt.getUuid("ThrownLoyaltyEntityUuid") : null;
+			this.thrownLoyaltyFlightTicks = Math.max(0, nbt.getInt("ThrownLoyaltyFlightTicks"));
+		} else {
+			this.thrownLoyaltyTrident = ItemStack.EMPTY;
+			this.thrownLoyaltySlot = null;
+			this.thrownLoyaltyEntityUuid = null;
+			this.thrownLoyaltyFlightTicks = 0;
+		}
 	}
 
 	@Override
@@ -4499,7 +4752,9 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			for (int i = 0; i < this.inventory.size(); ++i) {
 				ItemStack itemStack = this.inventory.getStack(i);
 				if (!itemStack.isEmpty()) {
-					this.dropStack(itemStack.copy());
+					if (!MinionCombatWeaponsHelper.isCurseOfVanishing(itemStack)) {
+						this.dropStack(itemStack.copy());
+					}
 					this.inventory.setStack(i, ItemStack.EMPTY);
 				}
 			}

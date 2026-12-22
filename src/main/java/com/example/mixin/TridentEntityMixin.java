@@ -47,6 +47,15 @@ public abstract class TridentEntityMixin extends PersistentProjectileEntity {
 				// Check distance between trident and minion center/eye
 				double distSq = this.squaredDistanceTo(minion);
 				if (distSq <= 2.25D) { // within 1.5 blocks
+					if (minion.isTrackedLoyaltyEntity(this.getUuid())) {
+						minion.catchThrownLoyaltyTrident((TridentEntity) (Object) this);
+						return;
+					}
+					if (minion.hasThrownLoyaltyTrident() || minion.isBrokenLoyaltyEntity(this.getUuid())) {
+						// Prevent duplicating tracked or broken Loyalty tridents
+						this.discard();
+						return;
+					}
 					returnTridentToMinion(minion);
 				}
 			}

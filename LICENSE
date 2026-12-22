@@ -1,163 +1,223 @@
 # VISIBLE SOURCE & ALL RIGHTS RESERVED LICENSE
 
 Project: Sovereign AI Simulator: Arcane Strategy & Engineering
-Copyright (c) 2026 Mino (and Project Contributors). All Rights Reserved.
+Copyright (c) 2026 Daniel Ward / Quarantiine (and Project Contributors). All Rights Reserved.
 ================================================================================
 
 ## Preamble
 
-This License Agreement governs the use, inspection, modification, distribution,
-and compilation of "Sovereign AI Simulator: Arcane Strategy & Engineering" (hereinafter
-referred to as the "Software"), including all source code, compiled binaries,
-bytecode, mixins, textures, 3D models, animations, audio, graphical assets,
-documentation, and associated intellectual property.
+This License Agreement ("License") governs the access, viewing, compilation,
+use, modification, and distribution of "Sovereign AI Simulator: Arcane Strategy
+& Engineering" (the "Software"), including all source code, compiled binaries,
+bytecode, mixins, configuration files, documentation, Art Assets, and
+associated intellectual property.
 
 By accessing, viewing, downloading, compiling, or executing this Software, you
-agree to be bound by the terms and conditions set forth in this License. If you
-do not agree with these terms, do not access, download, compile, or use the
-Software.
-
-1. Definitions
+agree to be bound by this License. If you do not agree to these terms, do not
+access, download, compile, or use the Software.
 
 ---
 
-- "Software": The computer program known as "Sovereign AI Simulator: Arcane Strategy &
-  Engineering", including its source code, build scripts, class files, bytecode,
-  mixins, shaders, configurations, network protocols, algorithms, and binary
-  releases.
-- "Art Assets": All non-code media and intellectual property bundled with or
-  derived from the Software, including but not limited to 2D textures, 3D voxel
-  models, item models, entity models, UI graphics, particle definitions, sound
-  effects, music, logos, branding, and narrative lore text.
-- "Author" / "Licensor": Mino, the original creator and primary copyright holder
-  of the Software and Art Assets.
-- "User" / "You": Any individual, group, automated system, or entity exercising
-  permissions granted by this License.
-- "Compatibility Mod" / "Addon": An independent third-party software module or
-  Minecraft mod that interacts with the Software via public APIs, events, or
-  class interfaces without redistributing the Software's internal implementation
-  code or Art Assets.
+## 1. Definitions
 
-2. Grant of Rights & Permitted Usages (Visible Source)
+- **"Software"**: The computer program known as "Sovereign AI Simulator: Arcane
+  Strategy & Engineering", including its source code, build scripts, class
+  files, bytecode, mixins, shaders, configurations, network protocols,
+  algorithms, documentation, and binary releases.
+- **"Art Assets"**: All non-code media and intellectual property bundled with
+  or derived from the Software, including 2D textures, 3D voxel models, item
+  models, entity models, UI graphics, particle definitions, sound effects,
+  music, logos, branding, and narrative lore text.
+- **"Author" / "Licensor"**: Daniel Ward / Quarantiine, the creator and primary
+  copyright holder of the Software and Art Assets.
+- **"User" / "You"**: Any individual, group, organization, automated system, or
+  entity exercising rights or accessing materials covered by this License.
+- **"Compatibility Mod" / "Addon"**: An independent third-party software module
+  or Minecraft mod that interacts with the Software via public APIs, events, or
+  class interfaces without redistributing the Software's internal
+  implementation code or Art Assets.
+- **"Official Distribution Channels"**: Official, unmodified releases published
+  directly by the Author via authorized channels (such as CurseForge, Modrinth,
+  and the official GitHub Releases page).
 
 ---
 
-Subject to the restrictions in Section 3, the Licensor grants you a non-exclusive,
-non-transferable, revocable license to exercise the following rights:
+## 2. Grant of Rights & Permitted Usages (Visible Source)
 
-a. Public Source Inspection & Education:
-You may view, inspect, study, and analyze the public source code of the
-Software for educational, security auditing, debugging, and review purposes.
+Subject to your strict compliance with Section 3, the Author grants you a
+limited, non-exclusive, non-transferable, non-sublicensable, revocable license
+to:
 
-b. Personal & Local Compilation:
-You may clone the repository and compile the Software locally on your own
-hardware solely for personal, private, non-commercial gameplay and testing.
+### a. Public Source Inspection & Education
+View, inspect, study, and analyze the public source code solely for personal
+education, security auditing, debugging, and code review.
 
-c. Third-Party Compatibility & Addons:
-You may develop, publish, and distribute independent Compatibility Mods or
-Addons that compile against or link to the Software's public API and public
-class signatures, provided that:
+### b. Personal & Local Compilation
+Clone the repository and compile the Software locally on your own hardware
+solely for personal, private, non-commercial gameplay and testing. Compiling
+the Software locally does **not** grant permission to share, publish, or
+redistribute the resulting binaries or JAR files.
 
-- Your addon does not bundle, repackage, or redistribute the Software's
-  bytecode, binary JARs, or Art Assets.
-- Your addon does not violate any trademark, branding, or attribution terms.
+### c. Third-Party Compatibility & Addons
+Develop, publish, and distribute independent Compatibility Mods or Addons that
+compile against or integrate with the Software's public API and public class
+signatures, provided that:
 
-d. Modpack Distribution:
-You may include official, unmodified binary releases of the Software in
+- Your Compatibility Mod or Addon does not bundle, repackage, or redistribute
+  the Software's bytecode, binary JARs, or Art Assets.
+- You clearly indicate that your addon is independent and not endorsed by the
+  Author.
+
+### d. Modpack Distribution
+Include Official Distribution Channel releases (unmodified JAR artifacts) in
 public or private Minecraft modpacks (e.g., CurseForge, Modrinth, FTB, Prism),
 provided that:
 
-- The modpack is distributed free of charge (without paywalls or locked tiers).
-- Appropriate attribution is given to the Author (Mino).
+- The modpack is distributed free of charge (no paywalls or paid access tiers).
+- Clear attribution is given to the Author (**Daniel Ward / Quarantiine**).
 - The original JAR artifact and this LICENSE remain intact and unmodified.
 
-e. Content Creation & Streaming:
-You may stream, record video gameplay, create screenshots, and publish
-commentary featuring the Software on public media platforms (such as YouTube,
-Twitch, or equivalent), including monetized video channels, provided you do
-not claim ownership of the Software or Art Assets.
-
-3. Restrictions & Prohibited Usages (All Rights Reserved)
+### e. Content Creation & Streaming
+Stream, record video gameplay, capture screenshots, and publish reviews or
+commentary featuring the Software on public platforms (such as YouTube, Twitch,
+or equivalent), including monetized channels, provided you do not claim
+ownership of the Software or Art Assets.
 
 ---
+
+## 3. Restrictions & Prohibited Usages (All Rights Reserved)
 
 Except as expressly authorized in Section 2, all rights are strictly reserved by
-the Author. The following acts are strictly prohibited without prior written
-permission from the Author:
+the Author. You may **NOT**, without prior written permission from the Author:
 
-a. No Unauthorized Redistribution or Mirroring:
-You may NOT re-host, mirror, re-upload, or distribute modified or unmodified
-binaries, installers, or source archives of the Software on external websites,
-third-party file hosting services, monetized URL shorteners (e.g., AdFly), or
-unauthorized custom launcher distributions.
+### a. No Unauthorized Redistribution or Mirroring
+Re-host, mirror, re-upload, or distribute modified or unmodified binaries,
+installers, or source archives of the Software on external websites,
+third-party file hosts, monetized URL shorteners, or unauthorized launchers.
 
-b. No Commercial Exploitation or Paywalling:
-You may NOT sell, rent, lease, sub-license, monetize via paywalls, or commercially
-exploit the Software, its source code, binaries, or Art Assets in any form.
-This includes, but is not limited to, charging fees for access, gating features
-behind VIP ranks/donations/NFTs/cryptocurrency tokens, or selling modified forks.
+### b. No Commercial Exploitation or Paywalling
+Sell, rent, lease, sublicense, monetize via paywalls, or commercially exploit
+the Software, its source code, compiled binaries, or Art Assets—including
+charging for access, gating features behind VIP ranks/donations/NFTs/tokens, or
+selling modified versions.
 
-c. No Art Asset or Texture Reuse:
-All Art Assets (textures, 3D models, sound effects, audio, UI assets, logos,
-and icons) are proprietary and subject to strict All Rights Reserved copyright.
-You may NOT extract, repurpose, adapt, reuse, or redistribute any Art Assets in
-other mods, games, software, or media without express written authorization.
+### c. No Art Asset or Texture Reuse
+Extract, repurpose, adapt, reuse, or redistribute any Art Assets (textures, 3D
+models, sound effects, audio, UI assets, logos, icons) in other mods, games,
+software, websites, or media.
 
-d. No Clones, Rebranding, or Verbatim Forks:
-You may NOT publish public forks, rebadged clones, re-named derivatives, or
-repackaged versions of the Software that duplicate core functionality or present
-the Software as a distinct or competing product.
+### d. No Public Forks, Clones, or Rebranding
+Publish public forks, rebranded clones, renamed derivatives, or repackaged
+versions of the Software that duplicate core functionality or present the
+Software as a distinct or competing product. *(Temporary or private forks
+created solely to submit Pull Requests back to the official repository under
+Section 4 are permitted.)*
 
-e. No Decompilation or Reverse-Engineering for Redistribution:
-You may NOT decompile, disassemble, reverse engineer, or extract proprietary
-code from compiled binaries of the Software for the purpose of re-distributing,
-cloning, or bypassing copyright controls.
+### e. No Reverse-Engineering for Redistribution or Circumvention
+Decompile, disassemble, reverse engineer, or extract proprietary code from
+compiled binaries of the Software for the purpose of redistribution, cloning,
+or bypassing copyright or technical protections.
 
-4. Contributions & Pull Requests
-
----
-
-By submitting a Pull Request, patch, bug fix, or contribution to the official
-repository of the Software, you agree to assign or grant to the Licensor a
-perpetual, irrevocable, worldwide, royalty-free, non-exclusive license to use,
-modify, merge, sublicense, and distribute your contribution as part of the
-Software under this License or any subsequent license adopted by the Author.
-
-5. Trademarks & Attribution
+### f. No AI / ML Training or Automated Scraping
+Scrape, harvest, archive, ingest, or otherwise use the Software's source code,
+documentation, or Art Assets—in whole or in part—to train, fine-tune, validate,
+evaluate, or operate any artificial intelligence, machine learning model,
+dataset, or automated code/asset generation system, or to mirror the repository
+via automated scraping for redistribution.
 
 ---
 
-The names "Sovereign AI Simulator: Arcane Strategy & Engineering", "Sovereign AI Simulator", and associated
-distinctive logos, emblems, and iconography are trademarks of the Author. This
-License does not grant permission to use the trade names, trademarks, service marks,
-or product names of the Licensor, except as required for reasonable and customary
-use in describing the origin of the Software and citing compatibility.
+## 4. Contributions & Pull Requests
 
-6. Termination
+By submitting a Pull Request, patch, bug fix, or other contribution to the
+official repository, you represent and warrant that:
 
----
-
-Any violation of the terms, conditions, or restrictions of this License
-automatically terminates your rights hereunder immediately. Upon termination,
-you must cease all use, reproduction, and distribution of the Software and
-destroy all copies in your possession.
-
-7. Disclaimer of Warranty
+- You own all necessary rights to submit the contribution (and that it does not
+  introduce unauthorized third-party or incompatible copyleft/GPL-licensed code).
+- You grant the Author a perpetual, irrevocable, worldwide, royalty-free,
+  non-exclusive license to use, modify, merge, sublicense, and distribute your
+  contribution as part of the Software under this License or any subsequent
+  license adopted by the Author.
 
 ---
 
-THE SOFTWARE AND ART ASSETS ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NON-INFRINGEMENT. IN NO EVENT SHALL
-THE AUTHOR, COPYRIGHT HOLDERS, OR CONTRIBUTORS BE LIABLE FOR ANY CLAIM, DAMAGES,
-LOSS OF DATA, WORLD CORRUPTION, CLIENT/SERVER CRASHES, OR OTHER LIABILITY,
-WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF, OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+## 5. Trademarks, Third-Party Materials & Online Services
 
-8. Reservation of Rights
+- **Trademarks**: "Sovereign AI Simulator: Arcane Strategy & Engineering",
+  "Sovereign AI Simulator", and associated distinctive logos, emblems, and
+  iconography are trademarks of Daniel Ward / Quarantiine. No trademark rights
+  are granted except as reasonably necessary to identify the Software or note
+  compatibility.
+- **Minecraft & Mojang Non-Affiliation**: Minecraft is a trademark of Mojang AB
+  / Microsoft Corporation. This Software is an independent project and is not
+  affiliated with, approved by, or endorsed by Mojang AB or Microsoft. Your use
+  of Minecraft remains governed by the Minecraft EULA.
+- **Third-Party Dependencies & User Content**: Third-party libraries, loaders
+  (such as Fabric), optional compatible mods, and community-created
+  `.blueprint.json` structures are governed by their respective owners'
+  licenses and terms, not this License.
+- **Online Marketplace (SBM)**: Use of the companion Blueprint Marketplace
+  (SBM) website and online services is additionally governed by the SBM Terms
+  of Service and Privacy Policy.
 
 ---
 
-All rights, title, and interest in and to the Software, source code, binaries,
-and Art Assets not expressly granted in this License are reserved exclusively
-by the Author (Mino).
+## 6. Termination & Survival
+
+Any breach of this License automatically and immediately terminates the rights
+granted to you hereunder. Upon termination, you must cease all use,
+reproduction, and distribution of the Software and delete all copies in your
+possession. **Sections 3, 4, 5, 6, 7, 8, and 9 survive termination.**
+
+---
+
+## 7. Disclaimer of Warranty & Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, THE SOFTWARE AND ART ASSETS
+ARE PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE,
+AND NON-INFRINGEMENT.
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+AUTHOR, COPYRIGHT HOLDERS, OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL, SPECIAL, CONSEQUENTIAL, EXEMPLARY, OR PUNITIVE DAMAGES, INCLUDING
+LOSS OF DATA, WORLD/SAVE CORRUPTION, CLIENT/SERVER CRASHES, OR BUSINESS
+INTERRUPTION, ARISING FROM OR RELATING TO THE SOFTWARE OR THIS LICENSE. WHERE
+LIABILITY CANNOT BE EXCLUDED, THE AUTHOR'S TOTAL AGGREGATE LIABILITY SHALL NOT
+EXCEED ZERO U.S. DOLLARS ($0.00), AS THE SOFTWARE IS PROVIDED FREE OF CHARGE.
+
+---
+
+## 8. Indemnification
+
+You agree to indemnify and hold harmless the Author from any claims, damages,
+losses, liabilities, or expenses (including reasonable legal fees) arising out
+of your breach of this License, unauthorized redistribution, commercial
+exploitation, or infringement of third-party rights in connection with your
+use of the Software or any contribution you submit.
+
+---
+
+## 9. General Provisions
+
+- **Governing Law & Jurisdiction**: This License shall be governed by and
+  construed in accordance with the laws of the State of Texas, United States,
+  without regard to conflict-of-law principles. Any legal action or proceeding
+  arising out of or relating to this License shall be brought exclusively in the
+  state or federal courts located in Dallas County, Texas, and you consent to
+  the jurisdiction of those courts.
+- **Severability**: If any provision of this License is found unenforceable or
+  invalid, the remaining provisions shall remain in full force and effect.
+- **No Waiver**: Failure by the Author to enforce any provision of this License
+  does not waive the right to enforce it later.
+- **Entire Agreement & Updates**: This License constitutes the entire agreement
+  regarding the Software. The Author may publish updated license terms for
+  future releases; updates will not retroactively revoke rights lawfully
+  exercised under a prior Official Distribution Channel release.
+- **Reservation of Rights**: All rights, title, and interest not expressly
+  granted under this License are reserved exclusively by **Daniel Ward /
+  Quarantiine**.
+- **Contact & Permission Requests**: For licensing questions or requests for
+  written permission under Section 3, contact the Author via
+  https://sovereign-simulator.vercel.app/feedback or
+  https://github.com/Quarantiine/minecraft-sovereign-ai-simulator/issues.

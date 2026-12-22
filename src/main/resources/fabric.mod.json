@@ -4,11 +4,11 @@
 	"version": "${version}",
 	"name": "Sovereign AI Simulator: Arcane Strategy & Engineering",
 	"description": "Tactical real-time strategy (RTS) and multiblock arcane engineering mod for Fabric 1.21.",
-	"authors": ["Mino"],
+	"authors": ["Daniel Ward / Quarantiine"],
 	"contact": {
-		"homepage": "https://github.com/Quarantiine/minecraft-sovereign-simulator",
-		"sources": "https://github.com/Quarantiine/minecraft-sovereign-simulator",
-		"issues": "https://github.com/Quarantiine/minecraft-sovereign-simulator/issues"
+		"homepage": "https://github.com/Quarantiine/minecraft-sovereign-ai-simulator",
+		"sources": "https://github.com/Quarantiine/minecraft-sovereign-ai-simulator",
+		"issues": "https://github.com/Quarantiine/minecraft-sovereign-ai-simulator/issues"
 	},
 	"license": "All Rights Reserved",
 	"icon": "assets/modid-mmcli-agent-modding/icon.png",

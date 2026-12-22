@@ -1,15 +1,19 @@
 package com.example.entity.ai.goal;
 
+import com.example.entity.custom.MinionCombatWeaponsHelper;
 import com.example.entity.custom.MinionEntity;
 import com.example.entity.custom.MinionRole;
+import com.example.item.ModItems;
 import java.util.EnumSet;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.ai.goal.Goal;
 import net.minecraft.item.BowItem;
-import net.minecraft.item.CrossbowItem;
 import net.minecraft.item.ItemStack;
 import net.minecraft.item.Items;
 import net.minecraft.item.TridentItem;
+import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvents;
 import net.minecraft.util.Hand;
 import net.minecraft.util.UseAction;
 
@@ -107,13 +111,22 @@ public class MinionRangedAttackGoal extends Goal {
 		if (!this.isHoldingRangedWeapon()) {
 			return false;
 		}
-		// Trident Duality: if wielding a Trident in mainhand without a pure ranged weapon, yield to MeleeAttackGoal when within 5 blocks
+		// Trident Duality & Riptide:
+		// - Riptide tridents are NEVER thrown; only enter this goal when wet, off cooldown, and in dash range.
+		// - Normal/Loyalty tridents yield to MeleeAttackGoal when within 5 blocks.
 		if (this.isHoldingTrident()) {
 			ItemStack mainStack = this.minion.getMainHandStack();
 			boolean isPureRangedOffhand = MinionEntity.isRangedWeapon(this.minion.getOffHandStack()) && !MinionEntity.isMeleeWeapon(this.minion.getOffHandStack());
-			if (!isPureRangedOffhand && (mainStack.isOf(Items.TRIDENT) || mainStack.getItem() instanceof TridentItem)) {
+			if (!isPureRangedOffhand && MinionCombatWeaponsHelper.isTrident(mainStack)) {
 				double distSq = this.minion.squaredDistanceTo(target.getX(), target.getY(), target.getZ());
-				if (distSq <= TRIDENT_MELEE_RANGE_SQ) {
+				if (MinionCombatWeaponsHelper.hasRiptide(mainStack, this.minion)) {
+					if (!this.minion.isTouchingWaterOrRain()
+						|| !this.minion.canTriggerRiptide()
+						|| distSq < MinionCombatWeaponsHelper.RIPTIDE_MIN_RANGE_SQ
+						|| distSq > MinionCombatWeaponsHelper.RIPTIDE_MAX_RANGE_SQ) {
+						return false;
+					}
+				} else if (distSq <= TRIDENT_MELEE_RANGE_SQ) {
 					return false;
 				}
 			}
@@ -139,13 +152,20 @@ public class MinionRangedAttackGoal extends Goal {
 		if (!this.isHoldingRangedWeapon()) {
 			return false;
 		}
-		// Trident Duality: if target closed into melee range (<= 5 blocks), yield to MeleeAttackGoal
+		// Trident Duality & Riptide: yield to MeleeAttackGoal when close or when a Riptide trident cannot dash
 		if (this.isHoldingTrident()) {
 			ItemStack mainStack = this.minion.getMainHandStack();
 			boolean isPureRangedOffhand = MinionEntity.isRangedWeapon(this.minion.getOffHandStack()) && !MinionEntity.isMeleeWeapon(this.minion.getOffHandStack());
-			if (!isPureRangedOffhand && (mainStack.isOf(Items.TRIDENT) || mainStack.getItem() instanceof TridentItem)) {
+			if (!isPureRangedOffhand && MinionCombatWeaponsHelper.isTrident(mainStack)) {
 				double distSq = this.minion.squaredDistanceTo(target.getX(), target.getY(), target.getZ());
-				if (distSq <= TRIDENT_MELEE_RANGE_SQ) {
+				if (MinionCombatWeaponsHelper.hasRiptide(mainStack, this.minion)) {
+					if (!this.minion.isTouchingWaterOrRain()
+						|| !this.minion.canTriggerRiptide()
+						|| distSq < MinionCombatWeaponsHelper.RIPTIDE_MIN_RANGE_SQ
+						|| distSq > MinionCombatWeaponsHelper.RIPTIDE_MAX_RANGE_SQ) {
+						return false;
+					}
+				} else if (distSq <= TRIDENT_MELEE_RANGE_SQ) {
 					return false;
 				}
 			}
@@ -192,10 +212,16 @@ public class MinionRangedAttackGoal extends Goal {
 			this.targetSeeingTicker = Math.min(0, this.targetSeeingTicker) - 1;
 		}
 
-		ItemStack heldWeapon = this.minion.getStackInHand(this.getHoldingHand());
-		boolean isTrident = heldWeapon.isOf(Items.TRIDENT) || heldWeapon.getItem() instanceof TridentItem;
-		double minRangeSq = isTrident ? TRIDENT_MELEE_RANGE_SQ : MIN_RANGE_SQ;
-		double maxRangeSq = isTrident ? TRIDENT_MAX_RANGE_SQ : MAX_RANGE_SQ;
+		Hand holdingHand = this.getHoldingHand();
+		ItemStack heldWeapon = this.minion.getStackInHand(holdingHand);
+		boolean isTrident = MinionCombatWeaponsHelper.isTrident(heldWeapon);
+		boolean isRiptideTrident = isTrident && MinionCombatWeaponsHelper.hasRiptide(heldWeapon, this.minion);
+		double minRangeSq = isRiptideTrident
+			? MinionCombatWeaponsHelper.RIPTIDE_MIN_RANGE_SQ
+			: (isTrident ? TRIDENT_MELEE_RANGE_SQ : MIN_RANGE_SQ);
+		double maxRangeSq = isRiptideTrident
+			? MinionCombatWeaponsHelper.RIPTIDE_MAX_RANGE_SQ
+			: (isTrident ? TRIDENT_MAX_RANGE_SQ : MAX_RANGE_SQ);
 
 		// Tactical positioning & dynamic strafing logic
 		if (distSq < minRangeSq) {
@@ -235,13 +261,53 @@ public class MinionRangedAttackGoal extends Goal {
 
 		this.minion.getLookControl().lookAt(target, 30.0F, 30.0F);
 
-		// Projectile charging & loosed logic
+		// Projectile charging, Riptide dashes, Crossbow preloading/firing, and blast-aware ordnance
+		int combatPct = com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent();
+		int scaledCooldown = com.example.config.SovereignServerConfig.scaleIntervalTicks(this.attackInterval, combatPct, 4);
+
+		if (isRiptideTrident) {
+			if (this.minion.isUsingItem()) {
+				this.minion.clearActiveItem();
+			}
+			if (canSee && this.minion.getWorld() instanceof ServerWorld serverWorld) {
+				MinionCombatWeaponsHelper.tryExecuteRiptideDash(serverWorld, this.minion, target, holdingHand, heldWeapon);
+			}
+			return;
+		}
+
+		if (MinionCombatWeaponsHelper.isCrossbow(heldWeapon) && this.minion.getWorld() instanceof ServerWorld serverWorld) {
+			if (MinionCombatWeaponsHelper.isCrossbowCharged(heldWeapon)) {
+				if (this.minion.isUsingItem()) {
+					this.minion.clearActiveItem();
+				}
+				if (--this.cooldown <= 0 && canSee && this.targetSeeingTicker >= -60) {
+					if (MinionCombatWeaponsHelper.fireChargedCrossbow(serverWorld, this.minion, target, heldWeapon, holdingHand)) {
+						this.cooldown = scaledCooldown;
+					} else {
+						// Blast-unsafe explosive firework held; retry shortly as target/allies reposition
+						this.cooldown = 10;
+					}
+				}
+			} else if (this.minion.isUsingItem()) {
+				int pullTicks = this.minion.getItemUseTime();
+				int baseRequired = MinionCombatWeaponsHelper.getCrossbowPullTicks(heldWeapon, this.minion);
+				int requiredTicks = com.example.config.SovereignServerConfig.scaleIntervalTicks(baseRequired, combatPct, 3);
+				if (pullTicks >= requiredTicks) {
+					this.minion.clearActiveItem();
+					MinionCombatWeaponsHelper.chargeCrossbow(serverWorld, this.minion, holdingHand, heldWeapon);
+					this.cooldown = 4;
+				}
+			} else if (this.targetSeeingTicker >= -60) {
+				this.minion.setCurrentHand(holdingHand);
+				serverWorld.playSound(null, this.minion.getX(), this.minion.getY(), this.minion.getZ(), SoundEvents.ITEM_CROSSBOW_LOADING_START.value(), SoundCategory.PLAYERS, 0.85F, 1.0F);
+			}
+			return;
+		}
+
 		UseAction useAction = heldWeapon.getUseAction();
-		boolean isChargeable = useAction == UseAction.BOW || useAction == UseAction.SPEAR || useAction == UseAction.CROSSBOW;
+		boolean isChargeable = useAction == UseAction.BOW || useAction == UseAction.SPEAR;
 
 		if (isChargeable) {
-			int combatPct = com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent();
-			int scaledCooldown = com.example.config.SovereignServerConfig.scaleIntervalTicks(this.attackInterval, combatPct, 4);
 			if (this.minion.isUsingItem()) {
 				if (!canSee && this.targetSeeingTicker < -60) {
 					this.minion.clearActiveItem();
@@ -260,19 +326,30 @@ public class MinionRangedAttackGoal extends Goal {
 					}
 				}
 			} else if (--this.cooldown <= 0 && this.targetSeeingTicker >= -60 && canSee) {
-				this.minion.setCurrentHand(this.getHoldingHand());
+				this.minion.setCurrentHand(holdingHand);
 			}
 		} else {
-			// Instant thrown weapons (Frost Grenades, TNT Sticks)
+			// Instant thrown weapons (Frost Grenades, TNT Sticks) with blast awareness
 			if (this.minion.isUsingItem()) {
 				this.minion.clearActiveItem();
 			}
 			if (--this.cooldown <= 0 && canSee) {
-				this.minion.shootAt(target, 1.0F);
-				this.cooldown = com.example.config.SovereignServerConfig.scaleIntervalTicks(
-						this.attackInterval,
-						com.example.config.SovereignServerConfig.getInstance().getMinionCombatSpeedPercent(),
-						4);
+				boolean isTnt = heldWeapon.isOf(ModItems.TNT_STICK);
+				boolean isFrost = heldWeapon.isOf(ModItems.FROST_GRENADE_STICK);
+				boolean safeToThrow = true;
+				if (this.minion.getWorld() instanceof ServerWorld serverWorld) {
+					if (isTnt) {
+						safeToThrow = MinionCombatWeaponsHelper.isTntShotSafe(serverWorld, this.minion, target);
+					} else if (isFrost) {
+						safeToThrow = MinionCombatWeaponsHelper.isFrostShotSafe(serverWorld, this.minion, target);
+					}
+				}
+				if (safeToThrow) {
+					this.minion.shootAt(target, 1.0F);
+					this.cooldown = scaledCooldown;
+				} else {
+					this.cooldown = 10;
+				}
 			}
 		}
 	}
