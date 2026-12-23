@@ -181,10 +181,16 @@ public class PatrolRouteEditModalScreen extends Screen {
 				.build();
 			this.addDrawableChild(this.saveBtn);
 
+			boolean canDelete = ClientPatrolRouteTracker.getAllRoutesList().size() > 1;
 			this.deleteBtn = ButtonWidget.builder(Text.literal("§c✕ Delete"), b -> deleteAndClose())
 				.dimensions(fieldX + btnW + 4, bottomY, btnW, 20)
-				.tooltip(Tooltip.of(Text.literal("§cDelete this patrol route and release assigned minions.")))
+				.tooltip(Tooltip.of(Text.literal(
+					canDelete
+						? "§cDelete this patrol route and release assigned minions."
+						: "§7Cannot delete the last remaining patrol route.\n§8Create another route first, or clear its waypoints instead."
+				)))
 				.build();
+			this.deleteBtn.active = canDelete;
 			this.addDrawableChild(this.deleteBtn);
 
 			this.cancelBtn = ButtonWidget.builder(Text.literal("Cancel"), b -> returnToParent())
@@ -258,6 +264,13 @@ public class PatrolRouteEditModalScreen extends Screen {
 	}
 
 	private void deleteAndClose() {
+		if (ClientPatrolRouteTracker.getAllRoutesList().size() <= 1) {
+			MinecraftClient mc = this.client != null ? this.client : MinecraftClient.getInstance();
+			if (mc != null && mc.player != null) {
+				mc.player.sendMessage(Text.literal("§e⚠ Cannot delete the last remaining patrol route. Clear its waypoints instead."), true);
+			}
+			return;
+		}
 		String finalName = getRouteName();
 		ClientPatrolRouteTracker.removeRoute(this.routeId);
 		ModClientNetworking.sendDeletePatrolRoute(this.routeId, finalName);
@@ -286,6 +299,7 @@ public class PatrolRouteEditModalScreen extends Screen {
 				if (this.isNewRoute && ClientPatrolRouteTracker.getRoute(this.routeId) != null) {
 					commandScepterScreen.selectActiveRoute(this.routeId);
 				} else {
+					commandScepterScreen.reconcileActiveRouteAfterExternalChange();
 					commandScepterScreen.refreshButtonLabels();
 				}
 				this.client.setScreen(commandScepterScreen);

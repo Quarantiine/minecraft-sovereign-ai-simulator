@@ -72,6 +72,9 @@ public class PatrolRouteEditModalScreenTest {
 		Assertions.assertTrue(content.contains("protected void applyBlur(float delta)"));
 		Assertions.assertTrue(content.contains("ModClientNetworking.sendSavePatrolRoute"));
 		Assertions.assertTrue(content.contains("ModClientNetworking.sendDeletePatrolRoute"));
+		Assertions.assertTrue(content.contains("boolean canDelete = ClientPatrolRouteTracker.getAllRoutesList().size() > 1;"));
+		Assertions.assertTrue(content.contains("this.deleteBtn.active = canDelete;"));
+		Assertions.assertTrue(content.contains("commandScepterScreen.reconcileActiveRouteAfterExternalChange();"));
 	}
 
 	@Test
