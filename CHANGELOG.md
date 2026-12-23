@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- **Smart Door & Fence Gate Navigation with Auto-Close (`MinionPathNodeMaker`, `MinionEntity`, `MinionBuildGoal`, `MinionStructureIndoorOutdoorNavigationTest`)**:
+  - Updated `MinionPathNodeMaker` so closed `FenceGateBlock`s evaluate as `DOOR_WOOD_CLOSED` and open gates as `DOOR_OPEN` — minions now actively plan paths straight through closed fence gates when returning to patrol routes, chasing mobs, following their commander/leader, or building/mining.
+  - Upgraded `autoOpenNearbyDoors` across `MinionEntity` and `MinionBuildGoal` to open closed fence gates and hand-openable doors (respecting Iron/non-hand-openable doors), trigger even when standing against a gate while pursuing a target, and automatically **close** minion-opened doors and fence gates behind them once clear of allies and players (preventing livestock escapes and mob intrusions).
+- **Ping-Pong Default Patrol Mode & Top-Right `Shift+LC` Squad Leader HUD Hint (`PatrolRoute`, `PatrolRouteManager`, `PatrolRoutePersistentState`, `ClientPatrolRouteTracker`, `ModNetworking`, `ModClientNetworking`, `PathwayConfirmModalScreen`, `PatrolRouteEditModalScreen`, `CommandScepterScreen`, `BuildModeControlsHudRenderer`)**:
+  - Switched the default patrol traversal mode for new routes and fallback codecs from `LOOP` to **`PING_PONG`** (existing saved `LOOP` routes remain unchanged).
+  - Added a dynamic **`Shift+LC Minion — Follow Minion (Leader)`** instruction line (`sneak + "+" + lc`) to the top-right Controls HUD card across all non-`DEFAULT` modes.
 - **Unselect Pathway Routes & Searchable Patrol Route Modal (`PatrolRouteSearchModalScreen`, `CommandScepterScreen`, `ScepterStateHelper`, `ModNetworking`, `CommandScepterItem`, `ScepterCommandDirectiveHelper`, `ScepterChargeAttackHelper`, `PathwayHologramRenderer`, `CommandScepterScreenPathwayGuiTest`)**:
   - Added full unselected (`-1`) active patrol route support across client and server scepter state without coercing `-1` back to `0` or falling back silently to another route on minion assignment, broadcast patrol, clear, or sector dispatch.
   - Added **`PatrolRouteSearchModalScreen`**, an unblurred searchable modal (`🔍 Search` button in the Command Hub Pathway footer) that filters routes live by name, hex color code, route number/ID, or mode (`Loop` / `Ping-Pong`), supports mouse-wheel paging, **`Unselect Active`**, inline **`Select`/`Unselect`** toggling, and direct **`✎`** editing.

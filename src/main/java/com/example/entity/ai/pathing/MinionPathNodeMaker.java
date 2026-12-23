@@ -2,6 +2,7 @@ package com.example.entity.ai.pathing;
 
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
+import net.minecraft.block.FenceGateBlock;
 import net.minecraft.entity.ai.pathing.LandPathNodeMaker;
 import net.minecraft.entity.ai.pathing.NavigationType;
 import net.minecraft.entity.ai.pathing.PathContext;
@@ -32,10 +33,22 @@ public class MinionPathNodeMaker extends LandPathNodeMaker {
 		return state.isOf(Blocks.SCAFFOLDING);
 	}
 
+	private static PathNodeType resolveFenceGateNodeType(BlockState state) {
+		if (state.getBlock() instanceof FenceGateBlock) {
+			return state.get(FenceGateBlock.OPEN) ? PathNodeType.DOOR_OPEN : PathNodeType.DOOR_WOOD_CLOSED;
+		}
+		return null;
+	}
+
 	@Override
 	public PathNodeType getDefaultNodeType(PathContext context, int x, int y, int z) {
 		BlockPos pos = new BlockPos(x, y, z);
 		BlockState state = context.getBlockState(pos);
+
+		PathNodeType gateType = resolveFenceGateNodeType(state);
+		if (gateType != null) {
+			return gateType;
+		}
 
 		// If current block is scaffolding
 		if (isScaffold(state)) {
@@ -61,6 +74,11 @@ public class MinionPathNodeMaker extends LandPathNodeMaker {
 	public PathNodeType getNodeType(PathContext context, int x, int y, int z, MobEntity mob) {
 		BlockPos pos = new BlockPos(x, y, z);
 		BlockState state = context.getBlockState(pos);
+
+		PathNodeType gateType = resolveFenceGateNodeType(state);
+		if (gateType != null) {
+			return gateType;
+		}
 
 		// Scaffolding traversal
 		if (isScaffold(state)) {

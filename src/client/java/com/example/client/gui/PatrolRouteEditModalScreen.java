@@ -68,7 +68,7 @@ public class PatrolRouteEditModalScreen extends Screen {
 		this.parentScreen = parentScreen;
 		this.initialName = route != null ? route.name() : ("Route " + (this.routeId + 1));
 		this.selectedColorRgb = route != null ? route.colorRgb() : 0xFFD700;
-		this.selectedMode = route != null ? route.patrolMode() : PatrolRoute.PatrolMode.LOOP;
+		this.selectedMode = route != null ? route.patrolMode() : PatrolRoute.PatrolMode.PING_PONG;
 	}
 
 	public PatrolRouteEditModalScreen(int routeId, boolean isNewRoute, Screen parentScreen) {
@@ -79,7 +79,7 @@ public class PatrolRouteEditModalScreen extends Screen {
 		PatrolRoute existing = isNewRoute ? null : ClientPatrolRouteTracker.getRoute(routeId);
 		this.initialName = existing != null ? existing.name() : ("Route " + (routeId + 1));
 		this.selectedColorRgb = existing != null ? existing.colorRgb() : 0xFFD700;
-		this.selectedMode = existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.LOOP;
+		this.selectedMode = existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.PING_PONG;
 	}
 
 	public int getRouteId() {

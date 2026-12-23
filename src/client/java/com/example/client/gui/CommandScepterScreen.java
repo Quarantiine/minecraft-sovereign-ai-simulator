@@ -1251,7 +1251,7 @@ public class CommandScepterScreen extends Screen {
 
 	private Text getRouteModeButtonText(com.example.patrol.PatrolRoute route) {
 		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode()
-				: com.example.patrol.PatrolRoute.PatrolMode.LOOP;
+				: com.example.patrol.PatrolRoute.PatrolMode.PING_PONG;
 		return Text.literal(mode == com.example.patrol.PatrolRoute.PatrolMode.LOOP ? "§bLoop" : "§6Ping");
 	}
 
@@ -1261,7 +1261,7 @@ public class CommandScepterScreen extends Screen {
 
 	private Tooltip getRouteModeTooltip(com.example.patrol.PatrolRoute route) {
 		com.example.patrol.PatrolRoute.PatrolMode mode = route != null ? route.patrolMode()
-				: com.example.patrol.PatrolRoute.PatrolMode.LOOP;
+				: com.example.patrol.PatrolRoute.PatrolMode.PING_PONG;
 		String desc = mode == com.example.patrol.PatrolRoute.PatrolMode.LOOP
 				? "§bLoop: §7Closed loop traversal (1 → 2 → 3 → 1).\n§eClick to toggle Ping-Pong."
 				: "§6Ping-Pong: §7Linear traversal (1 → 2 → 3 → 2 → 1).\n§eClick to toggle Loop.";

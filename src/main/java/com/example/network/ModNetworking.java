@@ -955,7 +955,7 @@ public class ModNetworking {
 				payload.name(),
 				payload.colorRgb(),
 				waypoints,
-				payload.patrolMode() != null ? payload.patrolMode() : (existing != null ? existing.patrolMode() : com.example.patrol.PatrolRoute.PatrolMode.LOOP)
+				payload.patrolMode() != null ? payload.patrolMode() : (existing != null ? existing.patrolMode() : com.example.patrol.PatrolRoute.PatrolMode.PING_PONG)
 			);
 			com.example.patrol.PatrolRouteManager.getInstance().setRoute(player.getUuid(), updated);
 			com.example.patrol.PatrolRouteManager.getInstance().syncToPlayer(player);

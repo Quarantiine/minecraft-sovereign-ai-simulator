@@ -30,6 +30,9 @@ import net.fabricmc.fabric.api.screenhandler.v1.ExtendedScreenHandlerFactory;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.Blocks;
 import net.minecraft.block.DoorBlock;
+import net.minecraft.block.FenceGateBlock;
+import net.minecraft.block.enums.DoubleBlockHalf;
+import net.minecraft.world.event.GameEvent;
 import net.minecraft.fluid.FluidState;
 import net.minecraft.registry.tag.BlockTags;
 import net.minecraft.registry.tag.FluidTags;
@@ -2350,10 +2353,17 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 			this.dataTracker.set(PHASING_BLOCKS, phasing);
 
 			if (this.getWorld() instanceof ServerWorld serverWorld) {
-				// Unified door auto-opening gated by movement/pathing and staggered every 3 ticks
-				if ((this.age + this.getId()) % 3 == 0
-					&& (this.getVelocity().horizontalLengthSquared() > 1.0E-4D || !this.getNavigation().isIdle())) {
-					this.autoOpenNearbyDoors(serverWorld);
+				// Unified door & fence gate auto-opening/closing gated by movement/pathing and staggered every 3 ticks
+				if ((this.age + this.getId()) % 3 == 0) {
+					if (!this.isSitting()
+						&& (this.getVelocity().horizontalLengthSquared() > 1.0E-4D
+							|| !this.getNavigation().isIdle()
+							|| this.getTarget() != null)) {
+						this.autoOpenNearbyDoors(serverWorld);
+					}
+					if (!this.minionOpenedGates.isEmpty()) {
+						this.autoClosePassedDoorsAndGates(serverWorld);
+					}
 				}
 
 				// Anti-suffocation & anti-entombment safeguard: if minion is embedded in solid blocks/walls,
@@ -4197,9 +4207,22 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 		return false;
 	}
 
+	private final java.util.Set<BlockPos> minionOpenedGates = new java.util.HashSet<>();
+
 	/**
-	 * Automatically opens any closed door in the minion's immediate navigation path (within 1.5 blocks)
-	 * so minions across all roles can seamlessly walk in and out of structures without pathing stalls.
+	 * Records a door (canonical lower half) or fence gate opened by this minion so it can be closed
+	 * automatically once the minion and nearby allies/players have cleared the threshold.
+	 */
+	public void recordOpenedDoorOrGate(BlockPos pos) {
+		if (pos != null && this.minionOpenedGates.size() < 12) {
+			this.minionOpenedGates.add(pos.toImmutable());
+		}
+	}
+
+	/**
+	 * Automatically opens any closed hand-openable door or fence gate in the minion's immediate
+	 * navigation path (within 1.5 blocks) so minions across all roles can seamlessly walk in and out
+	 * of bases, animal pens, and villages without pathing stalls (iron/non-hand-openable doors stay locked).
 	 *
 	 * @param world The server world.
 	 */
@@ -4211,12 +4234,79 @@ public class MinionEntity extends TameableEntity implements InventoryOwner, Rang
 					BlockPos checkPos = minionPos.add(dx, dy, dz);
 					BlockState state = world.getBlockState(checkPos);
 					if (state.getBlock() instanceof DoorBlock && !state.get(DoorBlock.OPEN)) {
+						DoorBlock door = (DoorBlock) state.getBlock();
+						if (!door.getBlockSetType().canOpenByHand()) {
+							continue;
+						}
+						BlockPos canonical = state.get(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? checkPos.down() : checkPos;
 						((DoorBlock) state.getBlock()).setOpen(this, world, state, checkPos, true);
-						world.playSound(null, checkPos, SoundEvents.BLOCK_WOODEN_DOOR_OPEN, SoundCategory.BLOCKS, 1.0F, 1.0F);
+						world.playSound(null, checkPos, door.getBlockSetType().doorOpen(), SoundCategory.BLOCKS, 1.0F, 1.0F);
+						this.recordOpenedDoorOrGate(canonical);
+					} else if (state.getBlock() instanceof FenceGateBlock && !state.get(FenceGateBlock.OPEN)) {
+						BlockState opened = state.with(FenceGateBlock.OPEN, true);
+						world.setBlockState(checkPos, opened, net.minecraft.block.Block.NOTIFY_ALL);
+						world.playSound(null, checkPos, SoundEvents.BLOCK_FENCE_GATE_OPEN, SoundCategory.BLOCKS, 1.0F, 1.0F);
+						world.emitGameEvent(this, GameEvent.BLOCK_OPEN, checkPos);
+						this.recordOpenedDoorOrGate(checkPos);
 					}
 				}
 			}
 		}
+	}
+
+	/**
+	 * Closes hand-openable doors and fence gates previously opened by this minion once this minion
+	 * and any other nearby minions/players have moved away from the doorway.
+	 */
+	private void autoClosePassedDoorsAndGates(ServerWorld world) {
+		java.util.Iterator<BlockPos> it = this.minionOpenedGates.iterator();
+		while (it.hasNext()) {
+			BlockPos pos = it.next();
+			if (!world.isChunkLoaded(pos)) {
+				it.remove();
+				continue;
+			}
+			double dx = (pos.getX() + 0.5D) - this.getX();
+			double dz = (pos.getZ() + 0.5D) - this.getZ();
+			double dy = Math.abs((pos.getY() + 0.5D) - this.getY());
+			if ((dx * dx + dz * dz) <= 4.84D && dy <= 2.0D) {
+				continue;
+			}
+			BlockState state = world.getBlockState(pos);
+			if (state.getBlock() instanceof DoorBlock door) {
+				if (!door.getBlockSetType().canOpenByHand() || !state.get(DoorBlock.OPEN)) {
+					it.remove();
+					continue;
+				}
+				Box doorwayBox = new Box(pos).expand(1.1D, 1.0D, 1.1D);
+				if (hasEntityBlockingDoorway(world, doorwayBox)) {
+					continue;
+				}
+				door.setOpen(this, world, state, pos, false);
+				world.playSound(null, pos, door.getBlockSetType().doorClose(), SoundCategory.BLOCKS, 1.0F, 1.0F);
+				it.remove();
+			} else if (state.getBlock() instanceof FenceGateBlock) {
+				if (!state.get(FenceGateBlock.OPEN)) {
+					it.remove();
+					continue;
+				}
+				Box doorwayBox = new Box(pos).expand(1.1D, 1.0D, 1.1D);
+				if (hasEntityBlockingDoorway(world, doorwayBox)) {
+					continue;
+				}
+				world.setBlockState(pos, state.with(FenceGateBlock.OPEN, false), net.minecraft.block.Block.NOTIFY_ALL);
+				world.playSound(null, pos, SoundEvents.BLOCK_FENCE_GATE_CLOSE, SoundCategory.BLOCKS, 1.0F, 1.0F);
+				world.emitGameEvent(this, GameEvent.BLOCK_CLOSE, pos);
+				it.remove();
+			} else {
+				it.remove();
+			}
+		}
+	}
+
+	private static boolean hasEntityBlockingDoorway(ServerWorld world, Box doorwayBox) {
+		return !world.getEntitiesByClass(MinionEntity.class, doorwayBox, LivingEntity::isAlive).isEmpty()
+			|| !world.getEntitiesByClass(PlayerEntity.class, doorwayBox, p -> p.isAlive() && !p.isSpectator()).isEmpty();
 	}
 
 	@Override

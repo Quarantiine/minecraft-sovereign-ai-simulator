@@ -335,7 +335,7 @@ public class ClientPatrolRouteTracker {
 				: PatrolRoute.CHANNEL_COLORS[Math.floorMod(finalId, PatrolRoute.CHANNEL_COLORS.length)]);
 		PatrolRoute.PatrolMode finalMode = patrolMode != null
 			? patrolMode
-			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.LOOP);
+			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.PING_PONG);
 
 		PatrolRoute sealed = new PatrolRoute(finalId, finalName, finalColor, nodes, finalMode);
 		updateRoute(sealed);

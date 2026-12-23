@@ -82,7 +82,7 @@ public record PatrolRoute(
 	};
 
 	public PatrolRoute(int routeId, String name, int colorRgb, List<BlockPos> waypoints) {
-		this(routeId, name, colorRgb, waypoints, PatrolMode.LOOP);
+		this(routeId, name, colorRgb, waypoints, PatrolMode.PING_PONG);
 	}
 
 	public static final Codec<PatrolRoute> CODEC = RecordCodecBuilder.create(instance ->
@@ -91,7 +91,7 @@ public record PatrolRoute(
 			Codec.STRING.fieldOf("name").forGetter(PatrolRoute::name),
 			Codec.INT.fieldOf("colorRgb").forGetter(PatrolRoute::colorRgb),
 			BlockPos.CODEC.listOf().fieldOf("waypoints").forGetter(PatrolRoute::waypoints),
-			PatrolMode.CODEC.optionalFieldOf("patrolMode", PatrolMode.LOOP).forGetter(PatrolRoute::patrolMode)
+			PatrolMode.CODEC.optionalFieldOf("patrolMode", PatrolMode.PING_PONG).forGetter(PatrolRoute::patrolMode)
 		).apply(instance, PatrolRoute::new)
 	);
 
@@ -154,10 +154,10 @@ public record PatrolRoute(
 	 */
 	public static PatrolRoute createDefault(int routeId) {
 		if (routeId >= 0 && routeId < CHANNEL_COUNT) {
-			return new PatrolRoute(routeId, CHANNEL_NAMES[routeId], CHANNEL_COLORS[routeId], new ArrayList<>(), PatrolMode.LOOP);
+			return new PatrolRoute(routeId, CHANNEL_NAMES[routeId], CHANNEL_COLORS[routeId], new ArrayList<>(), PatrolMode.PING_PONG);
 		}
 		int color = CHANNEL_COLORS[Math.floorMod(routeId, CHANNEL_COLORS.length)];
-		return new PatrolRoute(routeId, "Route " + (routeId + 1), color, new ArrayList<>(), PatrolMode.LOOP);
+		return new PatrolRoute(routeId, "Route " + (routeId + 1), color, new ArrayList<>(), PatrolMode.PING_PONG);
 	}
 
 	/**
@@ -170,7 +170,7 @@ public record PatrolRoute(
 	 */
 	public static PatrolRoute createCustom(int routeId, String name, int colorRgb) {
 		String cleanName = (name != null && !name.trim().isEmpty()) ? name.trim() : ("Route " + (routeId + 1));
-		return new PatrolRoute(routeId, cleanName, colorRgb & 0xFFFFFF, new ArrayList<>(), PatrolMode.LOOP);
+		return new PatrolRoute(routeId, cleanName, colorRgb & 0xFFFFFF, new ArrayList<>(), PatrolMode.PING_PONG);
 	}
 
 	/**

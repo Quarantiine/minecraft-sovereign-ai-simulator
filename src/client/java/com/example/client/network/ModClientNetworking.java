@@ -486,7 +486,7 @@ public class ModClientNetworking {
 			routeId,
 			name,
 			colorRgb,
-			mode != null ? mode : com.example.patrol.PatrolRoute.PatrolMode.LOOP
+			mode != null ? mode : com.example.patrol.PatrolRoute.PatrolMode.PING_PONG
 		);
 		ClientPlayNetworking.send(payload);
 	}
@@ -497,7 +497,7 @@ public class ModClientNetworking {
 			routeId,
 			name != null ? name : "",
 			0,
-			com.example.patrol.PatrolRoute.PatrolMode.LOOP
+			com.example.patrol.PatrolRoute.PatrolMode.PING_PONG
 		);
 		ClientPlayNetworking.send(payload);
 	}

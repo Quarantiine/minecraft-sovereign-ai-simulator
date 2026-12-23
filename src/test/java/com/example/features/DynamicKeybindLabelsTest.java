@@ -127,6 +127,7 @@ class DynamicKeybindLabelsTest {
 		String joinedFollow = String.join("\n", followLines);
 		assertTrue(joinedFollow.contains("Cmd+MB4 §7Follow Squad"), joinedFollow);
 		assertTrue(joinedFollow.contains("Cmd+F §7Deselect"), joinedFollow);
+		assertTrue(joinedFollow.contains("C+F Minion §7Follow Minion (Leader)"), joinedFollow);
 		assertTrue(joinedFollow.contains("C+MB4 / B §7Command Hub"), joinedFollow);
 	}
 

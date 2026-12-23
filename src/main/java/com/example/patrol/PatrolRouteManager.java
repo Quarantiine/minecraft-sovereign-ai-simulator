@@ -435,7 +435,7 @@ public class PatrolRouteManager {
 			: ((colorRgb >= 0 ? colorRgb : PatrolRoute.CHANNEL_COLORS[Math.floorMod(targetId, PatrolRoute.CHANNEL_COLORS.length)]) & 0xFFFFFF);
 		PatrolRoute.PatrolMode finalMode = mode != null
 			? mode
-			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.LOOP);
+			: (existing != null ? existing.patrolMode() : PatrolRoute.PatrolMode.PING_PONG);
 
 		PatrolRoute updated = new PatrolRoute(targetId, finalName, finalColor, clean, finalMode);
 		setRoute(playerUuid, updated);

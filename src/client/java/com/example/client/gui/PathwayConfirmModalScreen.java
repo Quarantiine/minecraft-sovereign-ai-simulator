@@ -45,7 +45,7 @@ public class PathwayConfirmModalScreen extends Screen {
 
 	private String initialName;
 	private int selectedColorRgb;
-	private PatrolRoute.PatrolMode patrolMode = PatrolRoute.PatrolMode.LOOP;
+	private PatrolRoute.PatrolMode patrolMode = PatrolRoute.PatrolMode.PING_PONG;
 
 	public PathwayConfirmModalScreen(ItemStack scepterStack) {
 		super(Text.literal("Confirm Patrol Pathway"));
@@ -62,12 +62,12 @@ public class PathwayConfirmModalScreen extends Screen {
 			this.destinationLabel = "New Route";
 			this.initialName = "Patrol Route #" + nextNum;
 			this.selectedColorRgb = PatrolRoute.CHANNEL_COLORS[Math.floorMod(nextNum - 1, PatrolRoute.CHANNEL_COLORS.length)];
-			this.patrolMode = PatrolRoute.PatrolMode.LOOP;
+			this.patrolMode = PatrolRoute.PatrolMode.PING_PONG;
 		} else {
 			this.destinationLabel = active.name();
 			this.initialName = active.name();
 			this.selectedColorRgb = active.colorRgb();
-			this.patrolMode = active.patrolMode() != null ? active.patrolMode() : PatrolRoute.PatrolMode.LOOP;
+			this.patrolMode = active.patrolMode() != null ? active.patrolMode() : PatrolRoute.PatrolMode.PING_PONG;
 		}
 	}
 

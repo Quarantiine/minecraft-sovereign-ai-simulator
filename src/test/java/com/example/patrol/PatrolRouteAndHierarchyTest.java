@@ -269,22 +269,22 @@ public class PatrolRouteAndHierarchyTest {
 		Assertions.assertEquals(loop, pingPong.toggle());
 
 		PatrolRoute route = PatrolRoute.createDefault(0);
-		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, route.patrolMode());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, route.patrolMode());
 
-		PatrolRoute toggled = route.withPatrolMode(PatrolRoute.PatrolMode.PING_PONG);
-		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, toggled.patrolMode());
+		PatrolRoute toggled = route.withPatrolMode(PatrolRoute.PatrolMode.LOOP);
+		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, toggled.patrolMode());
 
 		// Test PatrolRouteManager toggle on default route (Route 0)
 		PatrolRouteManager manager = PatrolRouteManager.getInstance();
 		UUID player = UUID.randomUUID();
 		PatrolRoute r1 = manager.getRoute(player, 0);
-		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, r1.patrolMode());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, r1.patrolMode());
 
 		PatrolRoute r2 = manager.togglePatrolMode(player, 0);
-		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, r2.patrolMode());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, r2.patrolMode());
 
 		PatrolRoute r3 = manager.togglePatrolMode(player, 0);
-		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, r3.patrolMode());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, r3.patrolMode());
 
 		// Ping-Pong Traversal State Machine Simulation (3 waypoints: 0 -> 1 -> 2 -> 1 -> 0 -> 1 -> 2)
 		int totalWaypoints = 3;
@@ -1378,6 +1378,7 @@ public class PatrolRouteAndHierarchyTest {
 		Assertions.assertFalse(lines.isEmpty(), "PATHWAY mode must display controls HUD card");
 		Assertions.assertTrue(lines.get(0).contains("PATHWAY: PATROL ROUTE"));
 		Assertions.assertTrue(lines.stream().anyMatch(l -> l.contains("Click Box to Move")));
+		Assertions.assertTrue(lines.stream().anyMatch(l -> l.contains("Shift+LC Minion §7Follow Minion (Leader)")));
 		Assertions.assertEquals(
 			0xFF00E5FF,
 			com.example.client.renderer.BuildModeControlsHudRenderer.resolveBorderColor(

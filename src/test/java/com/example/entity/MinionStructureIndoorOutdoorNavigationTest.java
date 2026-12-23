@@ -159,6 +159,35 @@ public class MinionStructureIndoorOutdoorNavigationTest {
 	}
 
 	@Test
+	@DisplayName("Source Invariant: Minions path through fence gates, respect iron doors, and auto-close behind themselves")
+	void testFenceGatePathingAndAutoCloseInvariant() throws IOException {
+		String nodeMaker = Files.readString(Path.of("src/main/java/com/example/entity/ai/pathing/MinionPathNodeMaker.java"));
+		Assertions.assertTrue(
+			nodeMaker.contains("FenceGateBlock")
+				&& nodeMaker.contains("PathNodeType.DOOR_WOOD_CLOSED")
+				&& nodeMaker.contains("PathNodeType.DOOR_OPEN"),
+			"MinionPathNodeMaker must treat closed fence gates as passable doors and open fence gates as open doors"
+		);
+
+		String minion = Files.readString(Path.of("src/main/java/com/example/entity/custom/MinionEntity.java"));
+		Assertions.assertTrue(
+			minion.contains("door.getBlockSetType().canOpenByHand()")
+				&& minion.contains("state.getBlock() instanceof FenceGateBlock && !state.get(FenceGateBlock.OPEN)")
+				&& minion.contains("autoClosePassedDoorsAndGates(serverWorld)")
+				&& minion.contains("hasEntityBlockingDoorway(world, doorwayBox)"),
+			"MinionEntity must respect iron doors, open fence gates, and close passed doors/gates when clear"
+		);
+
+		String buildGoal = Files.readString(Path.of("src/main/java/com/example/entity/ai/goal/MinionBuildGoal.java"));
+		Assertions.assertTrue(
+			buildGoal.contains("door.getBlockSetType().canOpenByHand()")
+				&& buildGoal.contains("net.minecraft.block.FenceGateBlock")
+				&& buildGoal.contains("this.minion.recordOpenedDoorOrGate("),
+			"MinionBuildGoal must share hand-openable door and fence gate auto-open/close behavior"
+		);
+	}
+
+	@Test
 	@DisplayName("Simulation: 3x3x2 neighborhood door auto-opening detects and opens all closed doors within 1.5 blocks")
 	void testDoorAutoOpeningNeighborhoodMath() {
 		class MockBlockState {

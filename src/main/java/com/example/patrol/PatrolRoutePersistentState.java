@@ -58,7 +58,7 @@ public class PatrolRoutePersistentState extends PersistentState {
 					String name = rNbt.getString("name");
 					int colorRgb = rNbt.getInt("colorRgb");
 
-					PatrolRoute.PatrolMode mode = PatrolRoute.PatrolMode.LOOP;
+					PatrolRoute.PatrolMode mode = PatrolRoute.PatrolMode.PING_PONG;
 					if (rNbt.contains("patrolMode", NbtElement.STRING_TYPE)) {
 						try {
 							mode = PatrolRoute.PatrolMode.valueOf(rNbt.getString("patrolMode"));

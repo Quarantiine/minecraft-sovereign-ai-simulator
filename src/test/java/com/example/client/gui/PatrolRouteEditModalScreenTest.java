@@ -39,7 +39,7 @@ public class PatrolRouteEditModalScreenTest {
 		Assertions.assertEquals(5, route.routeId());
 		Assertions.assertEquals("Perimeter Alpha", route.name());
 		Assertions.assertEquals(0x3388FF, route.colorRgb());
-		Assertions.assertEquals(PatrolRoute.PatrolMode.LOOP, route.patrolMode());
+		Assertions.assertEquals(PatrolRoute.PatrolMode.PING_PONG, route.patrolMode());
 		Assertions.assertTrue(route.waypoints().isEmpty());
 
 		PatrolRoute renamed = route.withName("Inner Fortress");

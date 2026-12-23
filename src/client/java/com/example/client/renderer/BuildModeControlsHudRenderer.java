@@ -189,6 +189,9 @@ public final class BuildModeControlsHudRenderer {
 		}
 
 		if (!lines.isEmpty()) {
+			if (mode != CommandMode.DEFAULT) {
+				lines.add("§e" + sneak + "+" + lc + " Minion §7Follow Minion (Leader)");
+			}
 			List<String> legendParts = new ArrayList<>();
 			if (keys.usesLcLegend()) {
 				legendParts.add("LC=Left Click");

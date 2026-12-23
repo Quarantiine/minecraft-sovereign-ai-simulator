@@ -2276,8 +2276,20 @@ public class MinionBuildGoal extends Goal {
 					BlockPos checkPos = minionPos.add(dx, dy, dz);
 					BlockState state = world.getBlockState(checkPos);
 					if (state.getBlock() instanceof DoorBlock && !state.get(DoorBlock.OPEN)) {
+						DoorBlock door = (DoorBlock) state.getBlock();
+						if (!door.getBlockSetType().canOpenByHand()) {
+							continue;
+						}
+						BlockPos canonical = state.get(DoorBlock.HALF) == DoubleBlockHalf.UPPER ? checkPos.down() : checkPos;
 						((DoorBlock) state.getBlock()).setOpen(this.minion, world, state, checkPos, true);
-						world.playSound(null, checkPos, SoundEvents.BLOCK_WOODEN_DOOR_OPEN, SoundCategory.BLOCKS, 1.0F, 1.0F);
+						world.playSound(null, checkPos, door.getBlockSetType().doorOpen(), SoundCategory.BLOCKS, 1.0F, 1.0F);
+						this.minion.recordOpenedDoorOrGate(canonical);
+					} else if (state.getBlock() instanceof net.minecraft.block.FenceGateBlock
+							&& !state.get(net.minecraft.block.FenceGateBlock.OPEN)) {
+						world.setBlockState(checkPos, state.with(net.minecraft.block.FenceGateBlock.OPEN, true), net.minecraft.block.Block.NOTIFY_ALL);
+						world.playSound(null, checkPos, SoundEvents.BLOCK_FENCE_GATE_OPEN, SoundCategory.BLOCKS, 1.0F, 1.0F);
+						world.emitGameEvent(this.minion, net.minecraft.world.event.GameEvent.BLOCK_OPEN, checkPos);
+						this.minion.recordOpenedDoorOrGate(checkPos);
 					}
 				}
 			}
