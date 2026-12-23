@@ -382,6 +382,9 @@ public final class ScepterWorldInteractionHelper {
 
 		// 1. Crosshair Entity Check: if an entity is aligned with the cursor (including high-altitude views)
 		// (and not obstructed by terrain), prioritize entity interaction over ground waypoint.
+		if (mode == CommandMode.PATHWAY && ScepterChargeAttackHelper.isPlayerCustomizingPathway(player, stack)) {
+			// Skip entity assignment/ping when actively customizing a pathway route
+		} else {
 		EntityHitResult cursorEntityHit = raycastEntityTarget(player, Math.max(MINION_COMMAND_RADIUS, 128.0D));
 		if (cursorEntityHit != null && cursorEntityHit.getEntity() instanceof LivingEntity targetEntity) {
 			// Individual Minion Follow or Pathway Assignment: Raycast hitting an owned minion
@@ -415,6 +418,7 @@ public final class ScepterWorldInteractionHelper {
 			} else if (ScepterCommandDirectiveHelper.tryPingTargetEntity(player, world, targetEntity, squad)) {
 				return ActionResult.success(world.isClient());
 			}
+		}
 		}
 
 		// BUILD Mode: Anchor construction session at clicked block face or open confirm modal (AREA)
@@ -503,6 +507,9 @@ public final class ScepterWorldInteractionHelper {
 					player.sendMessage(Text.literal("§3✦ Place at least 2 waypoints (" + keys.attackFull() + ") before sealing, or " + keys.useFull() + " Point 1 to remove."), true);
 					return ActionResult.SUCCESS;
 				}
+			}
+			if (ScepterChargeAttackHelper.isPlayerCustomizingPathway(player, stack)) {
+				return ActionResult.CONSUME;
 			}
 			// Idle with 0 draft nodes and no waypoint hit: fall through cleanly for route cycling / hold rally
 			return ActionResult.PASS;
@@ -746,6 +753,10 @@ public final class ScepterWorldInteractionHelper {
 					return TypedActionResult.success(stack, world.isClient());
 				}
 			}
+			if (ScepterChargeAttackHelper.isPlayerCustomizingPathway(player, stack)) {
+				player.clearActiveItem();
+				return TypedActionResult.fail(stack);
+			}
 			// Idle with 0 draft nodes: fall through to charge / quick route cycle / sector rally
 		}
 
@@ -841,6 +852,9 @@ public final class ScepterWorldInteractionHelper {
 			}
 		}
 
+		if (mode == CommandMode.PATHWAY && entity instanceof MinionEntity && ScepterChargeAttackHelper.isPlayerCustomizingPathway(user, stack)) {
+			return ActionResult.CONSUME;
+		}
 		// PATHWAY Mode: Right-clicking an owned minion while not shifting assigns/unassigns to the active route
 		if (mode == CommandMode.PATHWAY && entity instanceof MinionEntity minion && minion.isOwner(user)) {
 			assignMinionToActivePatrolRoute(user, minion, stack);

@@ -761,4 +761,14 @@ public class ModClientNetworking {
 		);
 		ClientPlayNetworking.send(payload);
 	}
+
+	/**
+	 * Notifies the server whether the local player is actively customizing a Pathway route
+	 * so the 90° Cone Sweep is completely suppressed on both client and server.
+	 */
+	public static void sendSetPathwayCustomizing(boolean customizing) {
+		if (ClientPlayNetworking.canSend(com.example.network.SetPathwayCustomizingPayload.ID)) {
+			ClientPlayNetworking.send(new com.example.network.SetPathwayCustomizingPayload(customizing));
+		}
+	}
 }

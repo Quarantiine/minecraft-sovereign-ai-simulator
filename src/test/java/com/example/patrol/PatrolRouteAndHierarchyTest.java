@@ -1413,6 +1413,54 @@ public class PatrolRouteAndHierarchyTest {
 			"Opening PathwayConfirmModalScreen and consuming air right-clicks must clear active item use and release right-click hold"
 		);
 	}
+
+	@Test
+	@DisplayName("Server and client completely suppress 90-degree cone sweep while customizing Pathway routes")
+	void testPathwayCustomizingBlocksConeSweepServerAndClient() throws java.io.IOException {
+		String chargeHelper = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterChargeAttackHelper.java")
+		);
+		Assertions.assertTrue(
+			chargeHelper.contains("PATHWAY_CUSTOMIZING_PLAYERS")
+				&& chargeHelper.contains("isPlayerCustomizingPathway(player, stack)")
+				&& chargeHelper.contains("clearSectorPreviewGlow(serverWorld, player);"),
+			"ScepterChargeAttackHelper must block usage ticks and release cone sweep while customizing Pathway"
+		);
+
+		String worldHelper = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/main/java/com/example/item/custom/ScepterWorldInteractionHelper.java")
+		);
+		Assertions.assertTrue(
+			worldHelper.contains("ScepterChargeAttackHelper.isPlayerCustomizingPathway(player, stack)")
+				&& worldHelper.contains("return TypedActionResult.fail(stack);"),
+			"ScepterWorldInteractionHelper must refuse starting scepter charge or minion assign while customizing Pathway"
+		);
+
+		String networking = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/main/java/com/example/network/ModNetworking.java")
+		);
+		Assertions.assertTrue(
+			networking.contains("SetPathwayCustomizingPayload.ID")
+				&& networking.contains("clearPathwayCustomizing(playerUuid);"),
+			"ModNetworking must register SetPathwayCustomizingPayload and clear state on disconnect"
+		);
+
+		String modClient = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/client/java/com/example/client/ExampleModClient.java")
+		);
+		Assertions.assertTrue(
+			modClient.contains("CLIENT_PATHWAY_CUSTOMIZING_CHECKER")
+				&& modClient.contains("ModClientNetworking.sendSetPathwayCustomizing(true);")
+				&& modClient.contains("return TypedActionResult.fail(stack);"),
+			"ExampleModClient must sync Pathway customization state to server and fail air right-clicks when handled"
+		);
+
+		// Verify server tracking set toggles cleanly
+		java.util.UUID id = java.util.UUID.randomUUID();
+		com.example.item.custom.ScepterChargeAttackHelper.setPathwayCustomizing(id, true);
+		com.example.item.custom.ScepterChargeAttackHelper.clearPathwayCustomizing(id);
+		com.example.item.custom.ScepterChargeAttackHelper.clearAllPathwayCustomizing();
+	}
 }
 
 

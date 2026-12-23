@@ -76,7 +76,7 @@ public final class SectorCallHologramRenderer {
 			return null;
 		}
 		ItemStack activeStack = player.getActiveItem();
-		if (activeStack == null || !activeStack.isOf(ModItems.COMMAND_SCEPTER) || !ScepterChargeAttackHelper.isSectorChargeMode(activeStack)) {
+		if (activeStack == null || !activeStack.isOf(ModItems.COMMAND_SCEPTER) || !ScepterChargeAttackHelper.isSectorChargeMode(activeStack, player)) {
 			return null;
 		}
 		if (CommandScepterItem.getMode(activeStack) == CommandMode.PATHWAY

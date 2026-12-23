@@ -54,6 +54,7 @@ public class ModNetworking {
 		PayloadTypeRegistry.playC2S().register(ModifyPatrolRoutePayload.ID, ModifyPatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(SealPatrolRoutePayload.ID, SealPatrolRoutePayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ConfigurePatrolRoutePayload.ID, ConfigurePatrolRoutePayload.PACKET_CODEC);
+		PayloadTypeRegistry.playC2S().register(SetPathwayCustomizingPayload.ID, SetPathwayCustomizingPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(CreateCustomBlueprintPayload.ID, CreateCustomBlueprintPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(ChunkedBlueprintUploadPayload.ID, ChunkedBlueprintUploadPayload.PACKET_CODEC);
 		PayloadTypeRegistry.playC2S().register(CaptureSpatialBlueprintPayload.ID, CaptureSpatialBlueprintPayload.PACKET_CODEC);
@@ -312,6 +313,18 @@ public class ModNetworking {
 			context.server().execute(() -> {
 				if (player == null || payload == null) return;
 				com.example.construction.ConstructionManager.getInstance().handleManageSession(player, payload);
+			});
+		});
+		ServerPlayNetworking.registerGlobalReceiver(SetPathwayCustomizingPayload.ID, (payload, context) -> {
+			ServerPlayerEntity player = context.player();
+			context.server().execute(() -> {
+				if (player == null || payload == null) return;
+				boolean customizing = payload.customizing();
+				com.example.item.custom.ScepterChargeAttackHelper.setPathwayCustomizing(player.getUuid(), customizing);
+				if (customizing) {
+					player.clearActiveItem();
+					com.example.item.custom.ScepterChargeAttackHelper.clearSectorPreviewGlow(player.getServerWorld(), player);
+				}
 			});
 		});
 	}
@@ -1159,6 +1172,7 @@ public class ModNetworking {
 			CHUNK_REASSEMBLER.clearPlayer(playerUuid);
 			LAST_MARKETPLACE_IMPORT_MS.remove(playerUuid);
 			LAST_CUSTOM_UPLOAD_MS.remove(playerUuid);
+			com.example.item.custom.ScepterChargeAttackHelper.clearPathwayCustomizing(playerUuid);
 		}
 	}
 
@@ -1166,6 +1180,7 @@ public class ModNetworking {
 		CHUNK_REASSEMBLER.clearAll();
 		LAST_MARKETPLACE_IMPORT_MS.clear();
 		LAST_CUSTOM_UPLOAD_MS.clear();
+		com.example.item.custom.ScepterChargeAttackHelper.clearAllPathwayCustomizing();
 	}
 
 	private static void rejectCustomBlueprint(ServerPlayerEntity player, String message) {

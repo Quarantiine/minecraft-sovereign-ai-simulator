@@ -67,6 +67,21 @@ public class ExampleModClient implements ClientModInitializer {
 	public static long lastBuildClickTime = 0L;
 	public static long lastBuildClickTick = -1L;
 	public static long lastHeightKeyTime = 0L;
+	private static boolean lastSentPathwayCustomizing = false;
+
+	private static boolean isPathwayCustomizationScreen(net.minecraft.client.gui.screen.Screen screen) {
+		return screen instanceof com.example.client.gui.PathwayConfirmModalScreen
+			|| screen instanceof com.example.client.gui.PatrolRouteEditModalScreen
+			|| screen instanceof com.example.client.gui.PatrolRouteSearchModalScreen
+			|| (screen instanceof com.example.client.gui.CommandScepterScreen cs
+				&& cs.getSelectedMode() == CommandMode.PATHWAY);
+	}
+
+	private static boolean isClientCustomizingPathway(MinecraftClient client) {
+		return com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes()
+			|| com.example.client.renderer.ClientPatrolRouteTracker.isMovingNode()
+			|| (client != null && isPathwayCustomizationScreen(client.currentScreen));
+	}
 
 	@Override
 	public void onInitializeClient() {
@@ -410,6 +425,8 @@ public class ExampleModClient implements ClientModInitializer {
 					if (client.options != null) {
 						client.options.useKey.setPressed(false);
 					}
+					ModClientNetworking.sendSetPathwayCustomizing(true);
+					lastSentPathwayCustomizing = true;
 					client.setScreen(new com.example.client.gui.PathwayConfirmModalScreen(stack));
 				}
 			});
@@ -580,6 +597,8 @@ public class ExampleModClient implements ClientModInitializer {
 		CommandScepterItem.CLIENT_WAYPOINT_CHECKER = (routeId, pos) -> {
 			return com.example.client.renderer.ClientPatrolRouteTracker.isAnyWaypoint(pos);
 		};
+		com.example.item.custom.ScepterChargeAttackHelper.CLIENT_PATHWAY_CUSTOMIZING_CHECKER =
+			player -> isClientCustomizingPathway(MinecraftClient.getInstance());
 
 		com.example.item.custom.ScepterWorldInteractionHelper.CLIENT_STAGED_ANCHOR_RESOLVER = (player) ->
 			ClientStagedBlueprintTracker.isActiveForPlayer(player)
@@ -805,7 +824,7 @@ public class ExampleModClient implements ClientModInitializer {
 					player.clearActiveItem();
 					player.getItemCooldownManager().set(stack.getItem(), 4);
 					MinecraftClient.getInstance().options.useKey.setPressed(false);
-					return TypedActionResult.success(stack);
+					return TypedActionResult.fail(stack);
 				}
 			}
 
@@ -840,6 +859,22 @@ public class ExampleModClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			BuildFlightManager.tick(client);
 			ClientStagedBlueprintTracker.validateOrClear(client);
+			if (client.player == null) {
+				lastSentPathwayCustomizing = false;
+			} else {
+				boolean customizingPathway = isClientCustomizingPathway(client);
+				if (customizingPathway) {
+					ItemStack active = client.player.getActiveItem();
+					if (active != null && active.isOf(ModItems.COMMAND_SCEPTER)
+						&& CommandScepterItem.getMode(active) == CommandMode.PATHWAY) {
+						client.player.clearActiveItem();
+					}
+				}
+				if (customizingPathway != lastSentPathwayCustomizing) {
+					ModClientNetworking.sendSetPathwayCustomizing(customizingPathway);
+					lastSentPathwayCustomizing = customizingPathway;
+				}
+			}
 			if (com.example.client.renderer.ClientBarrierTracker.isMovingNode()) {
 				ItemStack held = client.player != null ? CommandScepterItem.getHeldScepter(client.player) : ItemStack.EMPTY;
 				boolean inBarrier = !held.isEmpty()

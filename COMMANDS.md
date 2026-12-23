@@ -288,14 +288,14 @@ Commanders start with **only one default pathway route initially** (**Route 1 �
 - **Route 1**: 🟡 **Gold / Amber** (`#FFD700`) — Citadel gates & primary courtyard (Initial Default Route).
 - **Zero Phantom Auto-Creation**: Querying routes, cycling the Scepter, or opening the modal never creates ghost routes.
 - **Newest-First Route Ordering**: Newly created routes automatically appear **first in order** (Slide 1 Slot 1) across the Command Hub dashboard, Scepter cycling, and world save persistence.
-- **Custom Hex Routes & Swatches**: Create and configure unlimited dynamic routes with custom names and exact RGB hex codes (e.g. `#FF5500`, `#00AAFF`) or 8 preset swatches via **`[ + New Route ]`**.
+- **Custom Hex Routes & Swatches**: Create and configure unlimited dynamic routes with custom names and exact RGB hex codes (e.g. `#FF5500`, `#00AAFF`) or 8 preset swatches via **`[ + Add New Route ]`**.
 
 ### B. Configuring & Designing Routes in the Command Hub & PATHWAY Mode
 
 1. Switch to **`PATHWAY`** mode (**Shift + Right-Click** or in the Command Hub **`V`**).
 2. **Paginated Route Dashboard (`V` Menu)**:
    - Browse routes 4 per page with **`[ ◀ Prev ]`** and **`[ Next ▶ ]`** navigation buttons. Routes are displayed newest-first!
-   - Click **`[ + New Route ]`** to create a fresh custom patrol route on the fly (it will immediately appear as the first card in Slot 1).
+   - Click **`[ + Add New Route ]`** to create a fresh custom patrol route on the fly (it will immediately appear as the first card in Slot 1).
    - Click **`[ Edit ]`** on any route to open the **Patrol Route Configuration Modal** (`PatrolRouteEditModalScreen`):
      - Edit custom display name.
      - Pick from 8 quick preset color swatches (Gold, Cyan, Emerald, Purple, Crimson, Blaze Orange, Royal Blue, Hot Pink) rendered in their vibrant swatch colors with active selection highlight borders, or type an exact hex color (`#RRGGBB` / `0xRRGGBB`) with live preview.
@@ -328,6 +328,7 @@ You have three intuitive ways to deploy minions onto a pathway:
    - **With 0 minions selected**: Toggles the targeted minion on/off the active route. When assigned, the minion salutes, displays an overhead badge `[ 🟡 Route # ]`, and immediately begins marching along the pathway.
    - _(Note: Shift + Right-Click on an owned minion passes through to open the Minion Inventory GUI screen)._
    - _(Note: Left-Click remains standard selection/punch — use normal Left-Click or 90° cone sweep to select your minions first, then Right-Click to assign them all to the route!)._
+   - _(Customization Safeguard: While customizing a Pathway route in-game—drafting pending waypoints, moving a waypoint, or inside `PathwayConfirmModalScreen`, `PatrolRouteEditModalScreen`, `PatrolRouteSearchModalScreen`, or the Command Hub `PATHWAY` tab—the **90° Cone Sweep**, active scepter charging, and quick-tap minion assignment are completely disabled on both client and server via `SetPathwayCustomizingPayload` so you never accidentally select or rally a minion.)_
 
 2. **90° Forward Sector Sweep (`Shift + Hold Right-Click` in PATHWAY Mode)**:
    - Hold the Command Scepter in **`PATHWAY`** mode.
@@ -437,7 +438,7 @@ Press **`V`** with a scepter anywhere in your inventory (or **Shift + Right-Clic
     - **`Area Fill`**: Wrapped `Pos1`/`Pos2` corner & volume readout plus footer **`[ ✦ Open Area Fill ]`** and **`[ ⌫ Reset Corners ]`**.
     - **`Barrier`**: Scissored instructions & pending node counter (`Need 3+` / `Ready`), full-width top status summary (`🔒 Locked | 📥 Take-Only | ⚙ Filter`), **3 explicit Barrier UI mode option buttons** (**`[ 🔓 Off ]`** for normal Barrier editing while Left-Clicking chests turns them **Open (Green)**, **`[ 📥 Take-Only ]`** for Take-Only ↔ Open toggling, and **`[ 🔒 Lock ]`** for Locked ↔ Open toggling), paginated `4`-row confirmed barrier list (`Select`, `✎ Edit`, `✕ Delete` — automatically paused while `Take-Only` or `Lock` is active), and footer **`[ ✦ Seal ]`**, **`[ ⚙ Manage ]`** (opens `BarrierOverviewModalScreen` with the same `Off / Take-Only / Lock` mode selector, live search + `All / Zones / Locked / Take-Only / Open / Draft` filters across barriers, deduplicated 3-mode containers, nearby storage, and draft waypoints), and **`[ ⌫ Reset ]`** with zero text overlap.
   - **`DESIGN` & `MINE` Workspaces**: Wrapped `Pos1`/`Pos2`/bounds readouts paired with footer capture/quarry confirmation and corner reset buttons.
-  - **Patrol Route Dashboard (in `PATHWAY` Mode)**: Defaults to **Route 1 (🟡 Gold `#FFD700`)** with paginated `4`-row route management, **`Loop` / `Ping`** toggle, **`Edit`**, **`Clear`**, **`Del`**, and **`[ + New Route ]`**.
+  - **Patrol Route Dashboard (in `PATHWAY` Mode)**: Defaults to **Route 1 (🟡 Gold `#FFD700`)** with paginated `4`-row route management, **`Loop` / `Ping`** toggle, **`Edit`**, **`Clear`**, **`Del`**, and **`[ + Add New Route ]`**.
   - **`DEFAULT` Standby Info**: Explains default vanilla scepter interaction bypass (`Pass-Through` mode for doors, chests, trading, crafting, plus Left-Click melee & mining pass-through through own minions) and how to reopen the hub.
 - **`[ 🎯 Targets ]` (`MinionTargetFilterModalScreen`)**:
   - **Tabs (`Mobs | Players`)**: Switch between hostile mob filtering and opt-in rival player PvP targeting.

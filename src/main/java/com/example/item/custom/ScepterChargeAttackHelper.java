@@ -13,6 +13,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.LivingEntity;
 import net.minecraft.entity.mob.MobEntity;
@@ -45,7 +49,73 @@ public final class ScepterChargeAttackHelper {
 	public static final double SECTOR_MIN_RADIUS = 3.0D;
 	public static final double SECTOR_MAX_RADIUS = 16.0D;
 
+	private static final Set<UUID> PATHWAY_CUSTOMIZING_PLAYERS = ConcurrentHashMap.newKeySet();
+
+	/** Optional client-side predicate returning true while the local player is drafting, moving, or editing a Pathway route. */
+	public static Predicate<PlayerEntity> CLIENT_PATHWAY_CUSTOMIZING_CHECKER = null;
+
 	private ScepterChargeAttackHelper() {}
+
+	/**
+	 * Records whether {@code playerUuid} is actively customizing a Pathway route on the server.
+	 */
+	public static void setPathwayCustomizing(UUID playerUuid, boolean customizing) {
+		if (playerUuid == null) {
+			return;
+		}
+		if (customizing) {
+			PATHWAY_CUSTOMIZING_PLAYERS.add(playerUuid);
+		} else {
+			PATHWAY_CUSTOMIZING_PLAYERS.remove(playerUuid);
+		}
+	}
+
+	/**
+	 * Clears server-side Pathway customization tracking for a disconnecting player.
+	 */
+	public static void clearPathwayCustomizing(UUID playerUuid) {
+		if (playerUuid != null) {
+			PATHWAY_CUSTOMIZING_PLAYERS.remove(playerUuid);
+		}
+	}
+
+	/**
+	 * Clears all server-side Pathway customization tracking (e.g., on server stop).
+	 */
+	public static void clearAllPathwayCustomizing() {
+		PATHWAY_CUSTOMIZING_PLAYERS.clear();
+	}
+
+	/**
+	 * Returns true if {@code player} is currently customizing a Pathway route in-game
+	 * (drafting pending waypoints, moving a waypoint, or inside a Pathway customization modal).
+	 */
+	public static boolean isPlayerCustomizingPathway(PlayerEntity player, ItemStack stack) {
+		if (player == null || stack == null || stack.isEmpty() || getMode(stack) != CommandMode.PATHWAY) {
+			return false;
+		}
+		if (PATHWAY_CUSTOMIZING_PLAYERS.contains(player.getUuid())) {
+			return true;
+		}
+		return player.getWorld().isClient()
+			&& CLIENT_PATHWAY_CUSTOMIZING_CHECKER != null
+			&& CLIENT_PATHWAY_CUSTOMIZING_CHECKER.test(player);
+	}
+
+	/**
+	 * Clears any lingering sector-preview glow on owned minions around {@code player}.
+	 */
+	public static void clearSectorPreviewGlow(ServerWorld serverWorld, PlayerEntity player) {
+		if (serverWorld == null || player == null) {
+			return;
+		}
+		Box clearBox = player.getBoundingBox().expand(SECTOR_MAX_RADIUS + 2.0D);
+		for (MinionEntity m : serverWorld.getEntitiesByClass(MinionEntity.class, clearBox, minion -> minion.isOwner(player))) {
+			if (m.isPreviewGlowing()) {
+				m.setPreviewGlowing(false);
+			}
+		}
+	}
 
 	/**
 	 * Returns true if the held scepter mode supports the 90° forward sector charge call.
@@ -59,6 +129,17 @@ public final class ScepterChargeAttackHelper {
 			|| mode == CommandMode.STAY
 			|| mode == CommandMode.RECRUIT
 			|| mode == CommandMode.PATHWAY;
+	}
+
+	/**
+	 * Returns true if the held scepter supports the 90° forward sector charge call for {@code player}.
+	 * Completely disables the 90° Cone Sweep in {@code PATHWAY} mode while the player is customizing a route.
+	 */
+	public static boolean isSectorChargeMode(ItemStack stack, PlayerEntity player) {
+		if (!isSectorChargeMode(stack)) {
+			return false;
+		}
+		return !isPlayerCustomizingPathway(player, stack);
 	}
 
 	/**
@@ -167,6 +248,13 @@ public final class ScepterChargeAttackHelper {
 	}
 
 	public static void handleUsageTick(World world, LivingEntity user, ItemStack stack, int remainingUseTicks) {
+		if (user instanceof PlayerEntity player && isPlayerCustomizingPathway(player, stack)) {
+			player.clearActiveItem();
+			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
+				clearSectorPreviewGlow(serverWorld, player);
+			}
+			return;
+		}
 		if (!isSectorChargeMode(stack)) {
 			return;
 		}
@@ -275,6 +363,14 @@ public final class ScepterChargeAttackHelper {
 
 	public static void handleOnStoppedUsing(ItemStack stack, World world, LivingEntity user, int remainingUseTicks) {
 		if (!(user instanceof PlayerEntity player)) {
+			return;
+		}
+
+		// Completely suppress the 90° Cone Sweep and quick-tap Pathway actions while customizing a route
+		if (isPlayerCustomizingPathway(player, stack)) {
+			if (!world.isClient() && world instanceof ServerWorld serverWorld) {
+				clearSectorPreviewGlow(serverWorld, player);
+			}
 			return;
 		}
 
