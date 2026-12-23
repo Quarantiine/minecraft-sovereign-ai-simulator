@@ -6,9 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [2.0.0]
 
-> **Verified Test Suite**: `1,001` passing automated tests across `119` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
+> **Verified Test Suite**: `1,022` passing automated tests across `121` test suites (`./gradlew cleanTest build`). Complete system & command documentation synced across `README.md`, `FEATURES.md`, `COMMANDS.md`, `MARKETPLACE_ARCHITECTURE.md`, and `CHANGELOG.md`.
 
 #### Changed
+
+- **Marketplace Parity, Tooltip Accuracy & Test Suite Maintenance (`MarketplaceConfig`, `categories.json`, `CommandScepterItem`, `SovereignMarketplaceTest`)**:
+  - Lowered `MarketplaceConfig.MIN_PUBLISH_BLOCKS` from `15` to `3` to match `sovereign-sim-web` (`3–25,000` blocks) so compact flying machines and minimalist redstone modules publish cleanly in-game.
+  - Synced bundled `marketplace/categories.json` from `51` to all `69` curated categories matching `sovereign-sim-web/lib/categories.ts`.
+  - Updated the Command Scepter tooltip ground waypoint ping distance from `32b` to `128b` to match the live `128`-block raycast, and updated `MinionCombatPolicyTest`, `MinionPlayerTargetingTest`, `MinionHarvestingModularizationTest`, and `CommandScepterModularizationTest` to match upgraded `PASSIVE`/`DEFENSIVE` filters, `isExplicitAssaultTargetAllowed`, and helper bounds.
 
 - **Smart Door & Fence Gate Navigation with Auto-Close (`MinionPathNodeMaker`, `MinionEntity`, `MinionBuildGoal`, `MinionStructureIndoorOutdoorNavigationTest`)**:
   - Updated `MinionPathNodeMaker` so closed `FenceGateBlock`s evaluate as `DOOR_WOOD_CLOSED` and open gates as `DOOR_OPEN` — minions now actively plan paths straight through closed fence gates when returning to patrol routes, chasing mobs, following their commander/leader, or building/mining.

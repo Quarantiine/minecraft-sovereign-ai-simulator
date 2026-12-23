@@ -178,7 +178,7 @@ public class MinionPlayerTargetingTest {
 		Assertions.assertTrue(minionEntity.contains("INDIVIDUAL_TARGETED_PLAYERS"));
 		Assertions.assertTrue(minionEntity.contains("callSameTypeForRevenge()"), "RevengeGoal must scope alerts strictly to same-owner allies");
 		Assertions.assertTrue(minionEntity.contains("canDamageRivalEntity"));
-		Assertions.assertTrue(minionEntity.contains("this.isTargetEntityAllowed(t)"), "acquireNextAssaultTarget must validate target filters");
+		Assertions.assertTrue(minionEntity.contains("this.isExplicitAssaultTargetAllowed(t)"), "acquireNextAssaultTarget must validate explicit assault target filters");
 		Assertions.assertTrue(minionEntity.contains("this.pruneAssaultTargetsForUncheckedPlayers()"), "Policy switches and queue acquisition must prune unchecked targets");
 		Assertions.assertTrue(minionEntity.contains("isRespectVanillaTeamAlliances()"), "MinionEntity.isAlliedTeammate must respect vanilla team alliance config toggle");
 		Assertions.assertTrue(minionEntity.contains("CustomTargetsEpoch"), "MinionEntity must invalidate stale unloaded CUSTOM targeted players on chunk load");

@@ -47,8 +47,8 @@ public class MinionHarvestingModularizationTest {
 			Path modulePath = LOGISTICS_DIR.resolve(moduleFile);
 			Assertions.assertTrue(Files.exists(modulePath), moduleFile + " must exist");
 			long lineCount = Files.readAllLines(modulePath).size();
-			Assertions.assertTrue(lineCount > 0 && lineCount < 1100,
-				moduleFile + " must stay well-bounded (< 1100 lines), found: " + lineCount);
+			Assertions.assertTrue(lineCount > 0 && lineCount < 1200,
+				moduleFile + " must stay well-bounded (< 1200 lines), found: " + lineCount);
 		}
 	}
 

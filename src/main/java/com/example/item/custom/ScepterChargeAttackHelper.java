@@ -462,7 +462,7 @@ public final class ScepterChargeAttackHelper {
 				return;
 			}
 
-			// 2. Block Hit: Long-range RTS ground waypoint ping (up to 64 blocks) or MINE dismantle
+			// 2. Block Hit: Long-range RTS ground waypoint ping (up to 128 blocks) or MINE dismantle
 			if (hit instanceof BlockHitResult blockHit && blockHit.getType() == HitResult.Type.BLOCK) {
 				if (mode == CommandMode.MINE) {
 					return;

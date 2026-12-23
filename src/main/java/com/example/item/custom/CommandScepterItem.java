@@ -733,7 +733,7 @@ public class CommandScepterItem extends Item {
 		tooltip.add(Text.literal("§8• " + keys.sneak() + " + " + keys.useFull() + " / Press [" + keys.hub() + "]: Open Command Hub GUI"));
 		tooltip.add(Text.literal("§8• Hold " + keys.useFull() + ": Channel 90° Banner of Courage Outline (Rally / Attack)"));
 		tooltip.add(Text.literal("§8• " + keys.useFull() + " Minion: Select / Deselect Unit (Squad Glowing Outline)"));
-		tooltip.add(Text.literal("§8• " + keys.useFull() + " Ground: 32b Waypoint Ping (Selected Units Move & Hold)"));
+		tooltip.add(Text.literal("§8• " + keys.useFull() + " Ground: 128b Waypoint Ping (Selected Units Move & Hold)"));
 		tooltip.add(Text.literal("§8• " + keys.useFull() + " Hostile: 32b Focus-Fire Ping (Crosshair Aiming & Drum SFX)"));
 		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.attackFull() + ": Deselect All Minions / Reset Draft"));
 		tooltip.add(Text.literal("§8• " + keys.modKey() + " + " + keys.useFull() + ": Broadcast Follow / Stay Directive Anywhere"));

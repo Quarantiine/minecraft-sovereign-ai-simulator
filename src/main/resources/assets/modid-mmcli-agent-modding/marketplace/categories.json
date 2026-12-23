@@ -56,7 +56,6 @@
 			"sortOrder": 80,
 			"active": true
 		},
-
 		{
 			"slug": "starter_house",
 			"displayName": "Starter House",
@@ -120,7 +119,34 @@
 			"sortOrder": 190,
 			"active": true
 		},
-
+		{
+			"slug": "treehouse",
+			"displayName": "Treehouse",
+			"groupName": "Towns & Housing",
+			"sortOrder": 194,
+			"active": true
+		},
+		{
+			"slug": "shop_store",
+			"displayName": "Shop & Bakery",
+			"groupName": "Towns & Housing",
+			"sortOrder": 198,
+			"active": true
+		},
+		{
+			"slug": "church_cathedral",
+			"displayName": "Church & Cathedral",
+			"groupName": "Towns & Housing",
+			"sortOrder": 202,
+			"active": true
+		},
+		{
+			"slug": "workshop",
+			"displayName": "Workshop & Craft Hall",
+			"groupName": "Towns & Housing",
+			"sortOrder": 206,
+			"active": true
+		},
 		{
 			"slug": "bridge",
 			"displayName": "Bridge",
@@ -163,7 +189,27 @@
 			"sortOrder": 260,
 			"active": true
 		},
-
+		{
+			"slug": "nether_hub",
+			"displayName": "Nether Hub & Portal",
+			"groupName": "Marine & Travel",
+			"sortOrder": 270,
+			"active": true
+		},
+		{
+			"slug": "train_station",
+			"displayName": "Rail & Minecart Station",
+			"groupName": "Marine & Travel",
+			"sortOrder": 280,
+			"active": true
+		},
+		{
+			"slug": "road_path",
+			"displayName": "Road & Street Kit",
+			"groupName": "Marine & Travel",
+			"sortOrder": 290,
+			"active": true
+		},
 		{
 			"slug": "crop_farm",
 			"displayName": "Crop Farm",
@@ -208,7 +254,7 @@
 		},
 		{
 			"slug": "smelter",
-			"displayName": "Smelter",
+			"displayName": "Smelter & Foundry",
 			"groupName": "Survival & Farming",
 			"sortOrder": 370,
 			"active": true
@@ -220,10 +266,37 @@
 			"sortOrder": 380,
 			"active": true
 		},
-
+		{
+			"slug": "mob_xp_farm",
+			"displayName": "Mob & XP Farm",
+			"groupName": "Survival & Farming",
+			"sortOrder": 385,
+			"active": true
+		},
+		{
+			"slug": "iron_farm",
+			"displayName": "Iron & Raid Farm",
+			"groupName": "Survival & Farming",
+			"sortOrder": 392,
+			"active": true
+		},
+		{
+			"slug": "greenhouse",
+			"displayName": "Greenhouse & Apiary",
+			"groupName": "Survival & Farming",
+			"sortOrder": 399,
+			"active": true
+		},
+		{
+			"slug": "brewing_alchemy",
+			"displayName": "Brewing & Alchemy Lab",
+			"groupName": "Survival & Farming",
+			"sortOrder": 405,
+			"active": true
+		},
 		{
 			"slug": "redstone",
-			"displayName": "Redstone",
+			"displayName": "Redstone Contraption",
 			"groupName": "Redstone",
 			"sortOrder": 410,
 			"active": true
@@ -256,7 +329,27 @@
 			"sortOrder": 450,
 			"active": true
 		},
-
+		{
+			"slug": "elevator_lift",
+			"displayName": "Elevator & Lift",
+			"groupName": "Redstone",
+			"sortOrder": 460,
+			"active": true
+		},
+		{
+			"slug": "flying_machine",
+			"displayName": "Flying Machine",
+			"groupName": "Redstone",
+			"sortOrder": 470,
+			"active": true
+		},
+		{
+			"slug": "factory_tech",
+			"displayName": "Factory & Processing",
+			"groupName": "Redstone",
+			"sortOrder": 480,
+			"active": true
+		},
 		{
 			"slug": "medieval",
 			"displayName": "Medieval",
@@ -360,6 +453,34 @@
 			"displayName": "Garden & Park",
 			"groupName": "Styles & Landmarks",
 			"sortOrder": 650,
+			"active": true
+		},
+		{
+			"slug": "tower",
+			"displayName": "Tower & Spire",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 660,
+			"active": true
+		},
+		{
+			"slug": "sci_fi",
+			"displayName": "Sci-Fi & Futuristic",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 670,
+			"active": true
+		},
+		{
+			"slug": "underground_cave",
+			"displayName": "Cave & Underground Base",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 680,
+			"active": true
+		},
+		{
+			"slug": "pixel_art",
+			"displayName": "Pixel Art & Map Art",
+			"groupName": "Styles & Landmarks",
+			"sortOrder": 690,
 			"active": true
 		}
 	]

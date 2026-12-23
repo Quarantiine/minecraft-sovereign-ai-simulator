@@ -150,7 +150,7 @@ public class SovereignMarketplaceTest {
 
 		assertEquals(64, MarketplaceConfig.MAX_DIM);
 		assertEquals(96, MarketplaceConfig.MAX_HEIGHT);
-		assertEquals(15, MarketplaceConfig.MIN_PUBLISH_BLOCKS);
+		assertEquals(3, MarketplaceConfig.MIN_PUBLISH_BLOCKS);
 		assertEquals(25000, MarketplaceConfig.MAX_BLOCKS);
 		assertEquals(4, MarketplaceConfig.MAX_SECONDARY_TAGS);
 		assertEquals(3, MarketplaceConfig.MAX_PINNED_BUILDS);
@@ -162,11 +162,11 @@ public class SovereignMarketplaceTest {
 	}
 
 	@Test
-	@DisplayName("2. Category registry loads 51 bundled categories, searches, and updates remotely")
+	@DisplayName("2. Category registry loads 69 bundled categories, searches, and updates remotely")
 	void testCategoryRegistry() {
 		MarketplaceCategoryRegistry registry = MarketplaceCategoryRegistry.getInstance();
 		List<MarketplaceCategory> active = registry.getActiveCategories();
-		assertEquals(51, active.size(), "Expected 51 curated bundled SBM categories");
+		assertEquals(69, active.size(), "Expected 69 curated bundled SBM categories");
 		assertTrue(registry.isActiveSlug("castle"));
 		assertTrue(registry.isActiveSlug("auto_farm"));
 		assertTrue(registry.isActiveSlug("crop_farm"));
