@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 #### Changed
 
+- **Unselect Pathway Routes & Searchable Patrol Route Modal (`PatrolRouteSearchModalScreen`, `CommandScepterScreen`, `ScepterStateHelper`, `ModNetworking`, `CommandScepterItem`, `ScepterCommandDirectiveHelper`, `ScepterChargeAttackHelper`, `PathwayHologramRenderer`, `CommandScepterScreenPathwayGuiTest`)**:
+  - Added full unselected (`-1`) active patrol route support across client and server scepter state without coercing `-1` back to `0` or falling back silently to another route on minion assignment, broadcast patrol, clear, or sector dispatch.
+  - Added **`PatrolRouteSearchModalScreen`**, an unblurred searchable modal (`🔍 Search` button in the Command Hub Pathway footer) that filters routes live by name, hex color code, route number/ID, or mode (`Loop` / `Ping-Pong`), supports mouse-wheel paging, **`Unselect Active`**, inline **`Select`/`Unselect`** toggling, and direct **`✎`** editing.
+  - Updated the Command Hub Pathway footer to fit **`◀`**, **`+ Add New Route`**, **`🔍 Search`**, **`None`** (unselect active route), and **`▶`** cleanly within the `240px` workspace; clicking an already-active route row also toggles it unselected, and moved the `P.X/Y` indicator (plus `Unselected` badge) to the dashboard header row so it is never hidden behind buttons.
+- **Suppress 90° Sector Cone While Customizing Pathways (`SectorCallHologramRenderer`, `ExampleModClient`, `PatrolRouteAndHierarchyTest`)**:
+  - Suppressed the 90° forward sector preview whenever any GUI/modal is open (`client.currentScreen != null`) or while `PATHWAY` mode has pending draft waypoints or an active waypoint move (`hasPendingNodes()` / `isMovingNode()`).
+  - Cleared active item use (`clearActiveItem()`), released held right-click (`useKey.setPressed(false)`), and applied a brief 4-tick cooldown when opening `PathwayConfirmModalScreen` or consuming Pathway right-clicks so the cone never extends behind the modal.
 - **Builder Minion Support on Pathway Patrol Routes (`MinionPatrolGoal`, `MinionEntity`, `MinionAutoPriorityAndHealingTest`)**:
   - Removed the `matchesRole(MinionRole.BUILDER)` block from `MinionPatrolGoal` so **Builders** can be assigned to and patrol Pathway routes just like Warriors, Sentinels, and Auto minions (staying non-combatant and excluded from breach alarms).
   - Added `isActivelyOrganizing()` yielding and moved `MinionPatrolGoal` from priority `3` to `4` (below priority-`3` `MinionBuildGoal`, `MinionOrganizeGoal`, and `SentinelHealAllyGoal`), so patrolling Builders and Auto minions immediately break off for builds, mines, `[ ✦ Organize ]`, or healing, then resume patrolling at the nearest waypoint when done.

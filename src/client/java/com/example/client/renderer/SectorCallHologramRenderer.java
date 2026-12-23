@@ -68,7 +68,7 @@ public final class SectorCallHologramRenderer {
 	 * when the player is not actively channeling a valid sector-mode scepter call.
 	 */
 	public static ActiveSectorSnapshot resolveActiveSector(MinecraftClient client) {
-		if (client == null || client.world == null || client.player == null) {
+		if (client == null || client.world == null || client.player == null || client.currentScreen != null) {
 			return null;
 		}
 		ClientPlayerEntity player = client.player;
@@ -77,6 +77,10 @@ public final class SectorCallHologramRenderer {
 		}
 		ItemStack activeStack = player.getActiveItem();
 		if (activeStack == null || !activeStack.isOf(ModItems.COMMAND_SCEPTER) || !ScepterChargeAttackHelper.isSectorChargeMode(activeStack)) {
+			return null;
+		}
+		if (CommandScepterItem.getMode(activeStack) == CommandMode.PATHWAY
+			&& (ClientPatrolRouteTracker.hasPendingNodes() || ClientPatrolRouteTracker.isMovingNode())) {
 			return null;
 		}
 		int rawUseTicks = player.getItemUseTime();

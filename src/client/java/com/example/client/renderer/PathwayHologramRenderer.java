@@ -133,7 +133,7 @@ public class PathwayHologramRenderer {
 				waypoints = preview;
 			}
 
-			boolean isActiveChannel = (route.routeId() == activeRouteId);
+			boolean isActiveChannel = (activeRouteId >= 0 && route.routeId() == activeRouteId);
 
 			int colorRgb = route.colorRgb();
 			float r = ((colorRgb >> 16) & 0xFF) / 255.0F;
@@ -208,8 +208,12 @@ public class PathwayHologramRenderer {
 		float draftPulse = MathHelper.sin(client.player.age * 0.15F);
 		float draftAlpha = MathHelper.clamp(0.88F + draftPulse * 0.12F, 0.50F, 1.0F);
 		if (!pending.isEmpty()) {
-			PatrolRoute activeRoute = ClientPatrolRouteTracker.getRoute(activeRouteId);
-			int draftRgb = (activeRoute != null) ? activeRoute.colorRgb() : PatrolRoute.CHANNEL_COLORS[Math.floorMod(activeRouteId, PatrolRoute.CHANNEL_COLORS.length)];
+			PatrolRoute activeRoute = activeRouteId >= 0 ? ClientPatrolRouteTracker.getRoute(activeRouteId) : null;
+			int draftRgb = (activeRoute != null)
+				? activeRoute.colorRgb()
+				: (activeRouteId >= 0
+					? PatrolRoute.CHANNEL_COLORS[Math.floorMod(activeRouteId, PatrolRoute.CHANNEL_COLORS.length)]
+					: 0x00E5FF);
 			float dr = ((draftRgb >> 16) & 0xFF) / 255.0F;
 			float dg = ((draftRgb >> 8) & 0xFF) / 255.0F;
 			float db = (draftRgb & 0xFF) / 255.0F;

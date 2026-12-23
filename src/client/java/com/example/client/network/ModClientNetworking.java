@@ -195,7 +195,7 @@ public class ModClientNetworking {
 	 * @param targetSquad       The active target {@link SquadGroup} filter channel.
 	 * @param rotation          The structure rotation index (0 -> 0°, 1 -> 90°, 2 -> 180°, 3 -> 270°).
 	 * @param targetRole        Optional target {@link MinionRole} archetype for mass role transformation.
-	 * @param activePatrolRoute The active patrol route channel index (0 to CHANNEL_COUNT - 1).
+	 * @param activePatrolRoute The active patrol route channel index, or {@code -1} when explicitly unselected.
 	 * @param executeDirective  True if immediate directive execution is requested.
 	 */
 	public static void sendUpdateScepter(CommandMode mode, String blueprintId, SquadGroup targetSquad, int rotation, Optional<MinionRole> targetRole, int activePatrolRoute, boolean executeDirective, Optional<com.example.component.BuildingMode> buildingMode, Optional<com.example.component.MiningMode> miningMode) {

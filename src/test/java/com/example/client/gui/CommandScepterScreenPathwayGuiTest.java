@@ -168,4 +168,60 @@ public class CommandScepterScreenPathwayGuiTest {
 			"Mode button must display clean text labels 'Loop' and 'Ping'"
 		);
 	}
+
+	@Test
+	@DisplayName("CommandScepterScreen supports unselecting active patrol route")
+	void testUnselectActivePatrolRoute() {
+		CommandScepterScreen screen = new CommandScepterScreen();
+		screen.selectActiveRoute(2);
+		Assertions.assertEquals(2, screen.getActivePatrolRouteId());
+
+		screen.unselectActiveRoute();
+		Assertions.assertEquals(-1, screen.getActivePatrolRouteId(), "unselectActiveRoute must set activePatrolRouteId to -1");
+	}
+
+	@Test
+	@DisplayName("Source contract: Pathway footer fits Add New Route, Search, None, and paging within 240px")
+	void testPathwayFooterAndSearchModalContract() throws IOException {
+		String screenContent = Files.readString(Path.of("src/client/java/com/example/client/gui/CommandScepterScreen.java"));
+		Assertions.assertTrue(screenContent.contains(".dimensions(startX + 178, workspaceFooterY, 18, 18)"));
+		Assertions.assertTrue(screenContent.contains(".dimensions(startX + 198, workspaceFooterY, 102, 18)"));
+		Assertions.assertTrue(screenContent.contains(".dimensions(startX + 302, workspaceFooterY, 58, 18)"));
+		Assertions.assertTrue(screenContent.contains(".dimensions(startX + 362, workspaceFooterY, 36, 18)"));
+		Assertions.assertTrue(screenContent.contains(".dimensions(startX + 400, workspaceFooterY, 18, 18)"));
+		Assertions.assertTrue(screenContent.contains("new PatrolRouteSearchModalScreen(this)"));
+		Assertions.assertTrue(screenContent.contains("this.activePatrolRouteId = -1;"));
+		Assertions.assertTrue(screenContent.contains("if (heldRoute < 0) {"));
+
+		String stateHelper = Files.readString(Path.of("src/main/java/com/example/item/custom/ScepterStateHelper.java"));
+		Assertions.assertTrue(
+			stateHelper.contains("NO_ACTIVE_PATROL_ROUTE = -1") && stateHelper.contains("routeId < 0 ? NO_ACTIVE_PATROL_ROUTE : routeId"),
+			"ScepterStateHelper must preserve -1 unselected route state without clamping to 0"
+		);
+
+		String networking = Files.readString(Path.of("src/main/java/com/example/network/ModNetworking.java"));
+		Assertions.assertFalse(
+			networking.contains("if (activePatrolRoute >= 0) {\n\t\t\tCommandScepterItem.setActivePatrolRoute(scepterStack, activePatrolRoute);"),
+			"ModNetworking must persist -1 unselected route updates to the server scepter stack"
+		);
+	}
+
+	@Test
+	@DisplayName("PatrolRouteSearchModalScreen filters by name, hex color, ID, and mode")
+	void testSearchModalFiltering() {
+		java.util.List<PatrolRoute> routes = java.util.List.of(
+			new PatrolRoute(0, "North Gate", 0xFFD700, java.util.List.of(), PatrolRoute.PatrolMode.LOOP),
+			new PatrolRoute(1, "Harbor Watch", 0x00E5FF, java.util.List.of(), PatrolRoute.PatrolMode.PING_PONG),
+			new PatrolRoute(2, "Iron Foundry", 0xFF2244, java.util.List.of(), PatrolRoute.PatrolMode.LOOP)
+		);
+
+		Assertions.assertEquals(3, PatrolRouteSearchModalScreen.filterRoutes(routes, "").size());
+		Assertions.assertEquals(1, PatrolRouteSearchModalScreen.filterRoutes(routes, "harbor").size());
+		Assertions.assertEquals(1, PatrolRouteSearchModalScreen.filterRoutes(routes, "#00e5ff").size());
+		Assertions.assertEquals(1, PatrolRouteSearchModalScreen.filterRoutes(routes, "ff2244").size());
+		Assertions.assertEquals(1, PatrolRouteSearchModalScreen.filterRoutes(routes, "route 3").size());
+		Assertions.assertEquals(1, PatrolRouteSearchModalScreen.filterRoutes(routes, "ping").size());
+		Assertions.assertEquals(2, PatrolRouteSearchModalScreen.filterRoutes(routes, "loop").size());
+		Assertions.assertTrue(PatrolRouteSearchModalScreen.filterRoutes(routes, "nonexistent").isEmpty());
+	}
 }

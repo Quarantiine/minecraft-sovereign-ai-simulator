@@ -404,6 +404,12 @@ public class ExampleModClient implements ClientModInitializer {
 			MinecraftClient client = MinecraftClient.getInstance();
 			client.execute(() -> {
 				if (com.example.client.renderer.ClientPatrolRouteTracker.getPendingNodeCount() >= 2) {
+					if (client.player != null) {
+						client.player.clearActiveItem();
+					}
+					if (client.options != null) {
+						client.options.useKey.setPressed(false);
+					}
 					client.setScreen(new com.example.client.gui.PathwayConfirmModalScreen(stack));
 				}
 			});
@@ -636,6 +642,8 @@ public class ExampleModClient implements ClientModInitializer {
 					? clickedPos
 					: (hitResult.getSide() != null ? clickedPos.offset(hitResult.getSide()) : clickedPos.up());
 				if (tryHandleClientPathwayRightClick(player, hand, stack, targetPos, clickedPos)) {
+					player.clearActiveItem();
+					player.getItemCooldownManager().set(stack.getItem(), 4);
 					return ActionResult.CONSUME;
 				}
 			}
@@ -660,6 +668,8 @@ public class ExampleModClient implements ClientModInitializer {
 				|| com.example.client.renderer.ClientPatrolRouteTracker.hasPendingNodes()) {
 				BlockPos ePos = entity != null ? entity.getBlockPos() : null;
 				if (tryHandleClientPathwayRightClick(player, hand, stack, ePos, ePos)) {
+					player.clearActiveItem();
+					player.getItemCooldownManager().set(stack.getItem(), 4);
 					return ActionResult.CONSUME;
 				}
 			}
@@ -792,6 +802,9 @@ public class ExampleModClient implements ClientModInitializer {
 						: (tacticalHit.getSide() != null ? clickedPos.offset(tacticalHit.getSide()) : clickedPos.up());
 				}
 				if (tryHandleClientPathwayRightClick(player, hand, stack, targetPos, clickedPos)) {
+					player.clearActiveItem();
+					player.getItemCooldownManager().set(stack.getItem(), 4);
+					MinecraftClient.getInstance().options.useKey.setPressed(false);
 					return TypedActionResult.success(stack);
 				}
 			}

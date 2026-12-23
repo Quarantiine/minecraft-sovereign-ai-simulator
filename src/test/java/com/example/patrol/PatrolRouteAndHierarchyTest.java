@@ -1387,6 +1387,32 @@ public class PatrolRouteAndHierarchyTest {
 			)
 		);
 	}
+
+	@Test
+	@DisplayName("Source contract: 90-degree sector call is suppressed during open screens and active Pathway drafting/editing")
+	void testSectorConeSuppressedDuringPathwayCustomization() throws java.io.IOException {
+		String sectorRenderer = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/client/java/com/example/client/renderer/SectorCallHologramRenderer.java")
+		);
+		Assertions.assertTrue(
+			sectorRenderer.contains("client.currentScreen != null"),
+			"SectorCallHologramRenderer must suppress 90-degree cone whenever any screen/modal is open"
+		);
+		Assertions.assertTrue(
+			sectorRenderer.contains("ClientPatrolRouteTracker.hasPendingNodes() || ClientPatrolRouteTracker.isMovingNode()"),
+			"SectorCallHologramRenderer must suppress 90-degree cone while drafting or moving Pathway waypoints"
+		);
+
+		String modClient = java.nio.file.Files.readString(
+			java.nio.file.Path.of("src/client/java/com/example/client/ExampleModClient.java")
+		);
+		Assertions.assertTrue(
+			modClient.contains("client.player.clearActiveItem();")
+				&& modClient.contains("client.options.useKey.setPressed(false);")
+				&& modClient.contains("MinecraftClient.getInstance().options.useKey.setPressed(false);"),
+			"Opening PathwayConfirmModalScreen and consuming air right-clicks must clear active item use and release right-click hold"
+		);
+	}
 }
 
 

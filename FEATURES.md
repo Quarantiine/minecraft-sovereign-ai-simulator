@@ -1528,7 +1528,8 @@ The commander's active game mode dynamically dictates minion logistics, resource
   - Deleting a route safely detaches all patrolling minions assigned to that route (`setPatrolRouteId(-1)`), sets them into a stationed holding position (`setSitting(true)`), and cleanses persistent world state.
 - **Paginated Pathway Dashboard in Command Hub (`CommandScepterScreen`)**:
   - Features paginated route management (`PATHWAY_PAGE_SIZE = 4`) with **`[ ◀ Prev ]`** and **`[ Next ▶ ]`** navigation buttons and **`[ + New Route ]`** creation.
-  - Per-route control row: **Select Route** (channel select), **Mode Toggle** (`Loop` vs `Ping`), **Edit** (opens configuration modal), **Clear** (empties waypoints), and **Del** (deletes custom route).
+  - Per-route control row: **Select / Unselect Route** (clicking the active row toggles it unselected), **Mode Toggle** (`Loop` vs `Ping`), **Edit** (opens configuration modal), **Clear** (empties waypoints), and **Del** (deletes custom route).
+  - Footer controls inside the `240px` workspace: **`◀`** / **`▶`** paging, **`+ Add New Route`**, **`🔍 Search`** (opens unblurred **`PatrolRouteSearchModalScreen`** to filter routes by name, `#hex` color, route ID/number, or `Loop` / `Ping-Pong` mode with mouse-wheel paging, `Select` / `Unselect`, and `✎` Edit), and **`None`** (explicitly unselects the active route to `-1` with clear action-bar prompts across assignments, broadcasts, clears, and scepter tooltips).
 - **In-World 3D Holographic Wireframes, Drafting, Relocation & Option A Splicing (`PathwayHologramRenderer`, `ClientPatrolRouteTracker`, `PathwayConfirmModalScreen`)**:
   - **Barrier Workflow Parity (Option A)**: `PATHWAY` mode shares the same tactile spatial interaction model as `BUILD -> BARRIER`:
     - **Left-Click** drafts numbered waypoints (`[ 1 ]`, `[ 2 ]`, `[ 3 ]`...) with a live ghost laser tether to your crosshair and emerald snap-to-close beacon on Point 1.

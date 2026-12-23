@@ -300,6 +300,8 @@ Commanders start with **only one default pathway route initially** (**Route 1 �
      - Edit custom display name.
      - Pick from 8 quick preset color swatches (Gold, Cyan, Emerald, Purple, Crimson, Blaze Orange, Royal Blue, Hot Pink) rendered in their vibrant swatch colors with active selection highlight borders, or type an exact hex color (`#RRGGBB` / `0xRRGGBB`) with live preview.
      - Click **`[ ✔ Save Route ]`** to persist across server and world saves.
+     - Click an active route row again or click **`[ None ]`** in the footer to explicitly **unselect** the active route (`activePatrolRoute = -1`). While unselected, scepter tooltips show `None (Unselected)` and minion/clear directives prompt you to arm a route instead of falling back silently.
+     - Click **`[ 🔍 Search ]`** to open **`PatrolRouteSearchModalScreen`** and filter routes live by name, `#hex` color, route number/ID, or mode (`Loop` / `Ping-Pong`), with mouse-wheel paging, **`Unselect Active`**, inline **`Select` / `Unselect`**, and quick **`✎`** Edit.
      - Click **`[ ✖ Delete Route ]`** to safely delete the route; all patrolling minions assigned to that route safely detach (`routeId = -1`), clear their guard/holding stance, and roam freely on foot.
 3. **Idle `Right-Click Air`** to cycle through your existing route channels in newest-first order.
 4. **Left-Click Ground Blocks** along your patrol path (**Option A Barrier Workflow Parity**):

@@ -415,10 +415,8 @@ public class ModNetworking {
 		}
 		CommandScepterItem.setRotationIndex(scepterStack, rotation);
 
-		// Apply active patrol route channel if non-negative
-		if (activePatrolRoute >= 0) {
-			CommandScepterItem.setActivePatrolRoute(scepterStack, activePatrolRoute);
-		}
+		// Apply active patrol route channel (-1 explicitly unselects the active route)
+		CommandScepterItem.setActivePatrolRoute(scepterStack, activePatrolRoute);
 
 		// Apply target role archetype if provided in payload
 		if (payload.targetRole() != null) {

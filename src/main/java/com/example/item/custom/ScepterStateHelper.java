@@ -288,18 +288,28 @@ public final class ScepterStateHelper {
 		return stack.isEmpty() ? SquadGroup.ALL : getTargetSquad(stack);
 	}
 
+	public static final int NO_ACTIVE_PATROL_ROUTE = -1;
+
 	/**
 	 * Resolves the active patrol route channel index stored on the scepter.
+	 * Returns {@link #NO_ACTIVE_PATROL_ROUTE} ({@code -1}) when explicitly unselected or stack is empty.
 	 */
 	public static int getActivePatrolRoute(ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return NO_ACTIVE_PATROL_ROUTE;
+		}
 		return stack.getOrDefault(ModDataComponents.ACTIVE_PATROL_ROUTE, 0);
 	}
 
 	/**
 	 * Sets the active patrol route channel index on the scepter stack.
+	 * Any negative value is normalized to {@link #NO_ACTIVE_PATROL_ROUTE} ({@code -1}) to represent unselected state.
 	 */
 	public static void setActivePatrolRoute(ItemStack stack, int routeId) {
-		int clamped = Math.max(0, routeId);
+		if (stack == null || stack.isEmpty()) {
+			return;
+		}
+		int clamped = routeId < 0 ? NO_ACTIVE_PATROL_ROUTE : routeId;
 		stack.set(ModDataComponents.ACTIVE_PATROL_ROUTE, clamped);
 	}
 

@@ -206,6 +206,9 @@ public class CommandScepterItem extends Item {
 	public static boolean isClientWaypoint(ItemStack stack, BlockPos pos) {
 		if (CLIENT_WAYPOINT_CHECKER != null) {
 			int routeId = getActivePatrolRoute(stack);
+			if (routeId < 0) {
+				return false;
+			}
 			return CLIENT_WAYPOINT_CHECKER.isWaypoint(routeId, pos);
 		}
 		return false;
@@ -718,7 +721,11 @@ public class CommandScepterItem extends Item {
 		ScepterKeybindLabels.Snapshot keys = ScepterKeybindLabels.get();
 		if (mode == CommandMode.PATHWAY) {
 			int routeId = getActivePatrolRoute(stack);
-			tooltip.add(Text.literal("§7Active Route: " + PatrolRoute.CHANNEL_FORMATTED_NAMES[Math.floorMod(routeId, PatrolRoute.CHANNEL_FORMATTED_NAMES.length)]));
+			if (routeId < 0) {
+				tooltip.add(Text.literal("§7Active Route: §8None (Unselected)"));
+			} else {
+				tooltip.add(Text.literal("§7Active Route: " + PatrolRoute.CHANNEL_FORMATTED_NAMES[Math.floorMod(routeId, PatrolRoute.CHANNEL_FORMATTED_NAMES.length)]));
+			}
 			tooltip.add(Text.literal("§8" + keys.attackFull() + ": Add/Move Waypoints | " + keys.useFull() + ": Remove/Seal"));
 		}
 

@@ -81,6 +81,8 @@ public class CommandScepterScreen extends Screen {
 	private final List<ButtonWidget> pathwayClearButtons = new ArrayList<>();
 	private final List<ButtonWidget> pathwayDeleteButtons = new ArrayList<>();
 	private ButtonWidget addRouteBtn;
+	private ButtonWidget searchRoutesBtn;
+	private ButtonWidget unselectRouteBtn;
 	private ButtonWidget prevPathwayPageBtn;
 	private ButtonWidget nextPathwayPageBtn;
 
@@ -156,7 +158,10 @@ public class CommandScepterScreen extends Screen {
 			int heldRoute = CommandScepterItem.getActivePatrolRoute(scepterStack);
 			List<com.example.patrol.PatrolRoute> existingRoutes = com.example.client.renderer.ClientPatrolRouteTracker
 					.getAllRoutesList();
-			if (!existingRoutes.isEmpty()) {
+			if (heldRoute < 0) {
+				// Preserve explicit unselected state (-1)
+				this.activePatrolRouteId = -1;
+			} else if (!existingRoutes.isEmpty()) {
 				boolean found = false;
 				for (com.example.patrol.PatrolRoute r : existingRoutes) {
 					if (r.routeId() == heldRoute) {
@@ -641,7 +646,12 @@ public class CommandScepterScreen extends Screen {
 				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
 						.getAllRoutesList();
 				if (index >= 0 && index < routes.size()) {
-					selectActiveRoute(routes.get(index).routeId());
+					int clickedId = routes.get(index).routeId();
+					if (clickedId == this.activePatrolRouteId) {
+						unselectActiveRoute();
+					} else {
+						selectActiveRoute(clickedId);
+					}
 				}
 			})
 					.dimensions(startX + 178, rowY, 126, 20)
@@ -710,25 +720,39 @@ public class CommandScepterScreen extends Screen {
 			this.addDrawableChild(delBtn);
 		}
 
-		// Pathway Dashboard Pagination & Add Route Controls
+		// Pathway Dashboard Pagination, Add New Route, Search & Unselect Controls (startX + 178..418 = 240px)
 		this.prevPathwayPageBtn = ButtonWidget.builder(Text.literal("◀"), b -> {
 			if (this.pathwayPage > 0) {
 				this.pathwayPage--;
 				updatePathwayButtons();
 			}
 		})
-				.dimensions(startX + 178, workspaceFooterY, 22, 18)
+				.dimensions(startX + 178, workspaceFooterY, 18, 18)
 				.tooltip(Tooltip.of(Text.literal("Previous Page")))
 				.build();
 		this.pathwayWidgets.add(this.prevPathwayPageBtn);
 		this.addDrawableChild(this.prevPathwayPageBtn);
 
 		this.addRouteBtn = ButtonWidget.builder(Text.literal("§a+ Add New Route"), b -> openAddRouteModal())
-				.dimensions(startX + 204, workspaceFooterY, 188, 18)
+				.dimensions(startX + 198, workspaceFooterY, 102, 18)
 				.tooltip(Tooltip.of(Text.literal("§a+ Add New Route\n§7Create a new custom pathway with custom hex color.")))
 				.build();
 		this.pathwayWidgets.add(this.addRouteBtn);
 		this.addDrawableChild(this.addRouteBtn);
+
+		this.searchRoutesBtn = ButtonWidget.builder(Text.literal("§b🔍 Search"), b -> openSearchRoutesModal())
+				.dimensions(startX + 302, workspaceFooterY, 58, 18)
+				.tooltip(Tooltip.of(Text.literal("§b🔍 Search Patrol Routes\n§7Filter routes by name, hex color, ID, or mode.")))
+				.build();
+		this.pathwayWidgets.add(this.searchRoutesBtn);
+		this.addDrawableChild(this.searchRoutesBtn);
+
+		this.unselectRouteBtn = ButtonWidget.builder(Text.literal("§7None"), b -> unselectActiveRoute())
+				.dimensions(startX + 362, workspaceFooterY, 36, 18)
+				.tooltip(Tooltip.of(Text.literal("§7Unselect Active Route\n§8Clears the active patrol route so no route is armed.")))
+				.build();
+		this.pathwayWidgets.add(this.unselectRouteBtn);
+		this.addDrawableChild(this.unselectRouteBtn);
 
 		this.nextPathwayPageBtn = ButtonWidget.builder(Text.literal("▶"), b -> {
 			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
@@ -739,7 +763,7 @@ public class CommandScepterScreen extends Screen {
 				updatePathwayButtons();
 			}
 		})
-				.dimensions(startX + 396, workspaceFooterY, 22, 18)
+				.dimensions(startX + 400, workspaceFooterY, 18, 18)
 				.tooltip(Tooltip.of(Text.literal("Next Page")))
 				.build();
 		this.pathwayWidgets.add(this.nextPathwayPageBtn);
@@ -1210,7 +1234,9 @@ public class CommandScepterScreen extends Screen {
 			return Tooltip.of(Text.empty());
 		int waypointCount = route.waypoints().size();
 		boolean isActive = (route.routeId() == this.activePatrolRouteId);
-		String status = isActive ? "§a[Active Channel]\n" : "§eClick to select as active pathway.\n";
+		String status = isActive
+				? "§a[Active Channel]\n§eClick to unselect this pathway.\n"
+				: "§eClick to select as active pathway.\n";
 		com.example.item.custom.ScepterKeybindLabels.Snapshot keys = com.example.client.ClientKeybindLabels.get();
 		return Tooltip.of(Text.literal(
 				"§6✦ " + route.getFormattedName() + " §8[" + com.example.patrol.PatrolRoute.toHexCode(route.colorRgb()) + "]\n" +
@@ -1265,6 +1291,31 @@ public class CommandScepterScreen extends Screen {
 		refreshButtonLabels();
 	}
 
+	public void unselectActiveRoute() {
+		this.activePatrolRouteId = -1;
+		if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
+			CommandScepterItem.setActivePatrolRoute(this.scepterStack, -1);
+		}
+		if (this.client != null && this.client.player != null) {
+			this.client.player.sendMessage(Text.literal("§7✦ Patrol route unselected.§r"), true);
+		}
+		syncToServer(false);
+		refreshButtonLabels();
+	}
+
+	public void reconcileActiveRouteAfterExternalChange() {
+		if (this.activePatrolRouteId >= 0
+				&& com.example.client.renderer.ClientPatrolRouteTracker.getRoute(this.activePatrolRouteId) == null) {
+			List<com.example.patrol.PatrolRoute> remaining = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
+			this.activePatrolRouteId = remaining.isEmpty() ? -1 : remaining.get(0).routeId();
+			if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
+				CommandScepterItem.setActivePatrolRoute(this.scepterStack, this.activePatrolRouteId);
+			}
+			syncToServer(false);
+		}
+	}
+
 	public void toggleRouteMode(int routeId) {
 		ModClientNetworking.sendTogglePatrolMode(routeId);
 		com.example.patrol.PatrolRoute route = com.example.client.renderer.ClientPatrolRouteTracker.getRoute(routeId);
@@ -1301,7 +1352,7 @@ public class CommandScepterScreen extends Screen {
 			if (!remaining.isEmpty()) {
 				this.activePatrolRouteId = remaining.get(0).routeId();
 			} else {
-				this.activePatrolRouteId = 0;
+				this.activePatrolRouteId = -1;
 			}
 			if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
 				CommandScepterItem.setActivePatrolRoute(this.scepterStack, this.activePatrolRouteId);
@@ -1326,6 +1377,12 @@ public class CommandScepterScreen extends Screen {
 		if (this.client != null) {
 			int nextId = getNextAvailableRouteId();
 			this.client.setScreen(new PatrolRouteEditModalScreen(nextId, true, this));
+		}
+	}
+
+	public void openSearchRoutesModal() {
+		if (this.client != null) {
+			this.client.setScreen(new PatrolRouteSearchModalScreen(this));
 		}
 	}
 
@@ -1918,17 +1975,19 @@ public class CommandScepterScreen extends Screen {
 		if (mode == CommandMode.PATHWAY) {
 			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
 					.getAllRoutesList();
-			boolean activeExists = false;
-			for (com.example.patrol.PatrolRoute r : routes) {
-				if (r.routeId() == this.activePatrolRouteId) {
-					activeExists = true;
-					break;
+			if (this.activePatrolRouteId >= 0) {
+				boolean activeExists = false;
+				for (com.example.patrol.PatrolRoute r : routes) {
+					if (r.routeId() == this.activePatrolRouteId) {
+						activeExists = true;
+						break;
+					}
 				}
-			}
-			if (!activeExists && !routes.isEmpty()) {
-				this.activePatrolRouteId = routes.get(0).routeId();
-			} else if (routes.isEmpty()) {
-				this.activePatrolRouteId = 0;
+				if (!activeExists && !routes.isEmpty()) {
+					this.activePatrolRouteId = routes.get(0).routeId();
+				} else if (routes.isEmpty()) {
+					this.activePatrolRouteId = -1;
+				}
 			}
 			if (this.scepterStack != null && !this.scepterStack.isEmpty()) {
 				CommandScepterItem.setActivePatrolRoute(this.scepterStack, this.activePatrolRouteId);
@@ -2148,6 +2207,15 @@ public class CommandScepterScreen extends Screen {
 		if (this.addRouteBtn != null) {
 			this.addRouteBtn.visible = true;
 			this.addRouteBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+		}
+		if (this.searchRoutesBtn != null) {
+			this.searchRoutesBtn.visible = true;
+			this.searchRoutesBtn.active = (this.pendingConfirmation == ConfirmationType.NONE);
+		}
+		if (this.unselectRouteBtn != null) {
+			this.unselectRouteBtn.visible = true;
+			this.unselectRouteBtn.active = (this.pendingConfirmation == ConfirmationType.NONE)
+					&& (this.activePatrolRouteId >= 0);
 		}
 	}
 
@@ -2442,6 +2510,14 @@ public class CommandScepterScreen extends Screen {
 		// Two-column Headers
 		context.drawTextWithShadow(this.textRenderer, Text.literal("§eCommand Mode:"), startX + 14, startY + 72, 0xFFD700);
 		context.drawTextWithShadow(this.textRenderer, getWorkspaceHeading(), startX + 174, startY + 72, 0xFFFFFF);
+		if (this.selectedMode == CommandMode.PATHWAY) {
+			List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
+					.getAllRoutesList();
+			int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
+			String pageBadge = (this.activePatrolRouteId < 0 ? "§8Unselected  " : "") + "§7P." + (this.pathwayPage + 1) + "/" + totalPages;
+			int badgeW = this.textRenderer.getWidth(pageBadge);
+			context.drawTextWithShadow(this.textRenderer, Text.literal(pageBadge), startX + 418 - badgeW, startY + 72, 0xAAAAAA);
+		}
 
 		// Right Context Workspace Card
 		int wsCardX = startX + 174;
@@ -2713,18 +2789,9 @@ public class CommandScepterScreen extends Screen {
 							wsW - 4, 0xAAAAAA);
 				}
 			} else if (this.selectedMode == CommandMode.PATHWAY) {
-				List<com.example.patrol.PatrolRoute> routes = com.example.client.renderer.ClientPatrolRouteTracker
-						.getAllRoutesList();
-				int totalPages = Math.max(1, (routes.size() + PATHWAY_PAGE_SIZE - 1) / PATHWAY_PAGE_SIZE);
 				drawWrappedLines(context,
 						Text.literal("§7Arm a route, " + hubKeys.attackShort() + " blocks to plot/move/splice, " + hubKeys.useShort() + " Point to remove or Seal (≥2)."), wsX + 2,
 						startY + 196, wsW - 4, 0xAAAAAA);
-				context.drawCenteredTextWithShadow(
-						this.textRenderer,
-						Text.literal("§7P." + (this.pathwayPage + 1) + "/" + totalPages),
-						startX + 358,
-						startY + 235,
-						0xAAAAAA);
 			} else if (this.selectedMode == CommandMode.DEFAULT) {
 				int nextY = drawWrappedLines(context, Text.literal("§fDefault Minecraft Interactions"), wsX + 2, startY + 90,
 						wsW - 4, 0xFFFFFF);

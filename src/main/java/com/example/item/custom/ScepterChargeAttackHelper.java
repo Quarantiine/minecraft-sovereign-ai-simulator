@@ -339,6 +339,11 @@ public final class ScepterChargeAttackHelper {
 				if (player.isSneaking()) {
 					if (!world.isClient() && world instanceof ServerWorld serverWorld) {
 						int routeId = getActivePatrolRoute(stack);
+						if (routeId < 0) {
+							player.sendMessage(Text.literal("§e✦ No patrol route selected to clear."), true);
+							world.playSound(null, player.getX(), player.getY(), player.getZ(), SoundEvents.BLOCK_NOTE_BLOCK_BASS.value(), SoundCategory.PLAYERS, 1.0F, 0.7F);
+							return;
+						}
 						PatrolRoute updated = PatrolRouteManager.getInstance().clearRoute(player.getUuid(), routeId);
 						if (updated != null) {
 							PatrolRouteManager.getInstance().syncToPlayer((ServerPlayerEntity) player);
@@ -434,6 +439,10 @@ public final class ScepterChargeAttackHelper {
 			if (mode == CommandMode.PATHWAY) {
 				if (player.isSneaking()) {
 					int routeId = getActivePatrolRoute(stack);
+					if (routeId < 0) {
+						player.sendMessage(Text.literal("§c✦ Cannot assign patrol: No patrol route selected! Select a route in Command Hub first."), true);
+						return;
+					}
 					PatrolRoute route = PatrolRouteManager.getInstance().getRoute(player.getUuid(), routeId);
 					if (route == null || route.waypoints().isEmpty()) {
 						player.sendMessage(Text.literal("§c✦ Cannot assign patrol: " + (route != null ? route.getFormattedName() : "Route") + " has no waypoints! " + ScepterKeybindLabels.get().attackFull() + " blocks & Seal to create a route."), true);
